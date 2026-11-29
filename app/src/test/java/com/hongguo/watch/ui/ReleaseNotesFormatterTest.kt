@@ -1,16 +1,11 @@
 package com.hongguo.watch.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReleaseNotesFormatterTest {
-    private val colors = ReleaseNotesFormatter.Colors(
-        heading = 0xFFFFFFFF.toInt(),
-        body = 0xFFFFFFFF.toInt(),
-        muted = 0xFF9A9A9A.toInt(),
-    )
-
     @Test
     fun prepareFocusesUpdateSection() {
         val raw = """
@@ -32,8 +27,8 @@ class ReleaseNotesFormatterTest {
     }
 
     @Test
-    fun formatRendersHeadingsAndBullets() {
-        val text = ReleaseNotesFormatter.format(
+    fun formatPlainRendersHeadingsAndBullets() {
+        val text = ReleaseNotesFormatter.formatPlain(
             """
             ## 更新内容
             - 第一项
@@ -41,19 +36,28 @@ class ReleaseNotesFormatterTest {
 
             补充说明一行
             """.trimIndent(),
-            colors,
-        ).toString()
+        )
         assertTrue(text.contains("更新内容"))
         assertTrue(text.contains("· 第一项"))
         assertTrue(text.contains("· 第二项"))
         assertTrue(text.contains("补充说明一行"))
         assertFalse(text.contains("- 第一项"))
+        assertEquals(
+            """
+            更新内容
+            · 第一项
+            · 第二项
+
+            补充说明一行
+            """.trimIndent(),
+            text,
+        )
     }
 
     @Test
-    fun formatBlankFallsBackEmpty() {
-        assertTrue(ReleaseNotesFormatter.format("   ", colors).isBlank())
-        assertTrue(ReleaseNotesFormatter.format("<!-- only comment -->", colors).isBlank())
+    fun formatPlainBlankFallsBackEmpty() {
+        assertTrue(ReleaseNotesFormatter.formatPlain("   ").isBlank())
+        assertTrue(ReleaseNotesFormatter.formatPlain("<!-- only comment -->").isBlank())
     }
 
     @Test

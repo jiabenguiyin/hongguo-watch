@@ -22,36 +22,91 @@ object ReleaseNotesFormatter {
         val muted: Int,
     )
 
+    private sealed class Block {
+        data class Heading(val text: String, val scale: Float) : Block()
+        data class Bullet(val text: String) : Block()
+        data class Body(val text: String, val muted: Boolean) : Block()
+        data object Blank : Block()
+    }
+
     fun format(raw: String, colors: Colors): CharSequence {
-        val source = prepare(raw)
-        if (source.isBlank()) return ""
+        val blocks = parseBlocks(raw)
+        if (blocks.isEmpty()) return ""
 
         val out = SpannableStringBuilder()
+        for (block in blocks) {
+            when (block) {
+                is Block.Blank -> appendBlank(out)
+                is Block.Heading -> appendHeading(out, block.text, colors.heading, block.scale)
+                is Block.Bullet -> appendBullet(out, block.text, colors.body)
+                is Block.Body -> appendBody(
+                    out,
+                    block.text,
+                    if (block.muted) colors.muted else colors.body,
+                )
+            }
+        }
+        return out.trimEnd()
+    }
+
+    /** 纯文本排版（JVM 单测用）：标题/列表/段落结构与 [format] 一致。 */
+    internal fun formatPlain(raw: String): String {
+        val blocks = parseBlocks(raw)
+        if (blocks.isEmpty()) return ""
+        val out = StringBuilder()
+        for (block in blocks) {
+            when (block) {
+                is Block.Blank -> appendBlank(out)
+                is Block.Heading -> {
+                    appendBlockBreak(out)
+                    out.append(block.text)
+                }
+                is Block.Bullet -> {
+                    appendBlockBreak(out)
+                    out.append("· ").append(block.text)
+                }
+                is Block.Body -> {
+                    appendBlockBreak(out)
+                    out.append(block.text)
+                }
+            }
+        }
+        return out.toString().trimEnd()
+    }
+
+    private fun parseBlocks(raw: String): List<Block> {
+        val source = prepare(raw)
+        if (source.isBlank()) return emptyList()
+
+        val blocks = ArrayList<Block>()
         var previousBlank = true
         for (rawLine in source.lineSequence()) {
-            val line = rawLine.trimEnd()
-            val trimmed = line.trim()
+            val trimmed = rawLine.trimEnd().trim()
             if (trimmed.isEmpty()) {
-                if (!previousBlank && out.isNotEmpty()) {
-                    out.append('\n')
+                if (!previousBlank && blocks.isNotEmpty()) {
+                    blocks.add(Block.Blank)
                     previousBlank = true
                 }
                 continue
             }
             if (trimmed.startsWith("<!--")) continue
-
-            if (!previousBlank && out.isNotEmpty()) out.append('\n')
             previousBlank = false
 
             when {
-                trimmed.startsWith("### ") -> appendHeading(out, trimmed.removePrefix("### ").trim(), colors.heading, 1.05f)
-                trimmed.startsWith("## ") -> appendHeading(out, trimmed.removePrefix("## ").trim(), colors.heading, 1.12f)
-                trimmed.startsWith("# ") -> appendHeading(out, trimmed.removePrefix("# ").trim(), colors.heading, 1.18f)
-                isBullet(trimmed) -> appendBullet(out, bulletText(trimmed), colors.body)
-                else -> appendBody(out, trimmed, bodyColor(trimmed, colors))
+                trimmed.startsWith("### ") ->
+                    blocks.add(Block.Heading(trimmed.removePrefix("### ").trim(), 1.05f))
+                trimmed.startsWith("## ") ->
+                    blocks.add(Block.Heading(trimmed.removePrefix("## ").trim(), 1.12f))
+                trimmed.startsWith("# ") ->
+                    blocks.add(Block.Heading(trimmed.removePrefix("# ").trim(), 1.18f))
+                isBullet(trimmed) -> blocks.add(Block.Bullet(bulletText(trimmed)))
+                else -> blocks.add(Block.Body(trimmed, isMutedLine(trimmed)))
             }
         }
-        return out.trimEnd()
+        while (blocks.isNotEmpty() && blocks.last() is Block.Blank) {
+            blocks.removeAt(blocks.lastIndex)
+        }
+        return blocks
     }
 
     /** 对话框优先展示「更新内容」；没有该节则整篇排版（仍跳过纯安装包文件名堆）。 */
@@ -87,19 +142,30 @@ object ReleaseNotesFormatter {
         else -> line.dropWhile { it.isDigit() || it == '.' }.trim()
     }
 
-    private fun bodyColor(line: String, colors: Colors): Int {
-        // 安装包文件名 / 页脚说明用次要色，正文更亮一点
+    private fun isMutedLine(line: String): Boolean {
         val lower = line.lowercase()
-        return if (
-            lower.endsWith(".apk") ||
+        return lower.endsWith(".apk") ||
             line.contains("versionCode") ||
             line.contains("Android 7.0+") ||
             line.contains("覆盖安装")
-        ) {
-            colors.muted
-        } else {
-            colors.body
-        }
+    }
+
+    private fun appendBlank(out: SpannableStringBuilder) {
+        if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
+        out.append('\n')
+    }
+
+    private fun appendBlank(out: StringBuilder) {
+        if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
+        out.append('\n')
+    }
+
+    private fun appendBlockBreak(out: SpannableStringBuilder) {
+        if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
+    }
+
+    private fun appendBlockBreak(out: StringBuilder) {
+        if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
     }
 
     private fun appendHeading(
@@ -109,6 +175,7 @@ object ReleaseNotesFormatter {
         scale: Float,
     ) {
         if (text.isEmpty()) return
+        appendBlockBreak(out)
         val start = out.length
         out.append(text)
         out.setSpan(StyleSpan(Typeface.BOLD), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -117,6 +184,7 @@ object ReleaseNotesFormatter {
     }
 
     private fun appendBullet(out: SpannableStringBuilder, text: String, color: Int) {
+        appendBlockBreak(out)
         val start = out.length
         out.append("· ").append(text)
         out.setSpan(
@@ -129,6 +197,7 @@ object ReleaseNotesFormatter {
     }
 
     private fun appendBody(out: SpannableStringBuilder, text: String, color: Int) {
+        appendBlockBreak(out)
         val start = out.length
         out.append(text)
         out.setSpan(ForegroundColorSpan(color), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

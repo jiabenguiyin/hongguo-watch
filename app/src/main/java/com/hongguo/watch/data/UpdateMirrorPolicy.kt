@@ -6,20 +6,19 @@ import java.util.TimeZone
 /**
  * GitHub Releases 检查 / APK 下载镜像策略。
  *
- * 节点来自 [hiwiki 镜像目录](https://git.hiwiki.org/zh-CN/mirrors) 的 `proxyNodeKeys`。
  * 「自动镜像」下 **APK 下载** 与 **检查更新 API** 使用两套独立候选池，禁止混用。
  *
- * - APK：默认 `gh.meali.top`，按 2026-11-28 **上海**测速梯队回退；非大陆直连 GitHub。
- * - Releases API：绝不使用 `gh.meali.top`（对 api.github.com TLS 失败）；走
- *   [API_PROXY_KEYS] 已知可用代理，最后回落官方 `api.github.com`。与设置里选中的
- *   APK 节点、上海下载梯队无关。
+ * - APK：仅保留 2026-11-29 上海复测 **13/13 全轮通过** 的 9 个前缀 + GitHub 官方兜底；
+ *   默认 `ghfast.top`。非大陆直连 GitHub。目录与自动链不含任何非 100% 源。
+ * - Releases API：独立 [API_PROXY_KEYS]（可含未纳入 APK 名单的节点），绝不使用
+ *   `gh.meali.top` / `jiashu.1win.eu.org`；最后回落官方 `api.github.com`。
  */
 object UpdateMirrorPolicy {
     enum class Mode {
         /** 直连 GitHub / api.github.com */
         OFFICIAL,
 
-        /** 前缀代理；默认 gh.meali.top，可在设置中调整 */
+        /** 前缀代理；默认 ghfast.top，可在设置中调整 */
         AUTO,
     }
 
@@ -34,8 +33,8 @@ object UpdateMirrorPolicy {
     )
 
     const val GITHUB_HOME = "https://github.com/"
-    const val DEFAULT_MIRROR_KEY = "gh.meali.top"
-    const val DEFAULT_MIRROR_BASE = "https://gh.meali.top/"
+    const val DEFAULT_MIRROR_KEY = "ghfast.top"
+    const val DEFAULT_MIRROR_BASE = "https://ghfast.top/"
 
     val DEFAULT_NODE = Node(DEFAULT_MIRROR_KEY, DEFAULT_MIRROR_BASE)
 
@@ -50,98 +49,29 @@ object UpdateMirrorPolicy {
     )
 
     /**
-     * hiwiki `proxyNodeKeys`（2026-11）：前缀代理主机名列表。
-     * 全部内置供「调整镜像」选择；下载时仅对选中项 + 上海梯队做故障转移。
-     * 列表靠前优先上海测速 TOP 主机（2026-11-28）。
+     * 大陆 APK 镜像目录 = 自动梯队（2026-11-29 上海 13/13，按中位速）。
+     * 设置「调整镜像」与故障转移共用此名单；不含任何非全过源。
      */
     val PROXY_NODE_KEYS: List<String> = listOf(
-        "gh.meali.top",
-        "jiashu.1win.eu.org",
-        "gh.monlor.com",
-        "gitproxy.127731.xyz",
-        "free.cn.eu.org",
-        "cdn.akaere.online",
-        "gh.inkchills.cn",
-        "gh.chjina.com",
-        "ghproxy.imciel.com",
-        "xsadwsd.kdns.fr",
         "ghfast.top",
-        "github.ednovas.xyz",
+        "cdn.akaere.online",
+        "gh.monlor.com",
+        "fastgit.cc",
+        "github.ikgy.top",
+        "git.669966.xyz",
         "down.mxw.xx.kg",
         "tvv.tw",
-        "git.669966.xyz",
         "gh.my-website.ccwu.cc",
-        "fastgit.cc",
-        "gh.acmsz.top",
-        "ghm.078465.xyz",
-        "gg.z321.cc.cd",
-        "git.yylx.win",
-        "gh.idayer.com",
-        "777.z321.cc.cd",
-        "gh-proxy.com",
-        "gh.ddlc.top",
-        "cdn.gh-proxy.com",
-        "g.z321.cc.cd",
-        "gh.07150721.xyz",
-        "github.tbap.top",
-        "gh.noki.icu",
-        "ghproxy.felicity.land",
-        "github.xxlab.tech",
-        "gh.sixyin.com",
-        "ghfile.geekertao.top",
-        "gh.dpik.top",
-        "ghproxy.monkeyray.net",
-        "ghproxy.net",
-        "g.blfrp.cn",
-        "github-proxy.memory-echoes.cn",
-        "github.dpik.top",
-        "down.mxw.qzz.io",
-        "gitproxy.mrhjx.cn",
-        "gh.927223.xyz",
-        "gh.felicity.ac.cn",
-        "gh.catmak.name",
-        "github.chenc.dev",
-        "ghpxy.hwinzniej.top",
-        "github.geekery.cn",
-        "ghproxy.1888866.xyz",
-        "ghp.arslantu.xyz",
-        "ghproxy.cxkpro.top",
-        "ghp.keleyaa.com",
-        "github.ikgy.top",
-        "cfgh.ikgy.top",
-        "github.nswrz.cn",
-        "gh.qfmc0721.cc.cd",
-        "github.mxw.qzz.io",
-        "gh.bugdey.us.kg",
-        "gh.jasonzeng.dev",
-        "gp.zkitefly.eu.org",
-        "githubdog.com",
-        "gh.b52m.cn",
-        "js.jiangss.shop",
-        "proxy.yaoyaoling.net",
-        "gh.ruan.dpdns.org",
-        "ghf.xn--eqrr82bzpe.top",
     )
 
     /**
-     * APK 下载备用前缀（2026-11-28 上海测速权威排序）。
-     * 默认首选 [DEFAULT_MIRROR_KEY]；本表为其后的大陆梯队，最后回落 GitHub 官方。
-     * 不含仅在日本 Dot 表现好的 xsadwsd.kdns.fr / ghfast.top，也不把旧首选
-     * ghproxy.imciel.com 放进主梯队（目录中仍可选）。
+     * APK 下载备用前缀：默认首选 [DEFAULT_MIRROR_KEY] 之后的全过源，最后回落 GitHub 官方。
      */
-    private val DOWNLOAD_FAILOVER_KEYS: List<String> = listOf(
-        "jiashu.1win.eu.org",
-        "gh.monlor.com",
-        "gitproxy.127731.xyz",
-        "free.cn.eu.org",
-        "cdn.akaere.online",
-        "gh.inkchills.cn",
-        "gh.chjina.com",
-    )
+    private val DOWNLOAD_FAILOVER_KEYS: List<String> = PROXY_NODE_KEYS.drop(1)
 
     /**
-     * 仅适合 APK 字节下载、禁止进入 Releases API 池的节点。
-     * `gh.meali.top` 对 api.github.com TLS 失败，会返回 ~2KB 垃圾导致「打开失败」。
+     * 禁止进入 Releases API 池的节点（历史 APK-only / 已知对 api.github.com 有害）。
+     * 即使已移出 APK 目录，仍作守卫，防止误加回 API 池。
      */
     val APK_ONLY_MIRROR_KEYS: Set<String> = setOf(
         "gh.meali.top",
@@ -150,8 +80,7 @@ object UpdateMirrorPolicy {
 
     /**
      * 发布 API（api.github.com）独立代理池：与 APK 选中节点 / 上海梯队无关。
-     * 顺序为 0.5.8 起验证过的 API 路由（原默认 ghproxy.imciel.com + 原 FAILOVER）。
-     * 禁止写入 [APK_ONLY_MIRROR_KEYS]。
+     * 可含未纳入 APK 全过名单的节点；禁止写入 [APK_ONLY_MIRROR_KEYS]。
      */
     val API_PROXY_KEYS: List<String> = listOf(
         "ghproxy.imciel.com",
@@ -165,6 +94,10 @@ object UpdateMirrorPolicy {
     val BUILT_IN_NODES: List<Node> = PROXY_NODE_KEYS.map { key ->
         Node(key = key, base = "https://$key/")
     }
+
+    /** 前缀改写允许的主机：APK 目录 ∪ API 池（API 节点不必出现在 APK 目录）。 */
+    private val REWRITE_HOST_KEYS: Set<String> =
+        (PROXY_NODE_KEYS + API_PROXY_KEYS).map { it.lowercase() }.toSet()
 
     /**
      * 是否像中国大陆设备环境（不含港台澳）。
@@ -195,7 +128,7 @@ object UpdateMirrorPolicy {
         }
         val base = withScheme.trimEnd('/') + "/"
         val host = hostOf(base) ?: return DEFAULT_MIRROR_BASE
-        // 仅允许内置目录主机，避免任意用户输入变成开放代理入口
+        // 仅允许 APK 全过目录主机；历史 meali 等会回落默认 ghfast
         if (PROXY_NODE_KEYS.none { it.equals(host, ignoreCase = true) }) {
             return DEFAULT_MIRROR_BASE
         }
@@ -216,16 +149,17 @@ object UpdateMirrorPolicy {
 
     /**
      * 前缀改写：`https://mirror.example/` + `https://github.com/...`
-     * 已是某一内置镜像前缀时原样返回，避免双重包装。
+     * 已是某一允许镜像前缀时原样返回，避免双重包装。
+     * 允许主机 = APK 目录 ∪ API 池。
      */
     fun rewrite(url: String, mirrorBase: String): String {
         val original = url.trim()
         if (original.isEmpty()) return original
         if (!isGithubFamilyUrl(original)) return original
-        val base = normalizeMirrorBase(mirrorBase).trimEnd('/') + "/"
+        val base = normalizeRewriteBase(mirrorBase).trimEnd('/') + "/"
         if (original.startsWith(base)) return original
-        for (node in BUILT_IN_NODES) {
-            val prefix = node.base.trimEnd('/') + "/"
+        for (key in REWRITE_HOST_KEYS) {
+            val prefix = "https://$key/"
             if (original.startsWith(prefix)) return original
         }
         return base + original
@@ -233,7 +167,7 @@ object UpdateMirrorPolicy {
 
     /**
      * 检查更新 / Releases API 候选地址。
-     * 与 APK 下载池完全独立：忽略设置中选中的 APK 镜像（含默认 meali），
+     * 与 APK 下载池完全独立：忽略设置中选中的 APK 镜像，
      * 仅使用 [API_PROXY_KEYS]，最后回落官方。
      */
     fun apiCandidateUrls(
@@ -259,7 +193,7 @@ object UpdateMirrorPolicy {
      * APK 下载候选地址。
      * - 官方模式：仅官方 URL
      * - 非大陆：即使自动镜像也只走官方 GitHub（跳过 CN 镜像）
-     * - 大陆自动镜像：选中节点 → 上海梯队 → 官方
+     * - 大陆自动镜像：选中节点 → 上海全过梯队其余源 → 官方
      */
     fun downloadCandidateUrls(
         preference: Preference,
@@ -292,6 +226,21 @@ object UpdateMirrorPolicy {
             lower.startsWith("http://api.github.com/") ||
             lower.startsWith("https://objects.githubusercontent.com/") ||
             lower.startsWith("https://release-assets.githubusercontent.com/")
+    }
+
+    /** API / APK 共用的前缀主机规范化；非法主机回落 APK 默认。 */
+    private fun normalizeRewriteBase(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return DEFAULT_MIRROR_BASE
+        val withScheme = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.removePrefix("http://")
+            else -> "https://$trimmed"
+        }
+        val base = withScheme.trimEnd('/') + "/"
+        val host = hostOf(base)?.lowercase() ?: return DEFAULT_MIRROR_BASE
+        if (host !in REWRITE_HOST_KEYS) return DEFAULT_MIRROR_BASE
+        return "https://$host/"
     }
 
     private fun hostOf(url: String): String? {

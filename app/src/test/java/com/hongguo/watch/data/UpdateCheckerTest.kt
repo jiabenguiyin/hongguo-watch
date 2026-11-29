@@ -114,6 +114,30 @@ class UpdateCheckerTest {
         assertEquals(0, UpdateApkInstaller.clearUpdatesDirectory(File("/no/such/updates-dir-toast")))
     }
 
+    @Test
+    fun acceptableApkRejectsShortOrMismatchedCache() {
+        val dir = tmp.newFolder("verify")
+        val short = File(dir, "short.apk").apply { writeBytes(ByteArray(2072)) }
+        val ok = File(dir, "ok.apk").apply { writeBytes(ByteArray(12)) }
+        assertFalse(UpdateApkInstaller.isAcceptableApk(short, expectedSize = 12_023_209L))
+        assertTrue(UpdateApkInstaller.isAcceptableApk(ok, expectedSize = 12L))
+        assertFalse(UpdateApkInstaller.isAcceptableApk(ok, expectedSize = 12L, expectedSha256 = "00".repeat(32)))
+        val sha = UpdateApkInstaller.sha256Hex(ok)
+        assertNotNull(sha)
+        assertTrue(UpdateApkInstaller.isAcceptableApk(ok, expectedSize = 12L, expectedSha256 = sha))
+    }
+
+    @Test
+    fun parseSha256DigestFromGithubAssetField() {
+        assertEquals(
+            "a".repeat(64),
+            UpdateChecker.parseSha256Digest("sha256:" + "A".repeat(64)),
+        )
+        assertEquals(null, UpdateChecker.parseSha256Digest("md5:deadbeef"))
+        assertEquals(null, UpdateChecker.parseSha256Digest(""))
+        assertEquals(null, UpdateChecker.parseSha256Digest("sha256:xyz"))
+    }
+
     private fun apk(name: String, url: String, size: Long): UpdateChecker.ApkAsset {
         return UpdateChecker.ApkAsset(name = name, url = url, size = size)
     }

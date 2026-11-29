@@ -11,7 +11,9 @@ import com.hongguo.watch.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -177,9 +179,49 @@ object UpdateApkInstaller {
     }
 
     /**
+     * 本地缓存是否可作为安装包复用：非空，且与发布资产 [expectedSize] / [expectedSha256] 一致。
+     * [expectedSize] ≤0 时只要求文件非空；有 SHA 则再核摘要。
+     */
+    fun isAcceptableApk(
+        file: File?,
+        expectedSize: Long = 0L,
+        expectedSha256: String? = null,
+    ): Boolean {
+        if (file == null || !file.isFile || !file.exists()) return false
+        val length = file.length()
+        if (length <= 0L) return false
+        if (expectedSize > 0L && length != expectedSize) return false
+        val wantSha = expectedSha256?.trim()?.lowercase().orEmpty()
+        if (wantSha.isNotEmpty()) {
+            val actual = sha256Hex(file) ?: return false
+            if (actual != wantSha) return false
+        }
+        return true
+    }
+
+    /** 计算文件 SHA-256 小写十六进制；失败返回 null。 */
+    fun sha256Hex(file: File): String? {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { input ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            digest.digest().joinToString("") { b -> "%02x".format(b) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
      * 同步下载。返回目标文件；[cancel] 为 true 时中止并删除半成品。
      * [onProgress] 进度 0–100；未知总长时按已下字节估算上限 99。
      * [urls] 可含镜像与官方候选；按序尝试，取消时立即停止。
+     * [expectedSize] / [expectedSha256] 来自 Releases 资产元数据：短包或不匹配则丢弃并试下一源。
      */
     fun download(
         context: Context,
@@ -188,12 +230,18 @@ object UpdateApkInstaller {
         versionName: String,
         cancel: AtomicBoolean = AtomicBoolean(false),
         urls: List<String> = listOf(url),
+        expectedSize: Long = 0L,
+        expectedSha256: String? = null,
         onProgress: (percent: Int) -> Unit = {},
     ): File {
         val target = resolveLocalFile(context, apkName, versionName)
-        if (target.exists() && target.length() > 0L) {
+        if (isAcceptableApk(target, expectedSize, expectedSha256)) {
             onProgress(100)
             return target
+        }
+        if (target.exists()) {
+            Log.w(TAG, "discard cached apk length=${target.length()} expected=$expectedSize")
+            target.delete()
         }
         val candidates = urls.map { it.trim() }.filter { it.isNotEmpty() }
             .ifEmpty { listOf(url).map { it.trim() }.filter { it.isNotEmpty() } }
@@ -207,6 +255,8 @@ object UpdateApkInstaller {
                     target = target,
                     url = candidate,
                     cancel = cancel,
+                    expectedSize = expectedSize,
+                    expectedSha256 = expectedSha256,
                     onProgress = onProgress,
                 )
             } catch (cancelled: InterruptedException) {
@@ -223,6 +273,8 @@ object UpdateApkInstaller {
         target: File,
         url: String,
         cancel: AtomicBoolean,
+        expectedSize: Long,
+        expectedSha256: String?,
         onProgress: (percent: Int) -> Unit,
     ): File {
         val partial = File(target.parentFile, "${target.name}.part")
@@ -242,7 +294,16 @@ object UpdateApkInstaller {
                     throw IllegalStateException("HTTP ${response.code}")
                 }
                 val body = response.body ?: throw IllegalStateException("空响应")
-                val total = body.contentLength()
+                val declared = body.contentLength()
+                // 镜像若恒回短包（如 meali ~2KB），Content-Length 会先暴露，直接换源
+                if (expectedSize > 0L && declared > 0L && declared != expectedSize) {
+                    throw IllegalStateException("响应长度不匹配（$declared ≠ $expectedSize）")
+                }
+                val progressTotal = when {
+                    expectedSize > 0L -> expectedSize
+                    declared > 0L -> declared
+                    else -> -1L
+                }
                 body.byteStream().use { input ->
                     FileOutputStream(partial).use { output ->
                         val buf = ByteArray(16 * 1024)
@@ -256,8 +317,12 @@ object UpdateApkInstaller {
                             if (n < 0) break
                             output.write(buf, 0, n)
                             complete += n
+                            if (expectedSize > 0L && complete > expectedSize) {
+                                throw IllegalStateException("下载超出预期大小")
+                            }
                             val percent = when {
-                                total > 0L -> ((complete * 100L) / total).toInt().coerceIn(0, 100)
+                                progressTotal > 0L ->
+                                    ((complete * 100L) / progressTotal).toInt().coerceIn(0, 100)
                                 else -> (complete / (256L * 1024L)).toInt().coerceIn(0, 99)
                             }
                             if (percent != lastPercent) {
@@ -283,8 +348,13 @@ object UpdateApkInstaller {
             partial.copyTo(target, overwrite = true)
             partial.delete()
         }
-        if (!target.exists() || target.length() <= 0L) {
-            throw IllegalStateException("文件写入失败")
+        if (!isAcceptableApk(target, expectedSize, expectedSha256)) {
+            val got = if (target.exists()) target.length() else -1L
+            target.delete()
+            throw IllegalStateException(
+                if (expectedSize > 0L) "安装包校验失败（$got ≠ $expectedSize）"
+                else "文件写入失败",
+            )
         }
         onProgress(100)
         return target

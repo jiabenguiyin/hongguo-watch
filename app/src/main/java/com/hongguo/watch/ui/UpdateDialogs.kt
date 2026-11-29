@@ -76,7 +76,11 @@ internal class UpdateDialogs(
             (views.updateSecondaryButton.layoutParams as android.widget.LinearLayout.LayoutParams).marginEnd = 0
         } else {
             val existing = UpdateApkInstaller.resolveLocalFile(activity, result.apkName, result.versionName)
-            val downloaded = existing.exists() && existing.length() > 0L
+            val downloaded = UpdateApkInstaller.isAcceptableApk(
+                existing,
+                expectedSize = result.apkSize,
+                expectedSha256 = result.apkSha256,
+            )
             views.updatePrimaryButton.setText(if (downloaded) R.string.update_install_apk else R.string.update_download_apk)
             views.updatePrimaryButton.setOnClickListener {
                 dialog.dismiss()
@@ -137,6 +141,8 @@ internal class UpdateDialogs(
                         versionName = result.versionName,
                         cancel = cancel,
                         urls = candidates,
+                        expectedSize = result.apkSize,
+                        expectedSha256 = result.apkSha256,
                     ) { percent ->
                         activity.runOnUiThread {
                             if (!activity.isDestroyed && dialog.isShowing) {

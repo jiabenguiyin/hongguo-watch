@@ -25,6 +25,8 @@ object UpdateChecker {
         val apkUrl: String?,
         val apkName: String?,
         val apkSize: Long,
+        /** 发布资产 SHA-256（小写 hex）；无则 null */
+        val apkSha256: String? = null,
         val isNewer: Boolean,
     )
 
@@ -86,6 +88,7 @@ object UpdateChecker {
                 apkUrl = picked?.url,
                 apkName = picked?.name,
                 apkSize = picked?.size ?: 0L,
+                apkSha256 = picked?.sha256,
                 isNewer = newer,
             )
         }
@@ -99,6 +102,7 @@ object UpdateChecker {
         val name: String,
         val url: String,
         val size: Long,
+        val sha256: String? = null,
     )
 
     fun parseApkAssets(assets: org.json.JSONArray?): List<ApkAsset> {
@@ -109,9 +113,28 @@ object UpdateChecker {
             val name = asset.optString("name")
             val url = asset.optString("browser_download_url")
             if (!name.endsWith(".apk", ignoreCase = true) || url.isBlank()) continue
-            out.add(ApkAsset(name = name, url = url, size = asset.optLong("size", 0L)))
+            out.add(
+                ApkAsset(
+                    name = name,
+                    url = url,
+                    size = asset.optLong("size", 0L),
+                    sha256 = parseSha256Digest(asset.optString("digest")),
+                ),
+            )
         }
         return out
+    }
+
+    /** 解析 GitHub asset `digest`（形如 `sha256:deadbeef…`）为小写 hex。 */
+    fun parseSha256Digest(raw: String?): String? {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty()) return null
+        val hex = when {
+            value.startsWith("sha256:", ignoreCase = true) -> value.substring(7)
+            else -> return null
+        }.trim().lowercase()
+        if (hex.length != 64 || hex.any { it !in "0123456789abcdef" }) return null
+        return hex
     }
 
     /**

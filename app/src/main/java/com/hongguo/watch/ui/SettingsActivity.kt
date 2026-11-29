@@ -126,6 +126,9 @@ class SettingsActivity : WatchDisplayActivity() {
             )
         }
 
+        binding.aboutButton.setOnClickListener {
+            startActivity(Intent(this, AboutActivity::class.java))
+        }
         binding.checkUpdateButton.setOnClickListener { checkForUpdate() }
         binding.uploadDiagButton.setOnClickListener { uploadDiagnostics() }
 

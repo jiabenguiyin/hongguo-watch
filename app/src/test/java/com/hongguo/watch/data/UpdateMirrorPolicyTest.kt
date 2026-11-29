@@ -15,18 +15,27 @@ class UpdateMirrorPolicyTest {
     }
 
     @Test
-    fun normalizeDefaultsToMeali() {
+    fun normalizeDefaultsToGhfastAndRejectsNonFullPass() {
         assertEquals(
             UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
             UpdateMirrorPolicy.normalizeMirrorBase(null),
         )
         assertEquals(
-            "https://gh-proxy.com/",
-            UpdateMirrorPolicy.normalizeMirrorBase("gh-proxy.com"),
+            "https://gh.monlor.com/",
+            UpdateMirrorPolicy.normalizeMirrorBase("gh.monlor.com"),
         )
         assertEquals(
             UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
             UpdateMirrorPolicy.normalizeMirrorBase("https://evil.example/"),
+        )
+        // 历史 meali / 非全过源不再在目录内，回落默认
+        assertEquals(
+            UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
+            UpdateMirrorPolicy.normalizeMirrorBase("https://gh.meali.top/"),
+        )
+        assertEquals(
+            UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
+            UpdateMirrorPolicy.normalizeMirrorBase("jiashu.1win.eu.org"),
         )
     }
 
@@ -35,12 +44,12 @@ class UpdateMirrorPolicyTest {
         val apk =
             "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/hongguo-watch-0.5.8-arm64-v8a.apk"
         assertEquals(
-            "https://gh.meali.top/$apk",
+            "https://ghfast.top/$apk",
             UpdateMirrorPolicy.rewrite(apk, UpdateMirrorPolicy.DEFAULT_MIRROR_BASE),
         )
         assertEquals(
-            "https://gh-proxy.com/$apk",
-            UpdateMirrorPolicy.rewrite(apk, "https://gh-proxy.com/"),
+            "https://cdn.akaere.online/$apk",
+            UpdateMirrorPolicy.rewrite(apk, "https://cdn.akaere.online/"),
         )
     }
 
@@ -48,12 +57,12 @@ class UpdateMirrorPolicyTest {
     fun rewriteDoesNotDoubleWrap() {
         val apk =
             "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/a.apk"
-        val once = UpdateMirrorPolicy.rewrite(apk, "https://gh.meali.top/")
-        assertEquals(once, UpdateMirrorPolicy.rewrite(once, "https://gh.meali.top/"))
+        val once = UpdateMirrorPolicy.rewrite(apk, "https://ghfast.top/")
+        assertEquals(once, UpdateMirrorPolicy.rewrite(once, "https://ghfast.top/"))
     }
 
     @Test
-    fun autoDownloadCandidatesFollowShanghaiLadderThenOfficial() {
+    fun autoDownloadCandidatesFollowShanghaiFullPassThenOfficial() {
         val apk =
             "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/a.apk"
         val urls = UpdateMirrorPolicy.downloadCandidateUrls(
@@ -66,25 +75,26 @@ class UpdateMirrorPolicyTest {
         )
         assertEquals(
             listOf(
-                "https://gh.meali.top/$apk",
-                "https://jiashu.1win.eu.org/$apk",
-                "https://gh.monlor.com/$apk",
-                "https://gitproxy.127731.xyz/$apk",
-                "https://free.cn.eu.org/$apk",
+                "https://ghfast.top/$apk",
                 "https://cdn.akaere.online/$apk",
-                "https://gh.inkchills.cn/$apk",
-                "https://gh.chjina.com/$apk",
+                "https://gh.monlor.com/$apk",
+                "https://fastgit.cc/$apk",
+                "https://github.ikgy.top/$apk",
+                "https://git.669966.xyz/$apk",
+                "https://down.mxw.xx.kg/$apk",
+                "https://tvv.tw/$apk",
+                "https://gh.my-website.ccwu.cc/$apk",
                 apk,
             ),
             urls,
         )
-        // 旧首选 / 仅 Dot 强节点不再进入 APK 主梯队
-        assertFalse(urls.contains("https://ghproxy.imciel.com/$apk"))
-        assertFalse(urls.contains("https://xsadwsd.kdns.fr/$apk"))
-        assertFalse(urls.contains("https://ghfast.top/$apk"))
-        assertFalse(urls.contains("https://gh-proxy.com/$apk"))
+        assertFalse(urls.any { it.contains("gh.meali.top") })
+        assertFalse(urls.any { it.contains("jiashu.1win.eu.org") })
+        assertFalse(urls.any { it.contains("ghproxy.imciel.com") })
+        assertFalse(urls.any { it.contains("xsadwsd.kdns.fr") })
         assertEquals(apk, urls.last())
         assertEquals(urls.size, urls.toSet().size)
+        assertEquals(UpdateMirrorPolicy.PROXY_NODE_KEYS.size + 1, urls.size)
     }
 
     @Test
@@ -105,7 +115,6 @@ class UpdateMirrorPolicyTest {
     @Test
     fun apiPoolIsIndependentFromApkSelectedMirror() {
         val api = "https://api.github.com/repos/jiabenguiyin/hongguo-watch/releases/latest"
-        // 即使设置默认/选中 meali（APK 首选），检查更新也不得走 meali
         val urls = UpdateMirrorPolicy.apiCandidateUrls(
             UpdateMirrorPolicy.Preference(
                 mode = UpdateMirrorPolicy.Mode.AUTO,
@@ -139,11 +148,11 @@ class UpdateMirrorPolicyTest {
         val urls = UpdateMirrorPolicy.apiCandidateUrls(
             UpdateMirrorPolicy.Preference(
                 mode = UpdateMirrorPolicy.Mode.AUTO,
-                mirrorBase = "https://free.cn.eu.org/",
+                mirrorBase = "https://cdn.akaere.online/",
             ),
             api,
         )
-        assertFalse(urls.any { it.contains("free.cn.eu.org") })
+        assertFalse(urls.any { it.contains("cdn.akaere.online") })
         assertEquals("https://ghproxy.imciel.com/$api", urls.first())
         assertEquals(api, urls.last())
     }
@@ -162,12 +171,25 @@ class UpdateMirrorPolicyTest {
     }
 
     @Test
-    fun catalogIncludesDefaultAndLegacyNodes() {
-        assertTrue(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("gh.meali.top"))
-        assertTrue(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("ghproxy.imciel.com"))
-        assertTrue(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("gh-proxy.com"))
-        assertTrue(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("ghfast.top"))
-        assertEquals("gh.meali.top", UpdateMirrorPolicy.PROXY_NODE_KEYS.first())
+    fun catalogIsExactlyShanghaiFullPassNine() {
+        assertEquals(
+            listOf(
+                "ghfast.top",
+                "cdn.akaere.online",
+                "gh.monlor.com",
+                "fastgit.cc",
+                "github.ikgy.top",
+                "git.669966.xyz",
+                "down.mxw.xx.kg",
+                "tvv.tw",
+                "gh.my-website.ccwu.cc",
+            ),
+            UpdateMirrorPolicy.PROXY_NODE_KEYS,
+        )
+        assertEquals("ghfast.top", UpdateMirrorPolicy.PROXY_NODE_KEYS.first())
+        assertEquals(9, UpdateMirrorPolicy.BUILT_IN_NODES.size)
+        assertFalse(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("gh.meali.top"))
+        assertFalse(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("ghproxy.imciel.com"))
         assertFalse(UpdateMirrorPolicy.isGithubFamilyUrl("https://example.com/a.apk"))
         assertTrue(
             UpdateMirrorPolicy.isGithubFamilyUrl(
@@ -213,7 +235,7 @@ class UpdateMirrorPolicyTest {
             ),
         )
         assertEquals(
-            "gh.meali.top",
+            "ghfast.top",
             UpdateMirrorPolicy.displayLabel(
                 UpdateMirrorPolicy.Preference(
                     UpdateMirrorPolicy.Mode.AUTO,

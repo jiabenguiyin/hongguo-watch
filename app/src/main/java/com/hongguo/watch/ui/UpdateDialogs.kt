@@ -5,6 +5,7 @@ import android.net.Uri
 import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -62,7 +63,16 @@ internal class UpdateDialogs(
             BuildConfig.VERSION_NAME,
             result.versionName,
         )
-        views.updateNotes.text = result.body.ifBlank { activity.getString(R.string.update_notes_missing) }.take(280)
+        val notesColors = ReleaseNotesFormatter.Colors(
+            heading = ContextCompat.getColor(activity, R.color.text_primary),
+            body = ContextCompat.getColor(activity, R.color.text_primary),
+            muted = ContextCompat.getColor(activity, R.color.text_secondary),
+        )
+        val formatted = ReleaseNotesFormatter.format(result.body, notesColors)
+        views.updateNotes.text = formatted.ifBlank {
+            activity.getString(R.string.update_notes_missing)
+        }
+        views.updateNotes.setLineSpacing(0f, 1.15f)
 
         val dialog = builder().setView(views.root).create()
         val pageUrl = result.htmlUrl.ifBlank { UpdateChecker.releasesPageUrl() }

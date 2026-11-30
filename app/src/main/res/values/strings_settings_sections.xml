@@ -16,6 +16,12 @@
     <string name="about_title">关于</string>
     <string name="about_blurb">手表轻量客户端 · 免费软件</string>
     <string name="about_version_line">版本 %1$s（%2$d）</string>
+    <string name="about_features_title">功能介绍</string>
+    <string name="about_features_body">· 首页分类浏览与搜索\n· 收藏 / 历史 / 离线缓存三列管理\n· 详情选集、分段缓存、本地续播\n· 播放手势、倍速、亮度音量、防误触锁屏\n· 时间锁与显示适配（圆屏 / 大圆角）\n· 应用内检查更新并本地下载安装</string>
     <string name="about_release_notes">最新更新说明</string>
+    <string name="about_release_notes_version">v%1$s 更新说明</string>
     <string name="about_release_history">历史版本与更新日志</string>
+    <string name="about_notes_empty">暂无更新说明</string>
+    <string name="about_notes_load_failed">无法拉取更新日志，请稍后重试</string>
 </resources>
+

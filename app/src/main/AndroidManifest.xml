@@ -80,6 +80,16 @@
             android:screenOrientation="portrait" />
 
         <activity
+            android:name=".ui.ReleaseNotesActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".ui.ReleaseHistoryActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".ui.AccountSyncActivity"
             android:exported="false"
             android:screenOrientation="portrait" />

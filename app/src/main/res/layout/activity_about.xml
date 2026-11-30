@@ -97,6 +97,32 @@
 
             <LinearLayout
                 style="@style/Widget.HongguoWatch.SettingsGroup"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="12dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/about_features_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/aboutFeatures"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:lineSpacingMultiplier="1.2"
+                    android:text="@string/about_features_body"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/watch_meta" />
+            </LinearLayout>
+
+            <LinearLayout
+                style="@style/Widget.HongguoWatch.SettingsGroup"
                 android:layout_marginTop="8dp">
 
                 <LinearLayout

@@ -2,15 +2,15 @@
 package com.hongguo.watch.ui
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
-import android.widget.Toast
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.R
-import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.databinding.ActivityAboutBinding
 
-/** 简洁关于页：应用名、版本、GitHub 更新日志入口。 */
+/**
+ * 微信式「功能介绍」：应用内滚动展示版本与功能要点；
+ * 更新说明 / 历史版本均在应用内打开，不跳系统浏览器。
+ */
 class AboutActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityAboutBinding
 
@@ -29,10 +29,10 @@ class AboutActivity : WatchDisplayActivity() {
             BuildConfig.VERSION_CODE,
         )
         binding.releaseNotesButton.setOnClickListener {
-            openUrl(UpdateChecker.releasesPageUrl())
+            startActivity(Intent(this, ReleaseNotesActivity::class.java))
         }
         binding.releaseHistoryButton.setOnClickListener {
-            openUrl(RELEASES_LIST_URL)
+            startActivity(Intent(this, ReleaseHistoryActivity::class.java))
         }
     }
 
@@ -46,18 +46,5 @@ class AboutActivity : WatchDisplayActivity() {
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.aboutRoot, topChrome = binding.aboutToolbar)
-    }
-
-    private fun openUrl(url: String) {
-        runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }.onFailure {
-            Toast.makeText(this, R.string.error_generic, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    companion object {
-        private const val RELEASES_LIST_URL =
-            "https://github.com/jiabenguiyin/hongguo-watch/releases"
     }
 }

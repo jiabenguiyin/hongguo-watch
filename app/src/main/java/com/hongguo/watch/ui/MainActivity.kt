@@ -91,8 +91,7 @@ class MainActivity : WatchDisplayActivity() {
 
     /** 离线三列模式下暂存分组，点海报钻入分集。 */
     private var offlineGroupsSnapshot: List<VideoCacheSeriesGroup> = emptyList()
-    /** 收藏批量编辑（仅三列模式）。 */
-    /** 收藏/历史三列海报共用批量编辑；列表模式不启用。 */
+    /** 收藏/历史/离线三列海报共用批量编辑；列表模式与离线钻入不启用。 */
     private var libraryEditMode = false
     private val librarySelectedIds = linkedSetOf<String>()
     private var libraryPosterSnapshot: List<HomeRow.Poster> = emptyList()
@@ -1347,7 +1346,8 @@ class MainActivity : WatchDisplayActivity() {
             when (librarySegment) {
                 LibrarySegmentPolicy.Segment.OFFLINE -> {
                     binding.historyFilterChipScroll.visibility = View.GONE
-                    binding.pageSubtitle.visibility = View.VISIBLE
+                    binding.pageSubtitle.visibility =
+                        if (libraryEditMode) View.GONE else View.VISIBLE
                     binding.pageSubtitle.text = getString(R.string.offline_subtitle)
                     loadOfflineCacheList(fromSwipe)
                 }
@@ -1431,6 +1431,8 @@ class MainActivity : WatchDisplayActivity() {
                 val drilled = offlineAdapter.isDrilledIn()
                 val usePoster = !libraryLayoutList && !drilled
                 if (usePoster) {
+                    // 三列：与历史/收藏同一套勾选批量编辑（封面勾选，底栏删除，不盖红「删除」字）
+                    adapter.selectionMode = libraryEditMode
                     val coverById = buildMap {
                         repo.favorites().forEach { put(it.seriesId, it.cover) }
                         repo.recentHistory().forEach {
@@ -1451,23 +1453,34 @@ class MainActivity : WatchDisplayActivity() {
                             ),
                             totalEpisodes = group.episodeCount.takeIf { it > 0 },
                             metaLabel = group.sizeLabel,
+                            selected = group.seriesId in librarySelectedIds,
                         )
                     }
-                    adapter.submit(
-                        listOf(
-                            HomeRow.Header(
-                                title = getString(R.string.segment_offline),
-                                subtitle = getString(
-                                    R.string.library_cache_hook,
-                                    "${summary.usedLabel}/${summary.budgetLabel}",
-                                ),
-                            ),
-                        ) + posters,
+                    libraryPosterSnapshot = posters
+                    val header = HomeRow.Header(
+                        title = getString(R.string.segment_offline),
+                        subtitle = if (libraryEditMode) {
+                            getString(R.string.library_selected_count, librarySelectedIds.size)
+                        } else {
+                            getString(
+                                R.string.library_cache_hook,
+                                "${summary.usedLabel}/${summary.budgetLabel}",
+                            )
+                        },
+                        actionLabel = if (libraryEditMode) {
+                            ""
+                        } else {
+                            getString(R.string.library_edit)
+                        },
                     )
+                    adapter.submit(listOf(header) + posters)
                     binding.emptyView.visibility =
                         if (posters.isEmpty()) View.VISIBLE else View.GONE
                     binding.emptyView.text = libraryEmptyText(R.string.offline_empty)
+                    refreshLibraryEditChrome()
                 } else {
+                    if (libraryEditMode) exitLibraryEditMode(reload = false)
+                    libraryPosterSnapshot = emptyList()
                     useOfflineAdapter()
                     offlineAdapter.submit(summary, groups)
                     // 空态写在列表头内，避免盖住占用进度
@@ -2109,11 +2122,18 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun librarySegmentSupportsBatchEdit(): Boolean =
         librarySegment == LibrarySegmentPolicy.Segment.FAVORITES ||
-            librarySegment == LibrarySegmentPolicy.Segment.HISTORY
+            librarySegment == LibrarySegmentPolicy.Segment.HISTORY ||
+            librarySegment == LibrarySegmentPolicy.Segment.OFFLINE
 
     private fun enterLibraryEditMode(preselect: String? = null) {
         if (libraryLayoutList) return
         if (!librarySegmentSupportsBatchEdit()) return
+        // 离线钻入分集时是列表，不进三列勾选态
+        if (librarySegment == LibrarySegmentPolicy.Segment.OFFLINE &&
+            offlineAdapter.isDrilledIn()
+        ) {
+            return
+        }
         libraryEditMode = true
         librarySelectedIds.clear()
         if (!preselect.isNullOrBlank()) librarySelectedIds += preselect
@@ -2123,7 +2143,8 @@ class MainActivity : WatchDisplayActivity() {
                 binding.historyFilterChipScroll.visibility = View.GONE
             LibrarySegmentPolicy.Segment.FAVORITES ->
                 binding.favoritesFilterRow.visibility = View.GONE
-            else -> Unit
+            LibrarySegmentPolicy.Segment.OFFLINE ->
+                binding.pageSubtitle.visibility = View.GONE
         }
         refreshLibraryEditChrome()
         submitLibrarySelectionRows()
@@ -2137,7 +2158,7 @@ class MainActivity : WatchDisplayActivity() {
         adapter.selectionMode = false
         binding.libraryEditBar.visibility = View.GONE
         binding.libraryDeleteBar.visibility = View.GONE
-        if (wasEditing && reload && mode == Mode.LIBRARY && librarySegmentSupportsBatchEdit()) {
+        if (wasEditing && reload && mode == Mode.LIBRARY) {
             when (segment) {
                 LibrarySegmentPolicy.Segment.FAVORITES -> {
                     refreshFavoritesFilterRow()
@@ -2148,7 +2169,10 @@ class MainActivity : WatchDisplayActivity() {
                     refreshHistoryFilterChips()
                     loadHistoryList(fromSwipe = false)
                 }
-                else -> Unit
+                LibrarySegmentPolicy.Segment.OFFLINE -> {
+                    binding.pageSubtitle.visibility = View.VISIBLE
+                    loadOfflineCacheList(fromSwipe = false)
+                }
             }
         }
     }
@@ -2201,6 +2225,7 @@ class MainActivity : WatchDisplayActivity() {
         libraryPosterSnapshot = posters
         val titleRes = when (librarySegment) {
             LibrarySegmentPolicy.Segment.HISTORY -> R.string.segment_history
+            LibrarySegmentPolicy.Segment.OFFLINE -> R.string.segment_offline
             else -> R.string.segment_favorites
         }
         val header = HomeRow.Header(
@@ -2213,30 +2238,40 @@ class MainActivity : WatchDisplayActivity() {
     private fun confirmDeleteSelectedLibrary() {
         val ids = librarySelectedIds.toList()
         if (ids.isEmpty()) return
-        val isHistory = librarySegment == LibrarySegmentPolicy.Segment.HISTORY
-        val titleRes = if (isHistory) {
-            R.string.history_batch_delete_confirm_title
-        } else {
-            R.string.library_delete_confirm_title
+        val segment = librarySegment
+        val titleRes = when (segment) {
+            LibrarySegmentPolicy.Segment.HISTORY -> R.string.history_batch_delete_confirm_title
+            LibrarySegmentPolicy.Segment.OFFLINE -> R.string.offline_batch_delete_confirm_title
+            else -> R.string.library_delete_confirm_title
         }
-        val bodyRes = if (isHistory) {
-            R.string.history_batch_delete_confirm_body
-        } else {
-            R.string.library_delete_confirm_body
+        val bodyRes = when (segment) {
+            LibrarySegmentPolicy.Segment.HISTORY -> R.string.history_batch_delete_confirm_body
+            LibrarySegmentPolicy.Segment.OFFLINE -> R.string.offline_batch_delete_confirm_body
+            else -> R.string.library_delete_confirm_body
         }
         val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
             .setTitle(titleRes)
             .setMessage(getString(bodyRes, ids.size))
             .setPositiveButton(R.string.library_delete) { _, _ ->
                 lifecycleScope.launch {
-                    if (isHistory) {
-                        ids.forEach { id ->
-                            withContext(Dispatchers.IO) { repo.deleteHistory(id) }
+                    when (segment) {
+                        LibrarySegmentPolicy.Segment.HISTORY -> {
+                            ids.forEach { id ->
+                                withContext(Dispatchers.IO) { repo.deleteHistory(id) }
+                            }
                         }
-                    } else {
-                        ids.forEach { id ->
-                            repo.removeFavorite(id)
-                            container.chaseUpdates.clear(id)
+                        LibrarySegmentPolicy.Segment.OFFLINE -> {
+                            ids.forEach { id ->
+                                withContext(Dispatchers.IO) {
+                                    container.videoCache.removeSeries(id)
+                                }
+                            }
+                        }
+                        else -> {
+                            ids.forEach { id ->
+                                repo.removeFavorite(id)
+                                container.chaseUpdates.clear(id)
+                            }
                         }
                     }
                     Toast.makeText(

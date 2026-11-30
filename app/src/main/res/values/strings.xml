@@ -119,7 +119,7 @@
     <string name="playing_from_cache">本地缓存播放</string>
     <string name="segment_offline">离线</string>
     <string name="offline_title">离线缓存</string>
-    <string name="offline_subtitle">按剧分组 · 点进看分集 · 可整部删除</string>
+    <string name="offline_subtitle">按剧分组 · 点进看分集 · 长按批量删除</string>
     <string name="offline_series_subtitle">%1$s · 按集顺序</string>
     <string name="offline_free_space">设备剩余约 %1$s</string>
     <string name="offline_entry_count">已缓存 %1$d 集</string>
@@ -142,6 +142,8 @@
     <string name="offline_delete_confirm_body">%1$s 第%2$d集（%3$s）</string>
     <string name="offline_delete_series_confirm_title">删除整部缓存？</string>
     <string name="offline_delete_series_confirm_body">%1$s（%2$d 集 · %3$s），不可恢复。</string>
+    <string name="offline_batch_delete_confirm_title">删除选中缓存？</string>
+    <string name="offline_batch_delete_confirm_body">将删除 %1$d 部剧的全部离线分集，不可恢复。</string>
     <string name="offline_entry_missing">本地缓存文件不存在，请重新缓存后再播放</string>
     <string name="empty_history">暂无观看历史\n看过的剧会显示在这里</string>
     <string name="empty_favorites">暂无收藏\n在详情页点♡即可加入</string>

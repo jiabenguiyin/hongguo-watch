@@ -30,6 +30,24 @@
             android:progressDrawable="@drawable/cover_progress"
             android:visibility="gone" />
 
+        <!-- 榜单名次角标：压在封面左上，与普通推荐三列区分 -->
+        <TextView
+            android:id="@+id/posterRankBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:background="@drawable/bg_rank_badge"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="18dp"
+            android:minHeight="16dp"
+            android:paddingHorizontal="5dp"
+            android:paddingVertical="2dp"
+            android:textColor="@color/text_primary"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/recentWatchingBadge"
             android:layout_width="wrap_content"

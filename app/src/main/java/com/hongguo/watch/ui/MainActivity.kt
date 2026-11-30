@@ -943,7 +943,7 @@ class MainActivity : WatchDisplayActivity() {
 
     /**
      * 首页内容行：跟库同一偏好。
-     * 列表 → [HomeRow.Item]；三列 → [HomeRow.Poster]（榜单把名次写进 meta）。
+     * 列表 → [HomeRow.Item]（左侧序号）；三列 → [HomeRow.Poster]（封面名次角标）。
      */
     private fun homeContentRow(
         series: com.hongguo.watch.data.model.Series,
@@ -955,7 +955,7 @@ class MainActivity : WatchDisplayActivity() {
         return HomeRow.Poster(
             series = series,
             totalEpisodes = series.episodeCount.takeIf { it > 0 },
-            metaLabel = rank?.takeIf { it > 0 }?.toString(),
+            rank = rank?.takeIf { it > 0 },
         )
     }
 

@@ -67,6 +67,7 @@ sealed class HomeRow {
     /**
      * 库收藏等三列海报。
      * 默认 meta 为进度「已看集/总集」；[metaLabel] 非空时覆盖。
+     * [rank] 非空时在封面左上显示名次角标（榜单，不用 meta 塞序号）。
      * [progressPercent] 非空时在封面底边画细进度条（历史）。
      * [recentWatching] 为「最近在看」角标（历史最新一条）。
      */
@@ -77,6 +78,7 @@ sealed class HomeRow {
         val hasUpdate: Boolean = false,
         val selected: Boolean = false,
         val metaLabel: String? = null,
+        val rank: Int? = null,
         val progressPercent: Int? = null,
         val recentWatching: Boolean = false,
     ) : HomeRow()
@@ -330,14 +332,11 @@ class SeriesListAdapter(
         fun bind(row: HomeRow.SearchHotWord) {
             binding.hotRank.text = row.rank.toString()
             binding.hotTitle.text = row.title
-            val colorRes = when (row.rank) {
-                1 -> R.color.rank_gold
-                2 -> R.color.rank_silver
-                3 -> R.color.rank_bronze
-                else -> R.color.text_secondary
-            }
             binding.hotRank.setTextColor(
-                ContextCompat.getColor(binding.root.context, colorRes),
+                ContextCompat.getColor(
+                    binding.root.context,
+                    RankBadgeStyle.listTextColorRes(row.rank),
+                ),
             )
             binding.root.setOnClickListener {
                 (onHotWordClick ?: onClick).invoke(row.series)
@@ -395,8 +394,31 @@ class SeriesListAdapter(
             } else {
                 binding.posterProgress.visibility = View.GONE
             }
+            val rankValue = row.rank?.takeIf { it > 0 }
+            if (rankValue != null) {
+                binding.posterRankBadge.visibility = View.VISIBLE
+                binding.posterRankBadge.text = rankValue.toString()
+                binding.posterRankBadge.setBackgroundResource(
+                    RankBadgeStyle.posterBackgroundRes(rankValue),
+                )
+                binding.posterRankBadge.setTextColor(
+                    ContextCompat.getColor(
+                        binding.root.context,
+                        RankBadgeStyle.posterTextColorRes(rankValue),
+                    ),
+                )
+                binding.posterRankBadge.textSize =
+                    if (RankBadgeStyle.isPodium(rankValue)) 12f else 11f
+            } else {
+                binding.posterRankBadge.visibility = View.GONE
+            }
+            // 有名次角标时让位封面左上，不叠「最近在看」
             binding.recentWatchingBadge.visibility =
-                if (!selectionMode && row.recentWatching) View.VISIBLE else View.GONE
+                if (!selectionMode && rankValue == null && row.recentWatching) {
+                    View.VISIBLE
+                } else {
+                    View.GONE
+                }
             binding.updateBadge.visibility =
                 if (!selectionMode && row.hasUpdate) View.VISIBLE else View.GONE
             if (selectionMode) {
@@ -448,16 +470,14 @@ class SeriesListAdapter(
             if (rankValue != null) {
                 binding.rankBadge.visibility = View.VISIBLE
                 binding.rankBadge.text = rankValue.toString()
-                val colorRes = when (rankValue) {
-                    1 -> R.color.rank_gold
-                    2 -> R.color.rank_silver
-                    3 -> R.color.rank_bronze
-                    else -> R.color.text_secondary
-                }
                 binding.rankBadge.setTextColor(
-                    ContextCompat.getColor(binding.root.context, colorRes),
+                    ContextCompat.getColor(
+                        binding.root.context,
+                        RankBadgeStyle.listTextColorRes(rankValue),
+                    ),
                 )
-                binding.rankBadge.textSize = if (rankValue <= 3) 15f else 12f
+                binding.rankBadge.textSize =
+                    if (RankBadgeStyle.isPodium(rankValue)) 15f else 12f
             } else {
                 binding.rankBadge.visibility = View.GONE
             }

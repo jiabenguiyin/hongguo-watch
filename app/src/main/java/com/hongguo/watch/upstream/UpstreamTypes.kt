@@ -53,6 +53,12 @@ class StreamLadder(
 
     fun parseResult(): LadderParseResult = LadderParseResult(renditions, diag)
 
+    /** 是否有 ≤maxQuality 的可播档（含 quality≤0 的未标清晰度档）。 */
+    fun hasPlayableAtOrBelow(maxQuality: Int): Boolean {
+        if (maxQuality <= 0) return renditions.isNotEmpty()
+        return renditions.any { it.quality <= 0 || it.quality in 1..maxQuality }
+    }
+
     /**
      * @param preferAvc 默认 true：上限内只要有 AVC 就选 AVC（手表 SoC 上 HEVC 硬解常有声无画）。
      * @param avcOnly 硬性只选 AVC/H.264；无 AVC 时返回 null，**绝不**回落 bytevc1/HEVC。

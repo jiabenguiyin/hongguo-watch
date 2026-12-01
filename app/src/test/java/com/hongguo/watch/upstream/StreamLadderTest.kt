@@ -105,11 +105,20 @@ class StreamLadderTest {
     fun refuseAboveCapWhenSoftFragilePolicyDisallows() {
         // 诊断形态：360–720 已 DROP（bytevc2），仅剩 1080 bytevc1
         val ladder = StreamLadder(listOf(r(1080, "bytevc1")))
+        assertFalse(ladder.hasPlayableAtOrBelow(480))
         assertNull(ladder.select(480, preferAvc = true, allowAboveCap = false))
         // 默认仍可「兼容」越级（非 soft fragile）
         val escalated = ladder.select(480, preferAvc = true, allowAboveCap = true)
         assertNotNull(escalated)
         assertEquals(1080, escalated!!.quality)
+    }
+
+    @Test
+    fun hasPlayableAtOrBelowDetectsInCapHevc() {
+        val ladder = StreamLadder(listOf(r(360, "bytevc1"), r(1080, "bytevc1")))
+        assertTrue(ladder.hasPlayableAtOrBelow(480))
+        assertTrue(ladder.hasPlayableAtOrBelow(360))
+        assertFalse(StreamLadder(listOf(r(720, "h264"))).hasPlayableAtOrBelow(480))
     }
 
     @Test

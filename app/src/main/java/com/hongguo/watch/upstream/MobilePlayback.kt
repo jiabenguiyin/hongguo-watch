@@ -125,6 +125,11 @@ internal object MobilePlayback {
 
     internal fun videoModelHosts() = UpstreamEndpoints.videoModelHosts()
 
+    /**
+     * @param preferMaxQuality >0 时：某线路 KEEP 档全高于该上限（例如只剩 1080 HEVC、
+     *   低清 bytevc2 已 DROP）则继续换其它线路/源，直到拿到 ≤上限可播档；
+     *   穷尽后仍没有，才回落返回「仅更高 rung」的阶梯供上层决定是否越级/失败。
+     */
     fun ladder(
         id: String,
         device: Map<String, String>,
@@ -133,6 +138,7 @@ internal object MobilePlayback {
         now: Long,
         preference: PlaybackRoutePreference = PlaybackRoutePreference.AUTO,
         registerCookies: Map<String, String> = emptyMap(),
+        preferMaxQuality: Int = 0,
         onAttempt: (PlaybackRouteAttempt) -> Unit = {},
         onRoute: (String) -> Unit = {},
     ): StreamLadder {
@@ -161,6 +167,7 @@ internal object MobilePlayback {
             followupAvailable.also { followupAvailable = false }
         }
         var attempt = 0
+        var overCapFallback: Pair<Route, StreamLadder>? = null
         fun report(
             route: Route,
             outcome: String,
@@ -251,6 +258,15 @@ internal object MobilePlayback {
                             registerCookies = cookies,
                         )
                 }
+                // 有 cap 偏好：低清全 DROP、只剩更高 rung → 换线路，不立刻认定「没有低清」
+                if (preferMaxQuality > 0 && !ladder.hasPlayableAtOrBelow(preferMaxQuality)) {
+                    report(route, "over_cap", start, 200)
+                    if (overCapFallback == null) overCapFallback = route to ladder
+                    if (route == Route.PRELOAD || route == Route.VIDEO_TAB || route.hostIndex != null) {
+                        secondaryCanFallBack = true
+                    }
+                    continue
+                }
                 report(route, "ok", start, 200)
                 onRoute(route.tag)
                 return ladder
@@ -277,6 +293,11 @@ internal object MobilePlayback {
                     secondaryCanFallBack = true
                 }
             }
+        }
+        // 各线路都只有越级档：回落给上层（soft/fragile 可拒绝；其它设备可「兼容」）
+        overCapFallback?.let { (route, ladder) ->
+            onRoute(route.tag)
+            return ladder
         }
         val emptyFailure = if (emptyRoutes.isEmpty()) {
             null

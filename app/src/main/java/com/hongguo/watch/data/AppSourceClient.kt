@@ -560,54 +560,34 @@ class AppSourceClient(
         }
 
         val capped = maxHeight.coerceIn(240, 1080)
-        fun loadAndSelect(round: Int): StreamSelection {
-            val ladder = RequestScope.withDeadline(
-                System.nanoTime() + TimeUnit.SECONDS.toNanos(12),
-            ) {
-                fetchMobileLadder(vid, routePreference)
-            }
-            val parse = ladder.parseResult().let {
-                if (it.diag.isEmpty() && ladder.renditions.isNotEmpty()) {
-                    LadderParseResult(ladder.renditions, emptyList())
-                } else {
-                    it
-                }
-            }
-            PlayerDiagLog.logLadder(parse, capped, preferAvc = preferAvc, avcOnly = avcOnly)
-            return selectFromLadder(
-                renditions = ladder.renditions,
-                maxHeight = capped,
-                preferAvc = preferAvc,
-                avcOnly = avcOnly,
-                excludeKeys = excludeKeys,
-                allowAboveCap = allowAboveCap,
-            ).also {
-                if (round > 1) {
-                    PlayerDiagLog.i("ladder re-request round=$round selected q=${it.stream.quality}")
-                }
+        // 有 cap 时：某源低清全 DROP、只剩更高 rung → MobilePlayback 继续换线路要 ≤cap
+        val ladder = RequestScope.withDeadline(
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(12),
+        ) {
+            fetchMobileLadder(vid, routePreference, preferMaxQuality = capped)
+        }
+        val parse = ladder.parseResult().let {
+            if (it.diag.isEmpty() && ladder.renditions.isNotEmpty()) {
+                LadderParseResult(ladder.renditions, emptyList())
+            } else {
+                it
             }
         }
-
-        return try {
-            loadAndSelect(1)
-        } catch (first: NoPlayableRenditionException) {
-            // soft/fragile 拒绝越级时：低档可能因线路偶发 bytevc2；再要一次，尽量换到 AVC/低清 HEVC
-            if (!allowAboveCap &&
-                first.renditions.isNotEmpty() &&
-                first.renditions.none { it.quality in 1..capped } &&
-                first.renditions.any { it.quality > capped }
-            ) {
-                PlayerDiagLog.w(
-                    "in-cap empty under soft cap=${capped}p; re-request for AVC/low HEVC",
-                )
-                try {
-                    return loadAndSelect(2)
-                } catch (second: NoPlayableRenditionException) {
-                    throw second
-                }
-            }
-            throw first
+        PlayerDiagLog.logLadder(parse, capped, preferAvc = preferAvc, avcOnly = avcOnly)
+        if (!ladder.hasPlayableAtOrBelow(capped)) {
+            PlayerDiagLog.w(
+                "all routes exhausted without ≤${capped}p playable " +
+                    "(keep=${ladder.renditions.size} allowAboveCap=$allowAboveCap)",
+            )
         }
+        return selectFromLadder(
+            renditions = ladder.renditions,
+            maxHeight = capped,
+            preferAvc = preferAvc,
+            avcOnly = avcOnly,
+            excludeKeys = excludeKeys,
+            allowAboveCap = allowAboveCap,
+        )
     }
 
     private fun fetchViaPlaybackProxy(
@@ -771,7 +751,11 @@ class AppSourceClient(
      * 取流：先走 v5 mobile-model（内部已换 host）；若各 host 仍空响应，
      * 有界刷新一次匿名设备身份后再试（对照 drama / TV 空响应恢复）。
      */
-    private fun fetchMobileLadder(vid: String, preference: PlaybackRoutePreference): StreamLadder {
+    private fun fetchMobileLadder(
+        vid: String,
+        preference: PlaybackRoutePreference,
+        preferMaxQuality: Int = 0,
+    ): StreamLadder {
         ensureDevice()
         fun requestLadder(round: Int) =
             MobilePlayback.ladder(
@@ -782,6 +766,7 @@ class AppSourceClient(
                 clock(),
                 preference,
                 registerCookies = registerCookies(),
+                preferMaxQuality = preferMaxQuality,
                 onAttempt = { attempt ->
                     PlayerDiagLog.i(
                         "playback attempt round=$round preference=${preference.name} route=${attempt.route} " +

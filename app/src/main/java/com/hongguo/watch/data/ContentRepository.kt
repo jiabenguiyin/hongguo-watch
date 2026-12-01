@@ -139,6 +139,7 @@ class ContentRepository internal constructor(
         avcOnly: Boolean = false,
         excludeKeys: Set<String> = emptySet(),
         allowAboveCap: Boolean = true,
+        offeredQualities: List<Int> = emptyList(),
     ): StreamSelection = appSource.selectFromLadder(
         renditions = renditions,
         maxHeight = maxHeight,
@@ -146,6 +147,7 @@ class ContentRepository internal constructor(
         avcOnly = avcOnly,
         excludeKeys = excludeKeys,
         allowAboveCap = allowAboveCap,
+        offeredQualities = offeredQualities,
     )
 
     /**

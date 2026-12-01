@@ -169,6 +169,8 @@ class PlayerActivity : WatchDisplayActivity() {
     private var blackScreenRecoveryStage = 0
     /** 当前集阶梯缓存（失败切流复用，避免每次重拉）。 */
     private var ladderRenditions: List<Rendition> = emptyList()
+    /** 上游声明过的清晰度（含不可播 DROP 档），画质面板「有档才显示」。 */
+    private var ladderOfferedQualities: List<Int> = emptyList()
     private var ladderEpisodeId: String? = null
     private val failedStreamKeys = linkedSetOf<String>()
     /** 切流 + 解码策略切换合计次数。 */
@@ -1318,8 +1320,11 @@ class PlayerActivity : WatchDisplayActivity() {
         val playingLabel = activeStreamInfo?.quality?.trim().orEmpty()
             .takeIf { it.isNotEmpty() && it != getString(R.string.cache_ready) }
         binding.qualityButton.text = playingLabel ?: "${currentQuality}p"
-        // 只展示当前可播阶梯实际有的档；没有的选项暂时隐藏
-        val visible = QualitySheetOptions.visibleOptions(ladderRenditions.map { it.quality })
+        // 官方按 definition 有档才展示；无档才隐藏（含当前源 bytevc2 DROP 但仍声明的档）
+        val visible = QualitySheetOptions.visibleOptions(
+            offeredQualities = ladderOfferedQualities,
+            playableQualities = ladderRenditions.map { it.quality },
+        )
         val chips = listOf(
             480 to binding.quality480,
             720 to binding.quality720,
@@ -1434,6 +1439,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun resetStreamFailoverSession() {
         ladderRenditions = emptyList()
+        ladderOfferedQualities = emptyList()
         ladderEpisodeId = null
         failedStreamKeys.clear()
         playbackFailoverAttempts = 0
@@ -1581,6 +1587,11 @@ class PlayerActivity : WatchDisplayActivity() {
                 if (seriesId != requestedSeriesId || episodeIndex != requestedIndex) return@launch
                 if (episodeIds.getOrNull(episodeIndex) != episodeId) return@launch
                 ladderRenditions = selection.renditions
+                if (selection.offeredQualities.isNotEmpty()) {
+                    ladderOfferedQualities = selection.offeredQualities
+                } else if (ladderOfferedQualities.isEmpty()) {
+                    ladderOfferedQualities = selection.renditions.map { it.quality }.filter { it > 0 }
+                }
                 ladderEpisodeId = episodeId
                 activeStreamKey = selection.selectedKey
                 val stream = selection.stream
@@ -1712,6 +1723,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     avcOnly = forceAvcOnly,
                     excludeKeys = failedStreamKeys,
                     allowAboveCap = allowAboveCap,
+                    offeredQualities = ladderOfferedQualities,
                 )
             } catch (e: NoPlayableRenditionException) {
                 if (allowAboveCap) throw e

@@ -17,6 +17,18 @@ class QualitySheetOptionsTest {
     }
 
     @Test
+    fun showsOfferedEvenIfNotYetPlayable() {
+        // 上游声明 480/720/1080（480 可能是 bytevc2 DROP）→ 仍显示，切画质会换源
+        assertEquals(
+            listOf(480, 720, 1080),
+            QualitySheetOptions.visibleOptions(
+                offeredQualities = listOf(360, 480, 720, 1080),
+                playableQualities = listOf(1080),
+            ),
+        )
+    }
+
+    @Test
     fun ignoresNonPositiveAndDuplicates() {
         assertEquals(
             listOf(480, 720),

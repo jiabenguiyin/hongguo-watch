@@ -45,18 +45,49 @@ class StreamLadder(
     val renditions: List<Rendition>,
     val diag: List<LadderEntryDiag> = emptyList(),
 ) {
-    private companion object {
-        /** 同池内：清晰度优先，其次 AVC 优于 HEVC/其它。 */
-        val byQualityThenAvc =
-            compareBy<Rendition> { it.quality }.thenBy { if (it.isAvc) 1 else 0 }
-    }
-
     fun parseResult(): LadderParseResult = LadderParseResult(renditions, diag)
 
     /** 是否有 ≤maxQuality 的可播档（含 quality≤0 的未标清晰度档）。 */
     fun hasPlayableAtOrBelow(maxQuality: Int): Boolean {
         if (maxQuality <= 0) return renditions.isNotEmpty()
         return renditions.any { it.quality <= 0 || it.quality in 1..maxQuality }
+    }
+
+    /** 上限内最高可播清晰度；没有则 0。 */
+    fun bestSelectableQuality(maxQuality: Int): Int =
+        renditions.asSequence()
+            .map { it.quality }
+            .filter { it in 1..maxQuality }
+            .maxOrNull()
+            ?: 0
+
+    /**
+     * 是否已拿到目标 definition 可播源（官方按 definition 切档）。
+     * 用户点 480/720/1080 时要求精确命中该档；仅有更低档算 partial，继续换源。
+     */
+    fun hasPreferredPlayable(preferMaxQuality: Int): Boolean {
+        if (preferMaxQuality <= 0) return renditions.isNotEmpty()
+        val band = preferredQualityBand(preferMaxQuality)
+        return renditions.any { it.quality in band }
+    }
+
+    /** 上游模型声明过的清晰度（KEEP+DROP），用于画质面板「有档才显示」。 */
+    fun offeredQualities(): Set<Int> =
+        diag.asSequence().map { it.quality }.filter { it > 0 }.toSet()
+            .ifEmpty { renditions.asSequence().map { it.quality }.filter { it > 0 }.toSet() }
+
+    companion object {
+        /** 同池内：清晰度优先，其次 AVC 优于 HEVC/其它。 */
+        private val byQualityThenAvc =
+            compareBy<Rendition> { it.quality }.thenBy { if (it.isAvc) 1 else 0 }
+
+        fun preferredQualityBand(preferMaxQuality: Int): IntRange = when {
+            preferMaxQuality >= 1080 -> 1080..1080
+            preferMaxQuality >= 720 -> 720..720
+            preferMaxQuality >= 540 -> 540..540
+            preferMaxQuality >= 480 -> 480..480
+            else -> 1..preferMaxQuality.coerceAtLeast(1)
+        }
     }
 
     /**

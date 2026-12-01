@@ -923,13 +923,47 @@ class MobilePlaybackTest {
             preferMaxQuality = 480,
             onAttempt = { outcomes += "${it.route}:${it.outcome}" },
         )
-        assertTrue(ladder.hasPlayableAtOrBelow(480))
+        assertTrue(ladder.hasPreferredPlayable(480))
         assertEquals(480, ladder.renditions.single().quality)
         assertEquals("https://example.org/480-hevc", ladder.renditions.single().url)
         assertTrue(outcomes.any { it == "preload:over_cap" })
         assertTrue(outcomes.any { it == "video-tab:ok" })
         assertEquals("/novel/player/multi_video_model/preload/v1", paths.first())
         assertTrue(paths.contains("/reading/bookapi/video_tab/multi_video_model/v1/"))
+    }
+
+    @Test
+    fun preferMaxQualityContinuesPastPartialToExactBand() {
+        // preload 只有 360（partial），video_tab 有精确 480 → 应对齐官方切到 480 源
+        fun only360(typed: Boolean = false, videoTab: Boolean = false): String {
+            val list =
+                """[{"video_meta":{"codec_type":"bytevc1","definition":"360p","vwidth":360,"vheight":640},"main_url":"https://example.org/360-only"}]"""
+            val entries = """{"123":{"video_model":{"video_list":$list}}}"""
+            val data = when {
+                videoTab -> """{"video_model_data":$entries}"""
+                typed -> """{"1004":$entries}"""
+                else -> entries
+            }
+            return """{"code":0,"data":$data}"""
+        }
+        val outcomes = mutableListOf<String>()
+        val ladder = MobilePlayback.ladder(
+            "123",
+            device,
+            http(
+                listOf(
+                    only360(typed = true),
+                    inCapHevcModel(videoTab = true),
+                ),
+            ),
+            passthroughSigner,
+            1000,
+            preferMaxQuality = 480,
+            onAttempt = { outcomes += "${it.route}:${it.outcome}" },
+        )
+        assertEquals(480, ladder.renditions.single().quality)
+        assertTrue(outcomes.any { it == "preload:partial" })
+        assertTrue(outcomes.any { it == "video-tab:ok" })
     }
 
     @Test

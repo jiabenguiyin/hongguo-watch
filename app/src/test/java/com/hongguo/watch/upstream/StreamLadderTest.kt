@@ -122,6 +122,15 @@ class StreamLadderTest {
     }
 
     @Test
+    fun preferredPlayableMatchesExactDefinitionChips() {
+        assertFalse(StreamLadder(listOf(r(360, "bytevc1"))).hasPreferredPlayable(480))
+        assertTrue(StreamLadder(listOf(r(480, "h264"))).hasPreferredPlayable(480))
+        assertFalse(StreamLadder(listOf(r(360, "bytevc1"))).hasPreferredPlayable(720))
+        assertTrue(StreamLadder(listOf(r(720, "bytevc1"))).hasPreferredPlayable(720))
+        assertEquals(480, StreamLadder(listOf(r(360, "h264"), r(480, "bytevc1"))).bestSelectableQuality(480))
+    }
+
+    @Test
     fun picksLowestPlayableUnderCapEvenIfHigherExists() {
         val ladder = StreamLadder(
             listOf(

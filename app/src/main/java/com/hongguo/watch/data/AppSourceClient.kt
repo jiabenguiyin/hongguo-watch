@@ -574,6 +574,12 @@ class AppSourceClient(
             }
         }
         PlayerDiagLog.logLadder(parse, capped, preferAvc = preferAvc, avcOnly = avcOnly)
+        if (!ladder.hasPreferredPlayable(capped) && ladder.hasPlayableAtOrBelow(capped)) {
+            PlayerDiagLog.w(
+                "preferred ${capped}p not exact; bestSelectable=" +
+                    "${ladder.bestSelectableQuality(capped)}p after route hunt",
+            )
+        }
         if (!ladder.hasPlayableAtOrBelow(capped)) {
             PlayerDiagLog.w(
                 "all routes exhausted without ≤${capped}p playable " +
@@ -587,6 +593,7 @@ class AppSourceClient(
             avcOnly = avcOnly,
             excludeKeys = excludeKeys,
             allowAboveCap = allowAboveCap,
+            offeredQualities = ladder.offeredQualities().sorted(),
         )
     }
 
@@ -651,6 +658,7 @@ class AppSourceClient(
             stream = stream,
             renditions = listOf(rendition),
             selectedKey = StreamFailover.key(rendition),
+            offeredQualities = listOf(360),
         )
     }
 
@@ -680,6 +688,7 @@ class AppSourceClient(
         avcOnly: Boolean = false,
         excludeKeys: Set<String> = emptySet(),
         allowAboveCap: Boolean = true,
+        offeredQualities: List<Int> = emptyList(),
     ): StreamSelection {
         val capped = maxHeight.coerceIn(240, 1080)
         val selected = StreamFailover.pick(
@@ -723,12 +732,16 @@ class AppSourceClient(
         } else {
             "auto"
         }
+        val offered = offeredQualities.ifEmpty {
+            renditions.map { it.quality }.filter { it > 0 }.distinct().sorted()
+        }
         PlayerDiagLog.i(
             "stream pick codec=${selected.codec.ifBlank { "?" }} " +
                 "q=${qualityLabel} avcOnly=$avcOnly preferAvc=$preferAvc " +
                 "allowAboveCap=$allowAboveCap ladder=${renditions.size} " +
                 "cdnBackups=${selected.backupUrls.size} " +
                 "avcRungs=${renditions.count { it.isAvc }} " +
+                "offered=${offered.joinToString(",")} " +
                 "excluded=${excludeKeys.size}",
         )
         return StreamSelection(
@@ -744,6 +757,7 @@ class AppSourceClient(
             ),
             renditions = renditions,
             selectedKey = StreamFailover.key(selected),
+            offeredQualities = offered,
         )
     }
 

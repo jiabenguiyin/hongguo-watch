@@ -168,6 +168,8 @@ internal object MobilePlayback {
         }
         var attempt = 0
         var overCapFallback: Pair<Route, StreamLadder>? = null
+        /** 有 ≤cap 可播但未命中目标档：继续换源，保留目前最好的阶梯。 */
+        var partialFallback: Pair<Route, StreamLadder>? = null
         fun report(
             route: Route,
             outcome: String,
@@ -258,14 +260,34 @@ internal object MobilePlayback {
                             registerCookies = cookies,
                         )
                 }
-                // 有 cap 偏好：低清全 DROP、只剩更高 rung → 换线路，不立刻认定「没有低清」
-                if (preferMaxQuality > 0 && !ladder.hasPlayableAtOrBelow(preferMaxQuality)) {
-                    report(route, "over_cap", start, 200)
-                    if (overCapFallback == null) overCapFallback = route to ladder
-                    if (route == Route.PRELOAD || route == Route.VIDEO_TAB || route.hostIndex != null) {
-                        secondaryCanFallBack = true
+                // 官方：need_all_video_definition 一次拿全档，客户端按 definition 切。
+                // 手表不支持 bytevc2：某源低清 DROP、只剩更高 rung → 换线路要目标档可播源。
+                if (preferMaxQuality > 0) {
+                    when {
+                        ladder.hasPreferredPlayable(preferMaxQuality) -> {
+                            report(route, "ok", start, 200)
+                            onRoute(route.tag)
+                            return ladder
+                        }
+                        ladder.hasPlayableAtOrBelow(preferMaxQuality) -> {
+                            report(route, "partial", start, 200)
+                            val score = ladder.bestSelectableQuality(preferMaxQuality)
+                            val prev = partialFallback?.second?.bestSelectableQuality(preferMaxQuality) ?: -1
+                            if (score > prev) partialFallback = route to ladder
+                            if (route == Route.PRELOAD || route == Route.VIDEO_TAB || route.hostIndex != null) {
+                                secondaryCanFallBack = true
+                            }
+                            continue
+                        }
+                        else -> {
+                            report(route, "over_cap", start, 200)
+                            if (overCapFallback == null) overCapFallback = route to ladder
+                            if (route == Route.PRELOAD || route == Route.VIDEO_TAB || route.hostIndex != null) {
+                                secondaryCanFallBack = true
+                            }
+                            continue
+                        }
                     }
-                    continue
                 }
                 report(route, "ok", start, 200)
                 onRoute(route.tag)
@@ -294,7 +316,11 @@ internal object MobilePlayback {
                 }
             }
         }
-        // 各线路都只有越级档：回落给上层（soft/fragile 可拒绝；其它设备可「兼容」）
+        // 优先回落「有 ≤cap 可播」的最好阶梯；再才是仅更高 rung（上层 soft/fragile 可拒绝）
+        partialFallback?.let { (route, ladder) ->
+            onRoute(route.tag)
+            return ladder
+        }
         overCapFallback?.let { (route, ladder) ->
             onRoute(route.tag)
             return ladder

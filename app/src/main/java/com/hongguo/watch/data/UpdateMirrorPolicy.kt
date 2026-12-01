@@ -8,17 +8,18 @@ import java.util.TimeZone
  *
  * 「自动镜像」下 **APK 下载** 与 **检查更新 API** 使用两套独立候选池，禁止混用。
  *
- * - APK：仅保留 2026-11-29 上海复测 **13/13 全轮通过** 的 9 个前缀 + GitHub 官方兜底；
- *   默认 `ghfast.top`。非大陆直连 GitHub。目录与自动链不含任何非 100% 源。
+ * - APK：保留 2026-11-29 上海复测全过前缀中仍可用的节点 + GitHub 官方兜底；
+ *   默认 `cdn.akaere.online`（`ghfast.top` 已失效并移除）。非大陆直连 GitHub。
  * - Releases API：独立 [API_PROXY_KEYS]（可含未纳入 APK 名单的节点），绝不使用
- *   `gh.meali.top` / `jiashu.1win.eu.org`；最后回落官方 `api.github.com`。
+ *   `gh.meali.top` / `jiashu.1win.eu.org` / 已废的 `ghfast.top`；最后回落官方
+ *   `api.github.com`。
  */
 object UpdateMirrorPolicy {
     enum class Mode {
         /** 直连 GitHub / api.github.com */
         OFFICIAL,
 
-        /** 前缀代理；默认 ghfast.top，可在设置中调整 */
+        /** 前缀代理；默认 cdn.akaere.online，可在设置中调整 */
         AUTO,
     }
 
@@ -33,8 +34,8 @@ object UpdateMirrorPolicy {
     )
 
     const val GITHUB_HOME = "https://github.com/"
-    const val DEFAULT_MIRROR_KEY = "ghfast.top"
-    const val DEFAULT_MIRROR_BASE = "https://ghfast.top/"
+    const val DEFAULT_MIRROR_KEY = "cdn.akaere.online"
+    const val DEFAULT_MIRROR_BASE = "https://cdn.akaere.online/"
 
     val DEFAULT_NODE = Node(DEFAULT_MIRROR_KEY, DEFAULT_MIRROR_BASE)
 
@@ -49,11 +50,10 @@ object UpdateMirrorPolicy {
     )
 
     /**
-     * 大陆 APK 镜像目录 = 自动梯队（2026-11-29 上海 13/13，按中位速）。
-     * 设置「调整镜像」与故障转移共用此名单；不含任何非全过源。
+     * 大陆 APK 镜像目录 = 自动梯队（上海全过源，已剔除失效的 ghfast.top）。
+     * 设置「调整镜像」与故障转移共用此名单；不含任何非全过 / 已废源。
      */
     val PROXY_NODE_KEYS: List<String> = listOf(
-        "ghfast.top",
         "cdn.akaere.online",
         "gh.monlor.com",
         "fastgit.cc",
@@ -76,6 +76,7 @@ object UpdateMirrorPolicy {
     val APK_ONLY_MIRROR_KEYS: Set<String> = setOf(
         "gh.meali.top",
         "jiashu.1win.eu.org",
+        "ghfast.top",
     )
 
     /**
@@ -86,7 +87,6 @@ object UpdateMirrorPolicy {
         "ghproxy.imciel.com",
         "gh-proxy.com",
         "cdn.gh-proxy.com",
-        "ghfast.top",
         "gh.ddlc.top",
         "gh.monlor.com",
     )
@@ -128,7 +128,7 @@ object UpdateMirrorPolicy {
         }
         val base = withScheme.trimEnd('/') + "/"
         val host = hostOf(base) ?: return DEFAULT_MIRROR_BASE
-        // 仅允许 APK 全过目录主机；历史 meali 等会回落默认 ghfast
+        // 仅允许 APK 目录主机；历史 meali / 已废 ghfast 等会回落默认 akaere
         if (PROXY_NODE_KEYS.none { it.equals(host, ignoreCase = true) }) {
             return DEFAULT_MIRROR_BASE
         }

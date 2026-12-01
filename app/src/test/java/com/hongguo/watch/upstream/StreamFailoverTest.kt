@@ -107,6 +107,30 @@ class StreamFailoverTest {
     }
 
     @Test
+    fun softFragileRefusesSilent1080CompatWhenOnlyOverCapRemains() {
+        // CD_Watch：低档 bytevc2 已过滤，阶梯仅剩 1080 HEVC
+        val ladder = listOf(r(1080, "bytevc1"))
+        assertNull(
+            StreamFailover.pick(
+                ladder,
+                maxQuality = 480,
+                excludeKeys = emptySet(),
+                preferAvc = true,
+                avcOnly = false,
+                allowAboveCap = false,
+            ),
+        )
+        assertFalse(
+            StreamFailover.hasCandidate(
+                ladder,
+                maxQuality = 480,
+                excludeKeys = emptySet(),
+                allowAboveCap = false,
+            ),
+        )
+    }
+
+    @Test
     fun describeIsWatchSafeShort() {
         assertEquals("480p · h264", StreamFailover.describe(r(480, "h264")))
     }

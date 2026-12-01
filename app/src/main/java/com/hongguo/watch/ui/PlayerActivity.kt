@@ -44,6 +44,7 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.NoPlayableRenditionException
 import com.hongguo.watch.data.PublicPlaybackFallback
 import com.hongguo.watch.data.SettingsStore
+import com.hongguo.watch.data.StreamSelection
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.RelatedWork
 import com.hongguo.watch.data.model.SeriesSource
@@ -168,6 +169,8 @@ class PlayerActivity : WatchDisplayActivity() {
     private var blackScreenRecoveryStage = 0
     /** 当前集阶梯缓存（失败切流复用，避免每次重拉）。 */
     private var ladderRenditions: List<Rendition> = emptyList()
+    /** 上游声明过的清晰度（含不可播 DROP 档），画质面板「有档才显示」。 */
+    private var ladderOfferedQualities: List<Int> = emptyList()
     private var ladderEpisodeId: String? = null
     private val failedStreamKeys = linkedSetOf<String>()
     /** 切流 + 解码策略切换合计次数。 */
@@ -1313,10 +1316,24 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun refreshQualityUi() {
-        binding.qualityButton.text = "${currentQuality}p"
-        binding.quality480.isSelected = currentQuality == 480
-        binding.quality720.isSelected = currentQuality == 720
-        binding.quality1080.isSelected = currentQuality == 1080
+        // 按钮显示真实选流清晰度，避免「设置/钳制 480、实际 1080 软解」的错位
+        val playingLabel = activeStreamInfo?.quality?.trim().orEmpty()
+            .takeIf { it.isNotEmpty() && it != getString(R.string.cache_ready) }
+        binding.qualityButton.text = playingLabel ?: "${currentQuality}p"
+        // 官方按 definition 有档才展示；无档才隐藏（含当前源 bytevc2 DROP 但仍声明的档）
+        val visible = QualitySheetOptions.visibleOptions(
+            offeredQualities = ladderOfferedQualities,
+            playableQualities = ladderRenditions.map { it.quality },
+        )
+        val chips = listOf(
+            480 to binding.quality480,
+            720 to binding.quality720,
+            1080 to binding.quality1080,
+        )
+        for ((q, view) in chips) {
+            view.visibility = if (q in visible) View.VISIBLE else View.GONE
+            view.isSelected = currentQuality == q
+        }
     }
 
     private fun refreshSpeedUi() {
@@ -1422,6 +1439,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun resetStreamFailoverSession() {
         ladderRenditions = emptyList()
+        ladderOfferedQualities = emptyList()
         ladderEpisodeId = null
         failedStreamKeys.clear()
         playbackFailoverAttempts = 0
@@ -1445,6 +1463,14 @@ class PlayerActivity : WatchDisplayActivity() {
         val session = sessionSoftQualityCap
         return if (session != null) minOf(device, session) else device
     }
+
+    /** fragileSoc+软解+cap≤480：禁止越级选更高 rung 软解。 */
+    private fun resolveAllowAboveCap(effectiveMax: Int = resolveEffectiveMaxQuality()): Boolean =
+        WatchDecodePolicy.allowAboveCapEscalation(
+            softDecode = softDecodePreferred,
+            fragileSoc = WatchDecodePolicy.isFragileSoc(),
+            effectiveMaxQuality = effectiveMax,
+        )
 
     /**
      * 软解久播后再遇久卡：会话内降到 ≤360p 一次（不改用户设置）。
@@ -1534,6 +1560,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 val userMax = settings.maxQualityNow()
                 currentQuality = userMax
                 val effectiveMax = resolveEffectiveMaxQuality(userMax)
+                val allowAboveCap = resolveAllowAboveCap(effectiveMax)
                 if (token != playGeneration) return@launch
                 refreshQualityUi()
                 if (effectiveMax < userMax) {
@@ -1543,32 +1570,28 @@ class PlayerActivity : WatchDisplayActivity() {
                             "sessionCap=${sessionSoftQualityCap}",
                     )
                 }
-                val selection = if (
-                    ladderEpisodeId == episodeId &&
-                    ladderRenditions.isNotEmpty()
-                ) {
-                    repo.selectFromLadder(
-                        renditions = ladderRenditions,
-                        maxHeight = effectiveMax,
-                        preferAvc = true,
-                        avcOnly = forceAvcOnly,
-                        excludeKeys = failedStreamKeys,
-                    )
-                } else {
-                    repo.streamSelection(
-                        seriesId = requestedSeriesId,
-                        episodeId = episodeId,
-                        preferAvc = true,
-                        avcOnly = forceAvcOnly,
-                        maxHeight = effectiveMax,
-                        excludeKeys = failedStreamKeys,
+                if (!allowAboveCap) {
+                    PlayerDiagLog.i(
+                        "stream policy refuseAboveCap soft=$softDecodePreferred " +
+                            "fragileSoc=${WatchDecodePolicy.isFragileSoc()} cap=${effectiveMax}p",
                     )
                 }
+                val selection = selectPlayableStream(
+                    seriesId = requestedSeriesId,
+                    episodeId = episodeId,
+                    effectiveMax = effectiveMax,
+                    allowAboveCap = allowAboveCap,
+                )
                 if (token != playGeneration) return@launch
                 if (!playerForeground) return@launch
                 if (seriesId != requestedSeriesId || episodeIndex != requestedIndex) return@launch
                 if (episodeIds.getOrNull(episodeIndex) != episodeId) return@launch
                 ladderRenditions = selection.renditions
+                if (selection.offeredQualities.isNotEmpty()) {
+                    ladderOfferedQualities = selection.offeredQualities
+                } else if (ladderOfferedQualities.isEmpty()) {
+                    ladderOfferedQualities = selection.renditions.map { it.quality }.filter { it > 0 }
+                }
                 ladderEpisodeId = episodeId
                 activeStreamKey = selection.selectedKey
                 val stream = selection.stream
@@ -1632,31 +1655,46 @@ class PlayerActivity : WatchDisplayActivity() {
                     e.renditions.isNotEmpty()
                 ) {
                     ladderRenditions = e.renditions
+                    if (e.offeredQualities.isNotEmpty()) {
+                        ladderOfferedQualities = e.offeredQualities
+                    }
                     ladderEpisodeId = episodeId
+                    refreshQualityUi()
                 }
-                // Source lookup failures cannot be fixed by changing decoder; only retry a selected
-                // stream or reselect from a verified ladder for this episode.
-                val failedLadder =
-                    e is NoPlayableRenditionException && e.renditions.isNotEmpty() &&
-                        ladderEpisodeId == episodeId && ladderRenditions.isNotEmpty()
-                val recoverableStream = selectedStreamForRecovery
-                val recoveryTarget = recoverableStream
-                    ?: if (failedLadder) StreamInfo(url = "", quality = "", codec = "") else null
-                if (recoveryTarget != null &&
-                    tryPlaybackFailover(
-                        recoveryTarget,
-                        startPositionMs,
-                        reason = "fetch_or_select_failed",
-                        trySameQualityBackup = recoverableStream != null && isMediaReadFailure(e),
-                        httpStatus = status,
-                    )
-                ) {
-                    return@launch
+                // 无可用 ≤cap 档（含 soft/fragile 拒绝越级）：解码回退帮不上，直接提示
+                val refuseOverCapSelect = e is NoPlayableRenditionException &&
+                    !resolveAllowAboveCap()
+                if (!refuseOverCapSelect) {
+                    // Source lookup failures cannot be fixed by changing decoder; only retry a selected
+                    // stream or reselect from a verified ladder for this episode.
+                    val failedLadder =
+                        e is NoPlayableRenditionException && e.renditions.isNotEmpty() &&
+                            ladderEpisodeId == episodeId && ladderRenditions.isNotEmpty()
+                    val recoverableStream = selectedStreamForRecovery
+                    val recoveryTarget = recoverableStream
+                        ?: if (failedLadder) StreamInfo(url = "", quality = "", codec = "") else null
+                    if (recoveryTarget != null &&
+                        tryPlaybackFailover(
+                            recoveryTarget,
+                            startPositionMs,
+                            reason = "fetch_or_select_failed",
+                            trySameQualityBackup = recoverableStream != null && isMediaReadFailure(e),
+                            httpStatus = status,
+                        )
+                    ) {
+                        return@launch
+                    }
                 }
                 Toast.makeText(
                     this@PlayerActivity,
                     when (e) {
                         is EmptyPlaybackResponseException -> getString(R.string.error_playback_empty)
+                        is NoPlayableRenditionException ->
+                            e.message?.takeIf { it.isNotBlank() }
+                                ?: getString(
+                                    R.string.error_no_playable_under_cap,
+                                    resolveEffectiveMaxQuality(),
+                                )
                         is InterruptedIOException, is SocketException, is UnknownHostException ->
                             getString(R.string.error_network)
                         else -> e.message ?: getString(R.string.error_no_play_url)
@@ -1667,6 +1705,48 @@ class PlayerActivity : WatchDisplayActivity() {
                 setLoadingIndicator(visible = false, immediate = true)
             }
         }
+    }
+
+    /**
+     * 本地阶梯优先；soft/fragile 拒绝越级且本梯无 ≤cap 可播档时，清空缓存并重拉一次。
+     */
+    private suspend fun selectPlayableStream(
+        seriesId: String,
+        episodeId: String,
+        effectiveMax: Int,
+        allowAboveCap: Boolean,
+    ): StreamSelection {
+        val cached =
+            ladderEpisodeId == episodeId && ladderRenditions.isNotEmpty()
+        if (cached) {
+            try {
+                return repo.selectFromLadder(
+                    renditions = ladderRenditions,
+                    maxHeight = effectiveMax,
+                    preferAvc = true,
+                    avcOnly = forceAvcOnly,
+                    excludeKeys = failedStreamKeys,
+                    allowAboveCap = allowAboveCap,
+                    offeredQualities = ladderOfferedQualities,
+                )
+            } catch (e: NoPlayableRenditionException) {
+                if (allowAboveCap) throw e
+                PlayerDiagLog.w(
+                    "cached ladder in-cap empty under cap=${effectiveMax}p; clear & re-fetch",
+                )
+                ladderRenditions = emptyList()
+                ladderEpisodeId = null
+            }
+        }
+        return repo.streamSelection(
+            seriesId = seriesId,
+            episodeId = episodeId,
+            preferAvc = true,
+            avcOnly = forceAvcOnly,
+            maxHeight = effectiveMax,
+            excludeKeys = failedStreamKeys,
+            allowAboveCap = allowAboveCap,
+        )
     }
 
     @OptIn(UnstableApi::class)
@@ -1681,6 +1761,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (activeStreamKey.isNullOrBlank()) {
             activeStreamKey = StreamFailover.key(stream.quality, stream.codec, stream.url)
         }
+        refreshQualityUi()
         if (activeKernel == PlayerKernel.IJK) {
             playWithIjk(stream, positionMs, token)
         } else {
@@ -2154,6 +2235,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 excludeKeys = exclude,
                 preferAvc = true,
                 avcOnly = forceAvcOnly,
+                allowAboveCap = resolveAllowAboveCap(effectiveMax),
             )
             if (next != null) {
                 if (stream.url.isNotBlank() && currentKey.isNotBlank()) failedStreamKeys.add(currentKey)

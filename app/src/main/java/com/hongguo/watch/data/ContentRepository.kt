@@ -85,7 +85,15 @@ class ContentRepository internal constructor(
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         maxHeight: Int? = null,
-    ): StreamInfo = streamSelection(seriesId, episodeId, preferAvc, avcOnly, maxHeight).stream
+        allowAboveCap: Boolean = true,
+    ): StreamInfo = streamSelection(
+        seriesId = seriesId,
+        episodeId = episodeId,
+        preferAvc = preferAvc,
+        avcOnly = avcOnly,
+        maxHeight = maxHeight,
+        allowAboveCap = allowAboveCap,
+    ).stream
 
     /** 取流并带回完整阶梯，供播放失败自动切流。 */
     suspend fun streamSelection(
@@ -95,6 +103,7 @@ class ContentRepository internal constructor(
         avcOnly: Boolean = false,
         maxHeight: Int? = null,
         excludeKeys: Set<String> = emptySet(),
+        allowAboveCap: Boolean = true,
     ): StreamSelection = withContext(Dispatchers.IO) {
         val quality = maxHeight ?: settings.maxQualityNow()
         val route = settings.playbackRouteNow()
@@ -115,6 +124,7 @@ class ContentRepository internal constructor(
                         routePreference = route,
                         playbackProxyBaseUrl = proxyUrl,
                         playbackProxyToken = proxyToken,
+                        allowAboveCap = allowAboveCap,
                     )
                 }
             })
@@ -128,12 +138,16 @@ class ContentRepository internal constructor(
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         excludeKeys: Set<String> = emptySet(),
+        allowAboveCap: Boolean = true,
+        offeredQualities: List<Int> = emptyList(),
     ): StreamSelection = appSource.selectFromLadder(
         renditions = renditions,
         maxHeight = maxHeight,
         preferAvc = preferAvc,
         avcOnly = avcOnly,
         excludeKeys = excludeKeys,
+        allowAboveCap = allowAboveCap,
+        offeredQualities = offeredQualities,
     )
 
     /**

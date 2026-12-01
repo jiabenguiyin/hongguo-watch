@@ -125,6 +125,11 @@ internal object MobilePlayback {
 
     internal fun videoModelHosts() = UpstreamEndpoints.videoModelHosts()
 
+    /**
+     * @param preferMaxQuality >0 时：某线路 KEEP 档全高于该上限（例如只剩 1080 HEVC、
+     *   低清 bytevc2 已 DROP）则继续换其它线路/源，直到拿到 ≤上限可播档；
+     *   穷尽后仍没有，才回落返回「仅更高 rung」的阶梯供上层决定是否越级/失败。
+     */
     fun ladder(
         id: String,
         device: Map<String, String>,
@@ -133,6 +138,7 @@ internal object MobilePlayback {
         now: Long,
         preference: PlaybackRoutePreference = PlaybackRoutePreference.AUTO,
         registerCookies: Map<String, String> = emptyMap(),
+        preferMaxQuality: Int = 0,
         onAttempt: (PlaybackRouteAttempt) -> Unit = {},
         onRoute: (String) -> Unit = {},
     ): StreamLadder {
@@ -161,6 +167,19 @@ internal object MobilePlayback {
             followupAvailable.also { followupAvailable = false }
         }
         var attempt = 0
+        var overCapFallback: Pair<Route, StreamLadder>? = null
+        /** 有 ≤cap 可播但未命中目标档：继续换源，保留目前最好的阶梯。 */
+        var partialFallback: Pair<Route, StreamLadder>? = null
+        /** 各线路声明过的 definition（含 bytevc2 DROP），供面板「有档才显示」。 */
+        val offeredAcc = linkedSetOf<Int>()
+        fun rememberOffered(ladder: StreamLadder) {
+            offeredAcc += ladder.offeredQualities()
+        }
+        fun finish(route: Route, ladder: StreamLadder): StreamLadder {
+            rememberOffered(ladder)
+            onRoute(route.tag)
+            return ladder.withExtraOffered(offeredAcc)
+        }
         fun report(
             route: Route,
             outcome: String,
@@ -251,9 +270,37 @@ internal object MobilePlayback {
                             registerCookies = cookies,
                         )
                 }
+                rememberOffered(ladder)
+                // 官方：need_all_video_definition 一次拿全档，客户端按 definition 切。
+                // 手表不支持 bytevc2：某源低清 DROP、只剩更高 rung → 换线路要目标档可播源。
+                if (preferMaxQuality > 0) {
+                    when {
+                        ladder.hasPreferredPlayable(preferMaxQuality) -> {
+                            report(route, "ok", start, 200)
+                            return finish(route, ladder)
+                        }
+                        ladder.hasPlayableAtOrBelow(preferMaxQuality) -> {
+                            report(route, "partial", start, 200)
+                            val score = ladder.bestSelectableQuality(preferMaxQuality)
+                            val prev = partialFallback?.second?.bestSelectableQuality(preferMaxQuality) ?: -1
+                            if (score > prev) partialFallback = route to ladder
+                            if (route == Route.PRELOAD || route == Route.VIDEO_TAB || route.hostIndex != null) {
+                                secondaryCanFallBack = true
+                            }
+                            continue
+                        }
+                        else -> {
+                            report(route, "over_cap", start, 200)
+                            if (overCapFallback == null) overCapFallback = route to ladder
+                            if (route == Route.PRELOAD || route == Route.VIDEO_TAB || route.hostIndex != null) {
+                                secondaryCanFallBack = true
+                            }
+                            continue
+                        }
+                    }
+                }
                 report(route, "ok", start, 200)
-                onRoute(route.tag)
-                return ladder
+                return finish(route, ladder)
             } catch (e: EmptyPlaybackResponseException) {
                 emptyRoutes[route] = e
                 report(route, "empty", start, 200)
@@ -277,6 +324,13 @@ internal object MobilePlayback {
                     secondaryCanFallBack = true
                 }
             }
+        }
+        // 优先回落「有 ≤cap 可播」的最好阶梯；再才是仅更高 rung（上层 soft/fragile 可拒绝）
+        partialFallback?.let { (route, ladder) ->
+            return finish(route, ladder)
+        }
+        overCapFallback?.let { (route, ladder) ->
+            return finish(route, ladder)
         }
         val emptyFailure = if (emptyRoutes.isEmpty()) {
             null

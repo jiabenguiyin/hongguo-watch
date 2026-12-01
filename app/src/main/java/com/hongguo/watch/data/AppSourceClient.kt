@@ -536,6 +536,7 @@ class AppSourceClient(
         routePreference: PlaybackRoutePreference = PlaybackRoutePreference.AUTO,
         playbackProxyBaseUrl: String? = null,
         playbackProxyToken: String? = null,
+        allowAboveCap: Boolean = true,
     ): StreamSelection {
         require(SERIES_ID.matches(seriesId.trim())) { "无效剧集 ID" }
         val vid = episodeId.trim()
@@ -553,15 +554,18 @@ class AppSourceClient(
             client = client,
         )?.let { proxy ->
             PlayerDiagLog.i("playback via proxy")
-            return fetchViaPlaybackProxy(proxy, vid, maxHeight, preferAvc, avcOnly, excludeKeys)
+            return fetchViaPlaybackProxy(
+                proxy, vid, maxHeight, preferAvc, avcOnly, excludeKeys, allowAboveCap,
+            )
         }
 
+        val capped = maxHeight.coerceIn(240, 1080)
+        // 有 cap 时：某源低清全 DROP、只剩更高 rung → MobilePlayback 继续换线路要 ≤cap
         val ladder = RequestScope.withDeadline(
             System.nanoTime() + TimeUnit.SECONDS.toNanos(12),
         ) {
-            fetchMobileLadder(vid, routePreference)
+            fetchMobileLadder(vid, routePreference, preferMaxQuality = capped)
         }
-        val capped = maxHeight.coerceIn(240, 1080)
         val parse = ladder.parseResult().let {
             if (it.diag.isEmpty() && ladder.renditions.isNotEmpty()) {
                 LadderParseResult(ladder.renditions, emptyList())
@@ -570,12 +574,26 @@ class AppSourceClient(
             }
         }
         PlayerDiagLog.logLadder(parse, capped, preferAvc = preferAvc, avcOnly = avcOnly)
+        if (!ladder.hasPreferredPlayable(capped) && ladder.hasPlayableAtOrBelow(capped)) {
+            PlayerDiagLog.w(
+                "preferred ${capped}p not exact; bestSelectable=" +
+                    "${ladder.bestSelectableQuality(capped)}p after route hunt",
+            )
+        }
+        if (!ladder.hasPlayableAtOrBelow(capped)) {
+            PlayerDiagLog.w(
+                "all routes exhausted without ≤${capped}p playable " +
+                    "(keep=${ladder.renditions.size} allowAboveCap=$allowAboveCap)",
+            )
+        }
         return selectFromLadder(
             renditions = ladder.renditions,
             maxHeight = capped,
             preferAvc = preferAvc,
             avcOnly = avcOnly,
             excludeKeys = excludeKeys,
+            allowAboveCap = allowAboveCap,
+            offeredQualities = ladder.offeredQualities().sorted(),
         )
     }
 
@@ -586,6 +604,7 @@ class AppSourceClient(
         preferAvc: Boolean,
         avcOnly: Boolean,
         excludeKeys: Set<String>,
+        allowAboveCap: Boolean,
     ): StreamSelection {
         val qualityHint = when {
             maxHeight >= 1080 -> "1080p"
@@ -614,6 +633,7 @@ class AppSourceClient(
             preferAvc = preferAvc,
             avcOnly = avcOnly,
             excludeKeys = excludeKeys,
+            allowAboveCap = allowAboveCap,
         )
     }
 
@@ -638,6 +658,7 @@ class AppSourceClient(
             stream = stream,
             renditions = listOf(rendition),
             selectedKey = StreamFailover.key(rendition),
+            offeredQualities = listOf(360),
         )
     }
 
@@ -648,6 +669,7 @@ class AppSourceClient(
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         routePreference: PlaybackRoutePreference = PlaybackRoutePreference.AUTO,
+        allowAboveCap: Boolean = true,
     ): StreamInfo = fetchStreamSelection(
         seriesId = seriesId,
         episodeId = episodeId,
@@ -655,6 +677,7 @@ class AppSourceClient(
         preferAvc = preferAvc,
         avcOnly = avcOnly,
         routePreference = routePreference,
+        allowAboveCap = allowAboveCap,
     ).stream
 
     /** 已有阶梯时本地再选一档（失败切流，不重新请求）。 */
@@ -664,6 +687,8 @@ class AppSourceClient(
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         excludeKeys: Set<String> = emptySet(),
+        allowAboveCap: Boolean = true,
+        offeredQualities: List<Int> = emptyList(),
     ): StreamSelection {
         val capped = maxHeight.coerceIn(240, 1080)
         val selected = StreamFailover.pick(
@@ -672,14 +697,25 @@ class AppSourceClient(
             excludeKeys = excludeKeys,
             preferAvc = preferAvc,
             avcOnly = avcOnly,
+            allowAboveCap = allowAboveCap,
         ) ?: run {
-            val msg = if (avcOnly) {
-                "没有可用的 AVC/H.264 清晰度（上限 ${maxHeight}p，已拒绝 HEVC/bytevc1）"
-            } else {
-                "没有可播放清晰度（上限 ${maxHeight}p）"
+            val hasOverCap = renditions.any { it.quality > capped }
+            val msg = when {
+                avcOnly ->
+                    "没有可用的 AVC/H.264 清晰度（上限 ${capped}p，已拒绝 HEVC/bytevc1）"
+                !allowAboveCap && hasOverCap ->
+                    "没有可用的 ≤${capped}p 片源（低清档编码不支持，已拒绝越级软解）"
+                else ->
+                    "没有可播放清晰度（上限 ${capped}p）"
             }
             PlayerDiagLog.e("fetchStream select failed: $msg")
-            throw NoPlayableRenditionException(msg, renditions)
+            throw NoPlayableRenditionException(
+                msg,
+                renditions,
+                offeredQualities.ifEmpty {
+                    renditions.map { it.quality }.filter { it > 0 }.distinct().sorted()
+                },
+            )
         }
 
         if (avcOnly && !selected.isAvc) {
@@ -691,17 +727,27 @@ class AppSourceClient(
             )
         }
 
+        // soft/fragile 禁止越级时绝不贴「兼容」标签，避免 UI 误导
         val qualityLabel = if (selected.quality > 0) {
-            "${selected.quality}p" + if (selected.quality > capped) "（兼容）" else ""
+            val over = selected.quality > capped
+            when {
+                over && !allowAboveCap -> "${selected.quality}p"
+                over -> "${selected.quality}p（兼容）"
+                else -> "${selected.quality}p"
+            }
         } else {
             "auto"
+        }
+        val offered = offeredQualities.ifEmpty {
+            renditions.map { it.quality }.filter { it > 0 }.distinct().sorted()
         }
         PlayerDiagLog.i(
             "stream pick codec=${selected.codec.ifBlank { "?" }} " +
                 "q=${qualityLabel} avcOnly=$avcOnly preferAvc=$preferAvc " +
-                "ladder=${renditions.size} " +
+                "allowAboveCap=$allowAboveCap ladder=${renditions.size} " +
                 "cdnBackups=${selected.backupUrls.size} " +
                 "avcRungs=${renditions.count { it.isAvc }} " +
+                "offered=${offered.joinToString(",")} " +
                 "excluded=${excludeKeys.size}",
         )
         return StreamSelection(
@@ -717,6 +763,7 @@ class AppSourceClient(
             ),
             renditions = renditions,
             selectedKey = StreamFailover.key(selected),
+            offeredQualities = offered,
         )
     }
 
@@ -724,7 +771,11 @@ class AppSourceClient(
      * 取流：先走 v5 mobile-model（内部已换 host）；若各 host 仍空响应，
      * 有界刷新一次匿名设备身份后再试（对照 drama / TV 空响应恢复）。
      */
-    private fun fetchMobileLadder(vid: String, preference: PlaybackRoutePreference): StreamLadder {
+    private fun fetchMobileLadder(
+        vid: String,
+        preference: PlaybackRoutePreference,
+        preferMaxQuality: Int = 0,
+    ): StreamLadder {
         ensureDevice()
         fun requestLadder(round: Int) =
             MobilePlayback.ladder(
@@ -735,6 +786,7 @@ class AppSourceClient(
                 clock(),
                 preference,
                 registerCookies = registerCookies(),
+                preferMaxQuality = preferMaxQuality,
                 onAttempt = { attempt ->
                     PlayerDiagLog.i(
                         "playback attempt round=$round preference=${preference.name} route=${attempt.route} " +

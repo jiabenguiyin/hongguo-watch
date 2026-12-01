@@ -15,6 +15,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -875,6 +876,115 @@ class MobilePlaybackTest {
             assertEquals(PlaybackSourceException.Reason.REJECTED, error.reason)
             assertEquals(110001, error.upstreamCode)
         }
+    }
+
+    /** 诊断形态：360/480 bytevc2 + 仅 1080 bytevc1 KEEP。 */
+    private fun overCapOnlyModel(typed: Boolean = false, videoTab: Boolean = false): String {
+        val list =
+            """[{"video_meta":{"codec_type":"bytevc2","definition":"360p","vwidth":360,"vheight":640},"main_url":"https://example.org/360-bvc2"},""" +
+                """{"video_meta":{"codec_type":"bytevc2","definition":"480p","vwidth":480,"vheight":854},"main_url":"https://example.org/480-bvc2"},""" +
+                """{"video_meta":{"codec_type":"bytevc1","definition":"1080p","vwidth":1080,"vheight":1920},"main_url":"https://example.org/1080-hevc"}]"""
+        val entries = """{"123":{"video_model":{"video_list":$list}}}"""
+        val data = when {
+            videoTab -> """{"video_model_data":$entries}"""
+            typed -> """{"1004":$entries}"""
+            else -> entries
+        }
+        return """{"code":0,"data":$data}"""
+    }
+
+    private fun inCapHevcModel(typed: Boolean = false, videoTab: Boolean = false): String {
+        val list =
+            """[{"video_meta":{"codec_type":"bytevc1","definition":"480p","vwidth":480,"vheight":854},"main_url":"https://example.org/480-hevc"}]"""
+        val entries = """{"123":{"video_model":{"video_list":$list}}}"""
+        val data = when {
+            videoTab -> """{"video_model_data":$entries}"""
+            typed -> """{"1004":$entries}"""
+            else -> entries
+        }
+        return """{"code":0,"data":$data}"""
+    }
+
+    @Test
+    fun preferMaxQualitySkipsOverCapOnlySourceForNextRoute() {
+        val outcomes = mutableListOf<String>()
+        val paths = mutableListOf<String>()
+        val ladder = MobilePlayback.ladder(
+            "123",
+            device,
+            http(
+                listOf(
+                    overCapOnlyModel(typed = true), // preload：仅 1080 KEEP
+                    inCapHevcModel(videoTab = true), // video_tab：480 HEVC
+                ),
+            ) { paths += it.url.encodedPath },
+            passthroughSigner,
+            1000,
+            preferMaxQuality = 480,
+            onAttempt = { outcomes += "${it.route}:${it.outcome}" },
+        )
+        assertTrue(ladder.hasPreferredPlayable(480))
+        assertEquals(480, ladder.renditions.single().quality)
+        assertEquals("https://example.org/480-hevc", ladder.renditions.single().url)
+        // 合并 preload 声明档（含 bytevc2 DROP）+ video_tab 480
+        assertTrue(ladder.offeredQualities().containsAll(setOf(360, 480, 1080)))
+        assertTrue(outcomes.any { it == "preload:over_cap" })
+        assertTrue(outcomes.any { it == "video-tab:ok" })
+        assertEquals("/novel/player/multi_video_model/preload/v1", paths.first())
+        assertTrue(paths.contains("/reading/bookapi/video_tab/multi_video_model/v1/"))
+    }
+
+    @Test
+    fun preferMaxQualityContinuesPastPartialToExactBand() {
+        // preload 只有 360（partial），video_tab 有精确 480 → 应对齐官方切到 480 源
+        fun only360(typed: Boolean = false, videoTab: Boolean = false): String {
+            val list =
+                """[{"video_meta":{"codec_type":"bytevc1","definition":"360p","vwidth":360,"vheight":640},"main_url":"https://example.org/360-only"}]"""
+            val entries = """{"123":{"video_model":{"video_list":$list}}}"""
+            val data = when {
+                videoTab -> """{"video_model_data":$entries}"""
+                typed -> """{"1004":$entries}"""
+                else -> entries
+            }
+            return """{"code":0,"data":$data}"""
+        }
+        val outcomes = mutableListOf<String>()
+        val ladder = MobilePlayback.ladder(
+            "123",
+            device,
+            http(
+                listOf(
+                    only360(typed = true),
+                    inCapHevcModel(videoTab = true),
+                ),
+            ),
+            passthroughSigner,
+            1000,
+            preferMaxQuality = 480,
+            onAttempt = { outcomes += "${it.route}:${it.outcome}" },
+        )
+        assertEquals(480, ladder.renditions.single().quality)
+        assertTrue(outcomes.any { it == "preload:partial" })
+        assertTrue(outcomes.any { it == "video-tab:ok" })
+    }
+
+    @Test
+    fun preferMaxQualityReturnsOverCapAfterAllRoutesExhausted() {
+        val outcomes = mutableListOf<String>()
+        val ladder = MobilePlayback.ladder(
+            "123",
+            device,
+            // 各线路复用「仅 1080」响应；穷尽后回落该阶梯
+            http(listOf(overCapOnlyModel(typed = true))),
+            passthroughSigner,
+            1000,
+            preferMaxQuality = 480,
+            onAttempt = { outcomes += "${it.route}:${it.outcome}" },
+        )
+        assertFalse(ladder.hasPlayableAtOrBelow(480))
+        assertEquals(1080, ladder.renditions.single().quality)
+        assertTrue(outcomes.any { it.endsWith(":over_cap") })
+        assertTrue(outcomes.none { it.endsWith(":ok") })
     }
 
     @Test

@@ -1318,9 +1318,17 @@ class PlayerActivity : WatchDisplayActivity() {
         val playingLabel = activeStreamInfo?.quality?.trim().orEmpty()
             .takeIf { it.isNotEmpty() && it != getString(R.string.cache_ready) }
         binding.qualityButton.text = playingLabel ?: "${currentQuality}p"
-        binding.quality480.isSelected = currentQuality == 480
-        binding.quality720.isSelected = currentQuality == 720
-        binding.quality1080.isSelected = currentQuality == 1080
+        // 只展示当前可播阶梯实际有的档；没有的选项暂时隐藏
+        val visible = QualitySheetOptions.visibleOptions(ladderRenditions.map { it.quality })
+        val chips = listOf(
+            480 to binding.quality480,
+            720 to binding.quality720,
+            1080 to binding.quality1080,
+        )
+        for ((q, view) in chips) {
+            view.visibility = if (q in visible) View.VISIBLE else View.GONE
+            view.isSelected = currentQuality == q
+        }
     }
 
     private fun refreshSpeedUi() {

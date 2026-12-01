@@ -32,6 +32,7 @@ object StreamFailover {
 
     /**
      * 在排除已失败档后选下一档。preferAvc 时先尽 AVC（含降档），再才 HEVC。
+     * @param allowAboveCap 见 [StreamLadder.select]；软解 fragile 路径应传 false。
      * @return null 表示当前策略下已无候选。
      */
     fun pick(
@@ -40,6 +41,7 @@ object StreamFailover {
         excludeKeys: Set<String>,
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
+        allowAboveCap: Boolean = true,
     ): Rendition? {
         if (renditions.isEmpty()) return null
         val pool = renditions.filter { key(it) !in excludeKeys }
@@ -48,6 +50,7 @@ object StreamFailover {
             maxQuality = maxQuality.coerceIn(240, 1080),
             preferAvc = preferAvc,
             avcOnly = avcOnly,
+            allowAboveCap = allowAboveCap,
         )
     }
 
@@ -57,7 +60,15 @@ object StreamFailover {
         excludeKeys: Set<String>,
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
-    ): Boolean = pick(renditions, maxQuality, excludeKeys, preferAvc, avcOnly) != null
+        allowAboveCap: Boolean = true,
+    ): Boolean = pick(
+        renditions = renditions,
+        maxQuality = maxQuality,
+        excludeKeys = excludeKeys,
+        preferAvc = preferAvc,
+        avcOnly = avcOnly,
+        allowAboveCap = allowAboveCap,
+    ) != null
 
     /** 下一档为 HEVC/bytevc1 时，优先走 IJK 软解更安全。 */
     fun shouldPreferIjkSoft(next: Rendition): Boolean = next.isHevc

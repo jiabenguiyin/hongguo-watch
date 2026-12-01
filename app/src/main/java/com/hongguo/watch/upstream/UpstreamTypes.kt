@@ -57,32 +57,43 @@ class StreamLadder(
      * @param preferAvc 默认 true：上限内只要有 AVC 就选 AVC（手表 SoC 上 HEVC 硬解常有声无画）。
      * @param avcOnly 硬性只选 AVC/H.264；无 AVC 时返回 null，**绝不**回落 bytevc1/HEVC。
      *   上限内无 AVC 时会降清晰度（或在全阶梯中取最接近上限的 AVC 档）。
+     * @param allowAboveCap 上限内无可用档时是否允许越级选更高 rung。
+     *   fragileSoc+软解+cap≤480 必须为 false，避免「低档全 DROP 后默默 1080 软解」。
      */
     fun select(
         maxQuality: Int,
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
+        allowAboveCap: Boolean = true,
         supported: (Rendition) -> Boolean = { true },
     ): Rendition? {
         val pool = renditions.filter(supported)
         if (pool.isEmpty()) return null
         if (avcOnly) {
-            return pickAvc(pool, maxQuality)
+            return pickAvc(pool, maxQuality, allowAboveCap)
         }
         if (preferAvc) {
-            pickAvc(pool, maxQuality)?.let { return it }
+            pickAvc(pool, maxQuality, allowAboveCap)?.let { return it }
         }
-        return pick(pool, maxQuality)
+        return pick(pool, maxQuality, allowAboveCap)
     }
 
     /** 仅 AVC：先上限内最高，再降档；没有 AVC 则 null。 */
-    private fun pickAvc(pool: List<Rendition>, maxQuality: Int): Rendition? {
+    private fun pickAvc(
+        pool: List<Rendition>,
+        maxQuality: Int,
+        allowAboveCap: Boolean,
+    ): Rendition? {
         val avc = pool.filter { it.isAvc }
         if (avc.isEmpty()) return null
-        return pick(avc, maxQuality)
+        return pick(avc, maxQuality, allowAboveCap)
     }
 
-    private fun pick(candidates: List<Rendition>, maxQuality: Int): Rendition? {
+    private fun pick(
+        candidates: List<Rendition>,
+        maxQuality: Int,
+        allowAboveCap: Boolean,
+    ): Rendition? {
         if (candidates.isEmpty()) return null
         // 1) 上限内最高档
         candidates.filter { it.quality in 1..maxQuality }.maxWithOrNull(byQualityThenAvc)
@@ -90,7 +101,8 @@ class StreamLadder(
         // 2) 无明确清晰度的兼容档
         candidates.filter { it.quality <= 0 }.maxWithOrNull(byQualityThenAvc)
             ?.let { return it }
-        // 3) 上限内没有 → 取超过上限中最接近的一档（宁可略高也不丢 AVC）
+        // 3) 上限内没有 → 仅在允许越级时取超过上限中最接近的一档
+        if (!allowAboveCap) return null
         candidates.filter { it.quality > maxQuality }.minWithOrNull(compareBy { it.quality })
             ?.let { return it }
         return candidates.maxWithOrNull(byQualityThenAvc)

@@ -545,7 +545,20 @@ class DetailActivity : WatchDisplayActivity() {
                 return@launch
             }
             val userMax = settings.maxQualityNow()
-            val effectiveMax = WatchDecodePolicy.effectiveMaxQuality(this@DetailActivity, userMax)
+            val softDecode = WatchDecodePolicy.resolveSoftDecode(
+                this@DetailActivity,
+                settings.decodePathNow(),
+            )
+            val effectiveMax = WatchDecodePolicy.effectiveMaxQuality(
+                this@DetailActivity,
+                userMax,
+                softDecode = softDecode,
+            )
+            val allowAboveCap = WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = softDecode,
+                fragileSoc = WatchDecodePolicy.isFragileSoc(),
+                effectiveMaxQuality = effectiveMax,
+            )
             val queuedIds = ArrayList<String>(pending.size)
             var lastError: String? = null
             for (ep in pending) {
@@ -560,6 +573,7 @@ class DetailActivity : WatchDisplayActivity() {
                         episodeId = ep.id,
                         preferAvc = true,
                         maxHeight = effectiveMax,
+                        allowAboveCap = allowAboveCap,
                     )
                     videoCache.enqueue(
                         request = VideoCacheRequest(

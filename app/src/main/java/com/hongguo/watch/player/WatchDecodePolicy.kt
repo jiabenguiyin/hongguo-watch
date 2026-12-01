@@ -127,6 +127,20 @@ object WatchDecodePolicy {
         }
     }
 
+    /**
+     * fragileSoc + 软解 + 有效 cap≤480：禁止「低档全 DROP 后只剩更高 rung」越级软解。
+     * 例如 360–720 全是 bytevc2、仅剩 1080 bytevc1 时，不得默默选「1080p（兼容）」硬扛。
+     * 其它设备 / 硬解 / 用户有效上限已高于默认 cap 时，仍可略高兼容。
+     */
+    fun allowAboveCapEscalation(
+        softDecode: Boolean,
+        fragileSoc: Boolean = isFragileSoc(),
+        effectiveMaxQuality: Int,
+    ): Boolean {
+        if (!fragileSoc || !softDecode) return true
+        return effectiveMaxQuality > FRAGILE_DEFAULT_MAX_QUALITY
+    }
+
     /** IJK 软解在脆弱 SoC 上减轻解码/缓冲压力（丢帧；不砍默认清晰度）。 */
     fun preferLightIjkSoftLoad(context: Context, softDecode: Boolean): Boolean =
         softDecode && (isFragileSoc() || shouldPreferSoftwareDecode(context))

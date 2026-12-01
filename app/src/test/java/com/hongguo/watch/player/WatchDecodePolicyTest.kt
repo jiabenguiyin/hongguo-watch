@@ -122,4 +122,44 @@ class WatchDecodePolicyTest {
             WatchDecodePolicy.SOFT_LAG_STEP_DOWN_QUALITY,
         )
     }
+
+    @Test
+    fun softFragileRefusesAboveCapEscalationAt480() {
+        org.junit.Assert.assertFalse(
+            WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = true,
+                fragileSoc = true,
+                effectiveMaxQuality = 480,
+            ),
+        )
+        org.junit.Assert.assertFalse(
+            WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = true,
+                fragileSoc = true,
+                effectiveMaxQuality = 360,
+            ),
+        )
+        // 硬解 / 非 fragile / 有效上限已高于默认 cap → 仍可略高兼容
+        org.junit.Assert.assertTrue(
+            WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = false,
+                fragileSoc = true,
+                effectiveMaxQuality = 480,
+            ),
+        )
+        org.junit.Assert.assertTrue(
+            WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = true,
+                fragileSoc = false,
+                effectiveMaxQuality = 480,
+            ),
+        )
+        org.junit.Assert.assertTrue(
+            WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = true,
+                fragileSoc = true,
+                effectiveMaxQuality = 720,
+            ),
+        )
+    }
 }

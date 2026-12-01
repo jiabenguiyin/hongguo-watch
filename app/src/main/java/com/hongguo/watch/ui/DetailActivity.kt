@@ -27,6 +27,7 @@ import com.hongguo.watch.data.CoverUrls
 import com.hongguo.watch.data.cache.VideoCacheManager
 import com.hongguo.watch.data.cache.VideoCachePriority
 import com.hongguo.watch.data.cache.VideoCacheRequest
+import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.databinding.ActivityDetailBinding
@@ -181,9 +182,10 @@ class DetailActivity : WatchDisplayActivity() {
         WatchUi.applySafePadding(binding.detailRoot, topChrome = binding.detailToolbar)
         TimeLockGate.enforceIfBlocked(this, container.timeLock)
         lifecycleScope.launch {
+            // 从播放页返回时重读本地历史，续播芯片/选中集才跟最新进度对齐。
+            refreshResumeProgress()
             refreshFavoriteUi()
             refreshDownloadChrome()
-            submitEpisodes()
         }
         ensureDownloadStatusPolling()
     }
@@ -222,20 +224,9 @@ class DetailActivity : WatchDisplayActivity() {
                     if (episodes.size >= 20) R.string.detail_meta_done else R.string.detail_meta_ongoing,
                     episodes.size.coerceAtLeast(episodeCount),
                 )
-                val history = repo.historyFor(seriesId)
-                resumeEpisodeId = history?.episodeId
-                resumePositionMs = repo.resumePositionMs(history)
-                binding.continueButton.visibility =
-                    if (history != null && episodes.isNotEmpty()) View.VISIBLE else View.GONE
-                if (history != null) {
-                    binding.continueButton.text =
-                        getString(R.string.continue_watch) + " · ${history.episodeNumber}"
-                }
                 episodePages = EpisodeExpandPolicy.pages(episodes)
-                selectedRangeIndex = EpisodeExpandPolicy.pageIndexForEpisode(
-                    history?.episodeNumber ?: 1,
-                    episodePages,
-                )
+                val history = repo.historyFor(seriesId)
+                applyResumeHistory(history, updateRange = true)
                 binding.expandToggle.visibility =
                     if (EpisodeExpandPolicy.shouldShowExpand(episodes.size)) View.VISIBLE else View.GONE
                 if (!EpisodeExpandPolicy.shouldShowExpand(episodes.size)) {
@@ -266,6 +257,49 @@ class DetailActivity : WatchDisplayActivity() {
             } finally {
                 binding.loading.visibility = View.GONE
             }
+        }
+    }
+
+    /** 从 Room 重载本剧观看进度，供返回详情 / 初次 loadDetail 共用。 */
+    private suspend fun refreshResumeProgress() {
+        if (seriesId.isBlank() || episodes.isEmpty()) return
+        val history = repo.historyFor(seriesId)
+        val previousEpisodeId = resumeEpisodeId
+        val previousPosition = resumePositionMs
+        applyResumeHistory(history, updateRange = episodesExpanded)
+        submitEpisodes()
+        if (resumeEpisodeId != previousEpisodeId || resumePositionMs != previousPosition) {
+            scrollEpisodesToResume()
+        }
+    }
+
+    private fun applyResumeHistory(
+        history: WatchHistoryEntity?,
+        updateRange: Boolean,
+    ) {
+        resumeEpisodeId = history?.episodeId
+        resumePositionMs = repo.resumePositionMs(history)
+        if (history != null && episodes.isNotEmpty()) {
+            binding.continueButton.visibility = View.VISIBLE
+            binding.continueButton.text = DetailResumePolicy.continueButtonText(
+                continueLabel = getString(R.string.continue_watch),
+                episodeNumber = history.episodeNumber,
+                percent = HistoryFilterPolicy.coverProgressPercent(
+                    history,
+                    ContentRepository.episodeTotal(episodeCount, episodes.size).takeIf { it > 0 },
+                ),
+                progressMeta = { ep, pct -> getString(R.string.progress_meta, ep, pct) },
+            )
+            if (updateRange && episodePages.isNotEmpty()) {
+                selectedRangeIndex = EpisodeExpandPolicy.pageIndexForEpisode(
+                    history.episodeNumber,
+                    episodePages,
+                )
+                if (episodesExpanded) renderEpisodeRanges()
+            }
+        } else {
+            binding.continueButton.visibility = View.GONE
+            binding.continueButton.text = getString(R.string.continue_watch)
         }
     }
 

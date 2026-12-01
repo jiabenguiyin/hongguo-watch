@@ -78,6 +78,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -2576,7 +2577,11 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private var lastHistoryWriteMs = 0L
 
-    private fun saveProgress(force: Boolean = false) {
+    /**
+     * @param blocking 同步落本地库。返回下层页时 onResume 早于本页 onStop，
+     * 必须在 onPause 阻塞写完，否则详情/历史会读到旧进度。
+     */
+    private fun saveProgress(force: Boolean = false, blocking: Boolean = false) {
         if (!hasActiveEngine()) return
         val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
         val episodeNumber = episodeNumbers.getOrNull(episodeIndex) ?: (episodeIndex + 1)
@@ -2585,7 +2590,7 @@ class PlayerActivity : WatchDisplayActivity() {
         lastHistoryWriteMs = now
         val position = activePosition()
         val duration = activeDuration()
-        lifecycleScope.launch {
+        val write: suspend () -> Unit = {
             repo.saveProgress(
                 seriesId = seriesId,
                 seriesTitle = seriesTitle,
@@ -2598,6 +2603,15 @@ class PlayerActivity : WatchDisplayActivity() {
                 episodeCount = episodeIds.size,
                 forceCloudSync = force,
             )
+        }
+        if (blocking) {
+            runBlocking {
+                runCatching { write() }
+            }
+        } else {
+            lifecycleScope.launch {
+                runCatching { write() }
+            }
         }
     }
 
@@ -2642,6 +2656,12 @@ class PlayerActivity : WatchDisplayActivity() {
             syncPlaybackPower()
         }
         syncPlaybackPower()
+    }
+
+    override fun onPause() {
+        // 下层 Activity.onResume 早于本页 onStop；此处同步落盘，详情/历史才能读到最新进度。
+        saveProgress(force = true, blocking = true)
+        super.onPause()
     }
 
     override fun onStop() {

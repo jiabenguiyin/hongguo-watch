@@ -360,8 +360,9 @@
     <string name="quality">清晰度</string>
     <string name="quality_sheet_title">清晰度（默认 480p）</string>
     <string name="danmaku_toggle">弹幕</string>
-    <string name="danmaku_on">弹幕开</string>
-    <string name="danmaku_off">弹幕关</string>
+    <string name="danmaku_glyph">弹</string>
+    <string name="danmaku_on">弹幕已开</string>
+    <string name="danmaku_off">弹幕已关</string>
     <string name="cd_danmaku_toggle">开关弹幕</string>
     <string name="player_retry_compat">画面异常，正在切换兼容解码…</string>
     <string name="player_failover_stream">播放异常，正在切换至 %1$s…</string>

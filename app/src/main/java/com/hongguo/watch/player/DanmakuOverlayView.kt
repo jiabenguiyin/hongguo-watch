@@ -20,12 +20,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
 ) : View(context, attrs) {
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        // DEFAULT 便于系统 ColorEmoji 替补；过粗的 faux-bold 在部分 SoC 上会吃掉表情色字
+        typeface = Typeface.DEFAULT_BOLD
         style = Paint.Style.FILL
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        typeface = Typeface.DEFAULT_BOLD
         style = Paint.Style.STROKE
         strokeWidth = 2.5f * resources.displayMetrics.density
         strokeJoin = Paint.Join.ROUND

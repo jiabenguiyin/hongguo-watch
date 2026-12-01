@@ -151,7 +151,10 @@ class TimedComments(
         }
 
         fun sanitizeText(raw: String): String =
-            raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " ")
+            DanmakuEmoji.displayText(
+                raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " "),
+            )
+                .replace(Regex("\\s{2,}"), " ")
                 .trim()
                 .take(MAX_TEXT_LEN)
     }

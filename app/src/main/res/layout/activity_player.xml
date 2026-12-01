@@ -346,18 +346,40 @@
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta" />
 
-                <TextView
+                <!-- 弹幕开关：白色「弹」字 + 开态绿勾；勿用「弹幕开/关」长文案 -->
+                <FrameLayout
                     android:id="@+id/danmakuButton"
-                    android:layout_width="wrap_content"
+                    android:layout_width="36dp"
                     android:layout_height="36dp"
                     android:layout_marginStart="2dp"
-                    android:background="@drawable/bg_player_pill"
-                    android:gravity="center"
-                    android:minWidth="40dp"
-                    android:paddingHorizontal="6dp"
-                    android:text="@string/danmaku_toggle"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_meta" />
+                    android:background="@drawable/bg_control_button"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_danmaku_toggle"
+                    android:focusable="true">
+
+                    <TextView
+                        android:id="@+id/danmakuGlyph"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:includeFontPadding="false"
+                        android:text="@string/danmaku_glyph"
+                        android:textColor="@android:color/white"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/danmakuOnBadge"
+                        android:layout_width="11dp"
+                        android:layout_height="11dp"
+                        android:layout_gravity="bottom|end"
+                        android:layout_marginEnd="2dp"
+                        android:layout_marginBottom="2dp"
+                        android:contentDescription="@null"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_danmaku_check_badge"
+                        android:visibility="gone" />
+                </FrameLayout>
 
                 <!-- 离线下载改由详情页发起；保留 id 以免旧布局绑定断裂 -->
                 <TextView

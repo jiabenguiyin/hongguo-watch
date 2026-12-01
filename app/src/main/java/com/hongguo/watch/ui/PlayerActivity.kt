@@ -2522,8 +2522,11 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun applyDanmakuPreferences() {
         val active = danmakuActive()
-        binding.danmakuButton.text = getString(if (active) R.string.danmaku_on else R.string.danmaku_off)
-        binding.danmakuButton.alpha = if (active) 1f else 0.55f
+        binding.danmakuGlyph.alpha = if (active) 1f else 0.55f
+        binding.danmakuOnBadge.visibility = if (active) View.VISIBLE else View.GONE
+        binding.danmakuButton.contentDescription = getString(
+            if (active) R.string.danmaku_on else R.string.danmaku_off,
+        )
         binding.danmakuOverlay.setDrawingEnabled(active)
         val baseSp = resources.getDimension(R.dimen.watch_meta)
         val textPx = baseSp * danmakuTextScale * 1.15f

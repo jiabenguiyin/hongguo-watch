@@ -6,6 +6,13 @@
 网络层复用本仓 `AppSourceClient` 已登记身份与 `Signer`（`comment_source=601`），
 不引入 FlameMaster、不移植 CommentSignature 占位身份路径。产品文案不出现第三方终端品牌名。
 
+2026-12-01：弹幕表情短码。上游弹幕正文为 `[笑哭]` / `【赞】` 一类**中文名方括号标签**（非
+unicode 短码、非官方原贴图文件名）。映射表移植自
+[charlie901208/HGTV](https://github.com/charlie901208/HGTV) `DanmakuEmoji`
+（GPL-3.0-only；与 N3urda/hongguoTV `CommentEmoji` 同源短码族）。手表为省体积**不打包**
+Fluent Emoji webp，改为替换成 Unicode 字形由系统字体绘制；未知表情名剥掉占位。官方
+红果 App APK 在本环境无可读资源包（占位文件为空），未从官方二进制提取贴图。
+
 2026-11-23：默认播放签名对齐
 [N3urda/hongguoTV kotlin-v0.16.14](https://github.com/N3urda/hongguoTV/releases/tag/kotlin-v0.16.14)
 （GPL-3.0）：纯 Kotlin Medusa V5（`V5Constants.field21 = 312`），保留

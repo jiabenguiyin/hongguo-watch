@@ -926,6 +926,8 @@ class MobilePlaybackTest {
         assertTrue(ladder.hasPreferredPlayable(480))
         assertEquals(480, ladder.renditions.single().quality)
         assertEquals("https://example.org/480-hevc", ladder.renditions.single().url)
+        // 合并 preload 声明档（含 bytevc2 DROP）+ video_tab 480
+        assertTrue(ladder.offeredQualities().containsAll(setOf(360, 480, 1080)))
         assertTrue(outcomes.any { it == "preload:over_cap" })
         assertTrue(outcomes.any { it == "video-tab:ok" })
         assertEquals("/novel/player/multi_video_model/preload/v1", paths.first())

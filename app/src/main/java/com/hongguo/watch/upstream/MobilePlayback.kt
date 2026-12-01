@@ -170,6 +170,16 @@ internal object MobilePlayback {
         var overCapFallback: Pair<Route, StreamLadder>? = null
         /** 有 ≤cap 可播但未命中目标档：继续换源，保留目前最好的阶梯。 */
         var partialFallback: Pair<Route, StreamLadder>? = null
+        /** 各线路声明过的 definition（含 bytevc2 DROP），供面板「有档才显示」。 */
+        val offeredAcc = linkedSetOf<Int>()
+        fun rememberOffered(ladder: StreamLadder) {
+            offeredAcc += ladder.offeredQualities()
+        }
+        fun finish(route: Route, ladder: StreamLadder): StreamLadder {
+            rememberOffered(ladder)
+            onRoute(route.tag)
+            return ladder.withExtraOffered(offeredAcc)
+        }
         fun report(
             route: Route,
             outcome: String,
@@ -260,14 +270,14 @@ internal object MobilePlayback {
                             registerCookies = cookies,
                         )
                 }
+                rememberOffered(ladder)
                 // 官方：need_all_video_definition 一次拿全档，客户端按 definition 切。
                 // 手表不支持 bytevc2：某源低清 DROP、只剩更高 rung → 换线路要目标档可播源。
                 if (preferMaxQuality > 0) {
                     when {
                         ladder.hasPreferredPlayable(preferMaxQuality) -> {
                             report(route, "ok", start, 200)
-                            onRoute(route.tag)
-                            return ladder
+                            return finish(route, ladder)
                         }
                         ladder.hasPlayableAtOrBelow(preferMaxQuality) -> {
                             report(route, "partial", start, 200)
@@ -290,8 +300,7 @@ internal object MobilePlayback {
                     }
                 }
                 report(route, "ok", start, 200)
-                onRoute(route.tag)
-                return ladder
+                return finish(route, ladder)
             } catch (e: EmptyPlaybackResponseException) {
                 emptyRoutes[route] = e
                 report(route, "empty", start, 200)
@@ -318,12 +327,10 @@ internal object MobilePlayback {
         }
         // 优先回落「有 ≤cap 可播」的最好阶梯；再才是仅更高 rung（上层 soft/fragile 可拒绝）
         partialFallback?.let { (route, ladder) ->
-            onRoute(route.tag)
-            return ladder
+            return finish(route, ladder)
         }
         overCapFallback?.let { (route, ladder) ->
-            onRoute(route.tag)
-            return ladder
+            return finish(route, ladder)
         }
         val emptyFailure = if (emptyRoutes.isEmpty()) {
             null

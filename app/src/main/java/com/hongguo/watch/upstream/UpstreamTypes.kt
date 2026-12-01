@@ -44,6 +44,8 @@ data class Rendition(
 class StreamLadder(
     val renditions: List<Rendition>,
     val diag: List<LadderEntryDiag> = emptyList(),
+    /** 多线路换源时合并的其它源声明 definition（含 DROP）。 */
+    private val extraOffered: Set<Int> = emptySet(),
 ) {
     fun parseResult(): LadderParseResult = LadderParseResult(renditions, diag)
 
@@ -71,10 +73,21 @@ class StreamLadder(
         return renditions.any { it.quality in band }
     }
 
-    /** 上游模型声明过的清晰度（KEEP+DROP），用于画质面板「有档才显示」。 */
-    fun offeredQualities(): Set<Int> =
-        diag.asSequence().map { it.quality }.filter { it > 0 }.toSet()
-            .ifEmpty { renditions.asSequence().map { it.quality }.filter { it > 0 }.toSet() }
+    /** 上游模型声明过的清晰度（KEEP+DROP+多线路合并），用于画质面板「有档才显示」。 */
+    fun offeredQualities(): Set<Int> {
+        val fromDiag = diag.asSequence().map { it.quality }.filter { it > 0 }
+        val fromKeep = renditions.asSequence().map { it.quality }.filter { it > 0 }
+        return (fromDiag + fromKeep + extraOffered.asSequence()).toSet()
+    }
+
+    /** 合并其它线路声明过的 definition，不改可播 KEEP 列表。 */
+    fun withExtraOffered(extra: Collection<Int>): StreamLadder {
+        val add = extra.asSequence().filter { it > 0 }.toSet()
+        if (add.isEmpty()) return this
+        val known = offeredQualities()
+        if (add.all { it in known }) return this
+        return StreamLadder(renditions, diag, extraOffered + add)
+    }
 
     companion object {
         /** 同池内：清晰度优先，其次 AVC 优于 HEVC/其它。 */

@@ -709,7 +709,13 @@ class AppSourceClient(
                     "没有可播放清晰度（上限 ${capped}p）"
             }
             PlayerDiagLog.e("fetchStream select failed: $msg")
-            throw NoPlayableRenditionException(msg, renditions)
+            throw NoPlayableRenditionException(
+                msg,
+                renditions,
+                offeredQualities.ifEmpty {
+                    renditions.map { it.quality }.filter { it > 0 }.distinct().sorted()
+                },
+            )
         }
 
         if (avcOnly && !selected.isAvc) {

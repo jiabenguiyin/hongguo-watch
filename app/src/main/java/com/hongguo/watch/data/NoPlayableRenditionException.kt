@@ -6,4 +6,6 @@ import com.hongguo.watch.upstream.Rendition
 class NoPlayableRenditionException(
     message: String,
     val renditions: List<Rendition>,
+    /** 上游声明过的清晰度（含 DROP），供画质面板保留「有档」选项。 */
+    val offeredQualities: List<Int> = emptyList(),
 ) : IllegalStateException(message)

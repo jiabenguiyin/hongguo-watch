@@ -1655,7 +1655,11 @@ class PlayerActivity : WatchDisplayActivity() {
                     e.renditions.isNotEmpty()
                 ) {
                     ladderRenditions = e.renditions
+                    if (e.offeredQualities.isNotEmpty()) {
+                        ladderOfferedQualities = e.offeredQualities
+                    }
                     ladderEpisodeId = episodeId
+                    refreshQualityUi()
                 }
                 // 无可用 ≤cap 档（含 soft/fragile 拒绝越级）：解码回退帮不上，直接提示
                 val refuseOverCapSelect = e is NoPlayableRenditionException &&

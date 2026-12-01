@@ -15,7 +15,7 @@ class UpdateMirrorPolicyTest {
     }
 
     @Test
-    fun normalizeDefaultsToGhfastAndRejectsNonFullPass() {
+    fun normalizeDefaultsToAkaereAndRejectsNonCatalog() {
         assertEquals(
             UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
             UpdateMirrorPolicy.normalizeMirrorBase(null),
@@ -28,7 +28,7 @@ class UpdateMirrorPolicyTest {
             UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
             UpdateMirrorPolicy.normalizeMirrorBase("https://evil.example/"),
         )
-        // 历史 meali / 非全过源不再在目录内，回落默认
+        // 历史 meali / 已废 ghfast 不再在目录内，回落默认
         assertEquals(
             UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
             UpdateMirrorPolicy.normalizeMirrorBase("https://gh.meali.top/"),
@@ -37,6 +37,10 @@ class UpdateMirrorPolicyTest {
             UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
             UpdateMirrorPolicy.normalizeMirrorBase("jiashu.1win.eu.org"),
         )
+        assertEquals(
+            UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
+            UpdateMirrorPolicy.normalizeMirrorBase("https://ghfast.top/"),
+        )
     }
 
     @Test
@@ -44,12 +48,12 @@ class UpdateMirrorPolicyTest {
         val apk =
             "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/hongguo-watch-0.5.8-arm64-v8a.apk"
         assertEquals(
-            "https://ghfast.top/$apk",
+            "https://cdn.akaere.online/$apk",
             UpdateMirrorPolicy.rewrite(apk, UpdateMirrorPolicy.DEFAULT_MIRROR_BASE),
         )
         assertEquals(
-            "https://cdn.akaere.online/$apk",
-            UpdateMirrorPolicy.rewrite(apk, "https://cdn.akaere.online/"),
+            "https://gh.monlor.com/$apk",
+            UpdateMirrorPolicy.rewrite(apk, "https://gh.monlor.com/"),
         )
     }
 
@@ -57,8 +61,8 @@ class UpdateMirrorPolicyTest {
     fun rewriteDoesNotDoubleWrap() {
         val apk =
             "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/a.apk"
-        val once = UpdateMirrorPolicy.rewrite(apk, "https://ghfast.top/")
-        assertEquals(once, UpdateMirrorPolicy.rewrite(once, "https://ghfast.top/"))
+        val once = UpdateMirrorPolicy.rewrite(apk, "https://cdn.akaere.online/")
+        assertEquals(once, UpdateMirrorPolicy.rewrite(once, "https://cdn.akaere.online/"))
     }
 
     @Test
@@ -75,7 +79,6 @@ class UpdateMirrorPolicyTest {
         )
         assertEquals(
             listOf(
-                "https://ghfast.top/$apk",
                 "https://cdn.akaere.online/$apk",
                 "https://gh.monlor.com/$apk",
                 "https://fastgit.cc/$apk",
@@ -88,6 +91,7 @@ class UpdateMirrorPolicyTest {
             ),
             urls,
         )
+        assertFalse(urls.any { it.contains("ghfast.top") })
         assertFalse(urls.any { it.contains("gh.meali.top") })
         assertFalse(urls.any { it.contains("jiashu.1win.eu.org") })
         assertFalse(urls.any { it.contains("ghproxy.imciel.com") })
@@ -127,13 +131,13 @@ class UpdateMirrorPolicyTest {
                 "https://ghproxy.imciel.com/$api",
                 "https://gh-proxy.com/$api",
                 "https://cdn.gh-proxy.com/$api",
-                "https://ghfast.top/$api",
                 "https://gh.ddlc.top/$api",
                 "https://gh.monlor.com/$api",
                 api,
             ),
             urls,
         )
+        assertFalse(urls.any { it.contains("ghfast.top") })
         assertFalse(urls.any { it.contains("gh.meali.top") })
         assertFalse(urls.any { it.contains("jiashu.1win.eu.org") })
         assertEquals(api, urls.last())
@@ -148,7 +152,7 @@ class UpdateMirrorPolicyTest {
         val urls = UpdateMirrorPolicy.apiCandidateUrls(
             UpdateMirrorPolicy.Preference(
                 mode = UpdateMirrorPolicy.Mode.AUTO,
-                mirrorBase = "https://cdn.akaere.online/",
+                mirrorBase = "https://gh.monlor.com/",
             ),
             api,
         )
@@ -171,10 +175,9 @@ class UpdateMirrorPolicyTest {
     }
 
     @Test
-    fun catalogIsExactlyShanghaiFullPassNine() {
+    fun catalogIsShanghaiFullPassWithoutGhfast() {
         assertEquals(
             listOf(
-                "ghfast.top",
                 "cdn.akaere.online",
                 "gh.monlor.com",
                 "fastgit.cc",
@@ -186,10 +189,13 @@ class UpdateMirrorPolicyTest {
             ),
             UpdateMirrorPolicy.PROXY_NODE_KEYS,
         )
-        assertEquals("ghfast.top", UpdateMirrorPolicy.PROXY_NODE_KEYS.first())
-        assertEquals(9, UpdateMirrorPolicy.BUILT_IN_NODES.size)
+        assertEquals("cdn.akaere.online", UpdateMirrorPolicy.PROXY_NODE_KEYS.first())
+        assertEquals(8, UpdateMirrorPolicy.BUILT_IN_NODES.size)
+        assertFalse(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("ghfast.top"))
         assertFalse(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("gh.meali.top"))
         assertFalse(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("ghproxy.imciel.com"))
+        assertTrue(UpdateMirrorPolicy.APK_ONLY_MIRROR_KEYS.contains("ghfast.top"))
+        assertFalse(UpdateMirrorPolicy.API_PROXY_KEYS.contains("ghfast.top"))
         assertFalse(UpdateMirrorPolicy.isGithubFamilyUrl("https://example.com/a.apk"))
         assertTrue(
             UpdateMirrorPolicy.isGithubFamilyUrl(
@@ -235,7 +241,7 @@ class UpdateMirrorPolicyTest {
             ),
         )
         assertEquals(
-            "ghfast.top",
+            "cdn.akaere.online",
             UpdateMirrorPolicy.displayLabel(
                 UpdateMirrorPolicy.Preference(
                     UpdateMirrorPolicy.Mode.AUTO,

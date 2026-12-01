@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.hongguo.watch.player
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.util.AttributeSet
+import android.view.View
+import kotlin.math.roundToInt
+
+/**
+ * 超轻量 Canvas 弹幕层：不可点击，不抢手势。
+ * 仅绘制当前时间窗内可见条目；暂停时冻结（由外部停止 invalidate）。
+ */
+class DanmakuOverlayView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+) : View(context, attrs) {
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        // DEFAULT 便于系统 ColorEmoji 替补；过粗的 faux-bold 在部分 SoC 上会吃掉表情色字
+        typeface = Typeface.DEFAULT_BOLD
+        style = Paint.Style.FILL
+    }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        typeface = Typeface.DEFAULT_BOLD
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * resources.displayMetrics.density
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private var scheduled: List<ScheduledDanmaku> = emptyList()
+    private var clockPositionMs: Long = 0L
+    private var region = DanmakuRegion(0, 0)
+    private var laneCount = 0
+    private var textHeightPx = 0
+    private var lineHeightPx = 0
+    private var opacity = 0.85f
+    private var drawing = true
+
+    init {
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    fun setStyle(textSizePx: Float, opacity: Float) {
+        val size = textSizePx.coerceIn(10f, 48f)
+        textPaint.textSize = size
+        strokePaint.textSize = size
+        this.opacity = opacity.coerceIn(0.3f, 1f)
+        val alpha = (255 * this.opacity).roundToInt().coerceIn(0, 255)
+        textPaint.alpha = alpha
+        strokePaint.alpha = alpha
+        textHeightPx = (size * 1.15f).roundToInt().coerceAtLeast(1)
+        lineHeightPx = (size * 1.35f).roundToInt().coerceAtLeast(textHeightPx)
+        invalidate()
+    }
+
+    fun setRegion(region: DanmakuRegion, lanes: Int) {
+        this.region = region
+        this.laneCount = lanes.coerceAtLeast(0)
+        invalidate()
+    }
+
+    fun setScheduled(items: List<ScheduledDanmaku>) {
+        scheduled = items
+        invalidate()
+    }
+
+    fun setClockPosition(timeMs: Long) {
+        clockPositionMs = timeMs
+        invalidate()
+    }
+
+    fun setDrawingEnabled(enabled: Boolean) {
+        drawing = enabled
+        if (!enabled) {
+            scheduled = emptyList()
+        }
+        invalidate()
+    }
+
+    fun measureTextWidth(text: String): Float = textPaint.measureText(text)
+
+    fun textHeightPx(): Int = textHeightPx.coerceAtLeast(1)
+
+    fun lineHeightPx(): Int = lineHeightPx.coerceAtLeast(textHeightPx())
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!drawing || scheduled.isEmpty() || laneCount <= 0 || region.heightPx <= 0) return
+        val w = width
+        if (w <= 0) return
+        val time = clockPositionMs
+        var drawn = 0
+        // 从可能仍在屏上的条目扫起：start 不晚于 now，且 end 晚于 now
+        val startIndex = DanmakuLayout.firstStartingAfter(scheduled, time - 30_000L)
+            .coerceIn(0, scheduled.size)
+        for (i in startIndex until scheduled.size) {
+            if (drawn >= DanmakuLayout.MAX_ON_SCREEN) break
+            val item = scheduled[i]
+            if (item.startMs > time) break
+            if (item.endMs <= time) continue
+            if (item.lane !in 0 until laneCount) continue
+            val x = item.xAt(time, w)
+            if (x + item.widthPx < 0f || x > w) continue
+            val y = region.topPx + item.lane * lineHeightPx() + textHeightPx()
+            canvas.drawText(item.text, x, y.toFloat(), strokePaint)
+            canvas.drawText(item.text, x, y.toFloat(), textPaint)
+            drawn++
+        }
+    }
+}

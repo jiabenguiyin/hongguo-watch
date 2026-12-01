@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.hongguo.watch.player
+
+import com.hongguo.watch.upstream.DanmakuItem
+import com.hongguo.watch.upstream.DanmakuWindow
+import com.hongguo.watch.upstream.TimedCommentWindows
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * 播放器侧弹幕会话：窗口预取、合并、限流；关则不拉。
+ */
+class DanmakuSession(
+    private val scope: CoroutineScope,
+    private val fetch: suspend (seriesId: String, episodeId: String, startMs: Long, durationMs: Long, cursor: String) -> DanmakuWindow,
+) {
+    private val mutex = Mutex()
+    private var seriesId = ""
+    private var episodeId = ""
+    private var durationMs = 90_000L
+    private var enabled = false
+    private var windows = mutableListOf<DanmakuWindow>()
+    private var items = mutableListOf<DanmakuItem>()
+    private var fetchJob: Job? = null
+    private var lastFetchErrorAt = 0L
+    private var onItemsChanged: ((List<DanmakuItem>) -> Unit)? = null
+
+    /** 单集内存条数上限（手表保护）。 */
+    private val maxItems = 480
+
+    fun setOnItemsChanged(listener: ((List<DanmakuItem>) -> Unit)?) {
+        onItemsChanged = listener
+    }
+
+    fun bindEpisode(seriesId: String, episodeId: String, durationMs: Long) {
+        val dur = durationMs.coerceIn(1_000L, 86_400_000L)
+        if (this.seriesId == seriesId && this.episodeId == episodeId && this.durationMs == dur) {
+            return
+        }
+        clear()
+        this.seriesId = seriesId
+        this.episodeId = episodeId
+        this.durationMs = dur
+    }
+
+    fun setEnabled(enabled: Boolean) {
+        if (this.enabled == enabled) return
+        this.enabled = enabled
+        if (!enabled) {
+            fetchJob?.cancel()
+            fetchJob = null
+            clear()
+        }
+    }
+
+    fun clear() {
+        fetchJob?.cancel()
+        fetchJob = null
+        windows.clear()
+        items.clear()
+        onItemsChanged?.invoke(emptyList())
+    }
+
+    fun currentItems(): List<DanmakuItem> = items.toList()
+
+    fun tick(positionMs: Long) {
+        if (!enabled || seriesId.isBlank() || episodeId.isBlank()) return
+        val need = TimedCommentWindows.next(windows, positionMs, durationMs) ?: return
+        if (fetchJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        if (now - lastFetchErrorAt < 4_000L) return
+        // MVP：按覆盖缺口拉窗；窗内 hasMore 翻页留稳健里程碑。首拉用空 cursor。
+        val requestCursor = ""
+        fetchJob = scope.launch {
+            try {
+                val window = withContext(Dispatchers.IO) {
+                    fetch(seriesId, episodeId, need, durationMs, requestCursor)
+                }
+                mutex.withLock {
+                    if (!enabled || this@DanmakuSession.episodeId != episodeId) return@withLock
+                    // 同起点覆盖：替换；否则追加
+                    val idx = windows.indexOfFirst { it.startMs == window.startMs && it.nextMs == window.nextMs }
+                    if (idx >= 0) windows[idx] = window else windows += window
+                    windows.sortBy { it.startMs }
+                    mergeItems(window.items)
+                    onItemsChanged?.invoke(items.toList())
+                }
+            } catch (_: Exception) {
+                lastFetchErrorAt = System.currentTimeMillis()
+            }
+        }
+    }
+
+    private fun mergeItems(incoming: List<DanmakuItem>) {
+        if (incoming.isEmpty()) return
+        val seen = items.mapTo(HashSet()) { it.id }
+        for (item in incoming) {
+            if (!seen.add(item.id)) continue
+            items += item
+        }
+        if (items.size > maxItems) {
+            // 低端限流：按时间排序后保留中段附近配额
+            items.sortBy { it.timeMs }
+            val drop = items.size - maxItems
+            repeat(drop) { items.removeAt(0) }
+        } else {
+            items.sortBy { it.timeMs }
+        }
+    }
+}

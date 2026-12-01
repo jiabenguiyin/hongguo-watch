@@ -1,5 +1,11 @@
 # 本次同步来源
 
+2026-12-01：手表端时间轴弹幕（只读）对齐
+[N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 的 `TimedComments` /
+`TimedCommentWindows` / `DanmakuLayout`（GPL-3.0-only）：解析与轨道算法移植并适配手表；
+网络层复用本仓 `AppSourceClient` 已登记身份与 `Signer`（`comment_source=601`），
+不引入 FlameMaster、不移植 CommentSignature 占位身份路径。产品文案不出现第三方终端品牌名。
+
 2026-11-23：默认播放签名对齐
 [N3urda/hongguoTV kotlin-v0.16.14](https://github.com/N3urda/hongguoTV/releases/tag/kotlin-v0.16.14)
 （GPL-3.0）：纯 Kotlin Medusa V5（`V5Constants.field21 = 312`），保留

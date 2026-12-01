@@ -12,17 +12,21 @@ import com.hongguo.watch.data.model.SeriesDetail
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.player.PlayerDiagLog
+import com.hongguo.watch.upstream.DanmakuIdentityException
+import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.DeviceRegister
 import com.hongguo.watch.upstream.EmptyPlaybackResponseException
 import com.hongguo.watch.upstream.LadderParseResult
 import com.hongguo.watch.upstream.MobilePlayback
 import com.hongguo.watch.upstream.PlaybackProxyClient
 import com.hongguo.watch.upstream.PlaybackSourceException
+import com.hongguo.watch.upstream.RegisteredCommentIdentity
 import com.hongguo.watch.upstream.Rendition
 import com.hongguo.watch.upstream.RequestScope
 import com.hongguo.watch.upstream.Signer
 import com.hongguo.watch.upstream.StreamFailover
 import com.hongguo.watch.upstream.StreamLadder
+import com.hongguo.watch.upstream.TimedComments
 import com.hongguo.watch.upstream.VendorConstants
 import com.hongguo.watch.upstream.objects
 import com.hongguo.watch.upstream.str
@@ -56,6 +60,12 @@ class AppSourceClient(
     private val sameIpCache = ConcurrentHashMap<String, List<RelatedWork>>()
     private val playbackIdentityRefreshLock = Any()
     private var lastPlaybackIdentityRefreshAtMs: Long? = null
+    private val timedComments by lazy {
+        TimedComments(
+            identityProvider = ::requireCommentIdentity,
+            transport = ::postCommentList,
+        )
+    }
 
     fun search(query: String, page: Int = 1): SearchPage {
         val keyword = query.trim()
@@ -524,6 +534,26 @@ class AppSourceClient(
     }
 
     /**
+     * 时间轴弹幕窗口（只读，`comment_source=601`）。
+     * 复用已登记 `device_id`/`iid`/register cookies + Signer；登记失败直接抛错，不退回占位身份。
+     */
+    fun readDanmakuWindow(
+        seriesId: String,
+        episodeId: String,
+        startMs: Long,
+        durationMs: Long,
+        cursor: String = "",
+    ): DanmakuWindow = timedComments.read(
+        seriesId = seriesId.trim(),
+        episodeId = episodeId.trim(),
+        startMs = startMs,
+        durationMs = durationMs,
+        cursor = cursor,
+    )
+
+    fun clearDanmakuCache() = timedComments.clearCache()
+
+    /**
      * 取流 + 完整阶梯（供播放失败自动切流复用，避免每次重拉）。
      */
     fun fetchStreamSelection(
@@ -906,6 +936,74 @@ class AppSourceClient(
             "iid" to prefs.getString(KEY_IID, "").orEmpty(),
             "cdid" to prefs.getString(KEY_CDID, "").orEmpty(),
         )
+    }
+
+    /** 弹幕：必须已登记；失败抛 [DanmakuIdentityException]，禁止占位身份。 */
+    private fun requireCommentIdentity(): RegisteredCommentIdentity {
+        try {
+            ensureDevice()
+        } catch (e: Exception) {
+            throw DanmakuIdentityException(e.message ?: "设备登记失败")
+        }
+        val deviceId = prefs.getString(KEY_DEVICE_ID, "").orEmpty()
+        val iid = prefs.getString(KEY_IID, "").orEmpty()
+        if (!DEVICE_ID.matches(deviceId) || !DEVICE_ID.matches(iid)) {
+            throw DanmakuIdentityException("设备未登记，无法读取弹幕")
+        }
+        return RegisteredCommentIdentity(
+            deviceId = deviceId,
+            installId = iid,
+            cookies = registerCookies(),
+        )
+    }
+
+    private fun postCommentList(
+        episodeId: String,
+        payload: JSONObject,
+        identity: RegisteredCommentIdentity,
+    ): JSONObject {
+        val body = payload.toString().toByteArray(Charsets.UTF_8)
+        val values = VendorConstants.device.toMutableMap()
+        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
+            values[k] = identity.versionCode
+        }
+        values["version_name"] = identity.versionName
+        values["device_id"] = identity.deviceId
+        values["iid"] = identity.installId
+        values["cdid"] = prefs.getString(KEY_CDID, "").orEmpty().ifBlank {
+            UUID.randomUUID().toString()
+        }
+        val base =
+            "https://api5-normal-sinfonlineb.fqnovel.com/novel/commentapi/comment/list/$episodeId/v1/"
+        val signed = signer.sign(base, values, body = body, identity = values)
+        val builder = Request.Builder()
+            .url(signed.url)
+            .header("Accept", "application/json")
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
+            .header("Comment-Source", TimedComments.COMMENT_SOURCE.toString())
+            .header("Server-Channel", TimedComments.SERVER_CHANNEL.toString())
+        signed.headers.forEach { (k, v) -> builder.header(k, v) }
+        // 对齐 TV：弹幕 UA 带登记版本码
+        builder.header(
+            "User-Agent",
+            "com.phoenix.read/${identity.versionCode} (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)",
+        )
+        if (identity.cookies.isNotEmpty()) {
+            builder.header(
+                "Cookie",
+                identity.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" },
+            )
+        }
+        builder.post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        val text = RequestScope.execute(client.newCall(builder.build())) { response ->
+            if (!response.isSuccessful) {
+                throw IOException("弹幕读取失败（HTTP ${response.code}）")
+            }
+            response.body?.string().orEmpty().ifBlank {
+                throw IOException("弹幕响应为空")
+            }
+        }
+        return JSONObject(text)
     }
 
     /** Anonymous device-register cookies only (never account session cookies). */

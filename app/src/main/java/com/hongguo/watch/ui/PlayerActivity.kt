@@ -50,6 +50,10 @@ import com.hongguo.watch.data.model.RelatedWork
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.databinding.ActivityPlayerBinding
+import com.hongguo.watch.player.DanmakuArea
+import com.hongguo.watch.player.DanmakuClock
+import com.hongguo.watch.player.DanmakuLayout
+import com.hongguo.watch.player.DanmakuSession
 import com.hongguo.watch.player.DecodePath
 import com.hongguo.watch.player.IjkPlayerEngine
 import com.hongguo.watch.player.PlaybackPowerController
@@ -64,6 +68,7 @@ import com.hongguo.watch.player.VideoAspectHelper
 import com.hongguo.watch.player.VideoDataSource
 import com.hongguo.watch.player.VideoResizeMode
 import com.hongguo.watch.player.WatchDecodePolicy
+import com.hongguo.watch.upstream.DanmakuItem
 import com.hongguo.watch.upstream.CodecLabels
 import com.hongguo.watch.upstream.EmptyPlaybackResponseException
 import com.hongguo.watch.upstream.MediaRangeFormatException
@@ -104,6 +109,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var decodePathPreference: DecodePath = DecodePath.AUTO
     private var softDecodePreferred: Boolean = true
     private var progressJob: Job? = null
+    private var danmakuDrawJob: Job? = null
     private var playJob: Job? = null
     private var hideControlsJob: Job? = null
     /** 锁定态：小解锁钮自动隐藏。 */
@@ -154,6 +160,15 @@ class PlayerActivity : WatchDisplayActivity() {
     private var startPositionMs = 0L
     private var currentQuality = 480
     private var currentSpeed = 1.0f
+    private var danmakuEnabled = true
+    private var danmakuArea: DanmakuArea = DanmakuArea.TOP
+    private var danmakuOpacity = 0.85f
+    private var danmakuTextScale = 0.85f
+    private var danmakuSpeedKey = "normal"
+    private var danmakuMerge = true
+    private val danmakuClock = DanmakuClock()
+    private var danmakuSession: DanmakuSession? = null
+    private var danmakuScheduledRevision = 0
     /** 画面比例：适应 / 铺满 / 拉伸。 */
     private var resizeMode: VideoResizeMode = VideoResizeMode.FIT
     private var videoTransform = VideoAspectHelper.Transform()
@@ -289,6 +304,7 @@ class PlayerActivity : WatchDisplayActivity() {
         bindControls()
         bindSheets()
         bindGestures()
+        setupDanmaku()
 
         lifecycleScope.launch {
             currentQuality = settings.maxQualityNow()
@@ -296,6 +312,13 @@ class PlayerActivity : WatchDisplayActivity() {
             kernelPreference = settings.playerKernelNow()
             decodePathPreference = settings.decodePathNow()
             screenOffContinue = settings.screenOffContinueNow()
+            danmakuEnabled = settings.danmakuEnabledNow()
+            danmakuArea = settings.danmakuAreaNow()
+            danmakuOpacity = settings.danmakuOpacityNow()
+            danmakuTextScale = settings.danmakuTextScaleNow()
+            danmakuSpeedKey = settings.danmakuSpeedNow()
+            danmakuMerge = settings.danmakuMergeNow()
+            applyDanmakuPreferences()
             powerController.setContinueEnabled(screenOffContinue)
             resetDecodePolicyForDevice()
             PlayerDiagLog.clearSession()
@@ -451,6 +474,10 @@ class PlayerActivity : WatchDisplayActivity() {
             onApplied = { pad ->
                 chromeSafePad = pad
                 applyRoundPlayerChrome()
+                if (::binding.isInitialized) {
+                    updateDanmakuRegion()
+                    rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty())
+                }
             },
         )
     }
@@ -498,6 +525,7 @@ class PlayerActivity : WatchDisplayActivity() {
             loadCurrent()
         }
         binding.qualityButton.setOnClickListener { openQualitySheet() }
+        binding.danmakuButton.setOnClickListener { toggleDanmaku() }
         // 离线下载仅在详情页发起，播放器不缓存、不预取
         binding.cacheButton.visibility = View.GONE
         binding.speedButton.setOnClickListener { openSpeedSheet() }
@@ -1427,6 +1455,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.seasonBanner.visibility = View.GONE
         // 切集重置回退/切流状态，但保留设备默认软解偏好
         resetPlaybackRecoveryState()
+        resetDanmakuForEpisode()
         refreshEpisodePicker()
         updatePlayPause()
         loadCurrent()
@@ -2416,6 +2445,8 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun seekActive(positionMs: Long) {
         ijkEngine?.seekTo(positionMs)
         player?.seekTo(positionMs)
+        danmakuClock.reconcile(positionMs.coerceAtLeast(0L), isActivelyPlaying(), currentSpeed)
+        binding.danmakuOverlay.setClockPosition(danmakuClock.current())
     }
 
     private fun setActiveSpeed(speed: Float) {
@@ -2430,6 +2461,7 @@ class PlayerActivity : WatchDisplayActivity() {
             while (isActive) {
                 updateSeekUi()
                 maybePrepareSeason()
+                ensureDanmakuEpisodeBound()
                 delay(500)
                 ticks++
                 // ~8s 写一次历史（500ms×16）；暂停/退出另有 force 落盘
@@ -2455,6 +2487,175 @@ class PlayerActivity : WatchDisplayActivity() {
                     }
                 }
             }
+        }
+        startDanmakuDrawLoop()
+    }
+
+    private fun setupDanmaku() {
+        binding.danmakuOverlay.isClickable = false
+        binding.danmakuOverlay.isFocusable = false
+        danmakuSession = DanmakuSession(lifecycleScope) { series, episode, start, duration, cursor ->
+            repo.danmakuWindow(series, episode, start, duration, cursor)
+        }.also { session ->
+            session.setOnItemsChanged { items ->
+                rebuildDanmakuSchedule(items)
+            }
+        }
+        binding.danmakuOverlay.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty())
+        }
+        applyDanmakuPreferences()
+    }
+
+    private fun startDanmakuDrawLoop() {
+        danmakuDrawJob?.cancel()
+        danmakuDrawJob = lifecycleScope.launch {
+            while (isActive) {
+                tickDanmakuFrame()
+                delay(if (isActivelyPlaying() && danmakuActive()) 16L else 200L)
+            }
+        }
+    }
+
+    private fun danmakuActive(): Boolean =
+        danmakuEnabled && danmakuArea != DanmakuArea.OFF && !offlineOnly
+
+    private fun applyDanmakuPreferences() {
+        val active = danmakuActive()
+        binding.danmakuButton.text = getString(if (active) R.string.danmaku_on else R.string.danmaku_off)
+        binding.danmakuButton.alpha = if (active) 1f else 0.55f
+        binding.danmakuOverlay.setDrawingEnabled(active)
+        val baseSp = resources.getDimension(R.dimen.watch_meta)
+        val textPx = baseSp * danmakuTextScale * 1.15f
+        binding.danmakuOverlay.setStyle(textPx, danmakuOpacity)
+        updateDanmakuRegion()
+        danmakuSession?.setEnabled(active)
+        if (active) {
+            ensureDanmakuEpisodeBound()
+            rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty())
+        } else {
+            danmakuSession?.clear()
+            binding.danmakuOverlay.setScheduled(emptyList())
+        }
+    }
+
+    private fun updateDanmakuRegion() {
+        val overlay = binding.danmakuOverlay
+        val h = overlay.height.takeIf { it > 0 } ?: return
+        val pad = chromeSafePad
+        val topInset = (pad?.top ?: 0) + (h * 0.02f).toInt()
+        val bottomInset = (pad?.bottom ?: 0) + (h * 0.08f).toInt()
+        val textH = overlay.textHeightPx()
+        val region = danmakuArea.region(h, topInset, bottomInset, textH)
+        val lanes = region.laneCount(
+            textHeightPx = textH,
+            lineHeightPx = overlay.lineHeightPx(),
+            maxRows = danmakuArea.maxLanes(WatchUi.useRoundLayout(this)),
+        )
+        overlay.setRegion(region, lanes)
+    }
+
+    private fun ensureDanmakuEpisodeBound() {
+        if (!danmakuActive()) return
+        val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
+        val duration = activeDuration().takeIf { it > 0 } ?: 90_000L
+        danmakuSession?.bindEpisode(seriesId, episodeId, duration)
+    }
+
+    private fun resetDanmakuForEpisode() {
+        danmakuClock.reset(0L)
+        danmakuSession?.clear()
+        repo.clearDanmakuCache()
+        binding.danmakuOverlay.setScheduled(emptyList())
+        ensureDanmakuEpisodeBound()
+        applyDanmakuPreferences()
+    }
+
+    private fun tickDanmakuFrame() {
+        if (!::binding.isInitialized) return
+        if (!danmakuActive()) {
+            danmakuClock.reconcile(activePosition(), false, currentSpeed)
+            return
+        }
+        ensureDanmakuEpisodeBound()
+        updateDanmakuRegion()
+        val playing = isActivelyPlaying()
+        danmakuClock.reconcile(activePosition(), playing, currentSpeed)
+        val clock = danmakuClock.current()
+        danmakuSession?.tick(clock)
+        binding.danmakuOverlay.setClockPosition(clock)
+    }
+
+    private fun rebuildDanmakuSchedule(items: List<DanmakuItem>) {
+        if (!danmakuActive()) {
+            binding.danmakuOverlay.setScheduled(emptyList())
+            return
+        }
+        updateDanmakuRegion()
+        val overlay = binding.danmakuOverlay
+        val width = overlay.width.takeIf { it > 0 } ?: return
+        val textH = overlay.textHeightPx()
+        val pad = chromeSafePad
+        val topInset = (pad?.top ?: 0) + (overlay.height * 0.02f).toInt()
+        val bottomInset = (pad?.bottom ?: 0) + (overlay.height * 0.08f).toInt()
+        val region = danmakuArea.region(overlay.height.coerceAtLeast(1), topInset, bottomInset, textH)
+        val lanes = region.laneCount(
+            textHeightPx = textH,
+            lineHeightPx = overlay.lineHeightPx(),
+            maxRows = danmakuArea.maxLanes(WatchUi.useRoundLayout(this)),
+        )
+        if (lanes <= 0) {
+            overlay.setScheduled(emptyList())
+            return
+        }
+        // 低端限流：fragile SoC 再砍一半候选
+        val capped = if (WatchDecodePolicy.isFragileSoc() && items.size > 160) {
+            items.filterIndexed { index, _ -> index % 2 == 0 }
+        } else {
+            items
+        }
+        val travel = SettingsStore.danmakuTravelMs(danmakuSpeedKey)
+        val gapPx = (8 * resources.displayMetrics.density).roundToInt()
+        val revision = ++danmakuScheduledRevision
+        lifecycleScope.launch(Dispatchers.Default) {
+            val scheduled = DanmakuLayout.assign(
+                items = capped,
+                lanes = lanes,
+                travelMs = travel,
+                viewportWidthPx = width,
+                gapPx = gapPx,
+                merge = danmakuMerge,
+                allowOverlap = false,
+                measureText = { text ->
+                    // measure on UI thread paint via overlay helper; approximate by char count if detached
+                    text.length * textH * 0.62f
+                },
+            )
+            withContext(Dispatchers.Main) {
+                if (revision != danmakuScheduledRevision) return@withContext
+                // 用真实字宽再排一次（轻量；条目已限流）
+                val measured = DanmakuLayout.assign(
+                    items = capped,
+                    lanes = lanes,
+                    travelMs = travel,
+                    viewportWidthPx = width,
+                    gapPx = gapPx,
+                    merge = danmakuMerge,
+                    allowOverlap = false,
+                    measureText = overlay::measureTextWidth,
+                )
+                overlay.setRegion(region, lanes)
+                overlay.setScheduled(measured.ifEmpty { scheduled })
+            }
+        }
+    }
+
+    private fun toggleDanmaku() {
+        lifecycleScope.launch {
+            danmakuEnabled = !danmakuEnabled
+            settings.setDanmakuEnabled(danmakuEnabled)
+            applyDanmakuPreferences()
+            showGestureHint(getString(if (danmakuActive()) R.string.danmaku_on else R.string.danmaku_off))
         }
     }
 
@@ -2513,6 +2714,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 nextSeasonWork = null
                 seasonPrepared = false
                 binding.seasonBanner.visibility = View.GONE
+                resetDanmakuForEpisode()
                 refreshEpisodePicker()
                 // loadCurrent 会立刻显示起播「加载中…」
                 loadCurrent()
@@ -2611,6 +2813,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun releasePlayer(save: Boolean = true) {
         cancelGesture()
         progressJob?.cancel()
+        danmakuDrawJob?.cancel()
         firstFrameWatchJob?.cancel()
         stallWatchJob?.cancel()
         if (save) saveProgress(force = true)

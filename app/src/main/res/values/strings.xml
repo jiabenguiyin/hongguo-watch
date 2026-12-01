@@ -359,6 +359,10 @@
     <string name="back">←</string>
     <string name="quality">清晰度</string>
     <string name="quality_sheet_title">清晰度（默认 480p）</string>
+    <string name="danmaku_toggle">弹幕</string>
+    <string name="danmaku_on">弹幕开</string>
+    <string name="danmaku_off">弹幕关</string>
+    <string name="cd_danmaku_toggle">开关弹幕</string>
     <string name="player_retry_compat">画面异常，正在切换兼容解码…</string>
     <string name="player_failover_stream">播放异常，正在切换至 %1$s…</string>
     <string name="player_stall_failed">缓冲超时，已尝试切换线路</string>
@@ -400,6 +404,16 @@
     <string name="qq_group">QQ群 1130845653</string>
     <string name="qq_group_copied">群号已复制</string>
     <string name="wifi_only">仅 Wi‑Fi 播放</string>
+    <string name="danmaku_enabled">显示弹幕</string>
+    <string name="danmaku_area">显示区域</string>
+    <string name="danmaku_area_single">只显一行</string>
+    <string name="danmaku_area_top">上方</string>
+    <string name="danmaku_area_full">全屏</string>
+    <string name="danmaku_opacity">不透明度</string>
+    <string name="danmaku_text_scale">字号</string>
+    <string name="danmaku_speed">弹幕速度</string>
+    <string name="danmaku_merge">合并重复</string>
+    <string name="danmaku_settings_hint">关闭后不拉取、不绘制；播放页可一键开关</string>
     <string name="screen_off_continue">息屏续听</string>
     <string name="screen_off_continue_hint">默认关闭：熄屏或退后台即暂停，更省电。开启后熄屏仍继续出声（持有唤醒锁，较耗电）；点返回仍会停止。</string>
     <string name="round_adapt">圆屏适配</string>

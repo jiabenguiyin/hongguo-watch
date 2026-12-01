@@ -11,6 +11,7 @@ import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.model.SeriesDetail
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
+import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.Rendition
 import com.hongguo.watch.upstream.RequestScope
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,25 @@ class ContentRepository internal constructor(
     suspend fun detail(seriesId: String): SeriesDetail = withContext(Dispatchers.IO) {
         appSource.fetchDetail(seriesId)
     }
+
+    /** 时间轴弹幕窗口（只读）；失败由调用方静默处理，勿阻塞起播。 */
+    suspend fun danmakuWindow(
+        seriesId: String,
+        episodeId: String,
+        startMs: Long,
+        durationMs: Long,
+        cursor: String = "",
+    ): DanmakuWindow = withContext(Dispatchers.IO) {
+        appSource.readDanmakuWindow(
+            seriesId = seriesId,
+            episodeId = episodeId,
+            startMs = startMs,
+            durationMs = durationMs,
+            cursor = cursor,
+        )
+    }
+
+    fun clearDanmakuCache() = appSource.clearDanmakuCache()
 
     suspend fun stream(
         seriesId: String,

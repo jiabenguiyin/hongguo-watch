@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.hongguo.watch.player.DanmakuArea
 import com.hongguo.watch.player.DecodePath
 import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.ScreenOffPlaybackPolicy
@@ -41,6 +42,12 @@ class SettingsStore(private val context: Context) {
     private val updateMirrorModeKey = stringPreferencesKey("update_mirror_mode")
     /** 自动镜像前缀，默认 https://ghfast.top/ */
     private val updateMirrorBaseKey = stringPreferencesKey("update_mirror_base")
+    private val danmakuEnabledKey = booleanPreferencesKey("danmaku_enabled")
+    private val danmakuAreaKey = stringPreferencesKey("danmaku_area")
+    private val danmakuOpacityKey = floatPreferencesKey("danmaku_opacity")
+    private val danmakuTextScaleKey = floatPreferencesKey("danmaku_text_scale")
+    private val danmakuSpeedKey = stringPreferencesKey("danmaku_speed")
+    private val danmakuMergeKey = booleanPreferencesKey("danmaku_merge")
 
     val wifiOnly: Flow<Boolean> = context.dataStore.data.map { it[wifiOnlyKey] ?: false }
     /** 首页+库共用：true = 列表模式；false = 三列模式（默认）。 */
@@ -90,6 +97,25 @@ class SettingsStore(private val context: Context) {
     }
     val updateMirrorBase: Flow<String> = context.dataStore.data.map {
         UpdateMirrorPolicy.normalizeMirrorBase(it[updateMirrorBaseKey])
+    }
+    /** 显示弹幕；关则不拉不绘。默认开。 */
+    val danmakuEnabled: Flow<Boolean> = context.dataStore.data.map {
+        it[danmakuEnabledKey] ?: true
+    }
+    val danmakuArea: Flow<DanmakuArea> = context.dataStore.data.map {
+        DanmakuArea.fromPreference(it[danmakuAreaKey])
+    }
+    val danmakuOpacity: Flow<Float> = context.dataStore.data.map {
+        normalizeDanmakuOpacity(it[danmakuOpacityKey] ?: 0.85f)
+    }
+    val danmakuTextScale: Flow<Float> = context.dataStore.data.map {
+        normalizeDanmakuTextScale(it[danmakuTextScaleKey] ?: 0.85f)
+    }
+    val danmakuSpeed: Flow<String> = context.dataStore.data.map {
+        normalizeDanmakuSpeed(it[danmakuSpeedKey])
+    }
+    val danmakuMerge: Flow<Boolean> = context.dataStore.data.map {
+        it[danmakuMergeKey] ?: true
     }
 
     suspend fun setWifiOnly(enabled: Boolean) {
@@ -155,6 +181,30 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setDanmakuEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[danmakuEnabledKey] = enabled }
+    }
+
+    suspend fun setDanmakuArea(area: DanmakuArea) {
+        context.dataStore.edit { it[danmakuAreaKey] = area.preference }
+    }
+
+    suspend fun setDanmakuOpacity(opacity: Float) {
+        context.dataStore.edit { it[danmakuOpacityKey] = normalizeDanmakuOpacity(opacity) }
+    }
+
+    suspend fun setDanmakuTextScale(scale: Float) {
+        context.dataStore.edit { it[danmakuTextScaleKey] = normalizeDanmakuTextScale(scale) }
+    }
+
+    suspend fun setDanmakuSpeed(speed: String) {
+        context.dataStore.edit { it[danmakuSpeedKey] = normalizeDanmakuSpeed(speed) }
+    }
+
+    suspend fun setDanmakuMerge(merge: Boolean) {
+        context.dataStore.edit { it[danmakuMergeKey] = merge }
+    }
+
     suspend fun wifiOnlyNow(): Boolean = wifiOnly.first()
     suspend fun screenOffContinueNow(): Boolean = screenOffContinue.first()
     suspend fun libraryLayoutListNow(): Boolean = libraryLayoutList.first()
@@ -174,6 +224,13 @@ class SettingsStore(private val context: Context) {
             mirrorBase = updateMirrorBaseNow(),
         )
 
+    suspend fun danmakuEnabledNow(): Boolean = danmakuEnabled.first()
+    suspend fun danmakuAreaNow(): DanmakuArea = danmakuArea.first()
+    suspend fun danmakuOpacityNow(): Float = danmakuOpacity.first()
+    suspend fun danmakuTextScaleNow(): Float = danmakuTextScale.first()
+    suspend fun danmakuSpeedNow(): String = danmakuSpeed.first()
+    suspend fun danmakuMergeNow(): Boolean = danmakuMerge.first()
+
     /** 供 WatchUi 缓存：AUTO→null，ON→true，OFF→false。 */
     suspend fun roundAdaptOverrideNow(): Boolean? = when (roundAdaptModeNow()) {
         ROUND_ADAPT_ON -> true
@@ -188,6 +245,9 @@ class SettingsStore(private val context: Context) {
 
         val QUALITY_OPTIONS = listOf(480, 720, 1080)
         val SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        val DANMAKU_OPACITY_OPTIONS = listOf(0.60f, 0.85f, 1.0f)
+        val DANMAKU_TEXT_SCALE_OPTIONS = listOf(0.70f, 0.85f, 1.0f)
+        val DANMAKU_SPEED_OPTIONS = listOf("slow", "normal", "fast")
 
         fun normalizeRoundAdaptMode(mode: Int): Int = when (mode) {
             ROUND_ADAPT_ON, ROUND_ADAPT_OFF -> mode
@@ -211,6 +271,40 @@ class SettingsStore(private val context: Context) {
             } else {
                 "${normalized}x"
             }
+        }
+
+        fun normalizeDanmakuOpacity(value: Float): Float =
+            DANMAKU_OPACITY_OPTIONS.minByOrNull { kotlin.math.abs(it - value) } ?: 0.85f
+
+        fun normalizeDanmakuTextScale(value: Float): Float =
+            DANMAKU_TEXT_SCALE_OPTIONS.minByOrNull { kotlin.math.abs(it - value) } ?: 0.85f
+
+        fun normalizeDanmakuSpeed(value: String?): String =
+            when (value) {
+                "slow", "fast" -> value
+                else -> "normal"
+            }
+
+        /** 弹幕横穿基准时长（ms）；速度档越大越快（时长越短）。 */
+        fun danmakuTravelMs(speedKey: String): Int = when (normalizeDanmakuSpeed(speedKey)) {
+            "slow" -> 10_000
+            "fast" -> 5_500
+            else -> 7_500
+        }
+
+        fun formatDanmakuOpacity(value: Float): String =
+            "${(normalizeDanmakuOpacity(value) * 100).toInt()}%"
+
+        fun formatDanmakuTextScale(value: Float): String = when (normalizeDanmakuTextScale(value)) {
+            0.70f -> "小"
+            1.0f -> "大"
+            else -> "标准"
+        }
+
+        fun formatDanmakuSpeed(value: String?): String = when (normalizeDanmakuSpeed(value)) {
+            "slow" -> "慢"
+            "fast" -> "快"
+            else -> "标准"
         }
 
         /** Allow http(s) origins only; strip trailing slash. Blank disables proxy. */

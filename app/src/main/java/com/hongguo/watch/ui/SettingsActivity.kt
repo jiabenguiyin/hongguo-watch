@@ -24,6 +24,7 @@ import com.hongguo.watch.data.PlaybackRoutePreference
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.UpdateMirrorPolicy
 import com.hongguo.watch.databinding.ActivitySettingsBinding
+import com.hongguo.watch.player.DanmakuArea
 import com.hongguo.watch.player.DecodePath
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.PlayerKernel
@@ -45,6 +46,12 @@ class SettingsActivity : WatchDisplayActivity() {
     private var currentProxyToken = ""
     private var currentMirrorMode = UpdateMirrorPolicy.Mode.AUTO
     private var currentMirrorBase = UpdateMirrorPolicy.DEFAULT_MIRROR_BASE
+    private var currentDanmakuEnabled = true
+    private var currentDanmakuArea = DanmakuArea.TOP
+    private var currentDanmakuOpacity = 0.85f
+    private var currentDanmakuTextScale = 0.85f
+    private var currentDanmakuSpeed = "normal"
+    private var currentDanmakuMerge = true
     private var updateChecking = false
     private val updateDialogs by lazy { UpdateDialogs(this) { showWatchDialog(it) } }
 
@@ -99,22 +106,55 @@ class SettingsActivity : WatchDisplayActivity() {
             currentProxyToken = container.settings.playbackProxyTokenNow()
             currentMirrorMode = container.settings.updateMirrorModeNow()
             currentMirrorBase = container.settings.updateMirrorBaseNow()
+            currentDanmakuEnabled = container.settings.danmakuEnabledNow()
+            currentDanmakuArea = container.settings.danmakuAreaNow()
+            currentDanmakuOpacity = container.settings.danmakuOpacityNow()
+            currentDanmakuTextScale = container.settings.danmakuTextScaleNow()
+            currentDanmakuSpeed = container.settings.danmakuSpeedNow()
+            currentDanmakuMerge = container.settings.danmakuMergeNow()
             refreshPlaybackLabels()
             refreshPlaybackRouteLabel()
             refreshPlaybackProxyLabel()
             refreshUpdateMirrorLabel()
+            refreshDanmakuLabels()
             binding.qualityButton.setOnClickListener { showQualityDialog() }
             binding.kernelButton.setOnClickListener { showKernelDialog() }
             binding.decodeButton.setOnClickListener { showDecodeDialog() }
             binding.playbackRouteButton.setOnClickListener { showPlaybackRouteDialog() }
             binding.playbackProxyButton.setOnClickListener { showPlaybackProxyDialog() }
             binding.updateMirrorButton.setOnClickListener { showUpdateMirrorDialog() }
+            binding.danmakuEnabledSwitch.isChecked = currentDanmakuEnabled
+            binding.danmakuMergeSwitch.isChecked = currentDanmakuMerge
+            binding.danmakuEnabledSwitch.setOnCheckedChangeListener { _, checked ->
+                lifecycleScope.launch {
+                    currentDanmakuEnabled = checked
+                    container.settings.setDanmakuEnabled(checked)
+                    refreshDanmakuLabels()
+                }
+            }
+            binding.danmakuMergeSwitch.setOnCheckedChangeListener { _, checked ->
+                lifecycleScope.launch {
+                    currentDanmakuMerge = checked
+                    container.settings.setDanmakuMerge(checked)
+                }
+            }
+            binding.danmakuAreaButton.setOnClickListener { showDanmakuAreaDialog() }
+            binding.danmakuOpacityButton.setOnClickListener { showDanmakuOpacityDialog() }
+            binding.danmakuTextScaleButton.setOnClickListener { showDanmakuTextScaleDialog() }
+            binding.danmakuSpeedButton.setOnClickListener { showDanmakuSpeedDialog() }
             binding.qualityButton.isEnabled = true
             binding.kernelButton.isEnabled = true
             binding.decodeButton.isEnabled = true
             binding.playbackRouteButton.isEnabled = true
             binding.playbackProxyButton.isEnabled = true
             binding.updateMirrorButton.isEnabled = true
+            binding.danmakuEnabledSwitch.isEnabled = true
+            binding.danmakuMergeSwitch.isEnabled = true
+            binding.danmakuAreaButton.isEnabled = true
+            binding.danmakuOpacityButton.isEnabled = true
+            binding.danmakuTextScaleButton.isEnabled = true
+            binding.danmakuSpeedButton.isEnabled = true
+            refreshDanmakuDetailEnabled()
         }
 
         binding.manageOfflineButton.setOnClickListener {
@@ -509,6 +549,85 @@ class SettingsActivity : WatchDisplayActivity() {
         binding.qualityStatus.text = qualityLabel(currentQuality)
         binding.kernelStatus.setText(kernelLabel(currentKernel))
         binding.decodeStatus.setText(decodeLabel(currentDecode))
+    }
+
+    private fun refreshDanmakuLabels() {
+        binding.danmakuAreaStatus.setText(danmakuAreaLabel(currentDanmakuArea))
+        binding.danmakuOpacityStatus.text = SettingsStore.formatDanmakuOpacity(currentDanmakuOpacity)
+        binding.danmakuTextScaleStatus.text = SettingsStore.formatDanmakuTextScale(currentDanmakuTextScale)
+        binding.danmakuSpeedStatus.text = SettingsStore.formatDanmakuSpeed(currentDanmakuSpeed)
+        refreshDanmakuDetailEnabled()
+    }
+
+    private fun refreshDanmakuDetailEnabled() {
+        val on = currentDanmakuEnabled
+        binding.danmakuAreaButton.isEnabled = on
+        binding.danmakuOpacityButton.isEnabled = on
+        binding.danmakuTextScaleButton.isEnabled = on
+        binding.danmakuSpeedButton.isEnabled = on
+        binding.danmakuMergeSwitch.isEnabled = on
+        binding.danmakuAreaButton.alpha = if (on) 1f else 0.45f
+        binding.danmakuOpacityButton.alpha = if (on) 1f else 0.45f
+        binding.danmakuTextScaleButton.alpha = if (on) 1f else 0.45f
+        binding.danmakuSpeedButton.alpha = if (on) 1f else 0.45f
+    }
+
+    private fun showDanmakuAreaDialog() {
+        val options = listOf(DanmakuArea.SINGLE, DanmakuArea.TOP, DanmakuArea.FULL)
+        val labels = options.map { getString(danmakuAreaLabel(it)) }
+        showChoiceDialog(R.string.danmaku_area, labels, options.indexOf(currentDanmakuArea).coerceAtLeast(0)) { index ->
+            lifecycleScope.launch {
+                currentDanmakuArea = options[index]
+                container.settings.setDanmakuArea(currentDanmakuArea)
+                refreshDanmakuLabels()
+            }
+        }
+    }
+
+    private fun showDanmakuOpacityDialog() {
+        val options = SettingsStore.DANMAKU_OPACITY_OPTIONS
+        val labels = options.map { SettingsStore.formatDanmakuOpacity(it) }
+        val checked = options.indexOf(SettingsStore.normalizeDanmakuOpacity(currentDanmakuOpacity)).coerceAtLeast(0)
+        showChoiceDialog(R.string.danmaku_opacity, labels, checked) { index ->
+            lifecycleScope.launch {
+                currentDanmakuOpacity = options[index]
+                container.settings.setDanmakuOpacity(currentDanmakuOpacity)
+                refreshDanmakuLabels()
+            }
+        }
+    }
+
+    private fun showDanmakuTextScaleDialog() {
+        val options = SettingsStore.DANMAKU_TEXT_SCALE_OPTIONS
+        val labels = options.map { SettingsStore.formatDanmakuTextScale(it) }
+        val checked = options.indexOf(SettingsStore.normalizeDanmakuTextScale(currentDanmakuTextScale)).coerceAtLeast(0)
+        showChoiceDialog(R.string.danmaku_text_scale, labels, checked) { index ->
+            lifecycleScope.launch {
+                currentDanmakuTextScale = options[index]
+                container.settings.setDanmakuTextScale(currentDanmakuTextScale)
+                refreshDanmakuLabels()
+            }
+        }
+    }
+
+    private fun showDanmakuSpeedDialog() {
+        val options = SettingsStore.DANMAKU_SPEED_OPTIONS
+        val labels = options.map { SettingsStore.formatDanmakuSpeed(it) }
+        val checked = options.indexOf(SettingsStore.normalizeDanmakuSpeed(currentDanmakuSpeed)).coerceAtLeast(0)
+        showChoiceDialog(R.string.danmaku_speed, labels, checked) { index ->
+            lifecycleScope.launch {
+                currentDanmakuSpeed = options[index]
+                container.settings.setDanmakuSpeed(currentDanmakuSpeed)
+                refreshDanmakuLabels()
+            }
+        }
+    }
+
+    private fun danmakuAreaLabel(area: DanmakuArea): Int = when (area) {
+        DanmakuArea.SINGLE -> R.string.danmaku_area_single
+        DanmakuArea.TOP -> R.string.danmaku_area_top
+        DanmakuArea.FULL -> R.string.danmaku_area_full
+        DanmakuArea.OFF -> R.string.danmaku_off
     }
 
     private fun qualityLabel(height: Int): String = getString(R.string.setting_quality_status, height)

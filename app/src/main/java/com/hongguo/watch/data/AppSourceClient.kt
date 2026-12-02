@@ -54,7 +54,6 @@ class AppSourceClient(
 ) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val signer = Signer()
-    private val publicPlaybackFallback by lazy { PublicPlaybackFallback(client = client) }
     private val clock: () -> Long = System::currentTimeMillis
     private val relatedCache = ConcurrentHashMap<String, List<RelatedWork>>()
     private val sameIpCache = ConcurrentHashMap<String, List<RelatedWork>>()
@@ -571,11 +570,6 @@ class AppSourceClient(
         require(SERIES_ID.matches(seriesId.trim())) { "无效剧集 ID" }
         val vid = episodeId.trim()
         require(SERIES_ID.matches(vid)) { "无效分集 ID" }
-        // SEO /video/public/ 360p is manual-only (short previews). AUTO never falls into it.
-        if (routePreference == PlaybackRoutePreference.PUBLIC_360P) {
-            return resolvePublicFallback(seriesId, vid)
-                ?: throw EmptyPlaybackResponseException("stage=public-360p unavailable")
-        }
 
         // Optional signing proxy: stream URL only; video plays direct from CDN.
         PlaybackProxyClient.fromConfigOrNull(
@@ -664,31 +658,6 @@ class AppSourceClient(
             avcOnly = avcOnly,
             excludeKeys = excludeKeys,
             allowAboveCap = allowAboveCap,
-        )
-    }
-
-    private fun resolvePublicFallback(seriesId: String, vid: String): StreamSelection? {
-        val stream = try {
-            publicPlaybackFallback.resolve(seriesId, vid)
-        } catch (error: Exception) {
-            RequestScope.ensureActive()
-            PlayerDiagLog.w("public 360p unavailable: ${error.javaClass.simpleName}")
-            null
-        } ?: return null
-        PlayerDiagLog.i("public 360p route selected (manual)")
-        val rendition = Rendition(
-            quality = 360,
-            codec = "h264",
-            width = null,
-            height = null,
-            url = stream.url,
-            key = null,
-        )
-        return StreamSelection(
-            stream = stream,
-            renditions = listOf(rendition),
-            selectedKey = StreamFailover.key(rendition),
-            offeredQualities = listOf(360),
         )
     }
 

@@ -10,7 +10,6 @@ enum class PlaybackRoutePreference {
     VIDEO_MODEL,
     VIDEO_TAB,
     PRELOAD,
-    PUBLIC_360P,
     ;
 
     companion object {

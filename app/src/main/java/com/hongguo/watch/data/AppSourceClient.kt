@@ -774,8 +774,9 @@ class AppSourceClient(
     }
 
     /**
-     * 取流：先走 v5 mobile-model（内部已换 host）；若各 host 仍空响应，
-     * 有界刷新一次匿名设备身份后再试（对照 drama / TV 空响应恢复）。
+     * 取流：优先实验 MetaSec（若开启），否则 Medusa V5 mobile-model。
+     * MetaSec 整轮空响应时回落 V5（包名/证书不匹配时服务端常 200/0B）；
+     * V5 仍空则有界刷新一次匿名设备身份后再试。
      */
     private fun fetchMobileLadder(
         vid: String,
@@ -784,10 +785,11 @@ class AppSourceClient(
         metasecExperimental: Boolean = false,
     ): StreamLadder {
         ensureDevice()
-        val device = identityQuery()
         MetaSecPlayback.setExperimentalEnabled(metasecExperimental)
-        val signer = if (metasecExperimental) {
-            MetaSecPlayback.signerOrNull(device)?.also {
+        var usingMetaSec = false
+        var signer = if (metasecExperimental) {
+            MetaSecPlayback.signerOrNull(identityQuery())?.also {
+                usingMetaSec = true
                 PlayerDiagLog.i("playback signer=metasec-experimental")
             } ?: MobilePlayback.signer.also {
                 PlayerDiagLog.w(
@@ -800,7 +802,7 @@ class AppSourceClient(
         fun requestLadder(round: Int) =
             MobilePlayback.ladder(
                 vid,
-                device,
+                identityQuery(),
                 client,
                 signer,
                 clock(),
@@ -823,32 +825,48 @@ class AppSourceClient(
             requestLadder(1)
         } catch (empty: EmptyPlaybackResponseException) {
             if (!empty.allCompatibilityModelsEmpty) throw empty
+            var failure = empty
+            // MetaSec 已出签但仍整阶梯空包 → 包名/证书被拒的预期结果；切回默认 Medusa V5。
+            if (MetaSecPlayback.shouldFallbackToV5OnEmpty(usingMetaSec, empty)) {
+                PlayerDiagLog.w(
+                    "metasec experimental empty → fallback Medusa V5 (${empty.detail})",
+                )
+                signer = MobilePlayback.signer
+                PlayerDiagLog.i("playback signer=medusa-v5-fallback")
+                try {
+                    return requestLadder(1)
+                } catch (v5Empty: EmptyPlaybackResponseException) {
+                    if (!v5Empty.allCompatibilityModelsEmpty) throw v5Empty
+                    v5Empty.addSuppressed(empty)
+                    failure = v5Empty
+                }
+            }
             RequestScope.ensureWithinDeadline()
             if (RequestScope.remainingNanos() < TimeUnit.SECONDS.toNanos(5)) {
                 PlayerDiagLog.w("playback identity refresh skipped (budget)")
-                throw empty
+                throw failure
             }
             if (!claimPlaybackIdentityRefresh()) {
                 PlayerDiagLog.w("playback identity refresh skipped (cooldown)")
-                throw empty
+                throw failure
             }
-            // ladder() 已扫完候选 host；再换发一次匿名身份后重试整轮。
-            PlayerDiagLog.w("mobile-model empty → refresh device once (${empty.detail})")
+            // ladder() 已扫完候选 host；再换发一次匿名身份后重试整轮（此时已是 V5）。
+            PlayerDiagLog.w("mobile-model empty → refresh device once (${failure.detail})")
             try {
                 RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1500)) {
                     refreshDevice()
                 }
             } catch (registration: Exception) {
                 RequestScope.ensureActive()
-                empty.addSuppressed(registration)
-                throw empty
+                failure.addSuppressed(registration)
+                throw failure
             }
             RequestScope.ensureActive()
             try {
                 requestLadder(2)
             } catch (again: IOException) {
                 RequestScope.ensureActive()
-                again.addSuppressed(empty)
+                again.addSuppressed(failure)
                 throw again
             }
         }

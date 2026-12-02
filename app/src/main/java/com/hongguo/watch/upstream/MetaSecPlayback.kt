@@ -58,6 +58,10 @@ internal object MetaSecPlayback {
     /**
      * When experimental MetaSec is on and init succeeds, returns a signer; otherwise null
      * so callers keep [MobilePlayback.signer] (Medusa V5).
+     *
+     * Note: a non-null signer only means JNI init/sign returned headers. On a non-official
+     * package / cert the upstream may still answer HTTP 200 with an empty body — callers
+     * must [shouldFallbackToV5OnEmpty] and retry with Medusa V5.
      */
     fun signerOrNull(device: Map<String, String>): MobilePlaybackSigner? {
         if (!experimentalEnabled) return null
@@ -76,4 +80,14 @@ internal object MetaSecPlayback {
             }
         }
     }
+
+    /**
+     * MetaSec may emit headers while the server still returns empty bodies (package name /
+     * signing-cert mismatch vs `com.phoenix.read`). After a full empty ladder, drop MetaSec
+     * for this fetch and use Medusa V5 — do not keep burning retries on the rejected signer.
+     */
+    fun shouldFallbackToV5OnEmpty(
+        usedMetaSecSigner: Boolean,
+        empty: EmptyPlaybackResponseException,
+    ): Boolean = usedMetaSecSigner && empty.allCompatibilityModelsEmpty
 }

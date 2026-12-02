@@ -42,7 +42,6 @@ import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.NoPlayableRenditionException
-import com.hongguo.watch.data.PublicPlaybackFallback
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.StreamSelection
 import com.hongguo.watch.data.model.Episode
@@ -1645,11 +1644,6 @@ class PlayerActivity : WatchDisplayActivity() {
                     softDecodePreferred = true
                 }
                 when {
-                    stream.sourceLabel == PublicPlaybackFallback.SOURCE_LABEL -> {
-                        binding.playerNotice.setText(R.string.playback_public_backup_notice)
-                        binding.playerNotice.visibility = View.VISIBLE
-                        binding.qualityButton.setText(R.string.playback_public_quality)
-                    }
                     stream.isPreview -> {
                         binding.playerNotice.setText(R.string.play_preview_notice)
                         binding.playerNotice.visibility = View.VISIBLE

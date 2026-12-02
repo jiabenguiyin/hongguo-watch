@@ -533,7 +533,6 @@ class SettingsActivity : WatchDisplayActivity() {
         PlaybackRoutePreference.VIDEO_MODEL -> R.string.playback_route_video_model
         PlaybackRoutePreference.VIDEO_TAB -> R.string.playback_route_video_tab
         PlaybackRoutePreference.PRELOAD -> R.string.playback_route_preload
-        PlaybackRoutePreference.PUBLIC_360P -> R.string.playback_route_public_360p
     }
 
     private fun refreshVideoCacheUi() {

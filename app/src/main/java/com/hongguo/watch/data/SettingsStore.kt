@@ -26,9 +26,14 @@ class SettingsStore(private val context: Context) {
     private val playerKernelKey = stringPreferencesKey("player_kernel")
     private val decodePathKey = stringPreferencesKey("decode_path")
     private val playbackRouteKey = stringPreferencesKey("playback_route")
-    /** Playback signing proxy base URL; blank = off (local Medusa V5 ladder). */
+    /** Playback signing proxy base URL; blank = off (local Medusa V5 ladder). Experimental. */
     private val playbackProxyUrlKey = stringPreferencesKey("playback_proxy_url")
     private val playbackProxyTokenKey = stringPreferencesKey("playback_proxy_token")
+    /**
+     * Experimental: try device-side MetaSec (`libmetasec_ml.so`) for play signing.
+     * Default **off** — Medusa V5 remains the production path.
+     */
+    private val metasecExperimentalKey = booleanPreferencesKey("metasec_experimental")
     /** 息屏/退后台续听；默认关（省电）。 */
     private val screenOffContinueKey = booleanPreferencesKey("screen_off_continue")
     private val episodeWheelEnabledKey = booleanPreferencesKey("episode_wheel_enabled")
@@ -90,6 +95,10 @@ class SettingsStore(private val context: Context) {
     }
     val playbackProxyToken: Flow<String> = context.dataStore.data.map {
         it[playbackProxyTokenKey].orEmpty().trim()
+    }
+    /** Experimental MetaSec native signer; default false. */
+    val metasecExperimental: Flow<Boolean> = context.dataStore.data.map {
+        it[metasecExperimentalKey] ?: false
     }
     /** 更新镜像模式；缺省自动镜像（国内默认可达）。 */
     val updateMirrorMode: Flow<UpdateMirrorPolicy.Mode> = context.dataStore.data.map {
@@ -171,6 +180,10 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[playbackProxyTokenKey] = token.trim() }
     }
 
+    suspend fun setMetasecExperimental(enabled: Boolean) {
+        context.dataStore.edit { it[metasecExperimentalKey] = enabled }
+    }
+
     suspend fun setUpdateMirrorMode(mode: UpdateMirrorPolicy.Mode) {
         context.dataStore.edit { it[updateMirrorModeKey] = mode.name }
     }
@@ -216,6 +229,7 @@ class SettingsStore(private val context: Context) {
     suspend fun playbackRouteNow(): PlaybackRoutePreference = playbackRoute.first()
     suspend fun playbackProxyUrlNow(): String = playbackProxyUrl.first()
     suspend fun playbackProxyTokenNow(): String = playbackProxyToken.first()
+    suspend fun metasecExperimentalNow(): Boolean = metasecExperimental.first()
     suspend fun updateMirrorModeNow(): UpdateMirrorPolicy.Mode = updateMirrorMode.first()
     suspend fun updateMirrorBaseNow(): String = updateMirrorBase.first()
     suspend fun updateMirrorPreferenceNow(): UpdateMirrorPolicy.Preference =

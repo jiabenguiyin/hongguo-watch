@@ -1,0 +1,12 @@
+MetaSec native libraries (EXPERIMENTAL / proprietary)
+
+Files under jniLibs/*/libmetasec_ml.so (and companion libc++_shared.so when present)
+are extracted from the private com.phoenix.read APK sample 7.4.9.32 for a local
+trial of device-side signing. They are NOT GPL and are NOT cleared for formal
+public Release redistribution with this project.
+
+- Enable only via Settings → 实验性 → MetaSec 真签（默认关）
+- armeabi-v7a: this sample did not ship MetaSec; 32-bit builds keep Medusa V5
+- Package name / signing certificate / device fingerprint checks may still fail
+
+License string: assets/metasec/license.b64 (aid 8662, 10CS/…); same caveats.

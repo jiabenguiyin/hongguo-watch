@@ -13,10 +13,12 @@ import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
 import com.hongguo.watch.ui.WatchDisplaySettings
+import com.hongguo.watch.upstream.MetaSecPlayback
 import com.hongguo.watch.upstream.VendorConstants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -40,6 +42,7 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        MetaSecPlayback.bindApp(this)
         // 覆盖安装后冷启动：扫 files/external/cache 下残留更新包（含 .part）
         appScope.launch(Dispatchers.IO) {
             runCatching { UpdateApkInstaller.cleanupOnAppStart(this@HongguoWatchApp) }
@@ -47,6 +50,12 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         }
         appScope.launch {
             WatchDisplaySettings.migrateShape(this@HongguoWatchApp, container.settings.roundAdaptOverrideNow())
+        }
+        // Reflect experimental MetaSec preference without loading the .so until first use.
+        appScope.launch(Dispatchers.IO) {
+            runCatching {
+                MetaSecPlayback.setExperimentalEnabled(container.settings.metasecExperimental.first())
+            }
         }
     }
 

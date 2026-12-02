@@ -34,7 +34,11 @@ class LiveOfficialPlaybackProbe {
 
         println("PROBE flow=register→cookies→MedusaV5→preload/v1→video_tab")
         println("PROBE field21=${V5Constants.field21} version=${VendorConstants.OFFICIAL_VERSION_CODE}")
-        println("PROBE metasec_available=${MetaSecPlayback.isAvailable()} (expected false)")
+        // Default path: experimental MetaSec stays off; JVM cannot load the Android .so.
+        println(
+            "PROBE metasec_experimental=${MetaSecPlayback.isExperimentalEnabled()} " +
+                "available=${MetaSecPlayback.isAvailable()} (expected false/false on JVM)",
+        )
         println("PROBE episode=$episodeId")
 
         val seed = VendorConstants.device + mapOf("cdid" to UUID.randomUUID().toString())

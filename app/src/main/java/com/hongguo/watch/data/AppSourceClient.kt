@@ -17,6 +17,7 @@ import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.DeviceRegister
 import com.hongguo.watch.upstream.EmptyPlaybackResponseException
 import com.hongguo.watch.upstream.LadderParseResult
+import com.hongguo.watch.upstream.MetaSecPlayback
 import com.hongguo.watch.upstream.MobilePlayback
 import com.hongguo.watch.upstream.PlaybackProxyClient
 import com.hongguo.watch.upstream.PlaybackSourceException
@@ -565,19 +566,20 @@ class AppSourceClient(
         routePreference: PlaybackRoutePreference = PlaybackRoutePreference.AUTO,
         playbackProxyBaseUrl: String? = null,
         playbackProxyToken: String? = null,
+        metasecExperimental: Boolean = false,
         allowAboveCap: Boolean = true,
     ): StreamSelection {
         require(SERIES_ID.matches(seriesId.trim())) { "无效剧集 ID" }
         val vid = episodeId.trim()
         require(SERIES_ID.matches(vid)) { "无效分集 ID" }
 
-        // Optional signing proxy: stream URL only; video plays direct from CDN.
+        // Optional experimental signing proxy: stream URL only; video plays direct from CDN.
         PlaybackProxyClient.fromConfigOrNull(
             baseUrl = playbackProxyBaseUrl,
             token = playbackProxyToken,
             client = client,
         )?.let { proxy ->
-            PlayerDiagLog.i("playback via proxy")
+            PlayerDiagLog.i("playback via experimental proxy")
             return fetchViaPlaybackProxy(
                 proxy, vid, maxHeight, preferAvc, avcOnly, excludeKeys, allowAboveCap,
             )
@@ -588,7 +590,12 @@ class AppSourceClient(
         val ladder = RequestScope.withDeadline(
             System.nanoTime() + TimeUnit.SECONDS.toNanos(12),
         ) {
-            fetchMobileLadder(vid, routePreference, preferMaxQuality = capped)
+            fetchMobileLadder(
+                vid,
+                routePreference,
+                preferMaxQuality = capped,
+                metasecExperimental = metasecExperimental,
+            )
         }
         val parse = ladder.parseResult().let {
             if (it.diag.isEmpty() && ladder.renditions.isNotEmpty()) {
@@ -774,14 +781,28 @@ class AppSourceClient(
         vid: String,
         preference: PlaybackRoutePreference,
         preferMaxQuality: Int = 0,
+        metasecExperimental: Boolean = false,
     ): StreamLadder {
         ensureDevice()
+        val device = identityQuery()
+        MetaSecPlayback.setExperimentalEnabled(metasecExperimental)
+        val signer = if (metasecExperimental) {
+            MetaSecPlayback.signerOrNull(device)?.also {
+                PlayerDiagLog.i("playback signer=metasec-experimental")
+            } ?: MobilePlayback.signer.also {
+                PlayerDiagLog.w(
+                    "metasec experimental unavailable (${MetaSecPlayback.lastError() ?: "unknown"}); fallback V5",
+                )
+            }
+        } else {
+            MobilePlayback.signer
+        }
         fun requestLadder(round: Int) =
             MobilePlayback.ladder(
                 vid,
-                identityQuery(),
+                device,
                 client,
-                MobilePlayback.signer,
+                signer,
                 clock(),
                 preference,
                 registerCookies = registerCookies(),

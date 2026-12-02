@@ -129,6 +129,7 @@ class ContentRepository internal constructor(
         val route = settings.playbackRouteNow()
         val proxyUrl = settings.playbackProxyUrlNow()
         val proxyToken = settings.playbackProxyTokenNow()
+        val metasecExperimental = settings.metasecExperimentalNow()
         suspendCancellableCoroutine { continuation ->
             val request = RequestScope()
             continuation.invokeOnCancellation { request.cancel() }
@@ -144,6 +145,7 @@ class ContentRepository internal constructor(
                         routePreference = route,
                         playbackProxyBaseUrl = proxyUrl,
                         playbackProxyToken = proxyToken,
+                        metasecExperimental = metasecExperimental,
                         allowAboveCap = allowAboveCap,
                     )
                 }

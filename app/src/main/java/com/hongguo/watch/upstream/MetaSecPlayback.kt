@@ -1,37 +1,79 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.watch.upstream
 
+import android.content.Context
+import com.hongguo.watch.upstream.metasec.MetaSecNativeEngine
+
 /**
- * Official / modded 红果 **7.4.x** signs play traffic with ByteDance **MetaSec / MSSDK**
- * (`libmetasec_ml.so`). That binary is proprietary and is **not** shipped here.
+ * Optional **experimental** MetaSec path: packages proprietary `libmetasec_ml.so`
+ * (official 7.4.9.32 arm64) and drives JNI `k3` init/sign.
  *
- * ## Default play path (N3urda TV 0.16.14)
- * Pure Kotlin Medusa V5 — [MobilePlayback.signer] keeps Khronos/Helios/Medusa with
- * [V5Constants.field21] = 312, 74532 query contour, and `preload/v1` on
- * `reading.snssdk.com`. No MetaSec, unidbg, or remote JP proxy required.
+ * Default play path remains pure Kotlin Medusa V5. Enable only via Settings → 实验性.
  *
- * ## Optional MetaSec / proxy
- * [PlaybackProxyClient] remains available in settings (off by default) for a
- * self-hosted MetaSec/unidbg bridge. Demoted [MobilePlayback.realSigned] /
- * [PlayerSigner] Argus/Ladon is not the primary path (empty HTTP 200).
- *
- * ## Why MetaSec is not wired into the APK
- * 1. **Legal / redistribution:** `libmetasec_ml.so` cannot ship in this GPL tree.
- * 2. **JNI surface** needs MetaSec init the watch cannot lawfully perform.
- * 3. **Load-from-installed-official-app** fails under linker namespaces / SELinux.
- * 4. **CI JVM** cannot run Android-native MetaSec in unit tests.
+ * ## Risks / blockers
+ * 1. **Legal:** closed-source `.so` inside a GPL tree — trial / half-open only; do not ship
+ *    as a formal public Release until redistribution policy is settled.
+ * 2. **Package / cert:** native SDK expects `com.phoenix.read` identity.
+ * 3. **ABI:** sample APK has arm64-v8a only; armeabi-v7a devices stay on V5.
+ * 4. **JVM unit tests** cannot load the Android native library.
  */
 internal object MetaSecPlayback {
     const val NATIVE_LIB = "metasec_ml"
     const val OFFICIAL_PACKAGE = "com.phoenix.read"
-    const val OFFICIAL_VERSION_CODE = VendorConstants.OFFICIAL_VERSION_CODE
+    const val OFFICIAL_VERSION_CODE = "74932"
+    const val OFFICIAL_VERSION_NAME = "7.4.9.32"
 
-    /** Always false until a lawful native bridge exists; keeps call sites honest. */
-    fun isAvailable(): Boolean = false
+    @Volatile
+    private var experimentalEnabled: Boolean = false
+
+    @Volatile
+    private var appContext: Context? = null
+
+    fun bindApp(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    fun setExperimentalEnabled(enabled: Boolean) {
+        experimentalEnabled = enabled
+        if (!enabled) MetaSecNativeEngine.reset()
+    }
+
+    fun isExperimentalEnabled(): Boolean = experimentalEnabled
+
+    /** Native library present for this process ABI (arm64 packaging). */
+    fun isNativePresent(): Boolean = MetaSecNativeEngine.isLibraryPresent()
 
     /**
-     * Reserved hook for a future MetaSec-backed [MobilePlaybackSigner].
-     * Today always returns null so callers keep [MobilePlayback.signer].
+     * True only when the user turned the experimental switch on **and** the native
+     * library can be loaded for this ABI. Still may fail later on package checks.
      */
-    fun signerOrNull(): MobilePlaybackSigner? = null
+    fun isAvailable(): Boolean {
+        if (!experimentalEnabled) return false
+        val ctx = appContext ?: return false
+        return MetaSecNativeEngine.ensureLoaded(ctx)
+    }
+
+    fun lastError(): String? = MetaSecNativeEngine.lastError()
+
+    /**
+     * When experimental MetaSec is on and init succeeds, returns a signer; otherwise null
+     * so callers keep [MobilePlayback.signer] (Medusa V5).
+     */
+    fun signerOrNull(device: Map<String, String>): MobilePlaybackSigner? {
+        if (!experimentalEnabled) return null
+        val ctx = appContext ?: return null
+        val did = device["device_id"].orEmpty()
+        val iid = device["iid"].orEmpty()
+        val channel = device["channel"].orEmpty().ifBlank { "google" }
+        if (!MetaSecNativeEngine.ensureInit(ctx, did, iid, channel)) return null
+        return MobilePlaybackSigner { url, body, _ ->
+            val headers = MetaSecNativeEngine.sign(url, body)
+            if (headers == null) {
+                // Fall back per-request to V5 so one bad sign does not hard-fail playback.
+                MobilePlayback.signer.sign(url, body, device)
+            } else {
+                MobileSignedRequest(url, headers)
+            }
+        }
+    }
 }

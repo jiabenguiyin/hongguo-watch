@@ -44,6 +44,7 @@ class SettingsActivity : WatchDisplayActivity() {
     private var currentRoute = PlaybackRoutePreference.AUTO
     private var currentProxyUrl = ""
     private var currentProxyToken = ""
+    private var currentMetasecExperimental = false
     private var currentMirrorMode = UpdateMirrorPolicy.Mode.AUTO
     private var currentMirrorBase = UpdateMirrorPolicy.DEFAULT_MIRROR_BASE
     private var currentDanmakuEnabled = true
@@ -104,6 +105,7 @@ class SettingsActivity : WatchDisplayActivity() {
             currentRoute = container.settings.playbackRouteNow()
             currentProxyUrl = container.settings.playbackProxyUrlNow()
             currentProxyToken = container.settings.playbackProxyTokenNow()
+            currentMetasecExperimental = container.settings.metasecExperimentalNow()
             currentMirrorMode = container.settings.updateMirrorModeNow()
             currentMirrorBase = container.settings.updateMirrorBaseNow()
             currentDanmakuEnabled = container.settings.danmakuEnabledNow()
@@ -123,6 +125,14 @@ class SettingsActivity : WatchDisplayActivity() {
             binding.playbackRouteButton.setOnClickListener { showPlaybackRouteDialog() }
             binding.playbackProxyButton.setOnClickListener { showPlaybackProxyDialog() }
             binding.updateMirrorButton.setOnClickListener { showUpdateMirrorDialog() }
+            binding.metasecExperimentalSwitch.isChecked = currentMetasecExperimental
+            binding.metasecExperimentalSwitch.setOnCheckedChangeListener { _, checked ->
+                lifecycleScope.launch {
+                    currentMetasecExperimental = checked
+                    container.settings.setMetasecExperimental(checked)
+                    com.hongguo.watch.upstream.MetaSecPlayback.setExperimentalEnabled(checked)
+                }
+            }
             binding.danmakuEnabledSwitch.isChecked = currentDanmakuEnabled
             binding.danmakuMergeSwitch.isChecked = currentDanmakuMerge
             binding.danmakuEnabledSwitch.setOnCheckedChangeListener { _, checked ->
@@ -147,6 +157,7 @@ class SettingsActivity : WatchDisplayActivity() {
             binding.decodeButton.isEnabled = true
             binding.playbackRouteButton.isEnabled = true
             binding.playbackProxyButton.isEnabled = true
+            binding.metasecExperimentalSwitch.isEnabled = true
             binding.updateMirrorButton.isEnabled = true
             binding.danmakuEnabledSwitch.isEnabled = true
             binding.danmakuMergeSwitch.isEnabled = true

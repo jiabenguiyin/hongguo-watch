@@ -9,6 +9,18 @@
 -keep class com.hongguo.watch.data.model.** { *; }
 -keep class com.hongguo.watch.upstream.** { *; }
 
+# MetaSec experimental JNI surface (libmetasec_ml.so RegisterNatives / callbacks)
+-keep class ms.bd.c.** { *; }
+-keep class com.bytedance.mobsec.metasec.ml.** { *; }
+-keep class com.hongguo.watch.upstream.metasec.MetaSecCallbacks { *; }
+-keepclassmembers class ms.bd.c.k3 {
+    public static java.lang.Object a(int, int, long, java.lang.String, java.lang.Object);
+    public static java.lang.Object b(int, int, long, java.lang.String, java.lang.Object);
+}
+-keepclassmembers class com.bytedance.mobsec.metasec.ml.MS {
+    public static java.lang.Object b(int, int, long, java.lang.String, java.lang.Object);
+}
+
 # IJK JNI / reflection entry points (consumer-rules also apply)
 -keep class tv.danmaku.ijk.media.player.** { *; }
 -keep class tv.danmaku.ijk.media.player.misc.** { *; }

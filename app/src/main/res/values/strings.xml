@@ -299,7 +299,6 @@
     <string name="playback_proxy_hint">实验性：默认关。填入 http(s) 地址后只向代理取流 URL，视频仍直连 CDN；空=本机签名</string>
     <string name="playback_proxy_off">关</string>
     <string name="metasec_experimental_label">MetaSec 真签（实验）</string>
-    <string name="metasec_experimental_hint">默认关。开启后尝试用官方 libmetasec_ml.so 出签（闭源试验；失败回落 Medusa V5）。arm64 才有原生库；可能因包名/证书/设备指纹失败。勿用于正式发行。</string>
     <string name="metasec_experimental_unavailable">当前 ABI 无原生库</string>
     <string name="playback_proxy_url_title">代理地址</string>
     <string name="playback_proxy_url_hint">例如 http://192.168.1.8:8787</string>

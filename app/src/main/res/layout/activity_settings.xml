@@ -226,10 +226,6 @@
                         android:text="@string/metasec_experimental_label" />
                 </LinearLayout>
 
-                <TextView
-                    style="@style/Widget.HongguoWatch.SettingsHint"
-                    android:text="@string/metasec_experimental_hint" />
-
                 <LinearLayout
                     android:id="@+id/playbackProxyButton"
                     style="@style/Widget.HongguoWatch.SettingsAction"

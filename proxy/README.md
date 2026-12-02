@@ -37,8 +37,9 @@ PORT=8787 BIND=0.0.0.0 HONGGUO_PLAYBACK_PROXY_TOKEN=devsecret ./gradlew :proxy:r
 install -d /opt/hongguo-playback-proxy && cd /opt/hongguo-playback-proxy
 tar -xzf /path/to/hongguo-playback-proxy.tar.gz
 cp /path/to/proxy/.env.example /opt/hongguo-playback-proxy/env   # 改令牌与上游
-# 可选 MetaSec：
-# bash proxy/scripts/metasec-extract.sh /path/to/phoenix.read.apk /opt/hongguo-playback-proxy/metasec
+# 可选 MetaSec（官方 7.4.9.32 / 74932）：
+# bash proxy/scripts/metasec-extract.sh /path/to/hongguo-official-7.4.9.32.apk /opt/hongguo-playback-proxy/metasec
+# env 中可设 METASEC_VERSION_CODE=74932 METASEC_VERSION_NAME=7.4.9.32
 export $(grep -v '^#' /opt/hongguo-playback-proxy/env | xargs)
 cd proxy && ./bin/proxy
 # 或安装 proxy/systemd/hongguo-playback-proxy.service

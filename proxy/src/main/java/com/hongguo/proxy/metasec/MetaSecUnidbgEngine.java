@@ -237,9 +237,10 @@ public class MetaSecUnidbgEngine extends AbstractJni implements IOResolver<Andro
             case 33554434:
                 return DvmBoolean.valueOf(vm, true);
             case 16777232:
-                return vm.resolveClass("java.lang.Integer").newObject(Integer.parseInt(System.getenv().getOrDefault("METASEC_VERSION_CODE", "74832")));
+                // Official SoT APK 7.4.9.32 / 74932 (override with METASEC_VERSION_*).
+                return vm.resolveClass("java.lang.Integer").newObject(Integer.parseInt(System.getenv().getOrDefault("METASEC_VERSION_CODE", "74932")));
             case 16777233:
-                return new StringObject(vm, System.getenv().getOrDefault("METASEC_VERSION_NAME", "7.4.8.32"));
+                return new StringObject(vm, System.getenv().getOrDefault("METASEC_VERSION_NAME", "7.4.9.32"));
             case 16777218: {
                 try {
                     File f = new File(MS_CERT);

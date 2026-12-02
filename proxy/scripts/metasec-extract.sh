@@ -28,7 +28,8 @@ fi
 
 # --- license.b64 (aid=8662 MSSDK license; same string HgSign/hongguo-gui hardcodes) ---
 # Provenance: SecApi / MS init config string in multi-DEX (classes*.dex), prefix "10CS/".
-# Official 7.4.5.32: classes26.dex. Optional override: METASEC_LICENSE env.
+# Official 7.4.5.32: classes26.dex; 7.4.9.32: classes29.dex (same 10CS/ body).
+# Optional override: METASEC_LICENSE env.
 if [[ ! -s "$DEST/license.b64" ]]; then
   TMPDEX=$(mktemp -d)
   trap 'rm -rf "$TMPDEX"' EXIT
@@ -71,10 +72,13 @@ fi
 LIC_OK=0; [[ -s "$DEST/license.b64" ]] && LIC_OK=1
 CERT_OK=0; [[ -s "$DEST/refso/data/ms_16777218.bin" ]] && CERT_OK=1
 
+if [[ "$LIC_OK" = 1 ]]; then LIC_MSG=present; else LIC_MSG='MISSING - set METASEC_LICENSE or re-run with full DEX APK'; fi
+if [[ "$CERT_OK" = 1 ]]; then CERT_MSG=present; else CERT_MSG='absent - optional (prefer device harvest)'; fi
+
 cat <<EOF
 OK: $DEST/lib/arm64-v8a/libmetasec_ml.so ($(wc -c <"$DEST/lib/arm64-v8a/libmetasec_ml.so") bytes)
-    license.b64: $([ "$LIC_OK" = 1 ] && echo present || echo MISSING — set METASEC_LICENSE or re-run with full DEX APK)
-    ms_16777218.bin: $([ "$CERT_OK" = 1 ] && echo present || echo absent — optional; device harvest preferred)
+    license.b64: $LIC_MSG
+    ms_16777218.bin: $CERT_MSG
 
 HgSign / hongguo-gui mapping:
   license  → cfg[3] in MS.init (aid 8662), string starting with 10CS/
@@ -83,5 +87,7 @@ HgSign / hongguo-gui mapping:
 Start:
   export METASEC_HOME=$DEST
   export METASEC_BACKEND=unicorn2
+  export METASEC_VERSION_CODE=74932
+  export METASEC_VERSION_NAME=7.4.9.32
   PORT=8787 BIND=0.0.0.0 ./bin/proxy
 EOF

@@ -25,15 +25,17 @@ import org.json.JSONObject
  *   msdata/                                     # runtime state (METASEC_DATA)
  * ```
  *
- * Extract with `proxy/scripts/metasec-extract.sh /path/to/com.phoenix.read.apk`.
+ * Extract with `proxy/scripts/metasec-extract.sh /path/to/com.phoenix.read.apk`
+ * (SoT sample: official **7.4.9.32** / versionCode **74932**).
  *
  * ## Env
  * - `METASEC_HOME` — assets root (default `/opt/hongguo-playback-proxy/metasec`)
  * - `METASEC_DATA` — msdata dir (default `$METASEC_HOME/msdata`)
  * - `METASEC_BACKEND` — `unicorn2` (default, smaller) or `dynarmic`
  * - `METASEC_LICENSE` — optional override instead of `license.b64`
+ * - `METASEC_VERSION_CODE` / `METASEC_VERSION_NAME` — defaults `74932` / `7.4.9.32`
  * - `METASEC_UNIDBG_URL` — optional HTTP sidecar; used if local .so missing
- * - `METASEC_STRICT=1` — do not fall back to PlayerSigner when MetaSec fails
+ * - `METASEC_STRICT=1` — do not fall back when MetaSec fails
  */
 object MetaSecBridge {
     const val ENV_HOME = "METASEC_HOME"

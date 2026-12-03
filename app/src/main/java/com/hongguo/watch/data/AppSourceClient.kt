@@ -353,7 +353,25 @@ class AppSourceClient(
         val id = seriesId.trim()
         require(SERIES_ID.matches(id)) { "无效剧集 ID" }
         ensureDevice()
+        return try {
+            fetchDetailFromMultiVideo(id)
+        } catch (primary: Exception) {
+            if (!BookapiDirectoryDetailParser.shouldUseDirectoryFallback(primary)) throw primary
+            PlayerDiagLog.w("multi_video_detail unavailable → bookapi directory (${primary.message})")
+            try {
+                fetchDetailFromBookapiDirectory(id)
+            } catch (fallback: Exception) {
+                fallback.addSuppressed(primary)
+                throw fallback
+            }
+        }
+    }
 
+    /**
+     * 官方详情选集：`POST …/novel/player/multi_video_detail/preload/v1`。
+     * 2026-12-03 起上游常对匿名客户端整端点 HTTP 200 / 0B。
+     */
+    private fun fetchDetailFromMultiVideo(id: String): SeriesDetail {
         val body = JSONObject()
             .put(
                 "biz_param",
@@ -429,6 +447,73 @@ class AppSourceClient(
             ),
             episodes = episodes,
         )
+    }
+
+    /**
+     * bookapi 目录兜底：multi-detail 元数据 + directory/all_items 选集。
+     * live：`item_data_list[].item_id` 可直接取模播放。
+     */
+    private fun fetchDetailFromBookapiDirectory(id: String): SeriesDetail {
+        val cookies = registerCookies()
+        val meta = runCatching { fetchBookapiMultiDetailMeta(id, cookies) }.getOrNull()
+        var last: Exception? = null
+        for (host in FEED_HOSTS) {
+            try {
+                val values = identityQuery().toMutableMap()
+                values["book_id"] = id
+                values["series_id"] = id
+                val signed = signer.sign(
+                    "https://$host/reading/bookapi/directory/all_items/v/",
+                    values,
+                )
+                val root = JSONObject(execute(signed, cookies))
+                if (root.optInt("code", -1) != 0) {
+                    throw IllegalStateException("目录接口暂不可用（code=${root.optInt("code")})")
+                }
+                val title = meta?.title ?: "未命名短剧"
+                val cover = meta?.cover.orEmpty()
+                val episodes = BookapiDirectoryDetailParser.parseEpisodes(
+                    root = root,
+                    seriesId = id,
+                    seriesTitle = title,
+                    cover = cover,
+                )
+                if (episodes.isEmpty()) throw IllegalStateException("分集列表为空")
+                return BookapiDirectoryDetailParser.toSeriesDetail(id, meta, episodes)
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw IllegalStateException(last?.message ?: "分集目录暂时无法加载", last)
+    }
+
+    private fun fetchBookapiMultiDetailMeta(
+        id: String,
+        cookies: Map<String, String>,
+    ): BookapiDirectoryDetailParser.Meta? {
+        var last: Exception? = null
+        for (host in FEED_HOSTS) {
+            try {
+                val values = identityQuery().toMutableMap()
+                values["book_id"] = id
+                val signed = signer.sign(
+                    "https://$host/reading/bookapi/multi-detail/v1/",
+                    values,
+                )
+                val root = JSONObject(execute(signed, cookies))
+                if (root.optInt("code", -1) != 0) {
+                    throw IllegalStateException("multi-detail code=${root.optInt("code")}")
+                }
+                return BookapiDirectoryDetailParser.parseMeta(root, id)
+                    ?: throw IllegalStateException("multi-detail 无匹配剧集")
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        if (last != null) {
+            PlayerDiagLog.w("bookapi multi-detail meta skipped (${last.message})")
+        }
+        return null
     }
 
     /**
@@ -1217,12 +1302,21 @@ class AppSourceClient(
         return out.take(48)
     }
 
-    private fun execute(signed: Signer.Request): String {
+    private fun execute(
+        signed: Signer.Request,
+        cookies: Map<String, String> = emptyMap(),
+    ): String {
         val builder = Request.Builder()
             .url(signed.url)
             .header("User-Agent", VendorConstants.VIDEO_UA)
             .header("Accept-Language", "zh-CN,zh;q=0.9")
         signed.headers.forEach { (k, v) -> builder.header(k, v) }
+        if (cookies.isNotEmpty()) {
+            builder.header(
+                "Cookie",
+                cookies.entries.joinToString("; ") { "${it.key}=${it.value}" },
+            )
+        }
         signed.body?.let {
             builder.post(it.toRequestBody("application/json; charset=utf-8".toMediaType()))
         }

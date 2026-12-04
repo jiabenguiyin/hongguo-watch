@@ -206,24 +206,25 @@ object UpdateChecker {
     }
 
     /**
-     * 优先匹配设备 ABI；其次 universal；否则取第一个 .apk。
+     * 优先 universal（发行主推合包，避免选错 ABI）；
+     * 无 universal 时再按设备 ABI；否则取第一个 .apk。
      */
     fun pickApkAsset(assets: List<ApkAsset>, preferredAbi: String): ApkAsset? {
         if (assets.isEmpty()) return null
         var abiMatch: ApkAsset? = null
         var universal: ApkAsset? = null
         for (candidate in assets) {
-            if (preferredAbi.isNotBlank() &&
-                candidate.name.contains(preferredAbi, ignoreCase = true)
-            ) {
-                abiMatch = candidate
-                break
-            }
             if (candidate.name.contains("universal", ignoreCase = true) && universal == null) {
                 universal = candidate
             }
+            if (preferredAbi.isNotBlank() &&
+                candidate.name.contains(preferredAbi, ignoreCase = true) &&
+                abiMatch == null
+            ) {
+                abiMatch = candidate
+            }
         }
-        return abiMatch ?: universal ?: assets.first()
+        return universal ?: abiMatch ?: assets.first()
     }
 
     /** 去掉前导 v，保留主版本号段。 */

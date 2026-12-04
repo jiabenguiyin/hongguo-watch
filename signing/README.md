@@ -54,6 +54,17 @@ keytool -genkeypair -v \
   -keyalg RSA -keysize 2048 -validity 10000
 ```
 
+## 打包发行文件名
+
+```bash
+./gradlew :app:assembleDebug
+./scripts/package-named-apks.sh debug dist
+# 主推：dist/hongguo-watch-<version>-universal.apk
+# 可选：dist/hongguo-watch-<version>-arm64-v8a.apk / …-armeabi-v7a.apk
+```
+
+`applicationId` 与本仓 `signing/debug.keystore` 不变，同证书可覆盖升级。assembleRelease（未配正式钥时）签名相同。
+
 ## 发布说明模板
 
-发 GitHub Release 时复制 [`RELEASE_NOTES_TEMPLATE.md`](./RELEASE_NOTES_TEMPLATE.md)，填版本号并保留签名/卸载说明段落。
+发 GitHub Release 时复制 [`RELEASE_NOTES_TEMPLATE.md`](./RELEASE_NOTES_TEMPLATE.md)，填版本号；**安装包栏主推 universal**，单 ABI 包仅作可选更小体积说明。

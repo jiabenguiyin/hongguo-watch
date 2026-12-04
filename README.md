@@ -39,13 +39,12 @@ Lightweight short-drama player for Android watches and small-screen devices.
 
 ## 红果终端 APK 下载与安装
 
-打开 [最新正式发布页](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)，在 Assets 中选择一个 APK。
+打开 [最新正式发布页](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)，**下载通用包即可**（无需区分 ARM32 / ARM64）。
 
-| 安装包 | 适用系统 |
+| 安装包 | 说明 |
 | --- | --- |
-| `universal.apk` | 同时支持 32 位和 64 位 ARM Android，手表架构不明时选这个 |
-| `arm64-v8a.apk` | 64 位 ARM Android |
-| `armeabi-v7a.apk` | 32 位 ARM Android |
+| `hongguo-watch-*-universal.apk` | **推荐**：同时含 `armeabi-v7a` + `arm64-v8a` |
+| `*-arm64-v8a.apk` / `*-armeabi-v7a.apk` | 可选：体积更小，仅在确认设备 ABI 后使用 |
 
 支持 ADB 安装与应用内检查更新。有系统安装器的设备也可打开 APK 并按提示授权安装。Wear OS 无线安装步骤见 [安卓手表安装教程](docs/install.md)。
 

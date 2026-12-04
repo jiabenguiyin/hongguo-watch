@@ -11,6 +11,8 @@
 
 ```sh
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
+# 可选：发行文件名（主推 universal）
+./scripts/package-named-apks.sh debug dist
 ```
 
 5. PR 写清变更原因、测试范围、未验证事项、是否影响升级兼容性。

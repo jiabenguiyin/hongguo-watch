@@ -16,6 +16,8 @@ class AppContainer(context: Context) {
     val settings = SettingsStore(appContext)
     val timeLock = TimeLockStore(appContext)
     val chaseUpdates = ChaseUpdateStore(appContext)
+    /** 首页分类最近一次成功结果；冷启动先画再刷。 */
+    val homeFeedCache = HomeFeedCache(appContext)
     /** 预算按本机存储动态计算，见 [com.hongguo.watch.data.cache.VideoCacheBudget]。 */
     val videoCache = VideoCacheManager(context = appContext)
     val repository = ContentRepository(

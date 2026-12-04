@@ -154,6 +154,9 @@ android {
         }
     }
 
+    // ABI splits：单 ABI 包 + 合包。手表只关心 ARM；x86 已在 jniLibs.excludes 剔除。
+    // 发行主推 universal（v7a+v8a），避免用户选错架构；单 ABI 包仍产出供体积敏感场景。
+    // 命名见 scripts/package-named-apks.sh → hongguo-watch-<ver>-universal.apk
     splits {
         abi {
             isEnable = true

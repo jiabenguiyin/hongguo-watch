@@ -44,9 +44,9 @@
 也可把 Release Assets 链接改写成前缀形式，例如：
 
 ```text
-https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.6.0/hongguo-watch-0.6.0-arm64-v8a.apk
+https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.6.5/hongguo-watch-0.6.5-universal.apk
 →
-https://cdn.akaere.online/https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.6.0/hongguo-watch-0.6.0-arm64-v8a.apk
+https://cdn.akaere.online/https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.6.5/hongguo-watch-0.6.5-universal.apk
 ```
 
 请只从本仓库 Releases 或可信前缀代理获取安装包；勿使用来源不明的第三方改包。

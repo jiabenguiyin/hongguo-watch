@@ -27,27 +27,28 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun pickApkPrefersDeviceAbi() {
+    fun pickApkPrefersUniversalOverDeviceAbi() {
         val assets = listOf(
             apk("hongguo-watch-0.4.4-armeabi-v7a.apk", "https://example/v7a.apk", 11),
             apk("hongguo-watch-0.4.4-arm64-v8a.apk", "https://example/arm64.apk", 22),
+            apk("hongguo-watch-0.4.4-universal.apk", "https://example/uni.apk", 33),
         )
         val picked = UpdateChecker.pickApkAsset(assets, "arm64-v8a")
         assertNotNull(picked)
-        assertEquals("hongguo-watch-0.4.4-arm64-v8a.apk", picked!!.name)
-        assertEquals("https://example/arm64.apk", picked.url)
-        assertEquals(22L, picked.size)
+        assertEquals("hongguo-watch-0.4.4-universal.apk", picked!!.name)
+        assertEquals("https://example/uni.apk", picked.url)
+        assertEquals(33L, picked.size)
     }
 
     @Test
-    fun pickApkFallsBackToUniversalThenFirst() {
-        val withUniversal = listOf(
+    fun pickApkFallsBackToDeviceAbiThenFirst() {
+        val abiOnly = listOf(
             apk("hongguo-watch-0.4.4-armeabi-v7a.apk", "https://example/v7a.apk", 11),
-            apk("hongguo-watch-0.4.4-universal.apk", "https://example/uni.apk", 33),
+            apk("hongguo-watch-0.4.4-arm64-v8a.apk", "https://example/arm64.apk", 22),
         )
         assertEquals(
-            "hongguo-watch-0.4.4-universal.apk",
-            UpdateChecker.pickApkAsset(withUniversal, "x86_64")!!.name,
+            "hongguo-watch-0.4.4-arm64-v8a.apk",
+            UpdateChecker.pickApkAsset(abiOnly, "arm64-v8a")!!.name,
         )
 
         val firstOnly = listOf(

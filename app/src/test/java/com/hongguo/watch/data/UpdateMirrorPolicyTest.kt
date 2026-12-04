@@ -46,7 +46,7 @@ class UpdateMirrorPolicyTest {
     @Test
     fun rewritePrefixesFullGithubUrl() {
         val apk =
-            "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/hongguo-watch-0.5.8-arm64-v8a.apk"
+            "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/hongguo-watch-0.5.8-universal.apk"
         assertEquals(
             "https://cdn.akaere.online/$apk",
             UpdateMirrorPolicy.rewrite(apk, UpdateMirrorPolicy.DEFAULT_MIRROR_BASE),

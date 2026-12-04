@@ -4,23 +4,22 @@
 
 从 [GitHub Releases 最新版](https://github.com/jiabenguiyin/hongguo-watch/releases/latest) 下载 APK。网页中的 Source code 压缩包不是安装包。红果终端为独立第三方客户端，不是红果短剧官方手机版。
 
-| APK 后缀 | 适用系统 |
+| APK 后缀 | 说明 |
 | --- | --- |
-| `universal.apk` | 同时包含 64 位和 32 位 ARM 库，不确定手表支持哪种 ABI 时选这个 |
-| `arm64-v8a.apk` | 系统报告支持 `arm64-v8a`，体积较小 |
-| `armeabi-v7a.apk` | 系统报告支持 `armeabi-v7a`，体积较小 |
+| `*-universal.apk` | **推荐默认下载**：同时包含 64 位与 32 位 ARM 库，无需判断 ABI |
+| `*-arm64-v8a.apk` | 可选：仅 64 位 ARM，体积更小 |
+| `*-armeabi-v7a.apk` | 可选：仅 32 位 ARM，体积更小 |
 
-只需安装一个 APK。以 Android 系统报告的 ABI 为准。三个包都保留兼容软解所需的 IJK/FFmpeg。
+只需安装 **一个** APK。优先下通用包即可（例如 X3 等仅支持 32 位的设备也能装）。三个包都保留兼容软解所需的 IJK/FFmpeg。
 
-三星 Galaxy Watch5（SM-R9150）无法安装时，可以先用通用包。使用 ADB 时，先按 [Wear OS 无线调试指南](https://developer.android.com/training/wearables/get-started/debug-wifi) 在手表上配对并连接，再确认目标是手表、查询 ABI 并安装。
+使用 ADB 时，先按 [Wear OS 无线调试指南](https://developer.android.com/training/wearables/get-started/debug-wifi) 在手表上配对并连接，再确认目标是手表并安装：
 
 ```sh
 adb devices -l
-adb -s <手表设备编号> shell getprop ro.product.cpu.abilist
-adb -s <手表设备编号> install -r <APK文件路径>
+adb -s <手表设备编号> install -r <通用APK路径>
 ```
 
-系统报告 `arm64-v8a` 可以用 ARM64，只有 `armeabi-v7a` 就用 ARM32。通用包仍安装失败时，请记录 `adb install` 返回的 `INSTALL_FAILED_…` 错误码。
+通用包解决的是「选错 arm32/arm64」；若仍失败，常见原因是 Android 低于 7.0、未开启未知来源安装、下载不完整/解析错误、或无线调试连错设备。请记录 `adb install` 返回的 `INSTALL_FAILED_…` 错误码。
 
 有系统安装器的设备也可直接打开 APK，根据提示为对应的安装来源开启权限。
 

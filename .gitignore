@@ -38,6 +38,8 @@ android-sdk/
 captures/
 .externalNativeBuild/
 .cxx/
+# Local packaged release names (scripts/package-named-apks.sh)
+/dist/
 *.dex
 *.hprof
 

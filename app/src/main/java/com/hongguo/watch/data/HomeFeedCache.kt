@@ -1,12 +1,10 @@
 package com.hongguo.watch.data
 
 import android.content.Context
-import android.util.AtomicFile
 import com.hongguo.watch.data.model.CatalogPage
 import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.model.SeriesSource
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import org.json.JSONArray
 import org.json.JSONObject
@@ -14,6 +12,9 @@ import org.json.JSONObject
 /**
  * 首页推荐/榜单/题材最近一次成功结果的磁盘缓存。
  * 冷启动先画出上一次内容，再后台刷新，避免空屏短转圈。
+ *
+ * 使用普通 File + 临时文件 rename（不用 android.util.AtomicFile），
+ * 以便 JVM 单测可跑通；失败时静默忽略读写。
  */
 class HomeFeedCache(dir: File) {
     constructor(context: Context) : this(
@@ -26,8 +27,9 @@ class HomeFeedCache(dir: File) {
         val id = categoryId.trim()
         if (id.isEmpty()) return null
         return runCatching {
-            val bytes = AtomicFile(fileFor(id)).readFully()
-            parse(JSONObject(String(bytes, StandardCharsets.UTF_8)))
+            val file = fileFor(id)
+            if (!file.isFile || file.length() <= 0L) return@runCatching null
+            parse(JSONObject(file.readText(StandardCharsets.UTF_8)))
         }.getOrNull()?.takeIf { it.items.isNotEmpty() }
     }
 
@@ -49,15 +51,15 @@ class HomeFeedCache(dir: File) {
                     }
                 },
             )
-        val atomic = AtomicFile(fileFor(id))
-        var stream: FileOutputStream? = null
-        try {
-            stream = atomic.startWrite()
-            stream.write(payload.toString().toByteArray(StandardCharsets.UTF_8))
-            atomic.finishWrite(stream)
-            stream = null
-        } catch (_: Exception) {
-            if (stream != null) atomic.failWrite(stream)
+        runCatching {
+            val target = fileFor(id)
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeText(payload.toString(), StandardCharsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                // 跨文件系统 rename 失败时直接覆盖
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
         }
     }
 

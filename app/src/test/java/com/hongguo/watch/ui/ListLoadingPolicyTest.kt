@@ -41,6 +41,19 @@ class ListLoadingPolicyTest {
     }
 
     @Test
+    fun clearingWithVisibleCacheStillShowsNone() {
+        // 缓存已画出后的强制刷新：不要再盖中心圈
+        assertEquals(
+            ListLoadingPolicy.Indicator.NONE,
+            ListLoadingPolicy.choose(
+                swipeRefreshing = false,
+                clearingList = true,
+                hasVisibleContent = true,
+            ),
+        )
+    }
+
+    @Test
     fun afterContentHidesCenterOverlay() {
         assertEquals(
             ListLoadingPolicy.Indicator.NONE,

@@ -38,6 +38,7 @@ import com.hongguo.watch.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -82,6 +83,8 @@ class MainActivity : WatchDisplayActivity() {
     private var listJob: Job? = null
     /** 当前列表加载指示器；与 [ListLoadingPolicy] 对齐，避免双圈。 */
     private var listLoading = ListLoadingPolicy.Indicator.NONE
+    /** 中心圈延迟显示；缓存/快路径命中前取消，避免半圈闪一下。 */
+    private var centerLoadingDelayJob: Job? = null
     /** 搜索发现品类芯片：全部 / 短剧 / 漫剧 / 爱情 / 古装。 */
     private var searchChipId: String = SEARCH_CHIP_ALL
     private var hotBatchOffset: Int = 0
@@ -513,7 +516,11 @@ class MainActivity : WatchDisplayActivity() {
                         loadHomeNavigation(token)
                     } catch (e: Exception) {
                         if (token != listGeneration || mode != Mode.HOME) return@launch
-                        showHomeError(e)
+                        if (adapter.itemCount > 0) {
+                            Toast.makeText(this@MainActivity, R.string.error_network, Toast.LENGTH_SHORT).show()
+                        } else {
+                            showHomeError(e)
+                        }
                     } finally {
                         if (token == listGeneration) {
                             applyListLoading(ListLoadingPolicy.Indicator.NONE)
@@ -568,7 +575,8 @@ class MainActivity : WatchDisplayActivity() {
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (token != listGeneration || mode != Mode.HOME) return@launch
-                if (hadContent && !clear) {
+                // 已有缓存/旧内容时只 Toast，勿清空（含冷启动先画缓存后刷网失败）
+                if (adapter.itemCount > 0) {
                     Toast.makeText(this@MainActivity, R.string.error_network, Toast.LENGTH_SHORT).show()
                 } else {
                     showHomeError(e)
@@ -630,6 +638,8 @@ class MainActivity : WatchDisplayActivity() {
     /** 同一时刻只亮一种加载指示器（中心圈 / 下拉圈 / 无）。 */
     private fun applyListLoading(indicator: ListLoadingPolicy.Indicator) {
         listLoading = indicator
+        centerLoadingDelayJob?.cancel()
+        centerLoadingDelayJob = null
         when (indicator) {
             ListLoadingPolicy.Indicator.NONE -> {
                 binding.loading.visibility = View.GONE
@@ -638,9 +648,16 @@ class MainActivity : WatchDisplayActivity() {
                 }
             }
             ListLoadingPolicy.Indicator.CENTER -> {
-                binding.loading.visibility = View.VISIBLE
+                // 先藏圈：短于 CENTER_DELAY_MS 的缓存/快网首屏不闪半圈
+                binding.loading.visibility = View.GONE
                 if (binding.swipeRefresh.isRefreshing) {
                     binding.swipeRefresh.isRefreshing = false
+                }
+                centerLoadingDelayJob = lifecycleScope.launch {
+                    delay(ListLoadingPolicy.CENTER_DELAY_MS)
+                    if (listLoading == ListLoadingPolicy.Indicator.CENTER) {
+                        binding.loading.visibility = View.VISIBLE
+                    }
                 }
             }
             ListLoadingPolicy.Indicator.REFRESH -> {
@@ -776,29 +793,43 @@ class MainActivity : WatchDisplayActivity() {
         scrollSelectedChipIntoView()
         resetFeedState()
         val feedToken = feedGeneration
+        // 有磁盘缓存先画，再拉网；避免冷启动空屏半圈转圈。
+        paintHomeFeedCacheIfNeeded(cat, listToken, feedToken)
+        if (!canMutateHomeFeed(listToken, feedToken)) return
         val page = fetchFeedPage(cat, page = 1, offset = 0, sessionId = "")
         if (!canMutateHomeFeed(listToken, feedToken)) return
         feedLoadingMore = true
         try {
-            val continueFilling = if (cat.isRecommend) {
-                FeedPagingPolicy.showRecommendationStart(
-                    page,
-                    fetchNext = { previous ->
-                        fetchFeedPage(cat, previous.page + 1, previous.nextOffset, previous.sessionId)
-                    },
-                ) { batch, append ->
-                    if (canMutateHomeFeed(listToken, feedToken)) applyFeedPage(cat, batch, append)
-                }
-            } else {
-                applyFeedPage(cat, page, append = false)
-                true
-            }
+            // 推荐与榜单/题材同一快路径：第一页立刻 apply，再 fill 续拉。
+            // 旧逻辑仅推荐走 showRecommendationStart（最多空等 650ms 凑批），造成「半圈转圈再慢出」；
+            // 榜单一直是 applyFeedPage 直出，所以显得秒开。
+            applyFeedPage(cat, page, append = false)
+            persistHomeFeedCache(cat, page)
             if (!canMutateHomeFeed(listToken, feedToken)) return
-            if (continueFilling && (!cat.isRecommend || feedItems.size < FeedPagingPolicy.INITIAL_BATCH_TARGET)) {
-                fillFeedUntilScrollable(cat, listToken, feedToken)
-            }
+            fillFeedUntilScrollable(cat, listToken, feedToken)
         } finally {
             if (feedToken == feedGeneration) feedLoadingMore = false
+        }
+    }
+
+    /** 空列表时同步读出上次首页内容并立刻提交；失败忽略。 */
+    private suspend fun paintHomeFeedCacheIfNeeded(
+        cat: HomeCategory,
+        listToken: Int,
+        feedToken: Int,
+    ) {
+        if (adapter.itemCount > 0) return
+        val cached = withContext(Dispatchers.IO) {
+            container.homeFeedCache.read(cat.id)
+        } ?: return
+        if (!canMutateHomeFeed(listToken, feedToken)) return
+        applyFeedPage(cat, cached, append = false)
+    }
+
+    private fun persistHomeFeedCache(cat: HomeCategory, page: com.hongguo.watch.data.model.CatalogPage) {
+        if (page.items.isEmpty()) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            container.homeFeedCache.write(cat.id, page)
         }
     }
 

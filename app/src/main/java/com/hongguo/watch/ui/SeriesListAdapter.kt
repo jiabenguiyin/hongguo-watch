@@ -271,7 +271,8 @@ class SeriesListAdapter(
             val coverUrl = CoverUrls.normalize(series.cover).ifBlank { series.cover }
             binding.bannerCover.load(coverUrl.ifBlank { null }) {
                 size(640, 360)
-                crossfade(true)
+                // 首屏要干脆：不要 crossfade 拖出「慢露出」感
+                crossfade(false)
                 transformations(RoundedCornersTransformation(radius))
                 placeholder(R.drawable.bg_banner)
                 error(R.drawable.bg_banner)

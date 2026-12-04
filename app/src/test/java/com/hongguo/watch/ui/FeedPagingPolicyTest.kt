@@ -33,14 +33,41 @@ class FeedPagingPolicyTest {
                     if (!append) shownFirst.complete(page)
                 })
             }
-            assertEquals(first, requested.await())
+            // 首屏必须先于下一页请求完成
             assertEquals(first, shownFirst.await())
             assertEquals(listOf(first to false), displayed)
+            assertEquals(first, requested.await())
             deliverNext.complete(next)
             load.join()
         }
         assertEquals(1, requests)
         assertEquals(listOf(first to false, next to true), displayed)
+    }
+
+    @Test
+    fun zeroWaitPaintsFirstImmediatelyWithoutFetchingNext() = runBlocking {
+        val first = CatalogPage(
+            items = listOf(Series("1", "one")),
+            page = 1,
+            hasMore = true,
+            nextOffset = 4,
+            sessionId = "session",
+        )
+        val displayed = mutableListOf<Pair<CatalogPage, Boolean>>()
+        var requests = 0
+        val hasMore = FeedPagingPolicy.showRecommendationStart(
+            first,
+            waitMs = 0,
+            fetchNext = {
+                requests++
+                error("must not fetch when waitMs=0")
+            },
+        ) { page, append ->
+            displayed += page to append
+        }
+        assertTrue(hasMore)
+        assertEquals(0, requests)
+        assertEquals(listOf(first to false), displayed)
     }
 
     @Test

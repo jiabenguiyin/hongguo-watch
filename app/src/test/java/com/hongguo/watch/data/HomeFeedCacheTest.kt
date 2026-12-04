@@ -1,0 +1,47 @@
+package com.hongguo.watch.data
+
+import com.hongguo.watch.data.model.CatalogPage
+import com.hongguo.watch.data.model.Series
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class HomeFeedCacheTest {
+    @get:Rule
+    val tmp: TemporaryFolder = TemporaryFolder()
+
+    @Test
+    fun roundTripPersistsItemsAndCursor() {
+        val cache = HomeFeedCache(tmp.newFolder("home_feed"))
+        val page = CatalogPage(
+            items = listOf(
+                Series(id = "a", title = "甲", cover = "https://example/a.jpg", episodeCount = 12),
+                Series(id = "b", title = "乙", tags = listOf("古装")),
+            ),
+            page = 1,
+            hasMore = true,
+            nextOffset = 8,
+            sessionId = "sess-1",
+        )
+        cache.write("recommend", page)
+        val loaded = cache.read("recommend")
+        requireNotNull(loaded)
+        assertEquals(listOf("a", "b"), loaded.items.map { it.id })
+        assertEquals("甲", loaded.items[0].title)
+        assertEquals(12, loaded.items[0].episodeCount)
+        assertEquals(listOf("古装"), loaded.items[1].tags)
+        assertTrue(loaded.hasMore)
+        assertEquals(8, loaded.nextOffset)
+        assertEquals("sess-1", loaded.sessionId)
+    }
+
+    @Test
+    fun emptyPageIsNotStored() {
+        val cache = HomeFeedCache(tmp.newFolder("home_feed_empty"))
+        cache.write("rank:hot-drama", CatalogPage(items = emptyList(), hasMore = true))
+        assertNull(cache.read("rank:hot-drama"))
+    }
+}

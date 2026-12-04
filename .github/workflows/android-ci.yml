@@ -45,31 +45,27 @@ jobs:
         run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Package named APKs
         run: bash ./scripts/package-named-apks.sh debug dist
-      - name: Verify ABI APKs and signatures
+      - name: Verify universal APK and signature
         shell: bash
         run: |
           cd dist
           version="$(awk -F'"' '/versionName[[:space:]]*=/ { print $2; exit }' ../app/build.gradle.kts)"
           tools="$ANDROID_HOME/build-tools/34.0.0"
           expected_signer="33b21e34d819882bc077d90fff825d0a59f7d7c5c2fee42b0fdb8665730d1760"
-          verify_apk() {
-            local apk="$1" certs actual expected
-            shift
-            test -s "$apk"
-            certs="$("$tools/apksigner" verify --print-certs "$apk")"
-            printf '%s\n' "$certs"
-            test "$(printf '%s\n' "$certs" | awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest: / {print $2}')" = "$expected_signer"
-            actual="$("$tools/aapt" dump badging "$apk" | awk '/^native-code:/ {for (i = 2; i <= NF; i++) print $i}' | tr -d "'" | sort)"
-            expected="$(printf '%s\n' "$@" | sort)"
-            if [[ "$actual" != "$expected" ]]; then
-              printf 'Unexpected native ABIs in %s. Expected [%s], got [%s]\n' "$apk" "$expected" "$actual" >&2
-              return 1
-            fi
-          }
-          # 主推 universal（双 ABI）；单 ABI 包保留校验
-          verify_apk "hongguo-watch-${version}-universal.apk" arm64-v8a armeabi-v7a
-          verify_apk "hongguo-watch-${version}-arm64-v8a.apk" arm64-v8a
-          verify_apk "hongguo-watch-${version}-armeabi-v7a.apk" armeabi-v7a
+          apk="hongguo-watch-${version}-universal.apk"
+          test -s "$apk"
+          # 不应再产出单 ABI 发行名
+          ! test -e "hongguo-watch-${version}-arm64-v8a.apk"
+          ! test -e "hongguo-watch-${version}-armeabi-v7a.apk"
+          certs="$("$tools/apksigner" verify --print-certs "$apk")"
+          printf '%s\n' "$certs"
+          test "$(printf '%s\n' "$certs" | awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest: / {print $2}')" = "$expected_signer"
+          actual="$("$tools/aapt" dump badging "$apk" | awk '/^native-code:/ {for (i = 2; i <= NF; i++) print $i}' | tr -d "'" | sort)"
+          expected="$(printf '%s\n' arm64-v8a armeabi-v7a | sort)"
+          if [[ "$actual" != "$expected" ]]; then
+            printf 'Unexpected native ABIs in %s. Expected [%s], got [%s]\n' "$apk" "$expected" "$actual" >&2
+            exit 1
+          fi
           test -s SHA256SUMS.txt
       - name: Upload test APKs
         uses: actions/upload-artifact@v4
@@ -77,8 +73,6 @@ jobs:
           name: hongguo-watch-debug-${{ github.sha }}
           path: |
             dist/hongguo-watch-*-universal.apk
-            dist/hongguo-watch-*-arm64-v8a.apk
-            dist/hongguo-watch-*-armeabi-v7a.apk
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7

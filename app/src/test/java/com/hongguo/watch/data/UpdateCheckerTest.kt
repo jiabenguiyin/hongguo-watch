@@ -63,8 +63,8 @@ class UpdateCheckerTest {
     @Test
     fun sanitizeKeepsApkNameSafe() {
         assertEquals(
-            "hongguo-watch-0.4.4-arm64-v8a.apk",
-            UpdateApkInstaller.sanitizeFileName("hongguo-watch-0.4.4-arm64-v8a.apk"),
+            "hongguo-watch-0.4.4-universal.apk",
+            UpdateApkInstaller.sanitizeFileName("hongguo-watch-0.4.4-universal.apk"),
         )
         assertEquals(
             "weird_name.apk",

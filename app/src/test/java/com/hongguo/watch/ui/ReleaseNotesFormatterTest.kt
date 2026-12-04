@@ -15,8 +15,6 @@ class ReleaseNotesFormatterTest {
 
             ## 安装包
             - hongguo-watch-0.6.0-universal.apk
-            - hongguo-watch-0.6.0-arm64-v8a.apk
-            - hongguo-watch-0.6.0-armeabi-v7a.apk
 
             Android 7.0+ · versionCode 57 · 可使用同签名的旧版本覆盖安装
         """.trimIndent()
@@ -24,7 +22,6 @@ class ReleaseNotesFormatterTest {
         assertTrue(prepared.contains("## 更新内容"))
         assertTrue(prepared.contains("修复设置单选选中态"))
         assertFalse(prepared.contains("hongguo-watch-0.6.0-universal.apk"))
-        assertFalse(prepared.contains("hongguo-watch-0.6.0-arm64-v8a.apk"))
         assertFalse(prepared.contains("versionCode 57"))
     }
 

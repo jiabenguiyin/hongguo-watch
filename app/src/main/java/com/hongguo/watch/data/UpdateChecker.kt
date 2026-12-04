@@ -206,8 +206,8 @@ object UpdateChecker {
     }
 
     /**
-     * 优先 universal（发行主推合包，避免选错 ABI）；
-     * 无 universal 时再按设备 ABI；否则取第一个 .apk。
+     * 只选 universal（现行发行唯一包）；历史 Release 若无 universal，
+     * 再按设备 ABI，否则取第一个 .apk。
      */
     fun pickApkAsset(assets: List<ApkAsset>, preferredAbi: String): ApkAsset? {
         if (assets.isEmpty()) return null

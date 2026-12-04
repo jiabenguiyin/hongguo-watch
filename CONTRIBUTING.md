@@ -11,7 +11,7 @@
 
 ```sh
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
-# 可选：发行文件名（主推 universal）
+# 可选：发行文件名（仅 universal）
 ./scripts/package-named-apks.sh debug dist
 ```
 

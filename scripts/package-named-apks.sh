@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# 将 Gradle ABI split 产物复制为发行命名：
-#   hongguo-watch-<version>-universal.apk（主推）
-#   hongguo-watch-<version>-arm64-v8a.apk
-#   hongguo-watch-<version>-armeabi-v7a.apk
+# 将 Gradle 产物复制为发行命名（仅 universal，内含 v7a+v8a）：
+#   hongguo-watch-<version>-universal.apk
 #
 # 用法：
 #   ./scripts/package-named-apks.sh [debug|release] [输出目录]
@@ -35,28 +33,31 @@ if [[ ! -d "$SRC_DIR" ]]; then
   exit 1
 fi
 
-mkdir -p "$OUT_DIR"
-
-# 主推 universal；单 ABI 包仍产出，供体积敏感场景可选。
-declare -a ORDER=(universal arm64-v8a armeabi-v7a)
-for abi in "${ORDER[@]}"; do
-  src="$SRC_DIR/app-${abi}-${VARIANT}.apk"
-  dest="$OUT_DIR/hongguo-watch-${VERSION}-${abi}.apk"
-  if [[ ! -s "$src" ]]; then
-    echo "missing required APK: $src" >&2
-    exit 1
+# 无 ABI split 时为 app-<variant>.apk；兼容旧的 app-universal-<variant>.apk。
+SRC=""
+for candidate in \
+  "$SRC_DIR/app-${VARIANT}.apk" \
+  "$SRC_DIR/app-universal-${VARIANT}.apk"
+do
+  if [[ -s "$candidate" ]]; then
+    SRC="$candidate"
+    break
   fi
-  cp -f "$src" "$dest"
-  echo "$dest ($(wc -c <"$dest") bytes)"
 done
+if [[ -z "$SRC" ]]; then
+  echo "missing required APK under $SRC_DIR (expected app-${VARIANT}.apk)" >&2
+  ls -la "$SRC_DIR" >&2 || true
+  exit 1
+fi
+
+mkdir -p "$OUT_DIR"
+DEST="$OUT_DIR/hongguo-watch-${VERSION}-universal.apk"
+cp -f "$SRC" "$DEST"
+echo "$DEST ($(wc -c <"$DEST") bytes) ← $SRC"
 
 (
   cd "$OUT_DIR"
-  sha256sum \
-    "hongguo-watch-${VERSION}-universal.apk" \
-    "hongguo-watch-${VERSION}-arm64-v8a.apk" \
-    "hongguo-watch-${VERSION}-armeabi-v7a.apk" \
-    > SHA256SUMS.txt
+  sha256sum "hongguo-watch-${VERSION}-universal.apk" > SHA256SUMS.txt
 )
 
-echo "packed version=$VERSION variant=$VARIANT → $OUT_DIR"
+echo "packed version=$VERSION variant=$VARIANT → $OUT_DIR (universal only)"

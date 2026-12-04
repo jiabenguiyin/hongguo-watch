@@ -26,6 +26,10 @@ android {
             "HG_SYNC_URL must be an HTTPS origin"
         }
         buildConfigField("String", "SYNC_URL", "\"$syncUrl\"")
+        // 只出一包：universal 含 v7a+v8a；不再做 ABI split。
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -154,17 +158,8 @@ android {
         }
     }
 
-    // ABI splits：单 ABI 包 + 合包。手表只关心 ARM；x86 已在 jniLibs.excludes 剔除。
-    // 发行主推 universal（v7a+v8a），避免用户选错架构；单 ABI 包仍产出供体积敏感场景。
-    // 命名见 scripts/package-named-apks.sh → hongguo-watch-<ver>-universal.apk
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("armeabi-v7a", "arm64-v8a")
-            isUniversalApk = true
-        }
-    }
+    // 不再启用 ABI splits：只产出单一 APK（内含 armeabi-v7a + arm64-v8a）。
+    // 发行命名见 scripts/package-named-apks.sh → hongguo-watch-<ver>-universal.apk
 }
 
 dependencies {

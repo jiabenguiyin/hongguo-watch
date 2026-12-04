@@ -59,12 +59,11 @@ keytool -genkeypair -v \
 ```bash
 ./gradlew :app:assembleDebug
 ./scripts/package-named-apks.sh debug dist
-# 主推：dist/hongguo-watch-<version>-universal.apk
-# 可选：dist/hongguo-watch-<version>-arm64-v8a.apk / …-armeabi-v7a.apk
+# 仅：dist/hongguo-watch-<version>-universal.apk（内含 v7a+v8a）
 ```
 
 `applicationId` 与本仓 `signing/debug.keystore` 不变，同证书可覆盖升级。assembleRelease（未配正式钥时）签名相同。
 
 ## 发布说明模板
 
-发 GitHub Release 时复制 [`RELEASE_NOTES_TEMPLATE.md`](./RELEASE_NOTES_TEMPLATE.md)，填版本号；**安装包栏主推 universal**，单 ABI 包仅作可选更小体积说明。
+发 GitHub Release 时复制 [`RELEASE_NOTES_TEMPLATE.md`](./RELEASE_NOTES_TEMPLATE.md)，填版本号；**安装包栏只列 universal**，不再上传或说明单独 arm32/arm64 分包。

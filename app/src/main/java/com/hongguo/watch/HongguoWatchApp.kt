@@ -14,6 +14,7 @@ import com.hongguo.watch.data.AppUpdateSession
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
+import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.ui.WatchDisplaySettings
 import com.hongguo.watch.upstream.MetaSecPlayback
 import com.hongguo.watch.upstream.VendorConstants
@@ -44,6 +45,8 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         logAbiPackaging()
+        // 诊断本机落盘：杀进程后仍可上传近期播放日志
+        PlayerDiagLog.initialize(this)
         container = AppContainer(this)
         MetaSecPlayback.bindApp(this)
         // 覆盖安装后冷启动：扫 files/external/cache 下残留更新包（含 .part）

@@ -38,6 +38,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -472,8 +473,82 @@ class PlayerActivity : WatchDisplayActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) WatchUi.applyImmersive(this)
-        else if (::tapDetector.isInitialized) cancelGesture()
+        if (hasFocus) {
+            WatchUi.applyImmersive(this)
+            // 从桌面回前台时偶发顶栏可点区域被下层盖住；焦点恢复时重排叠层。
+            restorePlayerChromeInteraction()
+        } else if (::tapDetector.isInitialized) {
+            cancelGesture()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        WatchUi.applyImmersive(this)
+        restorePlayerChromeInteraction()
+    }
+
+    /**
+     * Home → 再进播放页后，顶栏「弹」/评论/画面/旋转偶发点不动，需离开重进才恢复。
+     * 常见原因：sheetScrim 残留 VISIBLE 却无任何 sheet（全屏吃触摸），或手势/叠层卡住。
+     */
+    private fun restorePlayerChromeInteraction() {
+        if (!::binding.isInitialized) return
+        // 退后台时若 DOWN 未收到 CANCEL，手势状态会粘住；直接清零。
+        cancelLongPressArm()
+        endSpeedBoost()
+        gestureMode = GestureMode.NONE
+        touchDownTime = null
+        tapCancelled = false
+        pinchSpan = 0f
+        clearSwipeFeedback()
+        hideGestureHint()
+
+        // 孤儿 scrim：看得见顶栏但点谁都进 scrim，表现为「顶栏控件死了」
+        ensureSheetScrimConsistent()
+
+        binding.gestureLayer.isEnabled = true
+        binding.gestureLayer.isClickable = true
+        // 叠层顺序：手势 → 控件栏 → 解锁钮 → sheet（与 XML elevation 一致，防 OEM 重排）
+        binding.gestureLayer.bringToFront()
+        binding.controlsOverlay.bringToFront()
+        binding.unlockButton.bringToFront()
+        binding.sheetScrim.bringToFront()
+
+        val topActions = listOf(
+            binding.backButton,
+            binding.qualityButton,
+            binding.danmakuButton,
+            binding.commentsButton,
+            binding.aspectButton,
+            binding.rotateButton,
+        )
+        for (view in topActions) {
+            view.isEnabled = true
+            view.isClickable = true
+        }
+        if (offlineOnly) {
+            binding.commentsButton.visibility = View.GONE
+        }
+        if (!locked && controlsVisible) {
+            binding.controlsOverlay.visibility = View.VISIBLE
+        }
+        ViewCompat.requestApplyInsets(binding.controlsOverlay)
+    }
+
+    /** 任一 sheet 可见才允许 scrim 盖住全屏；否则强制收起，避免挡顶栏点击。 */
+    private fun anyPlayerSheetVisible(): Boolean =
+        binding.qualitySheet.visibility == View.VISIBLE ||
+            binding.speedSheet.visibility == View.VISIBLE ||
+            binding.aspectSheet.visibility == View.VISIBLE ||
+            binding.episodesSheet.visibility == View.VISIBLE ||
+            binding.commentsSheet.visibility == View.VISIBLE
+
+    private fun ensureSheetScrimConsistent() {
+        if (!anyPlayerSheetVisible() && binding.sheetScrim.visibility == View.VISIBLE) {
+            binding.sheetScrim.visibility = View.GONE
+            setCommentsSheetOpen(false)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -1200,6 +1275,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun hideControls() {
+        ensureSheetScrimConsistent()
         if (binding.sheetScrim.visibility == View.VISIBLE) return
         controlsVisible = false
         binding.controlsOverlay.visibility = View.GONE
@@ -1401,6 +1477,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
+        ensureSheetScrimConsistent()
         scheduleHideControls()
     }
 

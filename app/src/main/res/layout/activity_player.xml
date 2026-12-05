@@ -64,6 +64,7 @@
         android:background="@android:color/transparent"
         android:clickable="true"
         android:contentDescription="@string/cd_player_controls"
+        android:elevation="1dp"
         android:focusable="true" />
 
     <!-- 控件隐藏时贴物理底边；勿加 bottomMargin 圆角上浮（0.4.31 回归） -->
@@ -235,6 +236,7 @@
         android:id="@+id/controlsOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:elevation="4dp"
         android:orientation="vertical">
 
         <!--
@@ -615,6 +617,7 @@
         android:layout_height="match_parent"
         android:background="#99000000"
         android:clickable="true"
+        android:elevation="8dp"
         android:focusable="true"
         android:visibility="gone">
 

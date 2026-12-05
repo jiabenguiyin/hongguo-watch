@@ -21,7 +21,7 @@
 
 诊断包括设备型号、系统信息、ABI、屏幕、解码能力、所选编码与画质、首帧时间、匿名 `install_id` 及部分播放日志。事件以 **NDJSON** 本机落盘（`filesDir/diagnostics.ndjson`，超限裁剪），杀进程后仍可上传。只有点击「设置 → 上传诊断日志」并确认后才会发送。
 
-正式通道：构建注入 `HG_DIAG_UPLOAD_URL`（服务 **base** 或完整路径）→ `POST {base}/terminal/upload/diagnostics`，body 为 `{install_id, events}`，成功响应 `{code:200}`。用户无需再发链接；**APK 不含任何上传密钥**。契约见计划文档 `watch-log-upload-plan.md`。
+正式通道：构建注入 `HG_DIAG_UPLOAD_URL`（服务 **base** 或完整路径；**可含非 80/443 端口**，如 `https://host:8443`）→ `POST {base}/terminal/upload/diagnostics`，body 为 `{install_id, events}`，成功响应 `{code:200}`。用户无需再发链接；**APK 不含任何上传密钥**。契约见计划文档 `watch-log-upload-plan.md`。
 
 未配置该变量时降级公开粘贴（paste.rs → paste.gg → dpaste → uguu.se → tmpfiles.org），成功后可复制链接。公共粘贴勿当私密存储；提交 Issue 前请脱敏。
 

@@ -38,13 +38,11 @@ import com.hongguo.watch.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlin.math.abs
 
 class MainActivity : WatchDisplayActivity() {
@@ -867,7 +865,10 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun retryFeedLoadMore() {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
-        if (!feedHasMore || feedLoadingMore) return
+        if (!feedHasMore) return
+        // 取消仍在跑的阻塞请求协程，避免迟到结果与新一轮打架
+        feedJob?.cancel()
+        feedLoadingMore = false
         feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
         loadMoreFeed()
     }
@@ -1243,28 +1244,34 @@ class MainActivity : WatchDisplayActivity() {
         val nextPage = feedPage + 1
         val offset = feedOffset
         val session = feedSession
+        feedJob?.cancel()
         feedJob = lifecycleScope.launch {
-            var failed = false
-            try {
-                val page = withTimeout(HomeFeedLoadMoreUi.HARD_TIMEOUT_MS) {
-                    fetchFeedPage(cat, page = nextPage, offset = offset, sessionId = session)
-                }
-                if (!canMutateHomeFeed(listToken, feedToken)) return@launch
-                applyFeedPage(cat, page, append = true)
-            } catch (_: TimeoutCancellationException) {
-                failed = true
-                if (canMutateHomeFeed(listToken, feedToken)) {
+            // OkHttp 阻塞 execute 不响应 withTimeout；独立 watchdog 到点切失败 UI
+            var settled = false
+            val watchdog = launch {
+                delay(HomeFeedLoadMoreUi.HARD_TIMEOUT_MS)
+                if (!settled && canMutateHomeFeed(listToken, feedToken) && feedLoadingMore) {
                     showFeedLoadMoreFailed()
                 }
+            }
+            try {
+                val page = fetchFeedPage(cat, page = nextPage, offset = offset, sessionId = session)
+                settled = true
+                watchdog.cancel()
+                if (!canMutateHomeFeed(listToken, feedToken)) return@launch
+                // 迟到成功：即使已显示失败页脚，仍可追加并收起
+                applyFeedPage(cat, page, append = true)
+                setFeedLoadingMore(false)
+            } catch (e: CancellationException) {
+                settled = true
+                watchdog.cancel()
+                throw e
             } catch (_: Exception) {
                 // 保留 hasMore；页脚失败可点重试——禁止静默卡死
-                failed = true
+                settled = true
+                watchdog.cancel()
                 if (canMutateHomeFeed(listToken, feedToken)) {
                     showFeedLoadMoreFailed()
-                }
-            } finally {
-                if (feedToken == feedGeneration && !failed) {
-                    setFeedLoadingMore(false)
                 }
             }
         }

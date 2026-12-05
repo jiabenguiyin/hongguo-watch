@@ -37,7 +37,11 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
@@ -205,6 +209,13 @@ class PlayerActivity : WatchDisplayActivity() {
     private var softPlayStartedAtElapsedMs = 0L
 
     private lateinit var episodeAdapter: EpisodeAdapter
+    private lateinit var commentAdapter: EpisodeCommentAdapter
+    private var commentsJob: Job? = null
+    private var commentsEpisodeId: String? = null
+    private var commentsNextCursor: String = ""
+    private var commentsHasMore: Boolean = false
+    private var commentsLoading: Boolean = false
+    private var commentsLoadedOnce: Boolean = false
     private lateinit var audioManager: AudioManager
     /** 单击显隐 / 双击播停（内置长按已关；长按加速自管）。 */
     private lateinit var tapDetector: GestureDetector
@@ -308,6 +319,20 @@ class PlayerActivity : WatchDisplayActivity() {
         applyRoundPlayerChrome()
         bindControls()
         bindSheets()
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (binding.sheetScrim.visibility == View.VISIBLE) {
+                        closeSheets()
+                    } else {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
+                }
+            },
+        )
         bindGestures()
         setupDanmaku()
 
@@ -335,6 +360,7 @@ class PlayerActivity : WatchDisplayActivity() {
             refreshQualityUi()
             refreshSpeedUi()
             if (offlineOnly) {
+                binding.commentsButton.visibility = View.GONE
                 val cachedEpisodes = offlineCacheEpisodes(videoCache.listReady(), seriesId)
                 if (cachedEpisodes.isEmpty() || cachedEpisodes.none { it.episodeId == initialEpisodeId }) {
                     Toast.makeText(this@PlayerActivity, R.string.offline_entry_missing, Toast.LENGTH_LONG).show()
@@ -447,8 +473,82 @@ class PlayerActivity : WatchDisplayActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) WatchUi.applyImmersive(this)
-        else if (::tapDetector.isInitialized) cancelGesture()
+        if (hasFocus) {
+            WatchUi.applyImmersive(this)
+            // 从桌面回前台时偶发顶栏可点区域被下层盖住；焦点恢复时重排叠层。
+            restorePlayerChromeInteraction()
+        } else if (::tapDetector.isInitialized) {
+            cancelGesture()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        WatchUi.applyImmersive(this)
+        restorePlayerChromeInteraction()
+    }
+
+    /**
+     * Home → 再进播放页后，顶栏「弹」/评论/画面/旋转偶发点不动，需离开重进才恢复。
+     * 常见原因：sheetScrim 残留 VISIBLE 却无任何 sheet（全屏吃触摸），或手势/叠层卡住。
+     */
+    private fun restorePlayerChromeInteraction() {
+        if (!::binding.isInitialized) return
+        // 退后台时若 DOWN 未收到 CANCEL，手势状态会粘住；直接清零。
+        cancelLongPressArm()
+        endSpeedBoost()
+        gestureMode = GestureMode.NONE
+        touchDownTime = null
+        tapCancelled = false
+        pinchSpan = 0f
+        clearSwipeFeedback()
+        hideGestureHint()
+
+        // 孤儿 scrim：看得见顶栏但点谁都进 scrim，表现为「顶栏控件死了」
+        ensureSheetScrimConsistent()
+
+        binding.gestureLayer.isEnabled = true
+        binding.gestureLayer.isClickable = true
+        // 叠层顺序：手势 → 控件栏 → 解锁钮 → sheet（与 XML elevation 一致，防 OEM 重排）
+        binding.gestureLayer.bringToFront()
+        binding.controlsOverlay.bringToFront()
+        binding.unlockButton.bringToFront()
+        binding.sheetScrim.bringToFront()
+
+        val topActions = listOf(
+            binding.backButton,
+            binding.qualityButton,
+            binding.danmakuButton,
+            binding.commentsButton,
+            binding.aspectButton,
+            binding.rotateButton,
+        )
+        for (view in topActions) {
+            view.isEnabled = true
+            view.isClickable = true
+        }
+        if (offlineOnly) {
+            binding.commentsButton.visibility = View.GONE
+        }
+        if (!locked && controlsVisible) {
+            binding.controlsOverlay.visibility = View.VISIBLE
+        }
+        ViewCompat.requestApplyInsets(binding.controlsOverlay)
+    }
+
+    /** 任一 sheet 可见才允许 scrim 盖住全屏；否则强制收起，避免挡顶栏点击。 */
+    private fun anyPlayerSheetVisible(): Boolean =
+        binding.qualitySheet.visibility == View.VISIBLE ||
+            binding.speedSheet.visibility == View.VISIBLE ||
+            binding.aspectSheet.visibility == View.VISIBLE ||
+            binding.episodesSheet.visibility == View.VISIBLE ||
+            binding.commentsSheet.visibility == View.VISIBLE
+
+    private fun ensureSheetScrimConsistent() {
+        if (!anyPlayerSheetVisible() && binding.sheetScrim.visibility == View.VISIBLE) {
+            binding.sheetScrim.visibility = View.GONE
+            setCommentsSheetOpen(false)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -535,6 +635,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.cacheButton.visibility = View.GONE
         binding.speedButton.setOnClickListener { openSpeedSheet() }
         binding.episodesButton.setOnClickListener { openEpisodesSheet() }
+        binding.commentsButton.setOnClickListener { openCommentsSheet() }
+        binding.commentsButton.contentDescription = getString(R.string.cd_comments)
         binding.seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
@@ -566,6 +668,26 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         binding.episodePicker.layoutManager = GridLayoutManager(this, WatchUi.episodeColumns(this))
         binding.episodePicker.adapter = episodeAdapter
+
+        commentAdapter = EpisodeCommentAdapter()
+        binding.commentsList.layoutManager = LinearLayoutManager(this)
+        binding.commentsList.adapter = commentAdapter
+        binding.commentsList.addOnScrollListener(
+            object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    if (dy <= 0 || !commentsHasMore || commentsLoading) return
+                    val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
+                    val last = lm.findLastVisibleItemPosition()
+                    if (last >= commentAdapter.itemCount - 3) {
+                        loadComments(append = true)
+                    }
+                }
+            },
+        )
+        binding.commentsError.setOnClickListener {
+            loadComments(append = false, force = true)
+        }
+        binding.commentsSheetClose.setOnClickListener { closeSheets() }
 
         binding.sheetScrim.setOnClickListener { closeSheets() }
         binding.quality480.setOnClickListener { applyQuality(480) }
@@ -1153,6 +1275,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun hideControls() {
+        ensureSheetScrimConsistent()
         if (binding.sheetScrim.visibility == View.VISIBLE) return
         controlsVisible = false
         binding.controlsOverlay.visibility = View.GONE
@@ -1179,6 +1302,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speedSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
+        binding.commentsSheet.visibility = View.GONE
+        setCommentsSheetOpen(false)
         refreshQualityUi()
         hideControlsJob?.cancel()
         showControls(autoHide = false)
@@ -1192,6 +1317,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.qualitySheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
+        binding.commentsSheet.visibility = View.GONE
+        setCommentsSheetOpen(false)
         refreshSpeedUi()
         hideControlsJob?.cancel()
         showControls(autoHide = false)
@@ -1204,6 +1331,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
+        binding.commentsSheet.visibility = View.GONE
+        setCommentsSheetOpen(false)
         refreshAspectUi()
         hideControlsJob?.cancel()
         showControls(autoHide = false)
@@ -1217,11 +1346,127 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.commentsSheet.visibility = View.GONE
+        setCommentsSheetOpen(false)
         hideControlsJob?.cancel()
         showControls(autoHide = false)
         binding.episodePicker.post {
             binding.episodePicker.scrollToPosition(episodeIndex.coerceAtLeast(0))
         }
+    }
+
+    /** 打开评论 sheet；不暂停播放；仅此时才拉第一页。 */
+    private fun openCommentsSheet() {
+        if (locked || offlineOnly) return
+        binding.sheetScrim.visibility = View.VISIBLE
+        binding.commentsSheet.visibility = View.VISIBLE
+        binding.qualitySheet.visibility = View.GONE
+        binding.speedSheet.visibility = View.GONE
+        binding.aspectSheet.visibility = View.GONE
+        binding.episodesSheet.visibility = View.GONE
+        setCommentsSheetOpen(true)
+        hideControlsJob?.cancel()
+        showControls(autoHide = false)
+        val episodeId = episodeIds.getOrNull(episodeIndex).orEmpty()
+        if (episodeId.isBlank()) {
+            showCommentsEmpty()
+            return
+        }
+        if (commentsEpisodeId != episodeId) {
+            resetCommentsState(episodeId)
+        }
+        if (!commentsLoadedOnce) {
+            loadComments(append = false)
+        } else {
+            showCommentsContentState()
+        }
+    }
+
+    private fun setCommentsSheetOpen(open: Boolean) {
+        // 可选：评论 sheet 打开时暂缓弹幕绘制帧预算，关闭后恢复
+        if (open) {
+            binding.danmakuOverlay.setDrawingEnabled(false)
+        } else if (danmakuActive()) {
+            binding.danmakuOverlay.setDrawingEnabled(true)
+        }
+    }
+
+    private fun resetCommentsState(episodeId: String) {
+        commentsJob?.cancel()
+        commentsJob = null
+        commentsEpisodeId = episodeId
+        commentsNextCursor = ""
+        commentsHasMore = false
+        commentsLoading = false
+        commentsLoadedOnce = false
+        commentAdapter.clear()
+        binding.commentsList.scrollToPosition(0)
+    }
+
+    private fun loadComments(append: Boolean, force: Boolean = false) {
+        val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
+        if (seriesId.isBlank() || episodeId.isBlank()) return
+        if (commentsLoading) return
+        if (append && !commentsHasMore) return
+        if (!append && commentsLoadedOnce && !force) return
+        val cursor = if (append) commentsNextCursor else ""
+        if (append && cursor.isBlank()) return
+        commentsLoading = true
+        if (!append) {
+            binding.commentsLoading.visibility = View.VISIBLE
+            binding.commentsEmpty.visibility = View.GONE
+            binding.commentsError.visibility = View.GONE
+            if (force) commentAdapter.clear()
+        }
+        val requestSeries = seriesId
+        val requestEpisode = episodeId
+        commentsJob?.cancel()
+        commentsJob = lifecycleScope.launch {
+            try {
+                val page = repo.episodeComments(requestSeries, requestEpisode, cursor)
+                if (seriesId != requestSeries || episodeIds.getOrNull(episodeIndex) != requestEpisode) {
+                    return@launch
+                }
+                commentsNextCursor = page.nextCursor
+                commentsHasMore = page.hasMore
+                commentsLoadedOnce = true
+                commentAdapter.submit(page.items, append = append)
+                showCommentsContentState()
+            } catch (_: Exception) {
+                if (!append && commentAdapter.itemCount == 0) {
+                    showCommentsError()
+                }
+            } finally {
+                commentsLoading = false
+                binding.commentsLoading.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun showCommentsContentState() {
+        binding.commentsLoading.visibility = View.GONE
+        binding.commentsError.visibility = View.GONE
+        if (commentAdapter.itemCount == 0) {
+            binding.commentsEmpty.visibility = View.VISIBLE
+            binding.commentsList.visibility = View.INVISIBLE
+        } else {
+            binding.commentsEmpty.visibility = View.GONE
+            binding.commentsList.visibility = View.VISIBLE
+        }
+    }
+
+    private fun showCommentsEmpty() {
+        binding.commentsLoading.visibility = View.GONE
+        binding.commentsError.visibility = View.GONE
+        binding.commentsEmpty.visibility = View.VISIBLE
+        binding.commentsList.visibility = View.INVISIBLE
+    }
+
+    private fun showCommentsError() {
+        binding.commentsLoading.visibility = View.GONE
+        binding.commentsEmpty.visibility = View.GONE
+        binding.commentsError.visibility = View.VISIBLE
+        binding.commentsList.visibility = View.INVISIBLE
     }
 
     private fun closeSheets() {
@@ -1230,6 +1475,9 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speedSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
+        binding.commentsSheet.visibility = View.GONE
+        setCommentsSheetOpen(false)
+        ensureSheetScrimConsistent()
         scheduleHideControls()
     }
 
@@ -1501,6 +1749,15 @@ class PlayerActivity : WatchDisplayActivity() {
         // 切集重置回退/切流状态，但保留设备默认软解偏好
         resetPlaybackRecoveryState()
         resetDanmakuForEpisode()
+        // 切集丢弃评论短缓存与列表态；关 sheet 时保留当前页以免闪烁
+        val previousEpisode = commentsEpisodeId
+        if (!previousEpisode.isNullOrBlank()) {
+            repo.clearEpisodeCommentsFor(seriesId, previousEpisode)
+        }
+        resetCommentsState(episodeIds.getOrNull(index).orEmpty())
+        if (binding.commentsSheet.visibility == View.VISIBLE) {
+            loadComments(append = false)
+        }
         refreshEpisodePicker()
         updatePlayPause()
         loadCurrent()

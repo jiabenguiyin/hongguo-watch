@@ -64,6 +64,7 @@
         android:background="@android:color/transparent"
         android:clickable="true"
         android:contentDescription="@string/cd_player_controls"
+        android:elevation="1dp"
         android:focusable="true" />
 
     <!-- 控件隐藏时贴物理底边；勿加 bottomMargin 圆角上浮（0.4.31 回归） -->
@@ -235,6 +236,7 @@
         android:id="@+id/controlsOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:elevation="4dp"
         android:orientation="vertical">
 
         <!--
@@ -297,6 +299,7 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- 表盘顶栏：图标略收，给评论气泡挤位；480p 仍可读，勿换行/裁角 -->
             <LinearLayout
                 android:id="@+id/topBar"
                 android:layout_width="match_parent"
@@ -304,26 +307,26 @@
                 android:gravity="center_vertical"
                 android:minHeight="@dimen/watch_top_h"
                 android:orientation="horizontal"
-                android:paddingHorizontal="2dp"
+                android:paddingHorizontal="1dp"
                 android:paddingTop="2dp"
                 android:paddingBottom="8dp">
 
                 <TextView
                     android:id="@+id/backButton"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
                     android:background="@drawable/bg_control_button"
                     android:gravity="center"
                     android:text="@string/back"
                     android:textColor="@color/text_primary"
-                    android:textSize="18sp" />
+                    android:textSize="16sp" />
 
                 <TextView
                     android:id="@+id/playerTitle"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_marginStart="2dp"
+                    android:layout_marginEnd="2dp"
                     android:layout_weight="1"
                     android:ellipsize="marquee"
                     android:focusable="true"
@@ -337,11 +340,11 @@
                 <TextView
                     android:id="@+id/qualityButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
+                    android:layout_height="32dp"
                     android:background="@drawable/bg_player_pill"
                     android:gravity="center"
-                    android:minWidth="44dp"
-                    android:paddingHorizontal="8dp"
+                    android:minWidth="40dp"
+                    android:paddingHorizontal="6dp"
                     android:text="480p"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta" />
@@ -349,9 +352,9 @@
                 <!-- 弹幕开关：白色「弹」字 + 开态绿勾；勿用「弹幕开/关」长文案 -->
                 <FrameLayout
                     android:id="@+id/danmakuButton"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="2dp"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="1dp"
                     android:background="@drawable/bg_control_button"
                     android:clickable="true"
                     android:contentDescription="@string/cd_danmaku_toggle"
@@ -365,21 +368,33 @@
                         android:includeFontPadding="false"
                         android:text="@string/danmaku_glyph"
                         android:textColor="@android:color/white"
-                        android:textSize="15sp"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <ImageView
                         android:id="@+id/danmakuOnBadge"
-                        android:layout_width="11dp"
-                        android:layout_height="11dp"
+                        android:layout_width="10dp"
+                        android:layout_height="10dp"
                         android:layout_gravity="bottom|end"
-                        android:layout_marginEnd="2dp"
-                        android:layout_marginBottom="2dp"
+                        android:layout_marginEnd="1dp"
+                        android:layout_marginBottom="1dp"
                         android:contentDescription="@null"
                         android:importantForAccessibility="no"
                         android:src="@drawable/ic_danmaku_check_badge"
                         android:visibility="gone" />
                 </FrameLayout>
+
+                <!-- 分集评论：icon-only 气泡，夹在「弹」与 PiP 之间；与 PiP 同视觉权重 -->
+                <ImageButton
+                    android:id="@+id/commentsButton"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="1dp"
+                    android:background="@drawable/bg_control_button"
+                    android:contentDescription="@string/cd_comments"
+                    android:padding="6dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_comment" />
 
                 <!-- 离线下载改由详情页发起；保留 id 以免旧布局绑定断裂 -->
                 <TextView
@@ -391,28 +406,29 @@
 
                 <ImageButton
                     android:id="@+id/aspectButton"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="2dp"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="1dp"
                     android:background="@drawable/bg_control_button"
                     android:contentDescription="@string/cd_aspect"
-                    android:padding="7dp"
+                    android:padding="6dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_aspect" />
 
                 <ImageButton
                     android:id="@+id/rotateButton"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="1dp"
                     android:background="@drawable/bg_control_button"
                     android:contentDescription="@string/cd_rotate"
-                    android:padding="7dp"
+                    android:padding="6dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_rotate" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 中区只保留锁定按钮，空白区域由下方的常驻手势层接收。 -->
+        <!-- 中区：仅左侧锁定；空白由手势层接收。评论入口在顶栏靠「弹」。 -->
         <LinearLayout
             android:id="@+id/midControls"
             android:layout_width="match_parent"
@@ -431,6 +447,11 @@
                 android:padding="11dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_lock" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
 
         </LinearLayout>
 
@@ -596,6 +617,7 @@
         android:layout_height="match_parent"
         android:background="#99000000"
         android:clickable="true"
+        android:elevation="8dp"
         android:focusable="true"
         android:visibility="gone">
 
@@ -871,6 +893,92 @@
                 android:clipToPadding="false"
                 android:overScrollMode="never"
                 android:paddingBottom="2dp" />
+        </LinearLayout>
+
+        <!-- 分集评论 sheet：底栏半高；打开不暂停播放 -->
+        <LinearLayout
+            android:id="@+id/commentsSheet"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginHorizontal="6dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical"
+            android:padding="8dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/commentsSheetTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/comments"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:textStyle="bold" />
+
+                <ImageButton
+                    android:id="@+id/commentsSheetClose"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:background="@drawable/bg_control_button"
+                    android:contentDescription="@string/cd_comments_close"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_close"
+                    android:tint="@color/text_primary" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="220dp"
+                android:layout_marginTop="6dp">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/commentsList"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:overScrollMode="never"
+                    android:paddingBottom="2dp" />
+
+                <ProgressBar
+                    android:id="@+id/commentsLoading"
+                    style="?android:attr/progressBarStyle"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_gravity="center"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/commentsEmpty"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:padding="12dp"
+                    android:text="@string/comments_empty"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/watch_body"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/commentsError"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:padding="12dp"
+                    android:text="@string/comments_load_failed"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:visibility="gone" />
+            </FrameLayout>
         </LinearLayout>
     </FrameLayout>
 </FrameLayout>

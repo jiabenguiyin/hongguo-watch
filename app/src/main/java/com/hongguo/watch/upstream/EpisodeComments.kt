@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Ported/adapted from N3urda/hongguoTV AppCommentPages (GPL-3.0-only). Watch-side:
+// reuse registered device + Signer; anonymous read-only episode comments (comment_source=4).
+package com.hongguo.watch.upstream
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 分集普通评论条目（只读浏览；无点赞/回复写入）。 */
+data class EpisodeComment(
+    val id: String,
+    val author: String,
+    val content: String,
+    /** Unix 秒；0 表示未知。 */
+    val createdEpochSec: Long,
+    /** https 头像；v1 可不展示。 */
+    val avatarUrl: String = "",
+)
+
+/** 一页评论（默认 ≤20）。 */
+data class EpisodeCommentPage(
+    val seriesId: String,
+    val episodeId: String,
+    val total: Long,
+    val items: List<EpisodeComment>,
+    val nextCursor: String,
+    val hasMore: Boolean,
+)
+
+/**
+ * 匿名只读分集评论分页。无账号、无写接口。
+ *
+ * [identityProvider] 必须返回已登记 `device_id`/`iid`；失败抛 [DanmakuIdentityException]。
+ */
+class EpisodeComments(
+    private val identityProvider: () -> RegisteredCommentIdentity,
+    private val transport: CommentListTransport,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val cache = linkedMapOf<String, Pair<Long, EpisodeCommentPage>>()
+
+    fun clearCache() = synchronized(cache) { cache.clear() }
+
+    fun clearEpisode(seriesId: String, episodeId: String) = synchronized(cache) {
+        val prefix = "${seriesId.trim()}/${episodeId.trim()}/"
+        val keys = cache.keys.filter { it.startsWith(prefix) }
+        keys.forEach { cache.remove(it) }
+    }
+
+    fun read(
+        seriesId: String,
+        episodeId: String,
+        cursor: String = "",
+    ): EpisodeCommentPage {
+        val series = seriesId.trim()
+        val episode = episodeId.trim()
+        require(SERIES_ID.matches(series) && SERIES_ID.matches(episode))
+        validateCursor(cursor)
+        val key = "$series/$episode/$cursor"
+        synchronized(cache) {
+            cache[key]
+                ?.takeIf { clock() - it.first < CACHE_TTL_MS }
+                ?.let { return it.second }
+        }
+        val identity = identityProvider()
+        val payload = buildPayload(series, episode, cursor)
+        val root = transport.post(episode, payload, identity)
+        val page = parse(root, series, episode, cursor)
+        synchronized(cache) {
+            cache[key] = clock() to page
+            while (cache.size > CACHE_MAX) cache.remove(cache.keys.first())
+        }
+        return page
+    }
+
+    companion object {
+        private val SERIES_ID = Regex("^[1-9][0-9]{5,29}$")
+        private const val CACHE_TTL_MS = 90_000L
+        private const val CACHE_MAX = 48
+        const val MAX_TEXT_LEN = 2_000
+        const val PAGE_SIZE = 20
+        const val COMMENT_SOURCE = 4
+        const val SERVER_CHANNEL = 18
+
+        fun buildPayload(
+            seriesId: String,
+            episodeId: String,
+            cursor: String = "",
+        ): JSONObject =
+            JSONObject()
+                .put("comment_source", COMMENT_SOURCE)
+                .put("server_channel", SERVER_CHANNEL)
+                .put("group_id", episodeId)
+                .put("group_type", 30)
+                .put("comment_type", 4)
+                .put("sort", 1)
+                .put("need_count", true)
+                .put("count", PAGE_SIZE)
+                .put("cursor", cursor)
+                .put("aid", 8662)
+                .put("compliance_status", 0)
+                .put(
+                    "business_param",
+                    JSONObject().put("book_id", seriesId).put("req_type", 0),
+                )
+
+        fun validateCursor(cursor: String): Long {
+            require(cursor.length <= 8_192)
+            if (cursor.isBlank()) return 0
+            val data = JSONObject(cursor)
+            require(data.getString("session_id").length in 1..200)
+            return data.getLong("offset").also { require(it >= 0 && it <= 10_000_000) }
+        }
+
+        fun parse(
+            result: JSONObject,
+            seriesId: String,
+            episodeId: String,
+            cursor: String,
+        ): EpisodeCommentPage {
+            require(result.optInt("code", -1) == 0) { "评论接口未返回成功数据" }
+            val previous = validateCursor(cursor)
+            val data = result.getJSONObject("data")
+            val info = data.getJSONObject("common_list_info")
+            val more = info.getBoolean("has_more")
+            val next = info.optString("cursor")
+            if (more) {
+                require(next != cursor && validateCursor(next) > previous) { "评论游标未推进" }
+            }
+            val rows = data.optJSONArray("data_list") ?: JSONArray()
+            val items = mutableListOf<EpisodeComment>()
+            val seen = mutableSetOf<String>()
+            for (i in 0 until minOf(rows.length(), 100)) {
+                val row = rows.optJSONObject(i)?.optJSONObject("comment") ?: continue
+                val common = row.optJSONObject("common") ?: continue
+                val expand = row.optJSONObject("expand") ?: continue
+                require(
+                    common.optString("group_id") == episodeId &&
+                        expand.optString("book_id") == seriesId,
+                ) { "评论剧集或分集不匹配" }
+                if (common.optInt("status", -1) != 1) continue
+                val id = row.optString("comment_id").take(120)
+                val content = sanitizeText(
+                    common.optJSONObject("content")?.optString("text").orEmpty(),
+                )
+                if (id.isBlank() || content.isBlank() || !seen.add(id)) continue
+                val user = common.optJSONObject("user_info")?.optJSONObject("base_info")
+                val avatar =
+                    user?.optString("user_avatar").orEmpty()
+                        .take(4_096)
+                        .takeIf { it.startsWith("https://") }
+                        .orEmpty()
+                items += EpisodeComment(
+                    id = id,
+                    author = user?.optString("user_name").orEmpty().trim().take(200)
+                        .ifBlank { "用户" },
+                    content = content,
+                    createdEpochSec = common.optLong("create_timestamp", 0).coerceAtLeast(0),
+                    avatarUrl = avatar,
+                )
+                if (items.size >= PAGE_SIZE) break
+            }
+            return EpisodeCommentPage(
+                seriesId = seriesId,
+                episodeId = episodeId,
+                total = info.optLong("total", 0).coerceAtLeast(0),
+                items = items,
+                nextCursor = if (more) next else "",
+                hasMore = more,
+            )
+        }
+
+        fun sanitizeText(raw: String): String =
+            DanmakuEmoji.displayText(
+                raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " "),
+            )
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+                .take(MAX_TEXT_LEN)
+
+        /** 布局量测 / 单测用假数据；不进 APK 密钥，不含真实身份。 */
+        fun fakePage(
+            seriesId: String = "1234567890123456789",
+            episodeId: String = "2345678901234567890",
+            page: Int = 0,
+        ): EpisodeCommentPage {
+            val offset = page * PAGE_SIZE
+            val items = (0 until PAGE_SIZE).map { i ->
+                val n = offset + i + 1
+                EpisodeComment(
+                    id = "fake-$n",
+                    author = "观众$n",
+                    content = "这是第 $n 条测试评论，用于手表列表密度与分页滚动量测。",
+                    createdEpochSec = 1_700_000_000L - n * 3_600L,
+                )
+            }
+            val hasMore = page < 2
+            return EpisodeCommentPage(
+                seriesId = seriesId,
+                episodeId = episodeId,
+                total = 55,
+                items = items,
+                nextCursor = if (hasMore) {
+                    JSONObject()
+                        .put("session_id", "fake-session")
+                        .put("offset", offset + PAGE_SIZE)
+                        .toString()
+                } else {
+                    ""
+                },
+                hasMore = hasMore,
+            )
+        }
+    }
+}
+
+/** 相对时间文案（手表列表）；纯函数便于单测。 */
+object RelativeCommentTime {
+    fun format(epochSec: Long, nowMs: Long = System.currentTimeMillis()): String {
+        if (epochSec <= 0L) return ""
+        val diff = ((nowMs / 1_000L) - epochSec).coerceAtLeast(0L)
+        return when {
+            diff < 60L -> "刚刚"
+            diff < 3_600L -> "${diff / 60L}分钟前"
+            diff < 86_400L -> "${diff / 3_600L}小时前"
+            diff < 86_400L * 30L -> "${diff / 86_400L}天前"
+            else -> {
+                val days = diff / 86_400L
+                if (days < 365L) "${days / 30L}个月前" else "${days / 365L}年前"
+            }
+        }
+    }
+}

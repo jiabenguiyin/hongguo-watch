@@ -12,10 +12,13 @@ import com.hongguo.watch.data.model.SeriesDetail
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.player.PlayerDiagLog
+import android.os.Process
 import com.hongguo.watch.upstream.DanmakuIdentityException
 import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.DeviceRegister
 import com.hongguo.watch.upstream.EmptyPlaybackResponseException
+import com.hongguo.watch.upstream.EpisodeCommentPage
+import com.hongguo.watch.upstream.EpisodeComments
 import com.hongguo.watch.upstream.LadderParseResult
 import com.hongguo.watch.upstream.MetaSecPlayback
 import com.hongguo.watch.upstream.MobilePlayback
@@ -63,7 +66,29 @@ class AppSourceClient(
     private val timedComments by lazy {
         TimedComments(
             identityProvider = ::requireCommentIdentity,
-            transport = ::postCommentList,
+            transport = { episodeId, payload, identity ->
+                postCommentList(
+                    episodeId = episodeId,
+                    payload = payload,
+                    identity = identity,
+                    commentSource = TimedComments.COMMENT_SOURCE,
+                    serverChannel = TimedComments.SERVER_CHANNEL,
+                )
+            },
+        )
+    }
+    private val episodeComments by lazy {
+        EpisodeComments(
+            identityProvider = ::requireCommentIdentity,
+            transport = { episodeId, payload, identity ->
+                postCommentList(
+                    episodeId = episodeId,
+                    payload = payload,
+                    identity = identity,
+                    commentSource = EpisodeComments.COMMENT_SOURCE,
+                    serverChannel = EpisodeComments.SERVER_CHANNEL,
+                )
+            },
         )
     }
 
@@ -639,6 +664,33 @@ class AppSourceClient(
     fun clearDanmakuCache() = timedComments.clearCache()
 
     /**
+     * 分集普通评论分页（只读，`comment_source=4`）。
+     * 低优先级 IO；禁止与起播抢线程。调用方须在用户打开评论 sheet 后再请求。
+     */
+    fun readEpisodeComments(
+        seriesId: String,
+        episodeId: String,
+        cursor: String = "",
+    ): EpisodeCommentPage {
+        val previous = Process.getThreadPriority(Process.myTid())
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        return try {
+            episodeComments.read(
+                seriesId = seriesId.trim(),
+                episodeId = episodeId.trim(),
+                cursor = cursor,
+            )
+        } finally {
+            Process.setThreadPriority(previous)
+        }
+    }
+
+    fun clearEpisodeCommentsCache() = episodeComments.clearCache()
+
+    fun clearEpisodeCommentsFor(seriesId: String, episodeId: String) =
+        episodeComments.clearEpisode(seriesId, episodeId)
+
+    /**
      * 取流 + 完整阶梯（供播放失败自动切流复用，避免每次重拉）。
      */
     fun fetchStreamSelection(
@@ -1054,6 +1106,8 @@ class AppSourceClient(
         episodeId: String,
         payload: JSONObject,
         identity: RegisteredCommentIdentity,
+        commentSource: Int,
+        serverChannel: Int,
     ): JSONObject {
         val body = payload.toString().toByteArray(Charsets.UTF_8)
         val values = VendorConstants.device.toMutableMap()
@@ -1073,10 +1127,10 @@ class AppSourceClient(
             .url(signed.url)
             .header("Accept", "application/json")
             .header("Accept-Language", "zh-CN,zh;q=0.9")
-            .header("Comment-Source", TimedComments.COMMENT_SOURCE.toString())
-            .header("Server-Channel", TimedComments.SERVER_CHANNEL.toString())
+            .header("Comment-Source", commentSource.toString())
+            .header("Server-Channel", serverChannel.toString())
         signed.headers.forEach { (k, v) -> builder.header(k, v) }
-        // 对齐 TV：弹幕 UA 带登记版本码
+        // 对齐 TV：评论/弹幕 UA 带登记版本码
         builder.header(
             "User-Agent",
             "com.phoenix.read/${identity.versionCode} (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)",
@@ -1090,10 +1144,10 @@ class AppSourceClient(
         builder.post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
         val text = RequestScope.execute(client.newCall(builder.build())) { response ->
             if (!response.isSuccessful) {
-                throw IOException("弹幕读取失败（HTTP ${response.code}）")
+                throw IOException("评论读取失败（HTTP ${response.code}）")
             }
             response.body?.string().orEmpty().ifBlank {
-                throw IOException("弹幕响应为空")
+                throw IOException("评论响应为空")
             }
         }
         return JSONObject(text)

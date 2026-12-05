@@ -1,5 +1,12 @@
 # 本次同步来源
 
+2026-12-05：手表端分集普通评论（只读浏览）对齐
+[N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 的 `AppCommentPages`
+（GPL-3.0-only）：`comment_source=4` / `server_channel=18` 分页解析与游标校验移植并适配手表；
+网络层复用本仓已登记身份与 `Signer`（与弹幕同族，不另开 CommentSignature 占位身份）。
+v1 无发帖/回复/点赞 UI；默认不预取，用户打开评论 sheet 后再请求。产品文案用「评论」，
+不出现第三方终端品牌名。
+
 2026-12-01：手表端时间轴弹幕（只读）对齐
 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 的 `TimedComments` /
 `TimedCommentWindows` / `DanmakuLayout`（GPL-3.0-only）：解析与轨道算法移植并适配手表；

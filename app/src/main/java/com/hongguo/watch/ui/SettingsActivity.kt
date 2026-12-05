@@ -181,7 +181,7 @@ class SettingsActivity : WatchDisplayActivity() {
             startActivity(Intent(this, AboutActivity::class.java))
         }
         binding.checkUpdateButton.setOnClickListener { checkForUpdate() }
-        binding.uploadDiagButton.setOnClickListener { uploadDiagnostics() }
+        binding.uploadDiagButton.setOnClickListener { confirmUploadDiagnostics() }
 
         binding.clearHistoryButton.setOnClickListener {
             val dialog = watchDialogBuilder()
@@ -292,33 +292,70 @@ class SettingsActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun confirmUploadDiagnostics() {
+        showWatchDialog(
+            watchDialogBuilder()
+                .setTitle(R.string.diag_upload_confirm_title)
+                .setMessage(R.string.diag_upload_confirm_body)
+                .setNegativeButton(R.string.update_cancel, null)
+                .setPositiveButton(R.string.diag_upload_confirm_action) { _, _ ->
+                    uploadDiagnostics()
+                }
+                .create(),
+        )
+    }
+
     private fun uploadDiagnostics() {
         Toast.makeText(this, R.string.diag_uploading, Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val outcome = runCatching {
-                val report = PlayerDiagLog.buildReport(
-                    this@SettingsActivity,
-                    reason = "manual_settings",
-                )
-                withContext(Dispatchers.IO) { DiagUploader.upload(report) }
+                withContext(Dispatchers.IO) {
+                    if (DiagUploader.hasTerminalEndpoint()) {
+                        PlayerDiagLog.uploadToTerminal(
+                            this@SettingsActivity,
+                            reason = "manual_settings",
+                        )
+                    } else {
+                        val report = PlayerDiagLog.buildReport(
+                            this@SettingsActivity,
+                            reason = "manual_settings",
+                        )
+                        DiagUploader.uploadPaste(report)
+                    }
+                }
             }
             outcome.onSuccess { result ->
-                showWatchDialog(
-                    watchDialogBuilder()
-                        .setTitle(R.string.diag_uploaded_title)
-                        .setMessage(getString(R.string.diag_uploaded_body, result.url))
-                        .setNegativeButton(R.string.update_ok, null)
-                        .setPositiveButton(R.string.diag_copy_link) { _, _ ->
-                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("diag", result.url))
-                            Toast.makeText(
-                                this@SettingsActivity,
-                                R.string.update_ok,
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                        .create(),
-                )
+                if (result.channel == "terminal" || result.url.isBlank()) {
+                    val body = if (result.uploadedEventCount == 0) {
+                        getString(R.string.diag_uploaded_empty)
+                    } else {
+                        getString(R.string.diag_uploaded_submitted)
+                    }
+                    showWatchDialog(
+                        watchDialogBuilder()
+                            .setTitle(R.string.diag_uploaded_title)
+                            .setMessage(body)
+                            .setPositiveButton(R.string.update_ok, null)
+                            .create(),
+                    )
+                } else {
+                    showWatchDialog(
+                        watchDialogBuilder()
+                            .setTitle(R.string.diag_uploaded_title)
+                            .setMessage(getString(R.string.diag_uploaded_body, result.url))
+                            .setNegativeButton(R.string.update_ok, null)
+                            .setPositiveButton(R.string.diag_copy_link) { _, _ ->
+                                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("diag", result.url))
+                                Toast.makeText(
+                                    this@SettingsActivity,
+                                    R.string.update_ok,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                            .create(),
+                    )
+                }
             }.onFailure { err ->
                 // 仅展示中文提示，不把英文服务端正文 / 通道细节甩给用户
                 val message = when (err) {

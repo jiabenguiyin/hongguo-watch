@@ -19,11 +19,11 @@
 
 ## 诊断与隐私
 
-诊断包括设备型号、系统信息、ABI、屏幕、解码能力、所选编码与画质、首帧时间及部分播放日志。播放失败时这些信息留在本机。只有点击「设置 → 上传诊断日志」才会发送，上传成功后可复制链接。
+诊断包括设备型号、系统信息、ABI、屏幕、解码能力、所选编码与画质、首帧时间、匿名 `install_id` 及部分播放日志。事件以 **NDJSON** 本机落盘（`filesDir/diagnostics.ndjson`，超限裁剪），杀进程后仍可上传。只有点击「设置 → 上传诊断日志」并确认后才会发送。
 
-默认按序尝试公开粘贴服务（paste.rs → paste.gg → dpaste → uguu.se → tmpfiles.org）；构建时设置 `HG_DIAG_UPLOAD_URL` 可指向自定义服务。公共粘贴链接可能被持有链接的人访问，服务保存策略由服务方决定。不要将其视为私密存储。
+正式通道：构建注入 `HG_DIAG_UPLOAD_URL`（服务 **base** 或完整路径）→ `POST {base}/terminal/upload/diagnostics`，body 为 `{install_id, events}`，成功响应 `{code:200}`。用户无需再发链接；**APK 不含任何上传密钥**。契约见计划文档 `watch-log-upload-plan.md`。
 
-提交公开 Issue 前请检查报告内容，仅分享必要的诊断字段，去除账号、Cookie、Token、完整媒体地址、私人网络信息等。
+未配置该变量时降级公开粘贴（paste.rs → paste.gg → dpaste → uguu.se → tmpfiles.org），成功后可复制链接。公共粘贴勿当私密存储；提交 Issue 前请脱敏。
 
 ## 测试记录格式
 

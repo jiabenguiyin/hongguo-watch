@@ -15,7 +15,9 @@ android {
         versionCode = 63
         versionName = "0.6.6"
         resourceConfigurations += listOf("zh", "en")
-        // 可选诊断上传端点（构建时注入）；空则走公开粘贴服务。切勿把密钥写进仓库。
+        // 自建诊断服务 base 或完整上传 URL（构建时注入）；空则公开粘贴降级。
+        // 例：https://diag.example.com → POST …/terminal/upload/diagnostics
+        // 切勿把密钥写进仓库 / APK；服务端鉴权只放在服务端。
         val diagUrl = (System.getenv("HG_DIAG_UPLOAD_URL") ?: "")
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")

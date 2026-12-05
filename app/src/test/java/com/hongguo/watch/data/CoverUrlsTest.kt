@@ -27,4 +27,11 @@ class CoverUrlsTest {
         assertEquals("", CoverUrls.normalize(""))
         assertEquals("", CoverUrls.normalize("not-a-url"))
     }
+
+    @Test
+    fun unrewritableHeicDiscardedNotPassthrough() {
+        // 非 novel-pic 形态：无法安全改写 → 空串，UI 禁止回退到原 HEIC
+        val raw = "https://cdn.example.com/covers/foo.heic"
+        assertEquals("", CoverUrls.normalize(raw))
+    }
 }

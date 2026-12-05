@@ -73,6 +73,9 @@ class MainActivity : WatchDisplayActivity() {
     private var feedSession = ""
     private var feedHasMore = false
     private var feedLoadingMore = false
+    /** 续页页脚：LOADING / SLOW / FAILED；失败待点重试时禁止静默再预取。 */
+    private var feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
+    private var feedSlowHintJob: Job? = null
     private var feedGeneration = 0
     private var feedJob: Job? = null
     private var feedRankBase = 0
@@ -155,6 +158,7 @@ class MainActivity : WatchDisplayActivity() {
                 }
             },
             onSelectionToggle = { series -> toggleLibrarySelection(series.id) },
+            onLoadingFooterClick = { retryFeedLoadMore() },
         ) { series ->
             if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
                 val group = offlineGroupsSnapshot.firstOrNull { it.seriesId == series.id }
@@ -821,21 +825,60 @@ class MainActivity : WatchDisplayActivity() {
         feedSession = ""
         feedHasMore = false
         feedRankBase = 0
+        feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
         setFeedLoadingMore(false)
     }
 
     /** 续页 / 首屏后台凑批时底部「正在加载…」；不碰 scroll，不 clear 列表。 */
     private fun setFeedLoadingMore(loading: Boolean) {
+        feedSlowHintJob?.cancel()
+        feedSlowHintJob = null
         feedLoadingMore = loading
+        if (loading) {
+            feedLoadMoreUi = HomeFeedLoadMoreUi.State.LOADING
+            refreshFeedLoadingFooter()
+            val gen = feedGeneration
+            feedSlowHintJob = lifecycleScope.launch {
+                delay(HomeFeedLoadMoreUi.SLOW_HINT_MS)
+                if (!feedLoadingMore || feedGeneration != gen) return@launch
+                if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return@launch
+                feedLoadMoreUi = HomeFeedLoadMoreUi.State.SLOW
+                refreshFeedLoadingFooter()
+            }
+        } else if (feedLoadMoreUi != HomeFeedLoadMoreUi.State.FAILED) {
+            feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
+            refreshFeedLoadingFooter()
+        } else {
+            refreshFeedLoadingFooter()
+        }
+    }
+
+    /** 续页失败：保留 hasMore，页脚可点重试；禁止静默藏 footer。 */
+    private fun showFeedLoadMoreFailed() {
+        feedSlowHintJob?.cancel()
+        feedSlowHintJob = null
+        feedLoadingMore = false
+        feedLoadMoreUi = HomeFeedLoadMoreUi.State.FAILED
         refreshFeedLoadingFooter()
     }
 
+    private fun retryFeedLoadMore() {
+        if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
+        if (!feedHasMore || feedLoadingMore) return
+        feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
+        loadMoreFeed()
+    }
+
     private fun refreshFeedLoadingFooter() {
-        val show = feedLoadingMore &&
-            mode == Mode.HOME &&
+        val show = mode == Mode.HOME &&
             homeNav != HomeNav.SEARCH &&
-            adapter.contentItemCount() > 0
-        adapter.setLoadingFooterVisible(show)
+            adapter.contentItemCount() > 0 &&
+            feedLoadMoreUi != HomeFeedLoadMoreUi.State.HIDDEN
+        if (!show) {
+            adapter.setLoadingFooter(HomeFeedLoadMoreUi.State.HIDDEN)
+        } else {
+            adapter.setLoadingFooter(feedLoadMoreUi)
+        }
     }
 
     private data class HomeFeedMemory(
@@ -895,6 +938,7 @@ class MainActivity : WatchDisplayActivity() {
         feedJob?.cancel()
         listGeneration++
         feedGeneration++
+        feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
         setFeedLoadingMore(false)
 
         feedItems.clear()
@@ -913,7 +957,7 @@ class MainActivity : WatchDisplayActivity() {
             buildHomeRowsForRestore(mem)
         }
         adapter.submit(rows)
-        adapter.setLoadingFooterVisible(false)
+        adapter.setLoadingFooter(HomeFeedLoadMoreUi.State.HIDDEN)
         binding.emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         binding.seriesList.post {
             val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return@post
@@ -1178,7 +1222,9 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun maybeLoadMoreFeed() {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH || lastQuery.isNotBlank()) return
-        if (!feedHasMore || feedLoadingMore) return
+        if (!HomeFeedLoadMoreUi.allowAutoPrefetch(feedLoadMoreUi, feedHasMore, feedLoadingMore)) {
+            return
+        }
         val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return
         val last = lm.findLastVisibleItemPosition()
         if (!FeedPagingPolicy.shouldPrefetch(last, adapter.contentItemCount())) return
@@ -1195,16 +1241,21 @@ class MainActivity : WatchDisplayActivity() {
         val offset = feedOffset
         val session = feedSession
         feedJob = lifecycleScope.launch {
+            var failed = false
             try {
                 val page = fetchFeedPage(cat, page = nextPage, offset = offset, sessionId = session)
                 if (!canMutateHomeFeed(listToken, feedToken)) return@launch
                 applyFeedPage(cat, page, append = true)
             } catch (_: Exception) {
+                // 保留 hasMore；页脚失败可点重试——禁止静默卡死
+                failed = true
                 if (canMutateHomeFeed(listToken, feedToken)) {
-                    feedHasMore = false
+                    showFeedLoadMoreFailed()
                 }
             } finally {
-                if (feedToken == feedGeneration) setFeedLoadingMore(false)
+                if (feedToken == feedGeneration && !failed) {
+                    setFeedLoadingMore(false)
+                }
             }
         }
     }

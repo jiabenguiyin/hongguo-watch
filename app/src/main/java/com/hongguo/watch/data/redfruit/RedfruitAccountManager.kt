@@ -428,7 +428,11 @@ internal class RedfruitAccountManager(
         if (session == null || status.value.busy ||
             status.value.writeSyncStatus == RedfruitWriteSyncStatus.RUNNING
         ) return
-        if (System.currentTimeMillis() - lastCloudRefreshAt >= CLOUD_REFRESH_INTERVAL) {
+        val avatarMissing = status.value.accountName != null &&
+            status.value.accountAvatarUrl.isNullOrBlank()
+        if (avatarMissing ||
+            System.currentTimeMillis() - lastCloudRefreshAt >= CLOUD_REFRESH_INTERVAL
+        ) {
             refresh()
         }
     }
@@ -675,6 +679,12 @@ internal class RedfruitAccountManager(
         localBeforeLogin: LocalLibrary.Snapshot? = null,
         savedMergeCounts: Pair<Int, Int>? = null,
     ) {
+        // 每次拉库前刷新资料：补齐旧会话缺的头像，并更新昵称。
+        val activeOwner = runCatching { refreshLoggedInProfile(credentials, owner) }
+            .getOrElse { error ->
+                if (error is RedfruitCloudException && error.authenticationRejected) throw error
+                owner
+            }
         mutableStatus.update { it.copy(historyLoading = true, favoritesLoading = true) }
         try {
             coroutineScope {
@@ -690,7 +700,7 @@ internal class RedfruitAccountManager(
                 }
                 launch {
                     val result = readResult {
-                        val shelfOwner = resolveShelfOwner(credentials, owner)
+                        val shelfOwner = resolveShelfOwner(credentials, activeOwner)
                         cloud.favorites(credentials, shelfOwner)
                     }
                     mutableStatus.update {
@@ -937,29 +947,44 @@ internal class RedfruitAccountManager(
         }
     }
 
+    /**
+     * 用 `/reading/user/info`（必要时补 basic_info）刷新昵称与头像，写回会话。
+     * 旧会话无 avatarUrl 时靠此路径补齐。
+     */
+    private suspend fun refreshLoggedInProfile(
+        credentials: RedfruitCredentials,
+        owner: RedfruitCloudProfile,
+    ): RedfruitCloudProfile {
+        val verified = cloud.profile(credentials)
+        if (verified.id != owner.id) {
+            throw RedfruitCloudException("红果账号身份已变更，请重新登录", authenticationRejected = true)
+        }
+        val merged = verified.copy(
+            shelfUserId = verified.shelfUserId ?: owner.shelfUserId,
+            avatarUrl = verified.avatarUrl.ifBlank { owner.avatarUrl },
+        )
+        profile = merged
+        mutableStatus.update {
+            it.copy(
+                accountName = merged.name,
+                accountAvatarUrl = merged.avatarUrl.takeIf { url -> url.isNotBlank() },
+            )
+        }
+        try {
+            persistCurrentSession()
+        } catch (_: LocalStorageError) {
+            // 刷新展示优先；落盘失败不阻断本次 UI。
+        }
+        return merged
+    }
+
     private suspend fun resolveShelfOwner(
         credentials: RedfruitCredentials,
         owner: RedfruitCloudProfile,
     ): RedfruitCloudProfile {
         if (owner.shelfUserId != null) return owner
         // Older session files had only the business ID, which need not be the shelf's user ID.
-        val verified = cloud.profile(credentials)
-        if (verified.id != owner.id) {
-            throw RedfruitCloudException("红果账号身份已变更，请重新登录", authenticationRejected = true)
-        }
-        profile = verified
-        try {
-            persistCurrentSession()
-        } catch (_: LocalStorageError) {
-            // The previously stored login remains available if this optional migration cannot be saved.
-        }
-        mutableStatus.update {
-            it.copy(
-                accountName = verified.name,
-                accountAvatarUrl = verified.avatarUrl.takeIf { url -> url.isNotBlank() },
-            )
-        }
-        return verified
+        return refreshLoggedInProfile(credentials, owner)
     }
 
     private suspend fun persistSession(

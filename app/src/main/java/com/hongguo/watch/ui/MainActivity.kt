@@ -986,11 +986,35 @@ class MainActivity : WatchDisplayActivity() {
                 if (feedToken == feedGeneration) feedLoadingMore = false
                 return
             }
-            applyFeedPage(cat, batch, append = false)
+            val hadVisible = adapter.itemCount > 0
+            val forceScrollTop = binding.swipeRefresh.isRefreshing
+            val scrolled = !forceScrollTop && homeListScrolledAwayFromTop()
+            // 缓存已出画且用户已往下滚：禁止迟到整块替换 + scrollToPosition(0)（体感约数秒后跳顶重刷）
+            if (HomeFeedRetainPolicy.shouldApplyLateNetworkReplace(hadVisible, scrolled)) {
+                applyFeedPage(
+                    cat,
+                    batch,
+                    append = false,
+                    resetScroll = HomeFeedRetainPolicy.shouldResetScrollOnReplace(
+                        hadVisibleContent = hadVisible,
+                        forceScrollTop = forceScrollTop,
+                    ),
+                )
+            }
             persistHomeFeedCache(cat, batch)
         } finally {
             if (feedToken == feedGeneration) feedLoadingMore = false
         }
+    }
+
+    /** 首页列表是否已滚离顶部（含 Banner 下一行）。 */
+    private fun homeListScrolledAwayFromTop(): Boolean {
+        val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return false
+        val first = lm.findFirstVisibleItemPosition()
+        if (first > 0) return true
+        if (first < 0) return false
+        val child = lm.findViewByPosition(0) ?: return false
+        return child.top < -binding.seriesList.paddingTop
     }
 
     /** 空列表时同步读出上次首页内容并立刻提交；失败忽略。 */
@@ -1046,6 +1070,7 @@ class MainActivity : WatchDisplayActivity() {
         cat: HomeCategory,
         page: com.hongguo.watch.data.model.CatalogPage,
         append: Boolean,
+        resetScroll: Boolean = true,
     ) {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
         val seen = if (append) feedItems.mapTo(HashSet()) { it.id } else HashSet()
@@ -1102,7 +1127,9 @@ class MainActivity : WatchDisplayActivity() {
                 }
             }
             adapter.submit(rows)
-            binding.seriesList.scrollToPosition(0)
+            if (resetScroll) {
+                binding.seriesList.scrollToPosition(0)
+            }
             val empty = fresh.isEmpty()
             binding.emptyView.visibility = if (empty) View.VISIBLE else View.GONE
             binding.emptyView.text = when {

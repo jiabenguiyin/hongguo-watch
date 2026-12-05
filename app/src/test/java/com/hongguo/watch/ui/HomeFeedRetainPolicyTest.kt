@@ -64,4 +64,48 @@ class HomeFeedRetainPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun lateNetworkReplaceSkippedWhenUserScrolled() {
+        assertFalse(
+            HomeFeedRetainPolicy.shouldApplyLateNetworkReplace(
+                hadVisibleContent = true,
+                scrolledAwayFromTop = true,
+            ),
+        )
+        assertTrue(
+            HomeFeedRetainPolicy.shouldApplyLateNetworkReplace(
+                hadVisibleContent = true,
+                scrolledAwayFromTop = false,
+            ),
+        )
+        assertTrue(
+            HomeFeedRetainPolicy.shouldApplyLateNetworkReplace(
+                hadVisibleContent = false,
+                scrolledAwayFromTop = true,
+            ),
+        )
+    }
+
+    @Test
+    fun resetScrollOnlyOnEmptyOrForced() {
+        assertFalse(
+            HomeFeedRetainPolicy.shouldResetScrollOnReplace(
+                hadVisibleContent = true,
+                forceScrollTop = false,
+            ),
+        )
+        assertTrue(
+            HomeFeedRetainPolicy.shouldResetScrollOnReplace(
+                hadVisibleContent = false,
+                forceScrollTop = false,
+            ),
+        )
+        assertTrue(
+            HomeFeedRetainPolicy.shouldResetScrollOnReplace(
+                hadVisibleContent = true,
+                forceScrollTop = true,
+            ),
+        )
+    }
 }

@@ -28,4 +28,18 @@ object HomeFeedRetainPolicy {
         switchingToHome -> true
         else -> false
     }
+
+    /**
+     * 缓存/旧内容已上屏且用户已滚离顶部时：迟到的网络整块替换会跳顶「重刷」，应放弃 UI 替换。
+     */
+    fun shouldApplyLateNetworkReplace(
+        hadVisibleContent: Boolean,
+        scrolledAwayFromTop: Boolean,
+    ): Boolean = !hadVisibleContent || !scrolledAwayFromTop
+
+    /** 仅空列表→首屏，或用户主动下拉/强制刷新时才滚回顶部。 */
+    fun shouldResetScrollOnReplace(
+        hadVisibleContent: Boolean,
+        forceScrollTop: Boolean,
+    ): Boolean = forceScrollTop || !hadVisibleContent
 }

@@ -7,27 +7,69 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 手表首页推荐/榜单分页策略：服务端常一次只给几条，
- * 用首屏连拉 + 提前预取让小屏尽快可滑，又不过度囤页。
+ * 手表首页推荐/榜单分页策略：服务端常一次只给几条。
  *
- * 入口层（[MainActivity.loadSelectedCategory]）推荐与榜单已统一为：
- * `applyFeedPage(first)` 立刻出画 + `fillFeedUntilScrollable` 续拉。
- * 下方 [showRecommendationStart] 仅保留给单测 / 可选短等下一页路径，勿再把首屏卡在转圈后。
+ * 首屏必须整块出画（缓存占位 → 网络凑满后一次 submit），禁止逐页
+ * `appendRows` 造成「几个几个出来」。
  */
 object FeedPagingPolicy {
     const val INITIAL_BATCH_TARGET = 8
+
+    /**
+     * 首屏一次出画目标条数（三列约 2～3 行海报）。
+     * 内存里连拉合并，达到后整块 submit。
+     */
+    const val FIRST_SCREEN_TARGET = 12
+
+    /** 为首屏额外连拉的最多页数（不含已拿到的第一页）。 */
+    const val FIRST_SCREEN_MAX_EXTRA_PAGES = 4
 
     fun mergeInitialPage(previous: CatalogPage, next: CatalogPage): CatalogPage =
         next.copy(
             items = (previous.items + next.items).distinctBy { it.id },
             nextOffset = next.nextOffset.coerceAtLeast(previous.nextOffset),
             sessionId = next.sessionId.ifBlank { previous.sessionId },
+            hasMore = next.hasMore,
+            page = next.page.coerceAtLeast(previous.page),
         )
 
     /**
+     * 在内存中把后续页合并进 [first]，直到够 [FIRST_SCREEN_TARGET] 或没有更多。
+     * **不**回调 UI——调用方整块 submit。
+     */
+    suspend fun accumulateForFirstPaint(
+        first: CatalogPage,
+        targetItems: Int = FIRST_SCREEN_TARGET,
+        maxExtraPages: Int = FIRST_SCREEN_MAX_EXTRA_PAGES,
+        fetchNext: suspend (CatalogPage) -> CatalogPage,
+    ): CatalogPage {
+        var merged = first
+        var pages = 0
+        while (
+            merged.hasMore &&
+            merged.items.size < targetItems &&
+            pages < maxExtraPages
+        ) {
+            pages++
+            val previous = merged
+            val next = try {
+                fetchNext(previous)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                break
+            }
+            if (next.nextOffset <= previous.nextOffset && next.items.isEmpty()) break
+            val before = merged.items.size
+            merged = mergeInitialPage(merged, next)
+            if (merged.items.size <= before) break
+        }
+        return merged
+    }
+
+    /**
      * 立刻展示 [first]，再在后台拉下一页并 append。
-     * [waitMs] 仅限制「第一屏已画出之后」等多久等下一页；默认 0=不等待。
-     * 生产路径已改为与榜单相同的 apply+fill；本方法供单测覆盖超时/迟到 append。
+     * 生产首屏已改为 [accumulateForFirstPaint] 整块出画；本方法仅单测保留。
      */
     internal suspend fun showRecommendationStart(
         first: CatalogPage,
@@ -35,7 +77,6 @@ object FeedPagingPolicy {
         fetchNext: suspend (CatalogPage) -> CatalogPage,
         show: (page: CatalogPage, append: Boolean) -> Unit,
     ): Boolean = supervisorScope {
-        // 先画第一页，再决定是否短等下一页；禁止把首屏卡在转圈后面。
         show(first, false)
         if (!first.hasMore || first.items.size >= INITIAL_BATCH_TARGET || waitMs <= 0L) {
             return@supervisorScope first.hasMore
@@ -63,7 +104,7 @@ object FeedPagingPolicy {
         received.hasMore
     }
 
-    /** 首屏自动连拉目标条数（不含 Header）。 */
+    /** 首屏自动连拉目标条数（不含 Header）；仅历史 fill 路径参考。 */
     const val INITIAL_FILL_TARGET = 24
 
     /** 首屏最多连拉页数，防止弱网卡死。 */

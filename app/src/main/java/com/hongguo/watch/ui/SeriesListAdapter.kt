@@ -164,21 +164,6 @@ class SeriesListAdapter(
         notifyItemRangeInserted(start, more.size)
     }
 
-    /**
-     * 推荐 Banner 延后插入：首屏已出海报后再顶栏插入，避免大图 decode 挡列表。
-     * 已有 Banner 则替换内容，不重复占位。
-     */
-    fun prependBanner(banner: HomeRow.Banner) {
-        val head = rows.firstOrNull()
-        if (head is HomeRow.Banner) {
-            rows[0] = banner
-            notifyItemChanged(0)
-            return
-        }
-        rows.add(0, banner)
-        notifyItemInserted(0)
-    }
-
     /** 更新某剧收藏态（历史行 ♡），找不到则忽略。 */
     fun setFavorited(seriesId: String, favorited: Boolean) {
         val index = rows.indexOfFirst { row ->

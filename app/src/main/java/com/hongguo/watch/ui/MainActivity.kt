@@ -798,10 +798,10 @@ class MainActivity : WatchDisplayActivity() {
         scrollSelectedChipIntoView()
         resetFeedState()
         val feedToken = feedGeneration
-        // 磁盘缓存立刻出画，同时并行拉首屏网络；续页不挡收圈。
+        // 缓存作占位；网络在内存里凑满首屏后整块替换——禁止逐页 append「几个几个出来」。
         feedLoadingMore = true
         try {
-            val page = coroutineScope {
+            val batch = coroutineScope {
                 val network = async {
                     runCatching {
                         fetchFeedPage(cat, page = 1, offset = 0, sessionId = "")
@@ -812,30 +812,25 @@ class MainActivity : WatchDisplayActivity() {
                     network.cancel()
                     return@coroutineScope null
                 }
-                network.await().getOrElse { throw it }
-            }
-            if (page == null || !canMutateHomeFeed(listToken, feedToken)) {
-                if (feedToken == feedGeneration) feedLoadingMore = false
-                return
-            }
-            // 推荐与榜单同一快路径：第一页立刻 apply；Banner 延后不挡海报。
-            applyFeedPage(cat, page, append = false)
-            persistHomeFeedCache(cat, page)
-            if (!canMutateHomeFeed(listToken, feedToken)) {
-                if (feedToken == feedGeneration) feedLoadingMore = false
-                return
-            }
-            feedJob?.cancel()
-            feedJob = lifecycleScope.launch {
-                try {
-                    fillFeedUntilScrollable(cat, listToken, feedToken)
-                } finally {
-                    if (feedToken == feedGeneration) feedLoadingMore = false
+                val first = network.await().getOrElse { throw it }
+                if (!canMutateHomeFeed(listToken, feedToken)) return@coroutineScope null
+                FeedPagingPolicy.accumulateForFirstPaint(first) { previous ->
+                    fetchFeedPage(
+                        cat,
+                        page = previous.page + 1,
+                        offset = previous.nextOffset,
+                        sessionId = previous.sessionId,
+                    )
                 }
             }
-        } catch (e: Exception) {
+            if (batch == null || !canMutateHomeFeed(listToken, feedToken)) {
+                if (feedToken == feedGeneration) feedLoadingMore = false
+                return
+            }
+            applyFeedPage(cat, batch, append = false)
+            persistHomeFeedCache(cat, batch)
+        } finally {
             if (feedToken == feedGeneration) feedLoadingMore = false
-            throw e
         }
     }
 
@@ -857,44 +852,6 @@ class MainActivity : WatchDisplayActivity() {
         if (page.items.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             container.homeFeedCache.write(cat.id, page)
-        }
-    }
-
-    /**
-     * 小屏手表首屏常见只解析出 1～3 条；列表不满时无法 scroll，
-     * [maybeLoadMoreFeed] 永远不触发。自动续页直到够滑或没有更多。
-     */
-    private suspend fun fillFeedUntilScrollable(
-        cat: HomeCategory,
-        listToken: Int,
-        feedToken: Int,
-    ) {
-        var pages = 0
-        while (
-            canMutateHomeFeed(listToken, feedToken) &&
-            FeedPagingPolicy.shouldContinueInitialFill(feedItems.size, feedHasMore, pages)
-        ) {
-            pages++
-            val page = try {
-                fetchFeedPage(
-                    cat,
-                    page = feedPage + 1,
-                    offset = feedOffset,
-                    sessionId = feedSession,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Keep the first page visible; a later scroll can retry this page.
-                break
-            }
-            if (!canMutateHomeFeed(listToken, feedToken)) return
-            val before = feedItems.size
-            val previousOffset = feedOffset
-            applyFeedPage(cat, page, append = true)
-            if (feedOffset <= previousOffset || (!cat.isRecommend && feedItems.size <= before) ||
-                (cat.isRecommend && feedItems.size >= FeedPagingPolicy.INITIAL_BATCH_TARGET)
-            ) break
         }
     }
 
@@ -966,11 +923,14 @@ class MainActivity : WatchDisplayActivity() {
             feedHasMore = page.hasMore
             feedRankBase = 0
             val rows = mutableListOf<HomeRow>()
-            val pendingBanner = if (cat.isRecommend) {
-                // 先出海报：Banner 大图解码不挡「为你推荐」首屏；条目不扣给 Banner。
+            if (cat.isRecommend) {
+                // Banner + 全部海报同一 submit；条目不扣给 Banner，避免二次插入 drip。
+                val banners = HomeNavPolicy.bannerSeriesList(fresh)
+                if (banners.isNotEmpty()) {
+                    rows += HomeRow.Banner(banners, pageIndex = 0)
+                }
                 rows += HomeRow.Header(title = getString(R.string.section_for_you))
                 rows += HomeNavPolicy.recommendListSeries(fresh).map { homeContentRow(it) }
-                HomeNavPolicy.bannerSeriesList(fresh).takeIf { it.isNotEmpty() }
             } else {
                 rows += HomeRow.Header(
                     title = cat.label,
@@ -981,7 +941,6 @@ class MainActivity : WatchDisplayActivity() {
                 } else {
                     fresh.map { homeContentRow(it) }
                 }
-                null
             }
             adapter.submit(rows)
             binding.seriesList.scrollToPosition(0)
@@ -993,15 +952,6 @@ class MainActivity : WatchDisplayActivity() {
                 else -> getString(R.string.empty_category)
             }
             if (!empty) hideCenterLoadingIfContentVisible()
-            // 下一帧再插 Banner，避免首屏绑行卡在 640×360 transform 上
-            if (pendingBanner != null) {
-                val bannerItems = pendingBanner
-                binding.seriesList.post {
-                    if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return@post
-                    if (cat.id != selectedCategoryId) return@post
-                    adapter.prependBanner(HomeRow.Banner(bannerItems, pageIndex = 0))
-                }
-            }
         }
     }
 

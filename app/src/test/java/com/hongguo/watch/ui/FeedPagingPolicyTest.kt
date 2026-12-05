@@ -126,4 +126,60 @@ class FeedPagingPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun accumulateForFirstPaintMergesPagesWithoutUiCallbacks() = runBlocking {
+        val first = CatalogPage(
+            items = listOf(Series("1", "a"), Series("2", "b"), Series("3", "c")),
+            page = 1,
+            hasMore = true,
+            nextOffset = 3,
+            sessionId = "s",
+        )
+        val second = CatalogPage(
+            items = listOf(Series("4", "d"), Series("5", "e"), Series("6", "f")),
+            page = 2,
+            hasMore = true,
+            nextOffset = 6,
+            sessionId = "s",
+        )
+        val third = CatalogPage(
+            items = listOf(Series("7", "g"), Series("8", "h"), Series("9", "i"), Series("10", "j"), Series("11", "k"), Series("12", "l")),
+            page = 3,
+            hasMore = true,
+            nextOffset = 12,
+            sessionId = "s",
+        )
+        val queue = ArrayDeque(listOf(second, third))
+        var fetches = 0
+        val merged = FeedPagingPolicy.accumulateForFirstPaint(
+            first,
+            targetItems = FeedPagingPolicy.FIRST_SCREEN_TARGET,
+        ) { previous ->
+            fetches++
+            assertEquals(if (fetches == 1) 3 else 6, previous.nextOffset)
+            queue.removeFirst()
+        }
+        assertEquals(2, fetches)
+        assertEquals((1..12).map { it.toString() }, merged.items.map { it.id })
+        assertEquals(12, merged.nextOffset)
+        assertTrue(merged.hasMore)
+    }
+
+    @Test
+    fun accumulateStopsWhenFirstPageAlreadyFillsScreen() = runBlocking {
+        val first = CatalogPage(
+            items = (1..12).map { Series(it.toString(), "t$it") },
+            page = 1,
+            hasMore = true,
+            nextOffset = 12,
+        )
+        var fetches = 0
+        val merged = FeedPagingPolicy.accumulateForFirstPaint(first) {
+            fetches++
+            error("must not fetch when first page already fills screen")
+        }
+        assertEquals(0, fetches)
+        assertEquals(12, merged.items.size)
+    }
 }

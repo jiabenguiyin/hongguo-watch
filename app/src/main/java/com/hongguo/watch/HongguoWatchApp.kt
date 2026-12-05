@@ -1,6 +1,8 @@
 package com.hongguo.watch
 
+import android.app.ActivityManager
 import android.app.Application
+import android.os.Build
 import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -41,6 +43,7 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        logAbiPackaging()
         container = AppContainer(this)
         MetaSecPlayback.bindApp(this)
         // 覆盖安装后冷启动：扫 files/external/cache 下残留更新包（含 .part）
@@ -60,7 +63,9 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        // 封面 CDN 常校验 Referer；手表 ROM 对无头请求更苛刻
+        val budgets = imageCacheBudgets()
+        // 封面 CDN 常校验 Referer；手表 ROM 对无头请求更苛刻。
+        // 不主动要 AVIF：部分 MTK 7.x ROM 解码器会原生崩溃。
         val imageHttp = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
@@ -70,7 +75,7 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
                 val req = chain.request().newBuilder()
                     .header("User-Agent", VendorConstants.VIDEO_UA)
                     .header("Referer", "https://novel.snssdk.com/")
-                    .header("Accept", "image/webp,image/avif,image/*,*/*;q=0.8")
+                    .header("Accept", "image/webp,image/*,*/*;q=0.8")
                     .build()
                 chain.proceed(req)
             }
@@ -79,18 +84,46 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
             .okHttpClient(imageHttp)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizeBytes(12 * 1024 * 1024)
+                    .maxSizeBytes(budgets.memoryBytes)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("coil_disk"))
-                    .maxSizeBytes(40L * 1024 * 1024)
+                    .maxSizeBytes(budgets.diskBytes)
                     .build()
             }
             .respectCacheHeaders(false)
             .diskCachePolicy(CachePolicy.ENABLED)
             .crossfade(false)
             .build()
+    }
+
+    private data class ImageCacheBudgets(val memoryBytes: Int, val diskBytes: Long)
+
+    private fun imageCacheBudgets(): ImageCacheBudgets {
+        val am = getSystemService(ActivityManager::class.java)
+        val memoryClassMb = am?.memoryClass ?: 64
+        val lowRam = am?.isLowRamDevice == true || memoryClassMb <= 64
+        val memoryBytes = when {
+            lowRam -> 4 * 1024 * 1024
+            memoryClassMb <= 96 -> 8 * 1024 * 1024
+            else -> 12 * 1024 * 1024
+        }
+        val diskBytes = if (lowRam) 20L * 1024 * 1024 else 40L * 1024 * 1024
+        return ImageCacheBudgets(memoryBytes, diskBytes)
+    }
+
+    /** 诊断：确认进程 ABI 与 nativeLibraryDir，便于查合包在低端 ROM 上的解包问题。 */
+    private fun logAbiPackaging() {
+        runCatching {
+            val dir = applicationInfo.nativeLibraryDir.orEmpty()
+            val so = java.io.File(dir).list()?.sorted().orEmpty()
+            Log.i(
+                "NativeAbi",
+                "sdk=${Build.VERSION.SDK_INT} abis=${Build.SUPPORTED_ABIS.joinToString()} " +
+                    "nativeDir=$dir so=${so.joinToString()}",
+            )
+        }
     }
 }

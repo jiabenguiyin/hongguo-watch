@@ -79,6 +79,9 @@ class MineActivity : WatchDisplayActivity() {
             !name.isNullOrBlank() -> getString(R.string.account_sync_signed_in, name)
             else -> getString(R.string.mine_account_signed_out)
         }
+        binding.accountAvatar.bindAccountAvatar(
+            if (!name.isNullOrBlank()) state.accountAvatarUrl else null,
+        )
     }
 
     private fun openLibrary(segment: LibrarySegmentPolicy.Segment) {

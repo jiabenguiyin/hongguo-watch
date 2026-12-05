@@ -44,6 +44,8 @@ internal data class RedfruitAccountState(
     val smsRetryAt: Long = 0,
     val mfa: RedfruitPhoneResult.Mfa? = null,
     val accountName: String? = null,
+    /** 登录账号头像 URL；未登录或未下发时为空。 */
+    val accountAvatarUrl: String? = null,
     val error: RedfruitAccountError? = null,
     val history: List<WatchHistoryEntity>? = null,
     val favorites: List<FavoriteEntity>? = null,
@@ -282,6 +284,7 @@ internal class RedfruitAccountManager(
                 it.copy(
                     restoring = false,
                     accountName = restored?.profile?.name,
+                    accountAvatarUrl = restored?.profile?.avatarUrl?.takeIf { url -> url.isNotBlank() },
                     autoSyncEnabled = autoSyncEnabled,
                     writeSyncStatus = if (autoSyncEnabled) RedfruitWriteSyncStatus.IDLE
                     else RedfruitWriteSyncStatus.DISABLED,
@@ -651,7 +654,9 @@ internal class RedfruitAccountManager(
         initialMergeCounts = mergeCounts
         mutableStatus.update {
             it.copy(
-                accountName = account.name, mode = RedfruitLoginMode.CHOICE,
+                accountName = account.name,
+                accountAvatarUrl = account.avatarUrl.takeIf { url -> url.isNotBlank() },
+                mode = RedfruitLoginMode.CHOICE,
                 qrImage = null, qrScanned = false, smsRequested = false, mfa = null,
             )
         }
@@ -948,7 +953,12 @@ internal class RedfruitAccountManager(
         } catch (_: LocalStorageError) {
             // The previously stored login remains available if this optional migration cannot be saved.
         }
-        mutableStatus.update { it.copy(accountName = verified.name) }
+        mutableStatus.update {
+            it.copy(
+                accountName = verified.name,
+                accountAvatarUrl = verified.avatarUrl.takeIf { url -> url.isNotBlank() },
+            )
+        }
         return verified
     }
 
@@ -1033,6 +1043,7 @@ internal class RedfruitAccountManager(
         mutableStatus.update {
             it.copy(
                 accountName = null,
+                accountAvatarUrl = null,
                 history = null,
                 favorites = null,
                 historyFailed = false,
@@ -1117,6 +1128,7 @@ internal data class StoredRedfruitSession(
         .put("accountId", profile.id)
         .put("accountName", profile.name)
         .put("shelfUserId", profile.shelfUserId)
+        .put("avatarUrl", profile.avatarUrl)
         .put("autoSyncEnabled", autoSyncEnabled)
         .put("autoSyncConfigured", autoSyncConfigured)
         .put("accountLibraryConfigured", accountLibraryConfigured)
@@ -1148,6 +1160,7 @@ internal data class StoredRedfruitSession(
                     id = json.getString("accountId"),
                     name = json.getString("accountName"),
                     shelfUserId = (json.opt("shelfUserId") as? String)?.takeIf(String::isNotBlank),
+                    avatarUrl = json.optString("avatarUrl").orEmpty(),
                 ),
                 autoSyncEnabled = json.optBoolean("autoSyncEnabled", false),
                 pendingFavoriteChanges = pendingFavorites,

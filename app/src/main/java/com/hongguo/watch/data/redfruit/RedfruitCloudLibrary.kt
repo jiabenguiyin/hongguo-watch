@@ -32,6 +32,8 @@ internal data class RedfruitCloudProfile(
     val id: String,
     val name: String,
     internal val shelfUserId: String?,
+    /** HTTPS 头像；空表示沿用品牌占位图。 */
+    val avatarUrl: String = "",
 )
 
 /**
@@ -131,10 +133,21 @@ internal class RedfruitCloudLibrary(
         val userId = data.validAccountId("user_id_str", "user_id", "uid")
         val id = businessId ?: userId?.takeIf { data.confirmsLogin() }
             ?: throw RedfruitCloudException("红果尚未确认手机云端账号身份")
+        val avatar = safeCover(
+            data.firstText(
+                "user_avatar",
+                "avatar_url",
+                "avatar",
+                "large_avatar",
+                "thumb_avatar",
+                "user_image",
+            ),
+        )
         return RedfruitCloudProfile(
             id,
             data.firstText("user_name", "screen_name", "name").take(80).ifBlank { "红果用户" },
             userId ?: id,
+            avatarUrl = avatar,
         )
     }
 

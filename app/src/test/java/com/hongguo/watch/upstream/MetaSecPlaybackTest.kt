@@ -10,6 +10,8 @@ class MetaSecPlaybackTest {
     @Test
     fun experimentalDefaultsOffOnJvm() {
         MetaSecPlayback.setExperimentalEnabled(false)
+        // 重复关闭应保持幂等（冷启动默认关时不应强行 reset 引擎）。
+        MetaSecPlayback.setExperimentalEnabled(false)
         assertFalse(MetaSecPlayback.isExperimentalEnabled())
         assertFalse(MetaSecPlayback.isAvailable())
         assertNull(MetaSecPlayback.signerOrNull(VendorConstants.device))

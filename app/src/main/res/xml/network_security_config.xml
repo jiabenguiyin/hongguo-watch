@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Cleartext is permitted so Settings → 播放代理 can use http:// hosts
-  (LAN / private VPS such as jp.031030.xyz:8787). NetworkSecurityConfig is
-  static, so arbitrary user-configured proxy hosts require base-config
-  cleartext — not a fixed domain list.
+  默认禁止明文 HTTP（Android 9+）。
+  仅放行诊断上传主机 121.4.26.60（http://121.4.26.60:18766）。
+  信任锚仅系统 CA（不信任用户证书）。
 
-  Stream media URLs from the proxy remain HTTPS CDN; official APIs stay HTTPS.
-  Trust anchors stay system-only (no user CAs).
+  注意：设置里「播放代理」若填 http:// 局域网地址，在收紧后将无法连通；
+  需改用 https 代理，或以后再单独评估放宽策略。
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">121.4.26.60</domain>
+    </domain-config>
 </network-security-config>

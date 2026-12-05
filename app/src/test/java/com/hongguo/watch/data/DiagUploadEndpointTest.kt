@@ -25,7 +25,7 @@ class DiagUploadEndpointTest {
 
     @Test
     fun preservesNonstandardPort() {
-        // 80/443 不可用时：base 带 :8443 等端口，拼接不得丢掉端口
+        // 80/443 不可用时：base 带 :8443 / :18766 等端口，拼接不得丢掉端口
         assertEquals(
             "https://diag.example.com:8443/terminal/upload/diagnostics",
             DiagUploadEndpoint.resolve("https://diag.example.com:8443"),
@@ -40,6 +40,18 @@ class DiagUploadEndpointTest {
         assertEquals(
             "http://192.168.1.10:8080/terminal/upload/diagnostics",
             DiagUploadEndpoint.resolve("http://192.168.1.10:8080"),
+        )
+    }
+
+    @Test
+    fun productionBaseKeepsHttpIpAndPort() {
+        assertEquals(
+            "http://121.4.26.60:18766/terminal/upload/diagnostics",
+            DiagUploadEndpoint.resolve("http://121.4.26.60:18766"),
+        )
+        assertEquals(
+            "http://121.4.26.60:18766/terminal/upload/diagnostics",
+            DiagUploadEndpoint.resolve("http://121.4.26.60:18766/"),
         )
     }
 

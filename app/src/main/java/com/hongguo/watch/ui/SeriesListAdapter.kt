@@ -1,17 +1,18 @@
 package com.hongguo.watch.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Outline
 import android.view.GestureDetector
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
-import coil.transform.RoundedCornersTransformation
 import com.hongguo.watch.R
 import com.hongguo.watch.data.CoverUrls
 import com.hongguo.watch.data.model.Series
@@ -23,6 +24,38 @@ import com.hongguo.watch.databinding.ItemLibraryPosterBinding
 import com.hongguo.watch.databinding.ItemSectionHeaderBinding
 import com.hongguo.watch.databinding.ItemSeriesBinding
 import kotlin.math.abs
+
+/**
+ * 手表首屏：小尺寸 decode + clip 圆角，避免 Coil RoundedCornersTransformation
+ * 在一次绑多行时拖住列表（列表不必等所有封面就绪）。
+ */
+private fun ImageView.loadCoverFast(
+    url: String?,
+    width: Int,
+    height: Int,
+    radiusDp: Float,
+    placeholderRes: Int = R.drawable.bg_cover,
+) {
+    val radiusPx = resources.displayMetrics.density * radiusDp
+    clipToOutline = true
+    outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            outline.setRoundRect(
+                0,
+                0,
+                view.width.coerceAtLeast(1),
+                view.height.coerceAtLeast(1),
+                radiusPx,
+            )
+        }
+    }
+    load(url) {
+        size(width, height)
+        crossfade(false)
+        placeholder(placeholderRes)
+        error(placeholderRes)
+    }
+}
 
 sealed class HomeRow {
     data class Banner(
@@ -129,6 +162,21 @@ class SeriesListAdapter(
         val start = rows.size
         rows.addAll(more)
         notifyItemRangeInserted(start, more.size)
+    }
+
+    /**
+     * 推荐 Banner 延后插入：首屏已出海报后再顶栏插入，避免大图 decode 挡列表。
+     * 已有 Banner 则替换内容，不重复占位。
+     */
+    fun prependBanner(banner: HomeRow.Banner) {
+        val head = rows.firstOrNull()
+        if (head is HomeRow.Banner) {
+            rows[0] = banner
+            notifyItemChanged(0)
+            return
+        }
+        rows.add(0, banner)
+        notifyItemInserted(0)
     }
 
     /** 更新某剧收藏态（历史行 ♡），找不到则忽略。 */
@@ -267,16 +315,15 @@ class SeriesListAdapter(
             val series = items.getOrNull(pageIndex) ?: return
             binding.bannerTitle.text = series.title
             binding.bannerMeta.text = seriesMetaLine(binding.root.context, series)
-            val radius = binding.root.resources.displayMetrics.density * 10f
             val coverUrl = CoverUrls.normalize(series.cover).ifBlank { series.cover }
-            binding.bannerCover.load(coverUrl.ifBlank { null }) {
-                size(640, 360)
-                // 首屏要干脆：不要 crossfade 拖出「慢露出」感
-                crossfade(false)
-                transformations(RoundedCornersTransformation(radius))
-                placeholder(R.drawable.bg_banner)
-                error(R.drawable.bg_banner)
-            }
+            // 圆角走 clipToOutline，避免 Coil transform 在手表上拖住绑行
+            binding.bannerCover.loadCoverFast(
+                url = coverUrl.ifBlank { null },
+                width = 480,
+                height = 270,
+                radiusDp = 10f,
+                placeholderRes = R.drawable.bg_banner,
+            )
             renderDots(binding.bannerDots, pageIndex, items.size)
         }
 
@@ -352,18 +399,16 @@ class SeriesListAdapter(
             val container = binding.discoveryRow
             container.removeAllViews()
             val inflater = LayoutInflater.from(binding.root.context)
-            val radius = binding.root.resources.displayMetrics.density * 6f
             row.items.forEach { series ->
                 val poster = inflater.inflate(R.layout.item_discovery_poster, container, false)
                 val image = poster.findViewById<ImageView>(R.id.poster)
                 val coverUrl = CoverUrls.normalize(series.cover).ifBlank { series.cover }
-                image.load(coverUrl.ifBlank { null }) {
-                    size(216, 288)
-                    crossfade(false)
-                    transformations(RoundedCornersTransformation(radius))
-                    placeholder(R.drawable.bg_cover)
-                    error(R.drawable.bg_cover)
-                }
+                image.loadCoverFast(
+                    url = coverUrl.ifBlank { null },
+                    width = 216,
+                    height = 288,
+                    radiusDp = 6f,
+                )
                 poster.setOnClickListener {
                     (onDiscoveryClick ?: onClick).invoke(series)
                 }
@@ -432,15 +477,13 @@ class SeriesListAdapter(
                 binding.posterCheck.visibility = View.GONE
                 binding.posterCheck.isSelected = false
             }
-            val radius = binding.root.resources.displayMetrics.density * 6f
             val coverUrl = CoverUrls.normalize(series.cover).ifBlank { series.cover }
-            binding.posterCover.load(coverUrl.ifBlank { null }) {
-                size(240, 320)
-                crossfade(false)
-                transformations(RoundedCornersTransformation(radius))
-                placeholder(R.drawable.bg_cover)
-                error(R.drawable.bg_cover)
-            }
+            binding.posterCover.loadCoverFast(
+                url = coverUrl.ifBlank { null },
+                width = 180,
+                height = 240,
+                radiusDp = 6f,
+            )
             binding.root.setOnClickListener {
                 if (selectionMode) {
                     onSelectionToggle?.invoke(series)
@@ -514,15 +557,13 @@ class SeriesListAdapter(
                 binding.watchProgress.visibility = View.GONE
             }
 
-            val radius = binding.root.resources.displayMetrics.density * 6f
             val coverUrl = CoverUrls.normalize(series.cover).ifBlank { series.cover }
-            binding.cover.load(coverUrl.ifBlank { null }) {
-                size(120, 160)
-                crossfade(false)
-                transformations(RoundedCornersTransformation(radius))
-                placeholder(R.drawable.bg_cover)
-                error(R.drawable.bg_cover)
-            }
+            binding.cover.loadCoverFast(
+                url = coverUrl.ifBlank { null },
+                width = 120,
+                height = 160,
+                radiusDp = 6f,
+            )
 
             val favorited = row.favorited
             if (favorited != null && onFavoriteClick != null) {

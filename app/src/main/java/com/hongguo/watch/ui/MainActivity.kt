@@ -38,6 +38,8 @@ import com.hongguo.watch.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -796,22 +798,44 @@ class MainActivity : WatchDisplayActivity() {
         scrollSelectedChipIntoView()
         resetFeedState()
         val feedToken = feedGeneration
-        // 有磁盘缓存先画，再拉网；避免冷启动空屏半圈转圈。
-        paintHomeFeedCacheIfNeeded(cat, listToken, feedToken)
-        if (!canMutateHomeFeed(listToken, feedToken)) return
-        val page = fetchFeedPage(cat, page = 1, offset = 0, sessionId = "")
-        if (!canMutateHomeFeed(listToken, feedToken)) return
+        // 磁盘缓存立刻出画，同时并行拉首屏网络；续页不挡收圈。
         feedLoadingMore = true
         try {
-            // 推荐与榜单/题材同一快路径：第一页立刻 apply，再 fill 续拉。
-            // 旧逻辑仅推荐走 showRecommendationStart（最多空等 650ms 凑批），造成「半圈转圈再慢出」；
-            // 榜单一直是 applyFeedPage 直出，所以显得秒开。
+            val page = coroutineScope {
+                val network = async {
+                    runCatching {
+                        fetchFeedPage(cat, page = 1, offset = 0, sessionId = "")
+                    }
+                }
+                paintHomeFeedCacheIfNeeded(cat, listToken, feedToken)
+                if (!canMutateHomeFeed(listToken, feedToken)) {
+                    network.cancel()
+                    return@coroutineScope null
+                }
+                network.await().getOrElse { throw it }
+            }
+            if (page == null || !canMutateHomeFeed(listToken, feedToken)) {
+                if (feedToken == feedGeneration) feedLoadingMore = false
+                return
+            }
+            // 推荐与榜单同一快路径：第一页立刻 apply；Banner 延后不挡海报。
             applyFeedPage(cat, page, append = false)
             persistHomeFeedCache(cat, page)
-            if (!canMutateHomeFeed(listToken, feedToken)) return
-            fillFeedUntilScrollable(cat, listToken, feedToken)
-        } finally {
+            if (!canMutateHomeFeed(listToken, feedToken)) {
+                if (feedToken == feedGeneration) feedLoadingMore = false
+                return
+            }
+            feedJob?.cancel()
+            feedJob = lifecycleScope.launch {
+                try {
+                    fillFeedUntilScrollable(cat, listToken, feedToken)
+                } finally {
+                    if (feedToken == feedGeneration) feedLoadingMore = false
+                }
+            }
+        } catch (e: Exception) {
             if (feedToken == feedGeneration) feedLoadingMore = false
+            throw e
         }
     }
 
@@ -942,15 +966,11 @@ class MainActivity : WatchDisplayActivity() {
             feedHasMore = page.hasMore
             feedRankBase = 0
             val rows = mutableListOf<HomeRow>()
-            if (cat.isRecommend) {
-                val banners = HomeNavPolicy.bannerSeriesList(fresh)
-                if (banners.isNotEmpty()) {
-                    rows += HomeRow.Banner(banners, pageIndex = 0)
-                }
-                // 手表推荐流本身可下滑续页；「更多」曾误绑搜索换一批，已去掉。
+            val pendingBanner = if (cat.isRecommend) {
+                // 先出海报：Banner 大图解码不挡「为你推荐」首屏；条目不扣给 Banner。
                 rows += HomeRow.Header(title = getString(R.string.section_for_you))
-                rows += HomeNavPolicy.listSeriesAfterBanner(fresh, banners.size)
-                    .map { homeContentRow(it) }
+                rows += HomeNavPolicy.recommendListSeries(fresh).map { homeContentRow(it) }
+                HomeNavPolicy.bannerSeriesList(fresh).takeIf { it.isNotEmpty() }
             } else {
                 rows += HomeRow.Header(
                     title = cat.label,
@@ -961,6 +981,7 @@ class MainActivity : WatchDisplayActivity() {
                 } else {
                     fresh.map { homeContentRow(it) }
                 }
+                null
             }
             adapter.submit(rows)
             binding.seriesList.scrollToPosition(0)
@@ -972,6 +993,15 @@ class MainActivity : WatchDisplayActivity() {
                 else -> getString(R.string.empty_category)
             }
             if (!empty) hideCenterLoadingIfContentVisible()
+            // 下一帧再插 Banner，避免首屏绑行卡在 640×360 transform 上
+            if (pendingBanner != null) {
+                val bannerItems = pendingBanner
+                binding.seriesList.post {
+                    if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return@post
+                    if (cat.id != selectedCategoryId) return@post
+                    adapter.prependBanner(HomeRow.Banner(bannerItems, pageIndex = 0))
+                }
+            }
         }
     }
 

@@ -381,6 +381,18 @@
                         android:visibility="gone" />
                 </FrameLayout>
 
+                <!-- 分集评论只读：气泡图标紧挨「弹」，勿用纯文字边控、勿塞底栏 -->
+                <ImageButton
+                    android:id="@+id/commentsButton"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="2dp"
+                    android:background="@drawable/bg_control_button"
+                    android:contentDescription="@string/cd_comments"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_comment" />
+
                 <!-- 离线下载改由详情页发起；保留 id 以免旧布局绑定断裂 -->
                 <TextView
                     android:id="@+id/cacheButton"
@@ -412,7 +424,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 中区：左锁 / 右评论（边控圆形，勿挤底栏选集·倍速）；空白由手势层接收。 -->
+        <!-- 中区：仅左侧锁定；空白由手势层接收。评论入口在顶栏靠「弹」。 -->
         <LinearLayout
             android:id="@+id/midControls"
             android:layout_width="match_parent"
@@ -436,20 +448,6 @@
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:layout_weight="1" />
-
-            <!-- 分集评论只读入口：右侧中高，镜像锁定；与「弹」分离 -->
-            <TextView
-                android:id="@+id/commentsButton"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_lock_chip"
-                android:contentDescription="@string/cd_comments"
-                android:gravity="center"
-                android:includeFontPadding="false"
-                android:text="@string/comments"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_meta"
-                android:textStyle="bold" />
 
         </LinearLayout>
 

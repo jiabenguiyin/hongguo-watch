@@ -152,6 +152,9 @@ class SeriesListAdapter(
         notifyDataSetChanged()
     }
 
+    /** 切 Tab 保留用：拷贝当前行（含 Banner/Header/海报）。 */
+    fun snapshotRows(): List<HomeRow> = rows.toList()
+
     fun appendItems(items: List<HomeRow.Item>) {
         appendRows(items)
     }

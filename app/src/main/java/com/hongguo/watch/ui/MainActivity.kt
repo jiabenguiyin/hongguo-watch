@@ -76,6 +76,8 @@ class MainActivity : WatchDisplayActivity() {
     private var feedGeneration = 0
     private var feedJob: Job? = null
     private var feedRankBase = 0
+    /** 切 Tab / 底栏离开首页时保留，返回直接 restore，避免整页重刷。 */
+    private val homeFeedMemory = mutableMapOf<String, HomeFeedMemory>()
     private var lastCloudFavoritesSignature: String? = null
     /**
      * 列表内容世代：切 Tab / 搜索 / 分类时递增。
@@ -487,6 +489,8 @@ class MainActivity : WatchDisplayActivity() {
             highlightBottomTabs(home = true)
         }
         if (homeNav == nav && lastQuery.isBlank() && nav != HomeNav.SEARCH) return
+        // 离开当前首页流前落盘内存快照
+        captureHomeFeedMemory()
         homeNav = nav
         lastQuery = ""
         binding.searchInput.setText("")
@@ -508,9 +512,14 @@ class MainActivity : WatchDisplayActivity() {
                 )
                 renderSubChips()
                 binding.emptyView.visibility = View.GONE
+                adapter.showResumeHint = false
+                // 有快照：直接恢复列表+滚动，禁止 clear + 整页重拉（体感「冻结/重新刷了」）
+                if (restoreHomeFeedMemoryIfPresent(forceReload = false)) {
+                    applyListLoading(ListLoadingPolicy.Indicator.NONE)
+                    return
+                }
                 applyListLoading(ListLoadingPolicy.Indicator.CENTER)
                 val token = beginListLoad(clearAdapter = true)
-                adapter.showResumeHint = false
                 listJob = lifecycleScope.launch {
                     try {
                         ensureHomeLayoutPreference()
@@ -557,7 +566,39 @@ class MainActivity : WatchDisplayActivity() {
         highlightHomeNav()
         binding.brandTitle.text = getString(R.string.app_name)
         binding.emptyView.visibility = View.GONE
-        val clear = ListTabPolicy.shouldClearHomeAdapter(switchingToHome, forceReload && !fromSwipe)
+        adapter.showResumeHint = false
+
+        // 已在首页且非强制：保留当前 feed，勿 beginListLoad（会 resetFeedState）
+        if (!switchingToHome && !forceReload && !fromSwipe &&
+            homeNav != HomeNav.SEARCH && feedItems.isNotEmpty() && adapter.itemCount > 0
+        ) {
+            applyListLoading(ListLoadingPolicy.Indicator.NONE)
+            return
+        }
+
+        val retainKey = HomeFeedRetainPolicy.memoryKey(homeNav, selectedCategoryId)
+        val hasRetain = retainKey != null && homeFeedMemory[retainKey]?.rows?.isNotEmpty() == true
+        // 与旧行为一致：下拉 fromSwipe 不清空（原地整块替换）；仅强制硬刷新才 blank
+        val hardReload = forceReload && !fromSwipe
+        val clear = ListTabPolicy.shouldClearHomeAdapter(
+            switchingToHome = switchingToHome,
+            forceReload = hardReload,
+            hasRetainedFeed = hasRetain,
+        )
+
+        if (!fromSwipe && !hardReload &&
+            HomeFeedRetainPolicy.shouldRestore(forceReload = false, hasSnapshot = hasRetain)
+        ) {
+            if (restoreHomeFeedMemoryIfPresent(forceReload = false)) {
+                applyListLoading(ListLoadingPolicy.Indicator.NONE)
+                return
+            }
+        }
+
+        if (fromSwipe || hardReload) {
+            retainKey?.let { homeFeedMemory.remove(it) }
+        }
+
         val hadContent = adapter.itemCount > 0
         applyListLoading(
             ListLoadingPolicy.choose(
@@ -567,7 +608,6 @@ class MainActivity : WatchDisplayActivity() {
             ),
         )
         val token = beginListLoad(clearAdapter = clear)
-        adapter.showResumeHint = false
         if (clear) binding.seriesList.scrollToPosition(0)
         listJob = lifecycleScope.launch {
             try {
@@ -702,6 +742,7 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun showMine() {
+        if (mode == Mode.HOME) captureHomeFeedMemory()
         mode = Mode.MINE
         exitLibraryEditMode(reload = false)
         beginListLoad(clearAdapter = false)
@@ -781,6 +822,124 @@ class MainActivity : WatchDisplayActivity() {
         feedHasMore = false
         feedLoadingMore = false
         feedRankBase = 0
+    }
+
+    private data class HomeFeedMemory(
+        val nav: HomeNav,
+        val categoryId: String,
+        val rows: List<HomeRow>,
+        val feedItems: List<Series>,
+        val feedPage: Int,
+        val feedOffset: Int,
+        val feedSession: String,
+        val feedHasMore: Boolean,
+        val feedRankBase: Int,
+        val layoutList: Boolean,
+        val firstVisiblePosition: Int,
+        val scrollOffsetPx: Int,
+    )
+
+    /** 离开首页流前调用：保存 adapter 行 + 分页游标 + 滚动位置。 */
+    private fun captureHomeFeedMemory() {
+        if (homeNav == HomeNav.SEARCH) return
+        val key = HomeFeedRetainPolicy.memoryKey(homeNav, selectedCategoryId) ?: return
+        if (feedItems.isEmpty() && adapter.itemCount <= 0) return
+        val rows = adapter.snapshotRows()
+        if (rows.isEmpty()) return
+        val lm = binding.seriesList.layoutManager as? LinearLayoutManager
+        val pos = (lm?.findFirstVisibleItemPosition() ?: 0).coerceAtLeast(0)
+        val child = lm?.findViewByPosition(pos)
+        val offset = child?.top ?: 0
+        homeFeedMemory[key] = HomeFeedMemory(
+            nav = homeNav,
+            categoryId = selectedCategoryId,
+            rows = rows,
+            feedItems = feedItems.toList(),
+            feedPage = feedPage,
+            feedOffset = feedOffset,
+            feedSession = feedSession,
+            feedHasMore = feedHasMore,
+            feedRankBase = feedRankBase,
+            layoutList = libraryLayoutList,
+            firstVisiblePosition = pos,
+            scrollOffsetPx = offset,
+        )
+    }
+
+    /**
+     * 若有对应导航/分类的内存快照则恢复并返回 true。
+     * 不调用 [beginListLoad]，避免 reset 游标；作废进行中的加载协程。
+     */
+    private fun restoreHomeFeedMemoryIfPresent(forceReload: Boolean): Boolean {
+        if (forceReload || homeNav == HomeNav.SEARCH) return false
+        val key = HomeFeedRetainPolicy.memoryKey(homeNav, selectedCategoryId) ?: return false
+        val mem = homeFeedMemory[key] ?: return false
+        if (mem.rows.isEmpty() && mem.feedItems.isEmpty()) return false
+        if (!HomeFeedRetainPolicy.shouldRestore(forceReload = false, hasSnapshot = true)) return false
+
+        listJob?.cancel()
+        feedJob?.cancel()
+        listGeneration++
+        feedGeneration++
+        feedLoadingMore = false
+
+        feedItems.clear()
+        feedItems += mem.feedItems
+        feedPage = mem.feedPage
+        feedOffset = mem.feedOffset
+        feedSession = mem.feedSession
+        feedHasMore = mem.feedHasMore
+        feedRankBase = mem.feedRankBase
+
+        useSeriesAdapter(posterGrid = LibrarySegmentPolicy.usesPosterGrid(libraryLayoutList))
+        val rows = if (mem.layoutList == libraryLayoutList) {
+            mem.rows
+        } else {
+            // 布局偏好变了：用条目重建行，仍保留滚动意图
+            buildHomeRowsForRestore(mem)
+        }
+        adapter.submit(rows)
+        binding.emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        binding.seriesList.post {
+            val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return@post
+            lm.scrollToPositionWithOffset(
+                mem.firstVisiblePosition.coerceAtLeast(0),
+                mem.scrollOffsetPx,
+            )
+        }
+        applyListLoading(ListLoadingPolicy.Indicator.NONE)
+        return true
+    }
+
+    private fun buildHomeRowsForRestore(mem: HomeFeedMemory): List<HomeRow> {
+        val cat = categories.firstOrNull { it.id == mem.categoryId }
+            ?: when (mem.nav) {
+                HomeNav.RANK -> HomeNavPolicy.rankCategories(categories).firstOrNull()
+                HomeNav.CATEGORY -> HomeNavPolicy.genreCategories(categories).firstOrNull()
+                else -> HomeCategory.recommend()
+            }
+            ?: HomeCategory.recommend()
+        val fresh = mem.feedItems
+        val rows = mutableListOf<HomeRow>()
+        if (cat.isRecommend) {
+            val banners = HomeNavPolicy.bannerSeriesList(fresh)
+            if (banners.isNotEmpty()) {
+                rows += HomeRow.Banner(banners, pageIndex = 0)
+            }
+            rows += HomeRow.Header(title = getString(R.string.section_for_you))
+            rows += HomeNavPolicy.recommendListSeries(fresh).map { homeContentRow(it) }
+        } else {
+            rows += HomeRow.Header(
+                title = cat.label,
+                subtitle = if (cat.isRank) getString(R.string.rank_header_hint) else "",
+            )
+            rows += if (cat.isRank) {
+                fresh.mapIndexed { index, series -> homeContentRow(series, rank = index + 1) }
+            } else {
+                fresh.map { homeContentRow(it) }
+            }
+        }
+        return rows
     }
 
     private suspend fun loadSelectedCategory(listToken: Int = listGeneration) {
@@ -1009,12 +1168,18 @@ class MainActivity : WatchDisplayActivity() {
     private fun selectCategory(category: HomeCategory) {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
         if (selectedCategoryId == category.id && lastQuery.isBlank()) return
+        captureHomeFeedMemory()
         selectedCategoryId = category.id
         lastQuery = ""
         binding.searchInput.setText("")
         highlightCategoryChips()
         scrollSelectedChipIntoView()
         binding.emptyView.visibility = View.GONE
+        // 换芯片：优先恢复该分类快照；没有再整页拉
+        if (restoreHomeFeedMemoryIfPresent(forceReload = false)) {
+            applyListLoading(ListLoadingPolicy.Indicator.NONE)
+            return
+        }
         applyListLoading(ListLoadingPolicy.Indicator.CENTER)
         val token = beginListLoad(clearAdapter = true)
         listJob = lifecycleScope.launch {
@@ -1329,6 +1494,7 @@ class MainActivity : WatchDisplayActivity() {
         fromSwipe: Boolean = false,
         segment: LibrarySegmentPolicy.Segment = librarySegment,
     ) {
+        if (mode == Mode.HOME) captureHomeFeedMemory()
         mode = Mode.LIBRARY
         if (segment != LibrarySegmentPolicy.Segment.OFFLINE) {
             offlineAdapter.closeSeries()

@@ -62,6 +62,7 @@ import com.hongguo.watch.player.PlayerGestureArbiter
 import com.hongguo.watch.player.PlayerGestureZones
 import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.PlayerStatusHud
+import com.hongguo.watch.player.PlayerVolumeControl
 import com.hongguo.watch.player.ScreenOffPlaybackPolicy
 import com.hongguo.watch.player.VideoAspectHelper
 import com.hongguo.watch.player.VideoDataSource
@@ -219,7 +220,11 @@ class PlayerActivity : WatchDisplayActivity() {
     private var scrubStartPos = 0L
     private var scrubTarget: Long? = null
     private var brightnessStart = 0f
-    private var volumeStart = 0
+    private var volumeStart = 0f
+    /** 手势细调后的目标比例；null 表示尚未细调，跟系统档。 */
+    private var volumeFraction: Float? = null
+    private var playerVolumeGain = 1f
+    private var lastAppliedStreamIndex: Int? = null
     private var previousTouchX = 0f
     private var previousTouchY = 0f
     private var pinchSpan = 0f
@@ -845,7 +850,8 @@ class PlayerActivity : WatchDisplayActivity() {
                 hideControlsJob?.cancel()
                 scrubStartPos = activePosition()
                 brightnessStart = currentBrightness()
-                volumeStart = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                syncVolumeFromSystemIfChanged()
+                volumeStart = currentVolumeFraction()
                 tapDetector.onTouchEvent(event)
                 armLongPress()
             }
@@ -958,11 +964,12 @@ class PlayerActivity : WatchDisplayActivity() {
                 binding.brightnessMeter.visibility = View.VISIBLE
             }
             GestureMode.VOLUME -> {
-                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                val delta = ((-dy / playerContentHeight()) * maxVol).toInt()
-                val next = (volumeStart + delta).coerceIn(0, maxVol)
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                val percent = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / maxVol
+                // 下限 1%：系统 STREAM 一档常约 6–7%，卧看仍偏响；用播放器增益细调。
+                // 不把手势接到 0%（静音留给系统/硬键），对齐亮度可到 0% 的卧看诉求。
+                val next = PlayerVolumeControl.clampFraction(
+                    volumeStart - dy / playerContentHeight(),
+                )
+                val percent = applyVolumeFraction(next)
                 binding.volumeBar.progress = percent
                 binding.volumePercent.text = getString(R.string.gesture_value_percent, percent)
                 binding.volumeMeter.visibility = View.VISIBLE
@@ -1093,6 +1100,43 @@ class PlayerActivity : WatchDisplayActivity() {
         window.attributes = lp
         // 亮屏策略交给 PlaybackPowerController（前台在播才 KEEP_SCREEN_ON）
         syncPlaybackPower()
+    }
+
+    private fun currentVolumeFraction(): Float {
+        volumeFraction?.let { return it }
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val stream = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        return PlayerVolumeControl.fractionFromStream(stream, max)
+    }
+
+    /** 硬键改过系统档则丢弃细调增益，避免档位跳了增益还卡在低值。 */
+    private fun syncVolumeFromSystemIfChanged() {
+        val stream = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val last = lastAppliedStreamIndex
+        if (volumeFraction != null && last != null && stream != last) {
+            volumeFraction = null
+            playerVolumeGain = 1f
+            lastAppliedStreamIndex = null
+            applyPlayerVolumeGain(1f)
+        }
+    }
+
+    /** @return UI 百分比 1…100 */
+    private fun applyVolumeFraction(fraction: Float): Int {
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val applied = PlayerVolumeControl.resolve(fraction, max)
+        volumeFraction = applied.fraction
+        playerVolumeGain = applied.playerGain
+        lastAppliedStreamIndex = applied.streamIndex
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, applied.streamIndex, 0)
+        applyPlayerVolumeGain(applied.playerGain)
+        return applied.percent
+    }
+
+    private fun applyPlayerVolumeGain(gain: Float) {
+        val v = gain.coerceIn(0f, 1f)
+        player?.volume = v
+        ijkEngine?.setVolume(v)
     }
 
     private fun toggleControls() {
@@ -1918,6 +1962,7 @@ class PlayerActivity : WatchDisplayActivity() {
         ijkEngine = engine
         engine.setAspect(resizeMode, videoTransform)
         engine.start(stream, remote, positionMs, currentSpeed)
+        applyPlayerVolumeGain(playerVolumeGain)
         startProgressLoop()
         updatePlayPause()
         setLoadingIndicator(visible = true, immediate = true)
@@ -2112,6 +2157,7 @@ class PlayerActivity : WatchDisplayActivity() {
         exo.prepare()
         if (positionMs > 0) exo.seekTo(positionMs)
         exo.setPlaybackSpeed(currentSpeed)
+        applyPlayerVolumeGain(playerVolumeGain)
         exo.playWhenReady = true
         startProgressLoop()
         updatePlayPause()

@@ -177,6 +177,12 @@ class IjkPlayerEngine(
         player?.setSpeed(speed.coerceIn(0.5f, 2.5f))
     }
 
+    /** 播放器侧增益（配合系统 STREAM 档做 1% 级细调）；左右声道同增益。 */
+    fun setVolume(gain: Float) {
+        val v = gain.coerceIn(0f, 1f)
+        player?.setVolume(v, v)
+    }
+
     fun release() {
         released.set(true)
         // Cancel outstanding HTTP reads before native player teardown waits for the reader.

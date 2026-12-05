@@ -10,7 +10,12 @@ class StoredRedfruitSessionTest {
     fun retainsDistinctBusinessAndShelfIdsAfterRestore() {
         val session = StoredRedfruitSession(
             credentials = RedfruitCredentials("sessionid=example", "example-token"),
-            profile = RedfruitCloudProfile("business-123", "示例用户", "456"),
+            profile = RedfruitCloudProfile(
+                "business-123",
+                "示例用户",
+                "456",
+                avatarUrl = "https://cdn.example.com/avatar.png",
+            ),
         )
 
         assertEquals(session, StoredRedfruitSession.read(JSONObject(session.toJson().toString())))

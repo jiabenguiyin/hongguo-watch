@@ -72,12 +72,15 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
             .followRedirects(true)
             .followSslRedirects(true)
             .addInterceptor { chain ->
-                val req = chain.request().newBuilder()
+                val host = chain.request().url.host
+                // 剧封 CDN 常校验 Referer；账号头像多在 passport/byteacctimg 等域，带 Referer 易 403。
+                val builder = chain.request().newBuilder()
                     .header("User-Agent", VendorConstants.VIDEO_UA)
-                    .header("Referer", "https://novel.snssdk.com/")
                     .header("Accept", "image/webp,image/*,*/*;q=0.8")
-                    .build()
-                chain.proceed(req)
+                if (COVER_REFERER_HOST.containsMatchIn(host)) {
+                    builder.header("Referer", "https://novel.snssdk.com/")
+                }
+                chain.proceed(builder.build())
             }
             .build()
         return ImageLoader.Builder(this)
@@ -125,5 +128,13 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
                     "nativeDir=$dir so=${so.joinToString()}",
             )
         }
+    }
+
+    companion object {
+        /** 仅这些封面域需要 Referer；头像等其它 HTTPS 图不加。 */
+        private val COVER_REFERER_HOST = Regex(
+            """(^|\.)(fqnovelpic\.com|byteimg\.com|pstatp\.com)$""",
+            RegexOption.IGNORE_CASE,
+        )
     }
 }

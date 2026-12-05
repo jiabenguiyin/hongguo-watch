@@ -133,16 +133,16 @@ internal class RedfruitCloudLibrary(
         val userId = data.validAccountId("user_id_str", "user_id", "uid")
         val id = businessId ?: userId?.takeIf { data.confirmsLogin() }
             ?: throw RedfruitCloudException("红果尚未确认手机云端账号身份")
-        val avatar = safeCover(
-            data.firstText(
-                "user_avatar",
-                "avatar_url",
-                "avatar",
-                "large_avatar",
-                "thumb_avatar",
-                "user_image",
-            ),
-        )
+        // user/info 实测字段优先 avatar_url / expand_avatar_url；basic_info 才是 user_avatar。
+        var avatar = RedfruitProfileParser.avatarUrl(data)
+        if (avatar.isBlank()) {
+            val basic = runCatching {
+                request(credentials, "/reading/user/basic_info/get/v1/").requireCloudData()
+            }.getOrNull()
+            if (basic != null) {
+                avatar = RedfruitProfileParser.avatarUrl(basic)
+            }
+        }
         return RedfruitCloudProfile(
             id,
             data.firstText("user_name", "screen_name", "name").take(80).ifBlank { "红果用户" },
@@ -1315,4 +1315,38 @@ private fun safeCover(raw: String): String {
     val normalized = CoverUrls.normalize(raw).toHttpUrlOrNull() ?: return ""
     if (!normalized.isHttps || normalized.username.isNotEmpty() || normalized.password.isNotEmpty()) return ""
     return normalized.toString()
+}
+
+/**
+ * 账号资料字段解析（纯函数，便于单测）。
+ * 头像不用 [CoverUrls]（那是剧封 HEIC 改写），只要安全 HTTPS URL。
+ */
+internal object RedfruitProfileParser {
+    fun avatarUrl(data: JSONObject): String {
+        val raw = data.firstText(
+            "avatar_url",
+            "expand_avatar_url",
+            "user_avatar",
+            "large_avatar",
+            "thumb_avatar",
+            "user_image",
+            "avatar",
+        )
+        return safeAvatarUrl(raw)
+    }
+
+    fun safeAvatarUrl(raw: String): String {
+        val cleaned = com.hongguo.watch.upstream.cleanUrl(raw)
+        if (cleaned.isBlank()) return ""
+        val withScheme = when {
+            cleaned.startsWith("https://", ignoreCase = true) -> cleaned
+            cleaned.startsWith("http://", ignoreCase = true) -> "https://" + cleaned.substring(7)
+            cleaned.startsWith("//") -> "https:$cleaned"
+            else -> return ""
+        }
+        val url = withScheme.toHttpUrlOrNull() ?: return ""
+        if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) return ""
+        if (url.host.isBlank()) return ""
+        return url.toString()
+    }
 }

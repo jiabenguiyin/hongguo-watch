@@ -398,6 +398,7 @@
     <string name="comments_load_failed">加载失败，点按重试</string>
     <string name="comments_loading_more">加载中…</string>
     <string name="cd_comments">打开本集评论</string>
+    <string name="cd_comments_close">关闭评论</string>
     <string name="playing_now">正在播放: %1$s 第%2$d集</string>
     <string name="gesture_playing">播放</string>
     <string name="gesture_paused">暂停</string>

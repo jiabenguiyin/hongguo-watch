@@ -612,6 +612,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.commentsError.setOnClickListener {
             loadComments(append = false, force = true)
         }
+        binding.commentsSheetClose.setOnClickListener { closeSheets() }
 
         binding.sheetScrim.setOnClickListener { closeSheets() }
         binding.quality480.setOnClickListener { applyQuality(480) }

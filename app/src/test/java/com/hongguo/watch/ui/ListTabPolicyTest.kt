@@ -6,13 +6,38 @@ import org.junit.Test
 
 class ListTabPolicyTest {
     @Test
-    fun clearWhenSwitchingFromHistoryOrFavorites() {
+    fun clearWhenSwitchingFromHistoryOrFavoritesWithoutRetain() {
         assertTrue(ListTabPolicy.shouldClearHomeAdapter(switchingToHome = true, forceReload = false))
+        assertTrue(
+            ListTabPolicy.shouldClearHomeAdapter(
+                switchingToHome = true,
+                forceReload = false,
+                hasRetainedFeed = false,
+            ),
+        )
+    }
+
+    @Test
+    fun keepRowsWhenReturningHomeWithRetainedFeed() {
+        assertFalse(
+            ListTabPolicy.shouldClearHomeAdapter(
+                switchingToHome = true,
+                forceReload = false,
+                hasRetainedFeed = true,
+            ),
+        )
     }
 
     @Test
     fun clearOnForceReloadEvenIfAlreadyHome() {
         assertTrue(ListTabPolicy.shouldClearHomeAdapter(switchingToHome = false, forceReload = true))
+        assertTrue(
+            ListTabPolicy.shouldClearHomeAdapter(
+                switchingToHome = false,
+                forceReload = true,
+                hasRetainedFeed = true,
+            ),
+        )
     }
 
     @Test

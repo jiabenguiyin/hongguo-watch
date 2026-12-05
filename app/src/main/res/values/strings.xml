@@ -314,6 +314,11 @@
     <string name="resume_hint">续</string>
     <string name="episodes_count">共 %1$d 集</string>
     <string name="loading">加载中…</string>
+    <!-- 首页推荐/榜单触底续页；勿用中心大圈，避免误以为整页重刷 -->
+    <string name="home_feed_loading_more">正在加载…</string>
+    <string name="home_feed_loading_slow">加载缓慢，请稍候…</string>
+    <string name="home_feed_load_failed">加载失败，点此重试</string>
+    <string name="cover_load_failed_hint">封面加载失败</string>
     <!-- 首帧后弱网缓冲；手表小屏宜短 -->
     <string name="player_buffering">网络较慢…</string>
     <!-- 久卡静默提示（非 Toast），对应自动切流前 -->

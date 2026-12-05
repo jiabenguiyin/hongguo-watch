@@ -38,6 +38,8 @@ import com.hongguo.watch.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,9 +73,14 @@ class MainActivity : WatchDisplayActivity() {
     private var feedSession = ""
     private var feedHasMore = false
     private var feedLoadingMore = false
+    /** 续页页脚：LOADING / SLOW / FAILED；失败待点重试时禁止静默再预取。 */
+    private var feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
+    private var feedSlowHintJob: Job? = null
     private var feedGeneration = 0
     private var feedJob: Job? = null
     private var feedRankBase = 0
+    /** 切 Tab / 底栏离开首页时保留，返回直接 restore，避免整页重刷。 */
+    private val homeFeedMemory = mutableMapOf<String, HomeFeedMemory>()
     private var lastCloudFavoritesSignature: String? = null
     /**
      * 列表内容世代：切 Tab / 搜索 / 分类时递增。
@@ -151,6 +158,7 @@ class MainActivity : WatchDisplayActivity() {
                 }
             },
             onSelectionToggle = { series -> toggleLibrarySelection(series.id) },
+            onLoadingFooterClick = { retryFeedLoadMore() },
         ) { series ->
             if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
                 val group = offlineGroupsSnapshot.firstOrNull { it.seriesId == series.id }
@@ -175,7 +183,8 @@ class MainActivity : WatchDisplayActivity() {
         binding.seriesList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 if (dy <= 0) return
-                maybeLoadMoreFeed()
+                // 禁止在 scroll callback 里直接 notify（RecyclerView IllegalState）
+                recyclerView.post { maybeLoadMoreFeed() }
             }
         })
         setupLibrarySegmentSwipe()
@@ -485,6 +494,8 @@ class MainActivity : WatchDisplayActivity() {
             highlightBottomTabs(home = true)
         }
         if (homeNav == nav && lastQuery.isBlank() && nav != HomeNav.SEARCH) return
+        // 离开当前首页流前落盘内存快照
+        captureHomeFeedMemory()
         homeNav = nav
         lastQuery = ""
         binding.searchInput.setText("")
@@ -506,9 +517,14 @@ class MainActivity : WatchDisplayActivity() {
                 )
                 renderSubChips()
                 binding.emptyView.visibility = View.GONE
+                adapter.showResumeHint = false
+                // 有快照：直接恢复列表+滚动，禁止 clear + 整页重拉（体感「冻结/重新刷了」）
+                if (restoreHomeFeedMemoryIfPresent(forceReload = false)) {
+                    applyListLoading(ListLoadingPolicy.Indicator.NONE)
+                    return
+                }
                 applyListLoading(ListLoadingPolicy.Indicator.CENTER)
                 val token = beginListLoad(clearAdapter = true)
-                adapter.showResumeHint = false
                 listJob = lifecycleScope.launch {
                     try {
                         ensureHomeLayoutPreference()
@@ -555,7 +571,39 @@ class MainActivity : WatchDisplayActivity() {
         highlightHomeNav()
         binding.brandTitle.text = getString(R.string.app_name)
         binding.emptyView.visibility = View.GONE
-        val clear = ListTabPolicy.shouldClearHomeAdapter(switchingToHome, forceReload && !fromSwipe)
+        adapter.showResumeHint = false
+
+        // 已在首页且非强制：保留当前 feed，勿 beginListLoad（会 resetFeedState）
+        if (!switchingToHome && !forceReload && !fromSwipe &&
+            homeNav != HomeNav.SEARCH && feedItems.isNotEmpty() && adapter.itemCount > 0
+        ) {
+            applyListLoading(ListLoadingPolicy.Indicator.NONE)
+            return
+        }
+
+        val retainKey = HomeFeedRetainPolicy.memoryKey(homeNav, selectedCategoryId)
+        val hasRetain = retainKey != null && homeFeedMemory[retainKey]?.rows?.isNotEmpty() == true
+        // 与旧行为一致：下拉 fromSwipe 不清空（原地整块替换）；仅强制硬刷新才 blank
+        val hardReload = forceReload && !fromSwipe
+        val clear = ListTabPolicy.shouldClearHomeAdapter(
+            switchingToHome = switchingToHome,
+            forceReload = hardReload,
+            hasRetainedFeed = hasRetain,
+        )
+
+        if (!fromSwipe && !hardReload &&
+            HomeFeedRetainPolicy.shouldRestore(forceReload = false, hasSnapshot = hasRetain)
+        ) {
+            if (restoreHomeFeedMemoryIfPresent(forceReload = false)) {
+                applyListLoading(ListLoadingPolicy.Indicator.NONE)
+                return
+            }
+        }
+
+        if (fromSwipe || hardReload) {
+            retainKey?.let { homeFeedMemory.remove(it) }
+        }
+
         val hadContent = adapter.itemCount > 0
         applyListLoading(
             ListLoadingPolicy.choose(
@@ -565,7 +613,6 @@ class MainActivity : WatchDisplayActivity() {
             ),
         )
         val token = beginListLoad(clearAdapter = clear)
-        adapter.showResumeHint = false
         if (clear) binding.seriesList.scrollToPosition(0)
         listJob = lifecycleScope.launch {
             try {
@@ -700,6 +747,7 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun showMine() {
+        if (mode == Mode.HOME) captureHomeFeedMemory()
         mode = Mode.MINE
         exitLibraryEditMode(reload = false)
         beginListLoad(clearAdapter = false)
@@ -777,8 +825,184 @@ class MainActivity : WatchDisplayActivity() {
         feedOffset = 0
         feedSession = ""
         feedHasMore = false
-        feedLoadingMore = false
         feedRankBase = 0
+        feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
+        setFeedLoadingMore(false)
+    }
+
+    /** 续页 / 首屏后台凑批时底部「正在加载…」；不碰 scroll，不 clear 列表。 */
+    private fun setFeedLoadingMore(loading: Boolean) {
+        feedSlowHintJob?.cancel()
+        feedSlowHintJob = null
+        feedLoadingMore = loading
+        if (loading) {
+            feedLoadMoreUi = HomeFeedLoadMoreUi.State.LOADING
+            refreshFeedLoadingFooter()
+            val gen = feedGeneration
+            feedSlowHintJob = lifecycleScope.launch {
+                delay(HomeFeedLoadMoreUi.SLOW_HINT_MS)
+                if (!feedLoadingMore || feedGeneration != gen) return@launch
+                if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return@launch
+                feedLoadMoreUi = HomeFeedLoadMoreUi.State.SLOW
+                refreshFeedLoadingFooter()
+            }
+        } else if (feedLoadMoreUi != HomeFeedLoadMoreUi.State.FAILED) {
+            feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
+            refreshFeedLoadingFooter()
+        } else {
+            refreshFeedLoadingFooter()
+        }
+    }
+
+    /** 续页失败：保留 hasMore，页脚可点重试；禁止静默藏 footer。 */
+    private fun showFeedLoadMoreFailed() {
+        feedSlowHintJob?.cancel()
+        feedSlowHintJob = null
+        feedLoadingMore = false
+        feedLoadMoreUi = HomeFeedLoadMoreUi.State.FAILED
+        refreshFeedLoadingFooter()
+    }
+
+    private fun retryFeedLoadMore() {
+        if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
+        if (!feedHasMore) return
+        // 取消仍在跑的阻塞请求协程，避免迟到结果与新一轮打架
+        feedJob?.cancel()
+        feedLoadingMore = false
+        feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
+        loadMoreFeed()
+    }
+
+    private fun refreshFeedLoadingFooter() {
+        val show = mode == Mode.HOME &&
+            homeNav != HomeNav.SEARCH &&
+            adapter.contentItemCount() > 0 &&
+            feedLoadMoreUi != HomeFeedLoadMoreUi.State.HIDDEN
+        if (!show) {
+            adapter.setLoadingFooter(HomeFeedLoadMoreUi.State.HIDDEN)
+        } else {
+            adapter.setLoadingFooter(feedLoadMoreUi)
+        }
+    }
+
+    private data class HomeFeedMemory(
+        val nav: HomeNav,
+        val categoryId: String,
+        val rows: List<HomeRow>,
+        val feedItems: List<Series>,
+        val feedPage: Int,
+        val feedOffset: Int,
+        val feedSession: String,
+        val feedHasMore: Boolean,
+        val feedRankBase: Int,
+        val layoutList: Boolean,
+        val firstVisiblePosition: Int,
+        val scrollOffsetPx: Int,
+    )
+
+    /** 离开首页流前调用：保存 adapter 行 + 分页游标 + 滚动位置。 */
+    private fun captureHomeFeedMemory() {
+        if (homeNav == HomeNav.SEARCH) return
+        val key = HomeFeedRetainPolicy.memoryKey(homeNav, selectedCategoryId) ?: return
+        if (feedItems.isEmpty() && adapter.itemCount <= 0) return
+        val rows = adapter.snapshotRows()
+        if (rows.isEmpty()) return
+        val lm = binding.seriesList.layoutManager as? LinearLayoutManager
+        val pos = (lm?.findFirstVisibleItemPosition() ?: 0).coerceAtLeast(0)
+        val child = lm?.findViewByPosition(pos)
+        val offset = child?.top ?: 0
+        homeFeedMemory[key] = HomeFeedMemory(
+            nav = homeNav,
+            categoryId = selectedCategoryId,
+            rows = rows,
+            feedItems = feedItems.toList(),
+            feedPage = feedPage,
+            feedOffset = feedOffset,
+            feedSession = feedSession,
+            feedHasMore = feedHasMore,
+            feedRankBase = feedRankBase,
+            layoutList = libraryLayoutList,
+            firstVisiblePosition = pos,
+            scrollOffsetPx = offset,
+        )
+    }
+
+    /**
+     * 若有对应导航/分类的内存快照则恢复并返回 true。
+     * 不调用 [beginListLoad]，避免 reset 游标；作废进行中的加载协程。
+     */
+    private fun restoreHomeFeedMemoryIfPresent(forceReload: Boolean): Boolean {
+        if (forceReload || homeNav == HomeNav.SEARCH) return false
+        val key = HomeFeedRetainPolicy.memoryKey(homeNav, selectedCategoryId) ?: return false
+        val mem = homeFeedMemory[key] ?: return false
+        if (mem.rows.isEmpty() && mem.feedItems.isEmpty()) return false
+        if (!HomeFeedRetainPolicy.shouldRestore(forceReload = false, hasSnapshot = true)) return false
+
+        listJob?.cancel()
+        feedJob?.cancel()
+        listGeneration++
+        feedGeneration++
+        feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
+        setFeedLoadingMore(false)
+
+        feedItems.clear()
+        feedItems += mem.feedItems
+        feedPage = mem.feedPage
+        feedOffset = mem.feedOffset
+        feedSession = mem.feedSession
+        feedHasMore = mem.feedHasMore
+        feedRankBase = mem.feedRankBase
+
+        useSeriesAdapter(posterGrid = LibrarySegmentPolicy.usesPosterGrid(libraryLayoutList))
+        val rows = if (mem.layoutList == libraryLayoutList) {
+            mem.rows
+        } else {
+            // 布局偏好变了：用条目重建行，仍保留滚动意图
+            buildHomeRowsForRestore(mem)
+        }
+        adapter.submit(rows)
+        adapter.setLoadingFooter(HomeFeedLoadMoreUi.State.HIDDEN)
+        binding.emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        binding.seriesList.post {
+            val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return@post
+            lm.scrollToPositionWithOffset(
+                mem.firstVisiblePosition.coerceAtLeast(0),
+                mem.scrollOffsetPx,
+            )
+        }
+        applyListLoading(ListLoadingPolicy.Indicator.NONE)
+        return true
+    }
+
+    private fun buildHomeRowsForRestore(mem: HomeFeedMemory): List<HomeRow> {
+        val cat = categories.firstOrNull { it.id == mem.categoryId }
+            ?: when (mem.nav) {
+                HomeNav.RANK -> HomeNavPolicy.rankCategories(categories).firstOrNull()
+                HomeNav.CATEGORY -> HomeNavPolicy.genreCategories(categories).firstOrNull()
+                else -> HomeCategory.recommend()
+            }
+            ?: HomeCategory.recommend()
+        val fresh = mem.feedItems
+        val rows = mutableListOf<HomeRow>()
+        if (cat.isRecommend) {
+            val banners = HomeNavPolicy.bannerSeriesList(fresh)
+            if (banners.isNotEmpty()) {
+                rows += HomeRow.Banner(banners, pageIndex = 0)
+            }
+            rows += HomeRow.Header(title = getString(R.string.section_for_you))
+            rows += HomeNavPolicy.recommendListSeries(fresh).map { homeContentRow(it) }
+        } else {
+            rows += HomeRow.Header(
+                title = cat.label,
+                subtitle = if (cat.isRank) getString(R.string.rank_header_hint) else "",
+            )
+            rows += if (cat.isRank) {
+                fresh.mapIndexed { index, series -> homeContentRow(series, rank = index + 1) }
+            } else {
+                fresh.map { homeContentRow(it) }
+            }
+        }
+        return rows
     }
 
     private suspend fun loadSelectedCategory(listToken: Int = listGeneration) {
@@ -796,23 +1020,66 @@ class MainActivity : WatchDisplayActivity() {
         scrollSelectedChipIntoView()
         resetFeedState()
         val feedToken = feedGeneration
-        // 有磁盘缓存先画，再拉网；避免冷启动空屏半圈转圈。
-        paintHomeFeedCacheIfNeeded(cat, listToken, feedToken)
-        if (!canMutateHomeFeed(listToken, feedToken)) return
-        val page = fetchFeedPage(cat, page = 1, offset = 0, sessionId = "")
-        if (!canMutateHomeFeed(listToken, feedToken)) return
-        feedLoadingMore = true
+        // 缓存作占位；网络在内存里凑满首屏后整块替换——禁止逐页 append「几个几个出来」。
+        setFeedLoadingMore(true)
         try {
-            // 推荐与榜单/题材同一快路径：第一页立刻 apply，再 fill 续拉。
-            // 旧逻辑仅推荐走 showRecommendationStart（最多空等 650ms 凑批），造成「半圈转圈再慢出」；
-            // 榜单一直是 applyFeedPage 直出，所以显得秒开。
-            applyFeedPage(cat, page, append = false)
-            persistHomeFeedCache(cat, page)
-            if (!canMutateHomeFeed(listToken, feedToken)) return
-            fillFeedUntilScrollable(cat, listToken, feedToken)
+            val batch = coroutineScope {
+                val network = async {
+                    runCatching {
+                        fetchFeedPage(cat, page = 1, offset = 0, sessionId = "")
+                    }
+                }
+                paintHomeFeedCacheIfNeeded(cat, listToken, feedToken)
+                // 缓存已上屏：底部给出「正在加载…」，避免干等无提示
+                refreshFeedLoadingFooter()
+                if (!canMutateHomeFeed(listToken, feedToken)) {
+                    network.cancel()
+                    return@coroutineScope null
+                }
+                val first = network.await().getOrElse { throw it }
+                if (!canMutateHomeFeed(listToken, feedToken)) return@coroutineScope null
+                FeedPagingPolicy.accumulateForFirstPaint(first) { previous ->
+                    fetchFeedPage(
+                        cat,
+                        page = previous.page + 1,
+                        offset = previous.nextOffset,
+                        sessionId = previous.sessionId,
+                    )
+                }
+            }
+            if (batch == null || !canMutateHomeFeed(listToken, feedToken)) {
+                if (feedToken == feedGeneration) setFeedLoadingMore(false)
+                return
+            }
+            val hadVisible = adapter.contentItemCount() > 0
+            val forceScrollTop = binding.swipeRefresh.isRefreshing
+            val scrolled = !forceScrollTop && homeListScrolledAwayFromTop()
+            // 缓存已出画且用户已往下滚：禁止迟到整块替换 + scrollToPosition(0)（体感约数秒后跳顶重刷）
+            if (HomeFeedRetainPolicy.shouldApplyLateNetworkReplace(hadVisible, scrolled)) {
+                applyFeedPage(
+                    cat,
+                    batch,
+                    append = false,
+                    resetScroll = HomeFeedRetainPolicy.shouldResetScrollOnReplace(
+                        hadVisibleContent = hadVisible,
+                        forceScrollTop = forceScrollTop,
+                    ),
+                )
+            }
+            persistHomeFeedCache(cat, batch)
         } finally {
-            if (feedToken == feedGeneration) feedLoadingMore = false
+            if (feedToken == feedGeneration) setFeedLoadingMore(false)
         }
+    }
+
+    /** 首页列表是否已滚离顶部（含 Banner 下一行）。 */
+    private fun homeListScrolledAwayFromTop(): Boolean {
+        val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return false
+        val first = lm.findFirstVisibleItemPosition()
+        if (first > 0) return true
+        if (first < 0) return false
+        val child = lm.findViewByPosition(0) ?: return false
+        return child.top < -binding.seriesList.paddingTop
     }
 
     /** 空列表时同步读出上次首页内容并立刻提交；失败忽略。 */
@@ -833,44 +1100,6 @@ class MainActivity : WatchDisplayActivity() {
         if (page.items.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             container.homeFeedCache.write(cat.id, page)
-        }
-    }
-
-    /**
-     * 小屏手表首屏常见只解析出 1～3 条；列表不满时无法 scroll，
-     * [maybeLoadMoreFeed] 永远不触发。自动续页直到够滑或没有更多。
-     */
-    private suspend fun fillFeedUntilScrollable(
-        cat: HomeCategory,
-        listToken: Int,
-        feedToken: Int,
-    ) {
-        var pages = 0
-        while (
-            canMutateHomeFeed(listToken, feedToken) &&
-            FeedPagingPolicy.shouldContinueInitialFill(feedItems.size, feedHasMore, pages)
-        ) {
-            pages++
-            val page = try {
-                fetchFeedPage(
-                    cat,
-                    page = feedPage + 1,
-                    offset = feedOffset,
-                    sessionId = feedSession,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Keep the first page visible; a later scroll can retry this page.
-                break
-            }
-            if (!canMutateHomeFeed(listToken, feedToken)) return
-            val before = feedItems.size
-            val previousOffset = feedOffset
-            applyFeedPage(cat, page, append = true)
-            if (feedOffset <= previousOffset || (!cat.isRecommend && feedItems.size <= before) ||
-                (cat.isRecommend && feedItems.size >= FeedPagingPolicy.INITIAL_BATCH_TARGET)
-            ) break
         }
     }
 
@@ -906,6 +1135,7 @@ class MainActivity : WatchDisplayActivity() {
         cat: HomeCategory,
         page: com.hongguo.watch.data.model.CatalogPage,
         append: Boolean,
+        resetScroll: Boolean = true,
     ) {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
         val seen = if (append) feedItems.mapTo(HashSet()) { it.id } else HashSet()
@@ -943,14 +1173,13 @@ class MainActivity : WatchDisplayActivity() {
             feedRankBase = 0
             val rows = mutableListOf<HomeRow>()
             if (cat.isRecommend) {
+                // Banner + 全部海报同一 submit；条目不扣给 Banner，避免二次插入 drip。
                 val banners = HomeNavPolicy.bannerSeriesList(fresh)
                 if (banners.isNotEmpty()) {
                     rows += HomeRow.Banner(banners, pageIndex = 0)
                 }
-                // 手表推荐流本身可下滑续页；「更多」曾误绑搜索换一批，已去掉。
                 rows += HomeRow.Header(title = getString(R.string.section_for_you))
-                rows += HomeNavPolicy.listSeriesAfterBanner(fresh, banners.size)
-                    .map { homeContentRow(it) }
+                rows += HomeNavPolicy.recommendListSeries(fresh).map { homeContentRow(it) }
             } else {
                 rows += HomeRow.Header(
                     title = cat.label,
@@ -963,7 +1192,9 @@ class MainActivity : WatchDisplayActivity() {
                 }
             }
             adapter.submit(rows)
-            binding.seriesList.scrollToPosition(0)
+            if (resetScroll) {
+                binding.seriesList.scrollToPosition(0)
+            }
             val empty = fresh.isEmpty()
             binding.emptyView.visibility = if (empty) View.VISIBLE else View.GONE
             binding.emptyView.text = when {
@@ -995,33 +1226,53 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun maybeLoadMoreFeed() {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH || lastQuery.isNotBlank()) return
-        if (!feedHasMore || feedLoadingMore) return
+        if (!HomeFeedLoadMoreUi.allowAutoPrefetch(feedLoadMoreUi, feedHasMore, feedLoadingMore)) {
+            return
+        }
         val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return
         val last = lm.findLastVisibleItemPosition()
-        if (!FeedPagingPolicy.shouldPrefetch(last, adapter.itemCount)) return
+        if (!FeedPagingPolicy.shouldPrefetch(last, adapter.contentItemCount())) return
         loadMoreFeed()
     }
 
     private fun loadMoreFeed() {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH || !feedHasMore || feedLoadingMore) return
         val cat = categories.firstOrNull { it.id == selectedCategoryId } ?: return
-        feedLoadingMore = true
+        setFeedLoadingMore(true)
         val listToken = listGeneration
         val feedToken = feedGeneration
         val nextPage = feedPage + 1
         val offset = feedOffset
         val session = feedSession
+        feedJob?.cancel()
         feedJob = lifecycleScope.launch {
+            // OkHttp 阻塞 execute 不响应 withTimeout；独立 watchdog 到点切失败 UI
+            var settled = false
+            val watchdog = launch {
+                delay(HomeFeedLoadMoreUi.HARD_TIMEOUT_MS)
+                if (!settled && canMutateHomeFeed(listToken, feedToken) && feedLoadingMore) {
+                    showFeedLoadMoreFailed()
+                }
+            }
             try {
                 val page = fetchFeedPage(cat, page = nextPage, offset = offset, sessionId = session)
+                settled = true
+                watchdog.cancel()
                 if (!canMutateHomeFeed(listToken, feedToken)) return@launch
+                // 迟到成功：即使已显示失败页脚，仍可追加并收起
                 applyFeedPage(cat, page, append = true)
+                setFeedLoadingMore(false)
+            } catch (e: CancellationException) {
+                settled = true
+                watchdog.cancel()
+                throw e
             } catch (_: Exception) {
+                // 保留 hasMore；页脚失败可点重试——禁止静默卡死
+                settled = true
+                watchdog.cancel()
                 if (canMutateHomeFeed(listToken, feedToken)) {
-                    feedHasMore = false
+                    showFeedLoadMoreFailed()
                 }
-            } finally {
-                if (feedToken == feedGeneration) feedLoadingMore = false
             }
         }
     }
@@ -1029,12 +1280,18 @@ class MainActivity : WatchDisplayActivity() {
     private fun selectCategory(category: HomeCategory) {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
         if (selectedCategoryId == category.id && lastQuery.isBlank()) return
+        captureHomeFeedMemory()
         selectedCategoryId = category.id
         lastQuery = ""
         binding.searchInput.setText("")
         highlightCategoryChips()
         scrollSelectedChipIntoView()
         binding.emptyView.visibility = View.GONE
+        // 换芯片：优先恢复该分类快照；没有再整页拉
+        if (restoreHomeFeedMemoryIfPresent(forceReload = false)) {
+            applyListLoading(ListLoadingPolicy.Indicator.NONE)
+            return
+        }
         applyListLoading(ListLoadingPolicy.Indicator.CENTER)
         val token = beginListLoad(clearAdapter = true)
         listJob = lifecycleScope.launch {
@@ -1349,6 +1606,7 @@ class MainActivity : WatchDisplayActivity() {
         fromSwipe: Boolean = false,
         segment: LibrarySegmentPolicy.Segment = librarySegment,
     ) {
+        if (mode == Mode.HOME) captureHomeFeedMemory()
         mode = Mode.LIBRARY
         if (segment != LibrarySegmentPolicy.Segment.OFFLINE) {
             offlineAdapter.closeSeries()

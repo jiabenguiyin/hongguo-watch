@@ -1,17 +1,18 @@
 package com.hongguo.watch.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Outline
 import android.view.GestureDetector
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
-import coil.transform.RoundedCornersTransformation
 import com.hongguo.watch.R
 import com.hongguo.watch.data.CoverUrls
 import com.hongguo.watch.data.model.Series
@@ -20,9 +21,80 @@ import com.hongguo.watch.databinding.ItemBannerBinding
 import com.hongguo.watch.databinding.ItemDiscoveryStripBinding
 import com.hongguo.watch.databinding.ItemHotSearchBinding
 import com.hongguo.watch.databinding.ItemLibraryPosterBinding
+import com.hongguo.watch.databinding.ItemLoadingFooterBinding
 import com.hongguo.watch.databinding.ItemSectionHeaderBinding
 import com.hongguo.watch.databinding.ItemSeriesBinding
 import kotlin.math.abs
+
+/**
+ * 手表首屏：小尺寸 decode + clip 圆角，避免 Coil RoundedCornersTransformation
+ * 在一次绑多行时拖住列表（列表不必等所有封面就绪）。
+ *
+ * - 只用 [CoverUrls.normalize] 结果，禁止回退到原始 HEIC（手表无解码 → 永久黑块）。
+ * - 失败自动重试；仍失败用可见失败底，避免与纯黑「卡住」混淆。
+ */
+private const val COVER_RETRY_MAX = 2
+private const val COVER_RETRY_DELAY_MS = 400L
+
+private fun ImageView.loadCoverFast(
+    url: String?,
+    width: Int,
+    height: Int,
+    radiusDp: Float,
+    placeholderRes: Int = R.drawable.bg_cover_placeholder,
+    errorRes: Int = R.drawable.bg_cover_failed,
+) {
+    val radiusPx = resources.displayMetrics.density * radiusDp
+    clipToOutline = true
+    outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            outline.setRoundRect(
+                0,
+                0,
+                view.width.coerceAtLeast(1),
+                view.height.coerceAtLeast(1),
+                radiusPx,
+            )
+        }
+    }
+    (getTag(R.id.tag_cover_retry_runnable) as? Runnable)?.let { removeCallbacks(it) }
+    setTag(R.id.tag_cover_retry_runnable, null)
+
+    // 勿 ifBlank { raw }：HEIC 无法改写时 normalize 已返回空，回退 raw 会再黑死。
+    val displayUrl = CoverUrls.normalize(url.orEmpty()).ifBlank { null }
+    if (displayUrl == null) {
+        setImageResource(errorRes)
+        contentDescription = context.getString(R.string.cover_load_failed_hint)
+        return
+    }
+    contentDescription = null
+
+    fun enqueue(attempt: Int) {
+        load(displayUrl) {
+            size(width, height)
+            crossfade(false)
+            placeholder(placeholderRes)
+            error(errorRes)
+            listener(
+                onSuccess = { _, _ ->
+                    (getTag(R.id.tag_cover_retry_runnable) as? Runnable)?.let { removeCallbacks(it) }
+                    setTag(R.id.tag_cover_retry_runnable, null)
+                    contentDescription = null
+                },
+                onError = { _, _ ->
+                    if (attempt >= COVER_RETRY_MAX) {
+                        contentDescription = context.getString(R.string.cover_load_failed_hint)
+                        return@listener
+                    }
+                    val retry = Runnable { enqueue(attempt + 1) }
+                    setTag(R.id.tag_cover_retry_runnable, retry)
+                    postDelayed(retry, COVER_RETRY_DELAY_MS * (attempt + 1))
+                },
+            )
+        }
+    }
+    enqueue(0)
+}
 
 sealed class HomeRow {
     data class Banner(
@@ -82,6 +154,9 @@ sealed class HomeRow {
         val progressPercent: Int? = null,
         val recentWatching: Boolean = false,
     ) : HomeRow()
+
+    /** 触底续页提示；通栏，不参与 snapshot / 滚动复位。 */
+    data object LoadingFooter : HomeRow()
 }
 
 class SeriesListAdapter(
@@ -94,9 +169,13 @@ class SeriesListAdapter(
     /** 历史长按删除等。 */
     private val onItemLongClick: ((Series) -> Boolean)? = null,
     private val onSelectionToggle: ((Series) -> Unit)? = null,
+    /** 续页失败页脚点击重试。 */
+    private val onLoadingFooterClick: (() -> Unit)? = null,
     private val onClick: (Series) -> Unit,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private val rows = mutableListOf<HomeRow>()
+    private var loadingFooterVisible: Boolean = false
+    private var loadingFooterMode: HomeFeedLoadMoreUi.State = HomeFeedLoadMoreUi.State.LOADING
     var showResumeHint: Boolean = false
         set(value) {
             if (field != value) {
@@ -114,21 +193,79 @@ class SeriesListAdapter(
         }
 
     fun submit(rows: List<HomeRow>) {
+        val keepFooter = loadingFooterVisible
         this.rows.clear()
-        this.rows.addAll(rows)
+        this.rows.addAll(rows.filterNot { it is HomeRow.LoadingFooter })
+        if (keepFooter) this.rows += HomeRow.LoadingFooter
         notifyDataSetChanged()
+    }
+
+    /** 切 Tab 保留用：拷贝当前行（不含续页 footer）。 */
+    fun snapshotRows(): List<HomeRow> = rows.filterNot { it is HomeRow.LoadingFooter }
+
+    /** 不含 LoadingFooter 的内容行数（预取距离用）。 */
+    fun contentItemCount(): Int = rows.count { it !is HomeRow.LoadingFooter }
+
+    /**
+     * 列表底部续页提示；用 insert/remove，避免 submit 造成跳顶。
+     * [mode] 为 [HomeFeedLoadMoreUi.State.HIDDEN] 时摘掉；失败态可点重试。
+     */
+    fun setLoadingFooterVisible(visible: Boolean) {
+        setLoadingFooter(
+            if (visible) HomeFeedLoadMoreUi.State.LOADING else HomeFeedLoadMoreUi.State.HIDDEN,
+        )
+    }
+
+    fun setLoadingFooter(mode: HomeFeedLoadMoreUi.State) {
+        val want = mode != HomeFeedLoadMoreUi.State.HIDDEN && contentItemCount() > 0
+        val nextMode = if (want) mode else HomeFeedLoadMoreUi.State.HIDDEN
+        if (want == loadingFooterVisible) {
+            if (!want && rows.lastOrNull() is HomeRow.LoadingFooter) {
+                val idx = rows.lastIndex
+                rows.removeAt(idx)
+                notifyItemRemoved(idx)
+                loadingFooterMode = HomeFeedLoadMoreUi.State.HIDDEN
+                return
+            }
+            if (want && loadingFooterMode != nextMode) {
+                loadingFooterMode = nextMode
+                val idx = rows.indexOfLast { it is HomeRow.LoadingFooter }
+                if (idx >= 0) notifyItemChanged(idx)
+            }
+            return
+        }
+        if (want) {
+            loadingFooterVisible = true
+            loadingFooterMode = nextMode
+            rows += HomeRow.LoadingFooter
+            notifyItemInserted(rows.lastIndex)
+        } else {
+            loadingFooterVisible = false
+            loadingFooterMode = HomeFeedLoadMoreUi.State.HIDDEN
+            val idx = rows.indexOfLast { it is HomeRow.LoadingFooter }
+            if (idx >= 0) {
+                rows.removeAt(idx)
+                notifyItemRemoved(idx)
+            }
+        }
     }
 
     fun appendItems(items: List<HomeRow.Item>) {
         appendRows(items)
     }
 
-    /** 首页续页：列表行或三列海报均可追加。 */
+    /** 首页续页：插在 LoadingFooter 之前，避免把提示顶上去再跳。 */
     fun appendRows(more: List<HomeRow>) {
         if (more.isEmpty()) return
-        val start = rows.size
-        rows.addAll(more)
-        notifyItemRangeInserted(start, more.size)
+        val footerIdx = rows.indexOfLast { it is HomeRow.LoadingFooter }
+        if (footerIdx >= 0) {
+            rows.addAll(footerIdx, more)
+            notifyItemRangeInserted(footerIdx, more.size)
+        } else {
+            val start = rows.size
+            rows.addAll(more)
+            notifyItemRangeInserted(start, more.size)
+        }
     }
 
     /** 更新某剧收藏态（历史行 ♡），找不到则忽略。 */
@@ -152,6 +289,7 @@ class SeriesListAdapter(
         is HomeRow.SearchHotWord -> 3
         is HomeRow.SearchDiscoveryStrip -> 4
         is HomeRow.Poster -> 5
+        is HomeRow.LoadingFooter -> 6
     }
 
     /** GridLayoutManager：海报占 1 列，其它行通栏。 */
@@ -168,6 +306,7 @@ class SeriesListAdapter(
             3 -> HotWordHolder(ItemHotSearchBinding.inflate(inflater, parent, false))
             4 -> DiscoveryStripHolder(ItemDiscoveryStripBinding.inflate(inflater, parent, false))
             5 -> PosterHolder(ItemLibraryPosterBinding.inflate(inflater, parent, false))
+            6 -> LoadingFooterHolder(ItemLoadingFooterBinding.inflate(inflater, parent, false))
             else -> ItemHolder(ItemSeriesBinding.inflate(inflater, parent, false))
         }
     }
@@ -182,6 +321,44 @@ class SeriesListAdapter(
             is HomeRow.SearchHotWord -> (holder as HotWordHolder).bind(row)
             is HomeRow.SearchDiscoveryStrip -> (holder as DiscoveryStripHolder).bind(row)
             is HomeRow.Poster -> (holder as PosterHolder).bind(row)
+            is HomeRow.LoadingFooter -> (holder as LoadingFooterHolder).bind(loadingFooterMode)
+        }
+    }
+
+    private inner class LoadingFooterHolder(
+        private val binding: ItemLoadingFooterBinding,
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(mode: HomeFeedLoadMoreUi.State) {
+            val ctx = binding.root.context
+            when (mode) {
+                HomeFeedLoadMoreUi.State.SLOW -> {
+                    binding.loadingFooterProgress.visibility = View.VISIBLE
+                    binding.loadingFooterText.setText(R.string.home_feed_loading_slow)
+                    binding.loadingFooterText.setTextColor(
+                        ContextCompat.getColor(ctx, R.color.text_secondary),
+                    )
+                    binding.root.isClickable = false
+                    binding.root.setOnClickListener(null)
+                }
+                HomeFeedLoadMoreUi.State.FAILED -> {
+                    binding.loadingFooterProgress.visibility = View.GONE
+                    binding.loadingFooterText.setText(R.string.home_feed_load_failed)
+                    binding.loadingFooterText.setTextColor(
+                        ContextCompat.getColor(ctx, R.color.accent),
+                    )
+                    binding.root.isClickable = true
+                    binding.root.setOnClickListener { onLoadingFooterClick?.invoke() }
+                }
+                else -> {
+                    binding.loadingFooterProgress.visibility = View.VISIBLE
+                    binding.loadingFooterText.setText(R.string.home_feed_loading_more)
+                    binding.loadingFooterText.setTextColor(
+                        ContextCompat.getColor(ctx, R.color.text_secondary),
+                    )
+                    binding.root.isClickable = false
+                    binding.root.setOnClickListener(null)
+                }
+            }
         }
     }
 
@@ -267,16 +444,15 @@ class SeriesListAdapter(
             val series = items.getOrNull(pageIndex) ?: return
             binding.bannerTitle.text = series.title
             binding.bannerMeta.text = seriesMetaLine(binding.root.context, series)
-            val radius = binding.root.resources.displayMetrics.density * 10f
-            val coverUrl = CoverUrls.normalize(series.cover).ifBlank { series.cover }
-            binding.bannerCover.load(coverUrl.ifBlank { null }) {
-                size(640, 360)
-                // 首屏要干脆：不要 crossfade 拖出「慢露出」感
-                crossfade(false)
-                transformations(RoundedCornersTransformation(radius))
-                placeholder(R.drawable.bg_banner)
-                error(R.drawable.bg_banner)
-            }
+            // 圆角走 clipToOutline，避免 Coil transform 在手表上拖住绑行
+            binding.bannerCover.loadCoverFast(
+                url = series.cover,
+                width = 480,
+                height = 270,
+                radiusDp = 10f,
+                placeholderRes = R.drawable.bg_banner,
+                errorRes = R.drawable.bg_banner,
+            )
             renderDots(binding.bannerDots, pageIndex, items.size)
         }
 
@@ -352,18 +528,15 @@ class SeriesListAdapter(
             val container = binding.discoveryRow
             container.removeAllViews()
             val inflater = LayoutInflater.from(binding.root.context)
-            val radius = binding.root.resources.displayMetrics.density * 6f
             row.items.forEach { series ->
                 val poster = inflater.inflate(R.layout.item_discovery_poster, container, false)
                 val image = poster.findViewById<ImageView>(R.id.poster)
-                val coverUrl = CoverUrls.normalize(series.cover).ifBlank { series.cover }
-                image.load(coverUrl.ifBlank { null }) {
-                    size(216, 288)
-                    crossfade(false)
-                    transformations(RoundedCornersTransformation(radius))
-                    placeholder(R.drawable.bg_cover)
-                    error(R.drawable.bg_cover)
-                }
+                image.loadCoverFast(
+                    url = series.cover,
+                    width = 216,
+                    height = 288,
+                    radiusDp = 6f,
+                )
                 poster.setOnClickListener {
                     (onDiscoveryClick ?: onClick).invoke(series)
                 }
@@ -432,15 +605,12 @@ class SeriesListAdapter(
                 binding.posterCheck.visibility = View.GONE
                 binding.posterCheck.isSelected = false
             }
-            val radius = binding.root.resources.displayMetrics.density * 6f
-            val coverUrl = CoverUrls.normalize(series.cover).ifBlank { series.cover }
-            binding.posterCover.load(coverUrl.ifBlank { null }) {
-                size(240, 320)
-                crossfade(false)
-                transformations(RoundedCornersTransformation(radius))
-                placeholder(R.drawable.bg_cover)
-                error(R.drawable.bg_cover)
-            }
+            binding.posterCover.loadCoverFast(
+                url = series.cover,
+                width = 180,
+                height = 240,
+                radiusDp = 6f,
+            )
             binding.root.setOnClickListener {
                 if (selectionMode) {
                     onSelectionToggle?.invoke(series)
@@ -514,15 +684,12 @@ class SeriesListAdapter(
                 binding.watchProgress.visibility = View.GONE
             }
 
-            val radius = binding.root.resources.displayMetrics.density * 6f
-            val coverUrl = CoverUrls.normalize(series.cover).ifBlank { series.cover }
-            binding.cover.load(coverUrl.ifBlank { null }) {
-                size(120, 160)
-                crossfade(false)
-                transformations(RoundedCornersTransformation(radius))
-                placeholder(R.drawable.bg_cover)
-                error(R.drawable.bg_cover)
-            }
+            binding.cover.loadCoverFast(
+                url = series.cover,
+                width = 120,
+                height = 160,
+                radiusDp = 6f,
+            )
 
             val favorited = row.favorited
             if (favorited != null && onFavoriteClick != null) {

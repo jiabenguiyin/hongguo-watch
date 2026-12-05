@@ -4,6 +4,8 @@
     <color name="bg">#000000</color>
     <color name="bg_elevated">#141414</color>
     <color name="bg_chip">#1C1C1E</color>
+    <!-- 封面占位/失败：须明显亮于纯黑，否则像「黑块卡住」 -->
+    <color name="cover_placeholder">#2E2E32</color>
     <color name="accent">#FF3B5C</color>
     <color name="accent_dim">#C92D48</color>
     <color name="accent_soft">#33FF3B5C</color>

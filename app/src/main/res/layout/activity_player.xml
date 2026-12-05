@@ -515,6 +515,20 @@
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta" />
 
+                <!-- 分集评论只读入口；与「弹」开关分离，仅控件显露时可点 -->
+                <TextView
+                    android:id="@+id/commentsButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/bg_player_pill"
+                    android:gravity="center"
+                    android:minWidth="44dp"
+                    android:paddingHorizontal="8dp"
+                    android:text="@string/comments"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_meta" />
+
                 <ImageButton
                     android:id="@+id/prevButton"
                     android:layout_width="0dp"
@@ -871,6 +885,73 @@
                 android:clipToPadding="false"
                 android:overScrollMode="never"
                 android:paddingBottom="2dp" />
+        </LinearLayout>
+
+        <!-- 分集评论 sheet：底栏半高；打开不暂停播放 -->
+        <LinearLayout
+            android:id="@+id/commentsSheet"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginHorizontal="6dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical"
+            android:padding="8dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/commentsSheetTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/comments"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/watch_body"
+                android:textStyle="bold" />
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="220dp"
+                android:layout_marginTop="6dp">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/commentsList"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:overScrollMode="never"
+                    android:paddingBottom="2dp" />
+
+                <ProgressBar
+                    android:id="@+id/commentsLoading"
+                    style="?android:attr/progressBarStyle"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_gravity="center"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/commentsEmpty"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:padding="12dp"
+                    android:text="@string/comments_empty"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/watch_body"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/commentsError"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:padding="12dp"
+                    android:text="@string/comments_load_failed"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:visibility="gone" />
+            </FrameLayout>
         </LinearLayout>
     </FrameLayout>
 </FrameLayout>

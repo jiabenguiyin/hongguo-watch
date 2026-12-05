@@ -12,6 +12,7 @@ import com.hongguo.watch.data.model.SeriesDetail
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.upstream.DanmakuWindow
+import com.hongguo.watch.upstream.EpisodeCommentPage
 import com.hongguo.watch.upstream.Rendition
 import com.hongguo.watch.upstream.RequestScope
 import kotlinx.coroutines.Dispatchers
@@ -98,6 +99,27 @@ class ContentRepository internal constructor(
     }
 
     fun clearDanmakuCache() = appSource.clearDanmakuCache()
+
+    /**
+     * 分集普通评论分页（只读）。须在用户打开评论 sheet 后调用；勿预取。
+     * IO 走后台优先级（见 [AppSourceClient.readEpisodeComments]）。
+     */
+    suspend fun episodeComments(
+        seriesId: String,
+        episodeId: String,
+        cursor: String = "",
+    ): EpisodeCommentPage = withContext(Dispatchers.IO) {
+        appSource.readEpisodeComments(
+            seriesId = seriesId,
+            episodeId = episodeId,
+            cursor = cursor,
+        )
+    }
+
+    fun clearEpisodeCommentsCache() = appSource.clearEpisodeCommentsCache()
+
+    fun clearEpisodeCommentsFor(seriesId: String, episodeId: String) =
+        appSource.clearEpisodeCommentsFor(seriesId, episodeId)
 
     suspend fun stream(
         seriesId: String,

@@ -23,6 +23,11 @@ class HomeFeedLoadMoreUiTest {
     }
 
     @Test
+    fun hardTimeoutAfterSlowHint() {
+        assertTrue(HomeFeedLoadMoreUi.HARD_TIMEOUT_MS > HomeFeedLoadMoreUi.SLOW_HINT_MS)
+    }
+
+    @Test
     fun failedBlocksAutoPrefetchUntilRetry() {
         assertFalse(
             HomeFeedLoadMoreUi.allowAutoPrefetch(

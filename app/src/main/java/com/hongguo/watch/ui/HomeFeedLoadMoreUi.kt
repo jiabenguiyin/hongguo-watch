@@ -6,6 +6,8 @@ package com.hongguo.watch.ui
 object HomeFeedLoadMoreUi {
     /** 仍在请求但过久：提示「加载缓慢」 */
     const val SLOW_HINT_MS: Long = 4_000L
+    /** 续页硬超时：到点取消并进入失败可点重试（避免 OkHttp 默认长挂） */
+    const val HARD_TIMEOUT_MS: Long = 12_000L
 
     enum class State {
         HIDDEN,

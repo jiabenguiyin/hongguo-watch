@@ -38,11 +38,13 @@ import com.hongguo.watch.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.math.abs
 
 class MainActivity : WatchDisplayActivity() {
@@ -183,7 +185,8 @@ class MainActivity : WatchDisplayActivity() {
         binding.seriesList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 if (dy <= 0) return
-                maybeLoadMoreFeed()
+                // 禁止在 scroll callback 里直接 notify（RecyclerView IllegalState）
+                recyclerView.post { maybeLoadMoreFeed() }
             }
         })
         setupLibrarySegmentSwipe()
@@ -1243,9 +1246,16 @@ class MainActivity : WatchDisplayActivity() {
         feedJob = lifecycleScope.launch {
             var failed = false
             try {
-                val page = fetchFeedPage(cat, page = nextPage, offset = offset, sessionId = session)
+                val page = withTimeout(HomeFeedLoadMoreUi.HARD_TIMEOUT_MS) {
+                    fetchFeedPage(cat, page = nextPage, offset = offset, sessionId = session)
+                }
                 if (!canMutateHomeFeed(listToken, feedToken)) return@launch
                 applyFeedPage(cat, page, append = true)
+            } catch (_: TimeoutCancellationException) {
+                failed = true
+                if (canMutateHomeFeed(listToken, feedToken)) {
+                    showFeedLoadMoreFailed()
+                }
             } catch (_: Exception) {
                 // 保留 hasMore；页脚失败可点重试——禁止静默卡死
                 failed = true

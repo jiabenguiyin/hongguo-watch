@@ -21,6 +21,7 @@ import com.hongguo.watch.databinding.ItemBannerBinding
 import com.hongguo.watch.databinding.ItemDiscoveryStripBinding
 import com.hongguo.watch.databinding.ItemHotSearchBinding
 import com.hongguo.watch.databinding.ItemLibraryPosterBinding
+import com.hongguo.watch.databinding.ItemLoadingFooterBinding
 import com.hongguo.watch.databinding.ItemSectionHeaderBinding
 import com.hongguo.watch.databinding.ItemSeriesBinding
 import kotlin.math.abs
@@ -115,6 +116,9 @@ sealed class HomeRow {
         val progressPercent: Int? = null,
         val recentWatching: Boolean = false,
     ) : HomeRow()
+
+    /** 触底续页提示；通栏，不参与 snapshot / 滚动复位。 */
+    data object LoadingFooter : HomeRow()
 }
 
 class SeriesListAdapter(
@@ -130,6 +134,7 @@ class SeriesListAdapter(
     private val onClick: (Series) -> Unit,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private val rows = mutableListOf<HomeRow>()
+    private var loadingFooterVisible: Boolean = false
     var showResumeHint: Boolean = false
         set(value) {
             if (field != value) {
@@ -147,24 +152,64 @@ class SeriesListAdapter(
         }
 
     fun submit(rows: List<HomeRow>) {
+        val keepFooter = loadingFooterVisible
         this.rows.clear()
-        this.rows.addAll(rows)
+        this.rows.addAll(rows.filterNot { it is HomeRow.LoadingFooter })
+        if (keepFooter) this.rows += HomeRow.LoadingFooter
         notifyDataSetChanged()
     }
 
-    /** 切 Tab 保留用：拷贝当前行（含 Banner/Header/海报）。 */
-    fun snapshotRows(): List<HomeRow> = rows.toList()
+    /** 切 Tab 保留用：拷贝当前行（不含续页 footer）。 */
+    fun snapshotRows(): List<HomeRow> = rows.filterNot { it is HomeRow.LoadingFooter }
+
+    /** 不含 LoadingFooter 的内容行数（预取距离用）。 */
+    fun contentItemCount(): Int = rows.count { it !is HomeRow.LoadingFooter }
+
+    /**
+     * 列表底部「正在加载…」；用 insert/remove，避免 submit 造成跳顶。
+     * 仅在已有内容时显示。
+     */
+    fun setLoadingFooterVisible(visible: Boolean) {
+        val want = visible && contentItemCount() > 0
+        if (want == loadingFooterVisible) {
+            // 内容被清空后仍标 visible：强制摘掉
+            if (!want && rows.lastOrNull() is HomeRow.LoadingFooter) {
+                val idx = rows.lastIndex
+                rows.removeAt(idx)
+                notifyItemRemoved(idx)
+            }
+            return
+        }
+        if (want) {
+            loadingFooterVisible = true
+            rows += HomeRow.LoadingFooter
+            notifyItemInserted(rows.lastIndex)
+        } else {
+            loadingFooterVisible = false
+            val idx = rows.indexOfLast { it is HomeRow.LoadingFooter }
+            if (idx >= 0) {
+                rows.removeAt(idx)
+                notifyItemRemoved(idx)
+            }
+        }
+    }
 
     fun appendItems(items: List<HomeRow.Item>) {
         appendRows(items)
     }
 
-    /** 首页续页：列表行或三列海报均可追加。 */
+    /** 首页续页：插在 LoadingFooter 之前，避免把提示顶上去再跳。 */
     fun appendRows(more: List<HomeRow>) {
         if (more.isEmpty()) return
-        val start = rows.size
-        rows.addAll(more)
-        notifyItemRangeInserted(start, more.size)
+        val footerIdx = rows.indexOfLast { it is HomeRow.LoadingFooter }
+        if (footerIdx >= 0) {
+            rows.addAll(footerIdx, more)
+            notifyItemRangeInserted(footerIdx, more.size)
+        } else {
+            val start = rows.size
+            rows.addAll(more)
+            notifyItemRangeInserted(start, more.size)
+        }
     }
 
     /** 更新某剧收藏态（历史行 ♡），找不到则忽略。 */
@@ -188,6 +233,7 @@ class SeriesListAdapter(
         is HomeRow.SearchHotWord -> 3
         is HomeRow.SearchDiscoveryStrip -> 4
         is HomeRow.Poster -> 5
+        is HomeRow.LoadingFooter -> 6
     }
 
     /** GridLayoutManager：海报占 1 列，其它行通栏。 */
@@ -204,6 +250,7 @@ class SeriesListAdapter(
             3 -> HotWordHolder(ItemHotSearchBinding.inflate(inflater, parent, false))
             4 -> DiscoveryStripHolder(ItemDiscoveryStripBinding.inflate(inflater, parent, false))
             5 -> PosterHolder(ItemLibraryPosterBinding.inflate(inflater, parent, false))
+            6 -> LoadingFooterHolder(ItemLoadingFooterBinding.inflate(inflater, parent, false))
             else -> ItemHolder(ItemSeriesBinding.inflate(inflater, parent, false))
         }
     }
@@ -218,8 +265,13 @@ class SeriesListAdapter(
             is HomeRow.SearchHotWord -> (holder as HotWordHolder).bind(row)
             is HomeRow.SearchDiscoveryStrip -> (holder as DiscoveryStripHolder).bind(row)
             is HomeRow.Poster -> (holder as PosterHolder).bind(row)
+            is HomeRow.LoadingFooter -> Unit
         }
     }
+
+    private class LoadingFooterHolder(
+        binding: ItemLoadingFooterBinding,
+    ) : RecyclerView.ViewHolder(binding.root)
 
     private inner class BannerHolder(
         private val binding: ItemBannerBinding,

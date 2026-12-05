@@ -820,8 +820,22 @@ class MainActivity : WatchDisplayActivity() {
         feedOffset = 0
         feedSession = ""
         feedHasMore = false
-        feedLoadingMore = false
         feedRankBase = 0
+        setFeedLoadingMore(false)
+    }
+
+    /** 续页 / 首屏后台凑批时底部「正在加载…」；不碰 scroll，不 clear 列表。 */
+    private fun setFeedLoadingMore(loading: Boolean) {
+        feedLoadingMore = loading
+        refreshFeedLoadingFooter()
+    }
+
+    private fun refreshFeedLoadingFooter() {
+        val show = feedLoadingMore &&
+            mode == Mode.HOME &&
+            homeNav != HomeNav.SEARCH &&
+            adapter.contentItemCount() > 0
+        adapter.setLoadingFooterVisible(show)
     }
 
     private data class HomeFeedMemory(
@@ -881,7 +895,7 @@ class MainActivity : WatchDisplayActivity() {
         feedJob?.cancel()
         listGeneration++
         feedGeneration++
-        feedLoadingMore = false
+        setFeedLoadingMore(false)
 
         feedItems.clear()
         feedItems += mem.feedItems
@@ -899,6 +913,7 @@ class MainActivity : WatchDisplayActivity() {
             buildHomeRowsForRestore(mem)
         }
         adapter.submit(rows)
+        adapter.setLoadingFooterVisible(false)
         binding.emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         binding.seriesList.post {
             val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return@post
@@ -958,7 +973,7 @@ class MainActivity : WatchDisplayActivity() {
         resetFeedState()
         val feedToken = feedGeneration
         // 缓存作占位；网络在内存里凑满首屏后整块替换——禁止逐页 append「几个几个出来」。
-        feedLoadingMore = true
+        setFeedLoadingMore(true)
         try {
             val batch = coroutineScope {
                 val network = async {
@@ -967,6 +982,8 @@ class MainActivity : WatchDisplayActivity() {
                     }
                 }
                 paintHomeFeedCacheIfNeeded(cat, listToken, feedToken)
+                // 缓存已上屏：底部给出「正在加载…」，避免干等无提示
+                refreshFeedLoadingFooter()
                 if (!canMutateHomeFeed(listToken, feedToken)) {
                     network.cancel()
                     return@coroutineScope null
@@ -983,10 +1000,10 @@ class MainActivity : WatchDisplayActivity() {
                 }
             }
             if (batch == null || !canMutateHomeFeed(listToken, feedToken)) {
-                if (feedToken == feedGeneration) feedLoadingMore = false
+                if (feedToken == feedGeneration) setFeedLoadingMore(false)
                 return
             }
-            val hadVisible = adapter.itemCount > 0
+            val hadVisible = adapter.contentItemCount() > 0
             val forceScrollTop = binding.swipeRefresh.isRefreshing
             val scrolled = !forceScrollTop && homeListScrolledAwayFromTop()
             // 缓存已出画且用户已往下滚：禁止迟到整块替换 + scrollToPosition(0)（体感约数秒后跳顶重刷）
@@ -1003,7 +1020,7 @@ class MainActivity : WatchDisplayActivity() {
             }
             persistHomeFeedCache(cat, batch)
         } finally {
-            if (feedToken == feedGeneration) feedLoadingMore = false
+            if (feedToken == feedGeneration) setFeedLoadingMore(false)
         }
     }
 
@@ -1164,14 +1181,14 @@ class MainActivity : WatchDisplayActivity() {
         if (!feedHasMore || feedLoadingMore) return
         val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return
         val last = lm.findLastVisibleItemPosition()
-        if (!FeedPagingPolicy.shouldPrefetch(last, adapter.itemCount)) return
+        if (!FeedPagingPolicy.shouldPrefetch(last, adapter.contentItemCount())) return
         loadMoreFeed()
     }
 
     private fun loadMoreFeed() {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH || !feedHasMore || feedLoadingMore) return
         val cat = categories.firstOrNull { it.id == selectedCategoryId } ?: return
-        feedLoadingMore = true
+        setFeedLoadingMore(true)
         val listToken = listGeneration
         val feedToken = feedGeneration
         val nextPage = feedPage + 1
@@ -1187,7 +1204,7 @@ class MainActivity : WatchDisplayActivity() {
                     feedHasMore = false
                 }
             } finally {
-                if (feedToken == feedGeneration) feedLoadingMore = false
+                if (feedToken == feedGeneration) setFeedLoadingMore(false)
             }
         }
     }

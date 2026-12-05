@@ -949,7 +949,8 @@ class PlayerActivity : WatchDisplayActivity() {
                 showGestureHint("$sign${formatTime(abs(delta))}  ${formatTime(target)}")
             }
             GestureMode.BRIGHTNESS -> {
-                val next = (brightnessStart - dy / playerContentHeight()).coerceIn(0.05f, 1f)
+                // 允许 0%：卧看时 5% 下限仍偏亮；系统 window 亮度 0 仍可点亮控件。
+                val next = (brightnessStart - dy / playerContentHeight()).coerceIn(0f, 1f)
                 val percent = (next * 100).roundToInt()
                 applyBrightness(next)
                 binding.brightnessBar.progress = percent

@@ -34,6 +34,8 @@ internal object MetaSecPlayback {
     }
 
     fun setExperimentalEnabled(enabled: Boolean) {
+        // 冷启动默认关闭时不要触碰 MetaSecNativeEngine，避免无谓加载 JNI 桩类。
+        if (experimentalEnabled == enabled) return
         experimentalEnabled = enabled
         if (!enabled) MetaSecNativeEngine.reset()
     }

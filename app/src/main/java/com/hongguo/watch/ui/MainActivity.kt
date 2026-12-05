@@ -736,6 +736,9 @@ class MainActivity : WatchDisplayActivity() {
                 else -> R.string.mine_account_cloud_hint
             },
         )
+        binding.mineAccountAvatar.bindAccountAvatar(
+            if (name != null) state.accountAvatarUrl else null,
+        )
     }
 
     private fun highlightHomeNav() {

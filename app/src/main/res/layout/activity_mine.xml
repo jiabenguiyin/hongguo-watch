@@ -76,9 +76,11 @@
                 android:paddingVertical="8dp">
 
                 <ImageView
+                    android:id="@+id/accountAvatar"
                     android:layout_width="30dp"
                     android:layout_height="30dp"
                     android:contentDescription="@null"
+                    android:scaleType="centerCrop"
                     android:src="@drawable/ic_brand_mark" />
 
                 <LinearLayout

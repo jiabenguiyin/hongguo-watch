@@ -12,8 +12,8 @@ android {
         applicationId = "com.hongguo.watch"
         minSdk = 24
         targetSdk = 34
-        versionCode = 63
-        versionName = "0.6.6"
+        versionCode = 64
+        versionName = "0.6.7"
         resourceConfigurations += listOf("zh", "en")
         // 自建诊断服务 base（可含非标准端口）。默认生产：http://121.4.26.60:18766
         // 环境变量 HG_DIAG_UPLOAD_URL 可覆盖；空字符串强制粘贴降级。切勿把密钥写进仓库 / APK。

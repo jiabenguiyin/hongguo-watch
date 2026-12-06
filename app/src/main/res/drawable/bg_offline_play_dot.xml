@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 离线/本地缓存播放静默指示：小绿点，勿用大 Toast -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@color/rating_good" />
+    <size
+        android:width="6dp"
+        android:height="6dp" />
+</shape>

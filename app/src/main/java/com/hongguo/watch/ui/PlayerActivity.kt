@@ -2070,7 +2070,7 @@ class PlayerActivity : WatchDisplayActivity() {
             if (cachedFile != null) {
                 if (token != playGeneration) return@launch
                 PlayerDiagLog.i("play from cache")
-                playingFromCache = true
+                setPlayingFromCache(true)
                 playCachedFile(cachedFile, startPositionMs, token)
                 return@launch
             }
@@ -2092,7 +2092,7 @@ class PlayerActivity : WatchDisplayActivity() {
             }
             var selectedStreamForRecovery: StreamInfo? = null
             try {
-                playingFromCache = false
+                setPlayingFromCache(false)
                 val userMax = settings.maxQualityNow()
                 currentQuality = userMax
                 val effectiveMax = resolveEffectiveMaxQuality(userMax)
@@ -2300,6 +2300,12 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
+    /** 本地缓存播放态 + 顶栏小绿点；切集/回网络时更新，勿 Toast。 */
+    private fun setPlayingFromCache(fromCache: Boolean) {
+        playingFromCache = fromCache
+        binding.offlinePlayDot.visibility = if (fromCache) View.VISIBLE else View.GONE
+    }
+
     /** 本地解密文件：IJK / Media3 均走 file URI，不再经过 RemoteVideo。 */
     @OptIn(UnstableApi::class)
     private suspend fun playCachedFile(file: File, positionMs: Long, token: Int) {
@@ -2325,7 +2331,7 @@ class PlayerActivity : WatchDisplayActivity() {
         } else {
             playWithMedia3(local, positionMs, token)
         }
-        Toast.makeText(this, R.string.playing_from_cache, Toast.LENGTH_SHORT).show()
+        // 静默绿点指示离线/本地缓存；勿每集 Toast「本地缓存播放」
     }
 
     private suspend fun playWithIjk(stream: StreamInfo, positionMs: Long, token: Int) {

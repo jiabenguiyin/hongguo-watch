@@ -298,6 +298,17 @@
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta"
                     android:textStyle="bold" />
+
+                <!-- 本地缓存播放：小绿点静默提示，随状态条同显隐；勿每集 Toast -->
+                <View
+                    android:id="@+id/offlinePlayDot"
+                    android:layout_width="6dp"
+                    android:layout_height="6dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_offline_play_dot"
+                    android:contentDescription="@string/playing_from_cache"
+                    android:importantForAccessibility="yes"
+                    android:visibility="gone" />
             </LinearLayout>
 
             <!-- 表盘顶栏：返回/标题/清晰度/弹/评论/⋮；画面进更多；横屏底右角；倍速中区右。 -->

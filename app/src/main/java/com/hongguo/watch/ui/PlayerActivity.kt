@@ -13,11 +13,14 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.graphics.Rect
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -66,6 +69,7 @@ import com.hongguo.watch.player.PlayerGestureArbiter
 import com.hongguo.watch.player.PlayerGestureZones
 import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.PlayerStatusHud
+import com.hongguo.watch.player.PlayerTopChromeFit
 import com.hongguo.watch.player.PlayerVolumeControl
 import com.hongguo.watch.player.ScreenOffPlaybackPolicy
 import com.hongguo.watch.player.VideoAspectHelper
@@ -532,8 +536,21 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         if (!locked && controlsVisible) {
             binding.controlsOverlay.visibility = View.VISIBLE
+            // 状态条在 overlay 内，但曾被 inset 回调单独 GONE；回前台时一并拉回。
+            syncStatusHudWithChrome()
         }
         ViewCompat.requestApplyInsets(binding.controlsOverlay)
+    }
+
+    /**
+     * 时间/电量在 controlsOverlay 内，隐藏靠 overlay；此处只在应显示时强制 VISIBLE。
+     * 切勿在 chrome 隐藏时单独 GONE——inset 回调会把条卡住，直到整页重开。
+     */
+    private fun syncStatusHudWithChrome() {
+        if (!::statusHud.isInitialized) return
+        if (!locked && controlsVisible) {
+            statusHud.setVisible(true)
+        }
     }
 
     /** 任一 sheet 可见才允许 scrim 盖住全屏；否则强制收起，避免挡顶栏点击。 */
@@ -873,12 +890,14 @@ class PlayerActivity : WatchDisplayActivity() {
             cornerSafe -> WatchUi.dp(this, 4f)
             else -> WatchUi.dp(this, 2f)
         }
+        val topSidePad = maxOf(sidePad, topExtra)
         binding.topBar.setPadding(
-            maxOf(sidePad, topExtra),
+            topSidePad,
             binding.topBar.paddingTop,
-            maxOf(sidePad, topExtra),
+            topSidePad,
             binding.topBar.paddingBottom,
         )
+        applyTopChromeFit(topSidePad)
         // 解锁芯片靠左：与 midControls 左 padding 对齐
         (binding.unlockButton.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
             lp.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
@@ -886,9 +905,87 @@ class PlayerActivity : WatchDisplayActivity() {
             lp.marginEnd = 0
             binding.unlockButton.layoutParams = lp
         }
-        // 状态条随 controlsOverlay 显隐，不在此强制常驻
-        if (::statusHud.isInitialized) {
-            statusHud.setVisible(!locked && controlsVisible)
+        // 状态条只在 chrome 应显示时拉回 VISIBLE；隐藏交给 overlay，避免单独 GONE 卡住。
+        syncStatusHudWithChrome()
+    }
+
+    /**
+     * 小屏 / 界面缩放：收动作行，横屏钮钉右上并扩大命中，避免被 720p+弹+评论+画面挤出。
+     */
+    private fun applyTopChromeFit(topSidePad: Int) {
+        val density = resources.displayMetrics.density
+        val available = (resources.displayMetrics.widthPixels - topSidePad * 2).coerceAtLeast(0)
+        val spec = PlayerTopChromeFit.fit(availablePx = available, density = density)
+
+        binding.topBarActions.setPadding(0, 0, spec.rotateReservePx, 0)
+
+        fun sizeSquare(view: View, size: Int) {
+            val lp = view.layoutParams ?: return
+            if (lp.width != size || lp.height != size) {
+                lp.width = size
+                lp.height = size
+                view.layoutParams = lp
+            }
+        }
+
+        sizeSquare(binding.backButton, spec.backSizePx)
+        binding.backButton.textSize = (spec.backSizePx / density) * 0.47f
+
+        val titleLp = binding.playerTitle.layoutParams as? LinearLayout.LayoutParams
+        if (titleLp != null) {
+            binding.playerTitle.minimumWidth = spec.titleMinWidthPx
+            val margin = if (spec.titleMinWidthPx == 0) 0 else WatchUi.dp(this, 2f)
+            if (titleLp.marginStart != margin || titleLp.marginEnd != margin) {
+                titleLp.marginStart = margin
+                titleLp.marginEnd = margin
+                binding.playerTitle.layoutParams = titleLp
+            }
+            binding.playerTitle.visibility =
+                if (spec.titleMinWidthPx == 0 && available < WatchUi.dp(this, 200f)) {
+                    View.GONE
+                } else {
+                    View.VISIBLE
+                }
+        }
+
+        val qualityLp = binding.qualityButton.layoutParams
+        if (qualityLp != null && qualityLp.height != spec.actionSizePx) {
+            qualityLp.height = spec.actionSizePx
+            binding.qualityButton.layoutParams = qualityLp
+        }
+        binding.qualityButton.minWidth = spec.qualityMinWidthPx
+        binding.qualityButton.setPadding(
+            spec.qualityPadHPx,
+            binding.qualityButton.paddingTop,
+            spec.qualityPadHPx,
+            binding.qualityButton.paddingBottom,
+        )
+
+        sizeSquare(binding.danmakuButton, spec.actionSizePx)
+        sizeSquare(binding.commentsButton, spec.actionSizePx)
+        sizeSquare(binding.aspectButton, spec.actionSizePx)
+        val iconPad = (spec.actionSizePx * 0.19f).roundToInt().coerceAtLeast(WatchUi.dp(this, 4f))
+        binding.commentsButton.setPadding(iconPad, iconPad, iconPad, iconPad)
+        binding.aspectButton.setPadding(iconPad, iconPad, iconPad, iconPad)
+        binding.danmakuGlyph.textSize = (spec.actionSizePx / density) * 0.44f
+
+        sizeSquare(binding.rotateButton, spec.rotateSizePx)
+        val rotatePad = (spec.rotateSizePx * 0.19f).roundToInt().coerceAtLeast(WatchUi.dp(this, 4f))
+        binding.rotateButton.setPadding(rotatePad, rotatePad, rotatePad, rotatePad)
+
+        // 右上扩大命中：即使图标贴边/略紧，点右上仍进横屏
+        binding.topBar.post {
+            if (!::binding.isInitialized) return@post
+            val parent = binding.topBar
+            val child = binding.rotateButton
+            val hit = Rect()
+            child.getHitRect(hit)
+            val extra = spec.rotateHitExtraPx
+            hit.left -= extra
+            hit.top -= extra
+            hit.right = parent.width + extra
+            hit.bottom += extra
+            parent.touchDelegate = TouchDelegate(hit, child)
         }
     }
 
@@ -1086,8 +1183,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 binding.brightnessMeter.visibility = View.VISIBLE
             }
             GestureMode.VOLUME -> {
-                // 下限 1%：系统 STREAM 一档常约 6–7%，卧看仍偏响；用播放器增益细调。
-                // 不把手势接到 0%（静音留给系统/硬键），对齐亮度可到 0% 的卧看诉求。
+                // 下限 0% 静音：系统 STREAM 一档常约 6–7%，用手势拆增益可细调到静音。
                 val next = PlayerVolumeControl.clampFraction(
                     volumeStart - dy / playerContentHeight(),
                 )
@@ -1243,7 +1339,7 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    /** @return UI 百分比 1…100 */
+    /** @return UI 百分比 0…100（0 = 静音） */
     private fun applyVolumeFraction(fraction: Float): Int {
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val applied = PlayerVolumeControl.resolve(fraction, max)
@@ -1271,6 +1367,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.controlsOverlay.visibility = View.VISIBLE
         binding.miniProgress.visibility = View.GONE
         binding.seasonBanner.visibility = if (nextSeasonWork != null) View.VISIBLE else View.GONE
+        // 状态条可能在 chrome 隐藏期间被 inset 回调设为 GONE，唤出时必须拉回。
+        syncStatusHudWithChrome()
         if (autoHide) scheduleHideControls() else hideControlsJob?.cancel()
     }
 
@@ -1281,6 +1379,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.controlsOverlay.visibility = View.GONE
         binding.seasonBanner.visibility = View.GONE
         binding.miniProgress.visibility = if (locked) View.GONE else View.VISIBLE
+        // 不单独 GONE 状态条：随 overlay 隐藏即可；避免再显时条仍 GONE。
         hideControlsJob?.cancel()
         updateSeekUi()
     }

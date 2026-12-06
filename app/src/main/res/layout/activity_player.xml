@@ -299,133 +299,149 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- 表盘顶栏：图标略收，给评论气泡挤位；480p 仍可读，勿换行/裁角 -->
-            <LinearLayout
+            <!--
+              表盘顶栏：动作行可收纳；横屏钮钉在右上，不被 720p/弹/评论/画面挤出屏外。
+              右上保留可靠命中（含 TouchDelegate 扩展）。
+            -->
+            <FrameLayout
                 android:id="@+id/topBar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
+                android:clipChildren="false"
+                android:clipToPadding="false"
                 android:minHeight="@dimen/watch_top_h"
-                android:orientation="horizontal"
                 android:paddingHorizontal="1dp"
                 android:paddingTop="2dp"
                 android:paddingBottom="8dp">
 
-                <TextView
-                    android:id="@+id/backButton"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:background="@drawable/bg_control_button"
-                    android:gravity="center"
-                    android:text="@string/back"
-                    android:textColor="@color/text_primary"
-                    android:textSize="16sp" />
-
-                <TextView
-                    android:id="@+id/playerTitle"
-                    android:layout_width="0dp"
+                <LinearLayout
+                    android:id="@+id/topBarActions"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="2dp"
-                    android:layout_marginEnd="2dp"
-                    android:layout_weight="1"
-                    android:ellipsize="marquee"
-                    android:focusable="true"
-                    android:focusableInTouchMode="true"
-                    android:marqueeRepeatLimit="marquee_forever"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_meta"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/qualityButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:background="@drawable/bg_player_pill"
-                    android:gravity="center"
-                    android:minWidth="40dp"
-                    android:paddingHorizontal="6dp"
-                    android:text="480p"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_meta" />
-
-                <!-- 弹幕开关：白色「弹」字 + 开态绿勾；勿用「弹幕开/关」长文案 -->
-                <FrameLayout
-                    android:id="@+id/danmakuButton"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="1dp"
-                    android:background="@drawable/bg_control_button"
-                    android:clickable="true"
-                    android:contentDescription="@string/cd_danmaku_toggle"
-                    android:focusable="true">
+                    android:layout_gravity="center_vertical"
+                    android:clipChildren="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingEnd="33dp">
 
                     <TextView
-                        android:id="@+id/danmakuGlyph"
-                        android:layout_width="wrap_content"
+                        android:id="@+id/backButton"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_control_button"
+                        android:gravity="center"
+                        android:text="@string/back"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp" />
+
+                    <TextView
+                        android:id="@+id/playerTitle"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_gravity="center"
-                        android:includeFontPadding="false"
-                        android:text="@string/danmaku_glyph"
-                        android:textColor="@android:color/white"
-                        android:textSize="14sp"
+                        android:layout_marginStart="2dp"
+                        android:layout_marginEnd="2dp"
+                        android:layout_weight="1"
+                        android:ellipsize="marquee"
+                        android:focusable="true"
+                        android:focusableInTouchMode="true"
+                        android:marqueeRepeatLimit="marquee_forever"
+                        android:minWidth="0dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/watch_meta"
                         android:textStyle="bold" />
 
-                    <ImageView
-                        android:id="@+id/danmakuOnBadge"
-                        android:layout_width="10dp"
-                        android:layout_height="10dp"
-                        android:layout_gravity="bottom|end"
-                        android:layout_marginEnd="1dp"
-                        android:layout_marginBottom="1dp"
-                        android:contentDescription="@null"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/ic_danmaku_check_badge"
-                        android:visibility="gone" />
-                </FrameLayout>
+                    <TextView
+                        android:id="@+id/qualityButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:background="@drawable/bg_player_pill"
+                        android:gravity="center"
+                        android:minWidth="40dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="480p"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/watch_meta" />
 
-                <!-- 分集评论：icon-only 气泡，夹在「弹」与 PiP 之间；与 PiP 同视觉权重 -->
-                <ImageButton
-                    android:id="@+id/commentsButton"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="1dp"
-                    android:background="@drawable/bg_control_button"
-                    android:contentDescription="@string/cd_comments"
-                    android:padding="6dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_comment" />
+                    <!-- 弹幕开关：白色「弹」字 + 开态绿勾；勿用「弹幕开/关」长文案 -->
+                    <FrameLayout
+                        android:id="@+id/danmakuButton"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_marginStart="1dp"
+                        android:background="@drawable/bg_control_button"
+                        android:clickable="true"
+                        android:contentDescription="@string/cd_danmaku_toggle"
+                        android:focusable="true">
 
-                <!-- 离线下载改由详情页发起；保留 id 以免旧布局绑定断裂 -->
-                <TextView
-                    android:id="@+id/cacheButton"
-                    android:layout_width="0dp"
-                    android:layout_height="0dp"
-                    android:visibility="gone"
-                    android:text="@string/cache_action" />
+                        <TextView
+                            android:id="@+id/danmakuGlyph"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center"
+                            android:includeFontPadding="false"
+                            android:text="@string/danmaku_glyph"
+                            android:textColor="@android:color/white"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
 
-                <ImageButton
-                    android:id="@+id/aspectButton"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="1dp"
-                    android:background="@drawable/bg_control_button"
-                    android:contentDescription="@string/cd_aspect"
-                    android:padding="6dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_aspect" />
+                        <ImageView
+                            android:id="@+id/danmakuOnBadge"
+                            android:layout_width="10dp"
+                            android:layout_height="10dp"
+                            android:layout_gravity="bottom|end"
+                            android:layout_marginEnd="1dp"
+                            android:layout_marginBottom="1dp"
+                            android:contentDescription="@null"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_danmaku_check_badge"
+                            android:visibility="gone" />
+                    </FrameLayout>
 
+                    <!-- 分集评论：icon-only 气泡，夹在「弹」与画面之间 -->
+                    <ImageButton
+                        android:id="@+id/commentsButton"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_marginStart="1dp"
+                        android:background="@drawable/bg_control_button"
+                        android:contentDescription="@string/cd_comments"
+                        android:padding="6dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_comment" />
+
+                    <!-- 离线下载改由详情页发起；保留 id 以免旧布局绑定断裂 -->
+                    <TextView
+                        android:id="@+id/cacheButton"
+                        android:layout_width="0dp"
+                        android:layout_height="0dp"
+                        android:visibility="gone"
+                        android:text="@string/cache_action" />
+
+                    <ImageButton
+                        android:id="@+id/aspectButton"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_marginStart="1dp"
+                        android:background="@drawable/bg_control_button"
+                        android:contentDescription="@string/cd_aspect"
+                        android:padding="6dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_aspect" />
+                </LinearLayout>
+
+                <!-- 横屏：钉右上，不参与动作行挤位；点击区可向外扩展 -->
                 <ImageButton
                     android:id="@+id/rotateButton"
                     android:layout_width="32dp"
                     android:layout_height="32dp"
-                    android:layout_marginStart="1dp"
+                    android:layout_gravity="end|center_vertical"
                     android:background="@drawable/bg_control_button"
                     android:contentDescription="@string/cd_rotate"
                     android:padding="6dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_rotate" />
-            </LinearLayout>
+            </FrameLayout>
         </LinearLayout>
 
         <!-- 中区：仅左侧锁定；空白由手势层接收。评论入口在顶栏靠「弹」。 -->

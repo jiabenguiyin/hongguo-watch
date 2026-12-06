@@ -6,15 +6,24 @@ import org.junit.Test
 
 class PlayerVolumeControlTest {
     @Test
-    fun minFractionIsOnePercent() {
-        assertEquals(0.01f, PlayerVolumeControl.MIN_FRACTION)
+    fun minFractionIsMute() {
+        assertEquals(0f, PlayerVolumeControl.MIN_FRACTION)
     }
 
     @Test
-    fun clampRaisesBelowFloorToOnePercent() {
-        assertEquals(0.01f, PlayerVolumeControl.clampFraction(0f), 1e-6f)
-        assertEquals(0.01f, PlayerVolumeControl.clampFraction(0.005f), 1e-6f)
+    fun clampAllowsZeroMute() {
+        assertEquals(0f, PlayerVolumeControl.clampFraction(0f), 1e-6f)
+        assertEquals(0f, PlayerVolumeControl.clampFraction(-0.2f), 1e-6f)
         assertEquals(1f, PlayerVolumeControl.clampFraction(1.5f), 1e-6f)
+    }
+
+    @Test
+    fun resolveZeroMutesStreamAndPlayerGain() {
+        val applied = PlayerVolumeControl.resolve(0f, maxStream = 15)
+        assertEquals(0, applied.streamIndex)
+        assertEquals(0f, applied.playerGain, 1e-6f)
+        assertEquals(0, applied.percent)
+        assertEquals(0f, applied.fraction, 1e-6f)
     }
 
     @Test
@@ -40,7 +49,7 @@ class PlayerVolumeControlTest {
     @Test
     fun playerGainNeverExceedsOne() {
         for (max in listOf(10, 15, 25)) {
-            var f = PlayerVolumeControl.MIN_FRACTION
+            var f = 0f
             while (f <= 1f + 1e-6f) {
                 val applied = PlayerVolumeControl.resolve(f, max)
                 assertTrue(
@@ -53,7 +62,7 @@ class PlayerVolumeControlTest {
     }
 
     @Test
-    fun mutedStreamReadsAsZeroUntilGesture() {
+    fun mutedStreamReadsAsZero() {
         assertEquals(0f, PlayerVolumeControl.fractionFromStream(0, 15), 1e-6f)
         assertEquals(1f / 15f, PlayerVolumeControl.fractionFromStream(1, 15), 1e-6f)
     }

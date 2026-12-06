@@ -16,5 +16,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "hongguo-watch"
 include(":app")
+include(":diagtool")
 include(":ijkplayer-java")
 include(":proxy")

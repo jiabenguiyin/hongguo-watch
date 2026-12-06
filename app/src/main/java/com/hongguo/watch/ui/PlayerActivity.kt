@@ -309,12 +309,22 @@ class PlayerActivity : WatchDisplayActivity() {
         val initialPositionMs = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L)
 
         touchSlop = ViewConfiguration.get(this).scaledTouchSlop
-        media3Content = binding.playerView.findViewById(androidx.media3.ui.R.id.exo_content_frame)
-        binding.playerRoot.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) applyVideoTransform()
-        }
-        media3Content.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-            if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) applyVideoTransform()
+        val contentFrame = binding.playerView.findViewById<View?>(androidx.media3.ui.R.id.exo_content_frame)
+        if (contentFrame != null) {
+            media3Content = contentFrame
+            binding.playerRoot.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) applyVideoTransform()
+            }
+            media3Content.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) applyVideoTransform()
+            }
+        } else {
+            // 少数 ROM PlayerView 无 exo_content_frame；勿 NPE 闪退，回退到 playerView 自身
+            PlayerDiagLog.w("exo_content_frame missing; fallback to playerView")
+            media3Content = binding.playerView
+            binding.playerRoot.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) applyVideoTransform()
+            }
         }
         binding.playerView.useController = false
         episodeWheelScrollBridge = EpisodeScrollBridge(binding.episodeWheelScroll, ::onEpisodeWheelStep)
@@ -838,7 +848,8 @@ class PlayerActivity : WatchDisplayActivity() {
             bottomSidePad,
             bottomSafe,
         )
-        applyBottomRoundControlsFit(bottomSidePad)
+        runCatching { applyBottomRoundControlsFit(bottomSidePad) }
+            .onFailure { PlayerDiagLog.e("applyBottomRoundControlsFit", it) }
         val timeRow = binding.timeCurrent.parent as? android.view.View
         timeRow?.setPadding(sidePad, timeRow.paddingTop, sidePad, timeRow.paddingBottom)
         binding.seekBar.setPadding(sidePad, binding.seekBar.paddingTop, sidePad, binding.seekBar.paddingBottom)
@@ -876,7 +887,8 @@ class PlayerActivity : WatchDisplayActivity() {
             topSidePad,
             binding.topBar.paddingBottom,
         )
-        applyTopChromeFit(topSidePad)
+        runCatching { applyTopChromeFit(topSidePad) }
+            .onFailure { PlayerDiagLog.e("applyTopChromeFit", it) }
         // 解锁芯片靠左：与 midControls 左 padding 对齐
         (binding.unlockButton.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
             lp.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
@@ -2000,11 +2012,12 @@ class PlayerActivity : WatchDisplayActivity() {
         return if (session != null) minOf(device, session) else device
     }
 
-    /** fragileSoc+软解+cap≤480：禁止越级选更高 rung 软解。 */
+    /** 脆弱 SoC / 低堆 + 软解 + cap≤480：禁止越级选更高 rung 软解。 */
     private fun resolveAllowAboveCap(effectiveMax: Int = resolveEffectiveMaxQuality()): Boolean =
         WatchDecodePolicy.allowAboveCapEscalation(
             softDecode = softDecodePreferred,
             fragileSoc = WatchDecodePolicy.isFragileSoc(),
+            memClassMb = WatchDecodePolicy.memoryClassMb(this),
             effectiveMaxQuality = effectiveMax,
         )
 
@@ -2014,7 +2027,7 @@ class PlayerActivity : WatchDisplayActivity() {
      */
     private fun trySoftLagQualityStepDown(positionMs: Long, reason: String): Boolean {
         if (softLagStepDownDone || playingFromCache) return false
-        if (!softDecodePreferred || !WatchDecodePolicy.isFragileSoc()) return false
+        if (!WatchDecodePolicy.shouldSessionSoftLagStepDown(this, softDecodePreferred)) return false
         if (softPlayStartedAtElapsedMs <= 0L) return false
         val played = android.os.SystemClock.elapsedRealtime() - softPlayStartedAtElapsedMs
         if (played < WatchDecodePolicy.SOFT_LAG_STEP_DOWN_AFTER_MS) return false
@@ -2303,7 +2316,9 @@ class PlayerActivity : WatchDisplayActivity() {
     /** 本地缓存播放态 + 顶栏小绿点；切集/回网络时更新，勿 Toast。 */
     private fun setPlayingFromCache(fromCache: Boolean) {
         playingFromCache = fromCache
-        binding.offlinePlayDot.visibility = if (fromCache) View.VISIBLE else View.GONE
+        runCatching {
+            binding.offlinePlayDot.visibility = if (fromCache) View.VISIBLE else View.GONE
+        }.onFailure { PlayerDiagLog.e("offlinePlayDot", it) }
     }
 
     /** 本地解密文件：IJK / Media3 均走 file URI，不再经过 RemoteVideo。 */
@@ -2452,8 +2467,14 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.ijkTexture.visibility = View.GONE
         binding.playerView.visibility = View.VISIBLE
         applyVideoTransform()
+        val lowMem = WatchDecodePolicy.isLowMem(this)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(1_500, 8_000, 1_000, 1_500)
+            .setBufferDurationsMs(
+                if (lowMem) 1_000 else 1_500,
+                if (lowMem) 4_000 else 8_000,
+                if (lowMem) 500 else 1_000,
+                if (lowMem) 1_000 else 1_500,
+            )
             .build()
         val renderersFactory = WatchDecodePolicy.renderersFactory(this, videoCodecMode)
 

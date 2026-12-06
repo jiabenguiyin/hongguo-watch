@@ -91,7 +91,7 @@ class WatchDecodePolicyTest {
     }
 
     @Test
-    fun effectiveMaxQualityCapsFragileLowMemAt480() {
+    fun effectiveMaxQualityCapsLowMemAt480EvenWithoutFragileSoc() {
         org.junit.Assert.assertEquals(
             480,
             WatchDecodePolicy.effectiveMaxQuality(720, fragileSoc = true, memClassMb = 192),
@@ -100,9 +100,18 @@ class WatchDecodePolicyTest {
             360,
             WatchDecodePolicy.effectiveMaxQuality(360, fragileSoc = true, memClassMb = 192),
         )
+        // OWW261：非 Unisoc，但 memClass=128/192 仍须钳制
+        org.junit.Assert.assertEquals(
+            480,
+            WatchDecodePolicy.effectiveMaxQuality(720, fragileSoc = false, memClassMb = 128),
+        )
+        org.junit.Assert.assertEquals(
+            480,
+            WatchDecodePolicy.effectiveMaxQuality(720, fragileSoc = false, memClassMb = 192),
+        )
         org.junit.Assert.assertEquals(
             720,
-            WatchDecodePolicy.effectiveMaxQuality(720, fragileSoc = false, memClassMb = 192),
+            WatchDecodePolicy.effectiveMaxQuality(720, fragileSoc = false, memClassMb = 256),
         )
     }
 
@@ -151,6 +160,15 @@ class WatchDecodePolicyTest {
             WatchDecodePolicy.allowAboveCapEscalation(
                 softDecode = true,
                 fragileSoc = false,
+                memClassMb = 256,
+                effectiveMaxQuality = 480,
+            ),
+        )
+        org.junit.Assert.assertFalse(
+            WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = true,
+                fragileSoc = false,
+                memClassMb = 128,
                 effectiveMaxQuality = 480,
             ),
         )

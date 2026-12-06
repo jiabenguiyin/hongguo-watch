@@ -28,6 +28,12 @@ object WatchDecodePolicy {
     /** 低内存阈值（MB）；CD12 Max / UWS6152 实测 memClass=192。 */
     const val LOW_MEM_CLASS_MB = 192
 
+    /**
+     * 极低内存阈值（MB）；OWW261 等合格线边缘机 memClass≈128。
+     * 用于更紧的 Coil / IJK 缓冲，避免软解起播 OOM。
+     */
+    const val ULTRA_LOW_MEM_CLASS_MB = 128
+
     /** 软解久播卡顿后，会话内一次性降一档的目标（480→360）；不改用户设置。 */
     const val SOFT_LAG_STEP_DOWN_QUALITY = 360
 
@@ -97,7 +103,8 @@ object WatchDecodePolicy {
     }
 
     /**
-     * 脆弱 SoC + 低内存：有效清晰度上限 ≤480p（与 0.5.6 一致）。
+     * 低堆（memClass≤192）或脆弱 SoC+低堆：有效清晰度上限 ≤480p。
+     * OWW261 等非 Unisoc 手表常只有 memClass≈128，不能再要求 fragileSoc 才钳制。
      * 软解 HEVC 久播卡顿改由会话内降档（→360），短播不强制低压。
      * 其它设备尊重用户设置。选流仍 preferAvc。
      */
@@ -113,37 +120,64 @@ object WatchDecodePolicy {
             memClassMb = memoryClassMb(context),
         )
 
+    @Suppress("UNUSED_PARAMETER")
     fun effectiveMaxQuality(
         userMaxQuality: Int,
         fragileSoc: Boolean,
         memClassMb: Int,
     ): Int {
         val user = userMaxQuality.coerceIn(240, 1080)
-        if (!fragileSoc) return user
-        return if (memClassMb in 1..LOW_MEM_CLASS_MB) {
-            minOf(user, FRAGILE_DEFAULT_MAX_QUALITY)
-        } else {
-            user
+        // 低堆一律钳到 ≤480（含非 Unisoc 的 OWW261）；高堆仍尊重用户设置。
+        if (isLowMemClass(memClassMb)) {
+            return minOf(user, FRAGILE_DEFAULT_MAX_QUALITY)
         }
+        return user
     }
 
     /**
-     * fragileSoc + 软解 + 有效 cap≤480：禁止「低档全 DROP 后只剩更高 rung」越级软解。
+     * 软解 +（脆弱 SoC 或低堆）+ 有效 cap≤480：禁止「低档全 DROP 后只剩更高 rung」越级软解。
      * 例如 360–720 全是 bytevc2、仅剩 1080 bytevc1 时，不得默默选「1080p（兼容）」硬扛。
      * 其它设备 / 硬解 / 用户有效上限已高于默认 cap 时，仍可略高兼容。
      */
     fun allowAboveCapEscalation(
         softDecode: Boolean,
         fragileSoc: Boolean = isFragileSoc(),
+        memClassMb: Int = 0,
         effectiveMaxQuality: Int,
     ): Boolean {
-        if (!fragileSoc || !softDecode) return true
+        if (!softDecode) return true
+        val constrained = fragileSoc || isLowMemClass(memClassMb)
+        if (!constrained) return true
         return effectiveMaxQuality > FRAGILE_DEFAULT_MAX_QUALITY
     }
 
-    /** IJK 软解在脆弱 SoC 上减轻解码/缓冲压力（丢帧；不砍默认清晰度）。 */
+    /** 软解久播降档：脆弱 SoC 或低堆都需要（OWW261 无 Unisoc 标记）。 */
+    fun shouldSessionSoftLagStepDown(context: Context, softDecode: Boolean): Boolean =
+        softDecode && (isFragileSoc() || isLowMemClass(memoryClassMb(context)))
+
+    /** IJK 软解在脆弱 / 手表 / 低堆上减轻解码压力（丢帧 + 更小缓冲）。 */
     fun preferLightIjkSoftLoad(context: Context, softDecode: Boolean): Boolean =
         softDecode && (isFragileSoc() || shouldPreferSoftwareDecode(context))
+
+    /** memClass≤128：极低堆，IJK/Coil 再收一档。 */
+    fun isUltraLowMem(context: Context): Boolean =
+        isUltraLowMemClass(memoryClassMb(context))
+
+    fun isLowMem(context: Context): Boolean =
+        isLowMemClass(memoryClassMb(context))
+
+    fun isLowMemClass(memClassMb: Int): Boolean =
+        memClassMb in 1..LOW_MEM_CLASS_MB
+
+    fun isUltraLowMemClass(memClassMb: Int): Boolean =
+        memClassMb in 1..ULTRA_LOW_MEM_CLASS_MB
+
+    fun memoryClassMb(context: Context): Int =
+        runCatching {
+            (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
+                ?.memoryClass
+                ?: 0
+        }.getOrDefault(0)
 
     fun isFragileSoc(
         manufacturer: String = Build.MANUFACTURER.orEmpty(),
@@ -308,13 +342,8 @@ object WatchDecodePolicy {
             "fragileSoc" to isFragileSoc().toString(),
             "preferSoftDefault" to shouldPreferSoftwareDecode(context).toString(),
             "memClassMb" to memoryClassMb(context).toString(),
+            "lowMem" to isLowMem(context).toString(),
+            "ultraLowMem" to isUltraLowMem(context).toString(),
         )
     }
-
-    private fun memoryClassMb(context: Context): Int =
-        runCatching {
-            (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
-                ?.memoryClass
-                ?: 0
-        }.getOrDefault(0)
 }

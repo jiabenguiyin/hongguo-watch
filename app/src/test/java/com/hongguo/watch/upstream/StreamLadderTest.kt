@@ -214,9 +214,15 @@ class StreamLadderTest {
         val untouched = com.hongguo.watch.player.WatchDecodePolicy.effectiveMaxQuality(
             userMaxQuality = 720,
             fragileSoc = false,
-            memClassMb = 192,
+            memClassMb = 256,
         )
         assertEquals(720, untouched)
+        val oww261 = com.hongguo.watch.player.WatchDecodePolicy.effectiveMaxQuality(
+            userMaxQuality = 720,
+            fragileSoc = false,
+            memClassMb = 128,
+        )
+        assertEquals(480, oww261)
         val fragilePlentyRam = com.hongguo.watch.player.WatchDecodePolicy.effectiveMaxQuality(
             userMaxQuality = 1080,
             fragileSoc = true,

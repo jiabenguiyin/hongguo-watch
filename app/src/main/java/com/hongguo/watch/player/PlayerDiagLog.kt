@@ -26,6 +26,7 @@ object PlayerDiagLog {
         Thread(runnable, "hg-diag-log").apply { priority = Thread.MIN_PRIORITY }
     }
     private val initialized = AtomicBoolean(false)
+    private val crashCaptureInstalled = AtomicBoolean(false)
     private val fileLock = Any()
 
     @Volatile
@@ -94,6 +95,37 @@ object PlayerDiagLog {
                 }
                 appendEventLine(buildEventLine("app_start", JSONObject().put("cold_start", true)))
             }
+        }
+    }
+
+    /**
+     * 未捕获 Java 异常同步写入 `app_crash` 后交给原 handler。
+     * 原生 SIGSEGV / OOM killer 仍抓不到，需 logcat/tombstone。
+     */
+    fun installCrashCapture(context: Context) {
+        if (!initialized.get()) initialize(context)
+        if (!crashCaptureInstalled.compareAndSet(false, true)) return
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching { persistCrashSync(thread, throwable) }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
+    private fun persistCrashSync(thread: Thread, throwable: Throwable) {
+        val disk = store ?: return
+        val stack = runCatching {
+            throwable.stackTraceToString().replace('\n', ' ').take(1_800)
+        }.getOrDefault(throwable.javaClass.name)
+        val details = JSONObject()
+            .put("thread", thread.name.take(48))
+            .put("type", throwable.javaClass.name.take(96))
+            .put("message", sanitizeMessage(throwable.message.orEmpty()))
+            .put("stack", sanitizeMessage(stack))
+        val line = buildEventLine("app_crash", details) ?: return
+        // 崩溃路径必须同步落盘，异步线程来不及
+        synchronized(fileLock) {
+            disk.appendLine(line)
         }
     }
 

@@ -45,8 +45,9 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         logAbiPackaging()
-        // 诊断本机落盘：杀进程后仍可上传近期播放日志
+        // 诊断本机落盘：杀进程后仍可上传近期播放日志；未捕获异常同步写入 app_crash
         PlayerDiagLog.initialize(this)
+        PlayerDiagLog.installCrashCapture(this)
         container = AppContainer(this)
         MetaSecPlayback.bindApp(this)
         // 覆盖安装后冷启动：扫 files/external/cache 下残留更新包（含 .part）
@@ -111,12 +112,18 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         val am = getSystemService(ActivityManager::class.java)
         val memoryClassMb = am?.memoryClass ?: 64
         val lowRam = am?.isLowRamDevice == true || memoryClassMb <= 64
+        // OWW261 等 memClass≈128 原先落到 12MB，低堆封面缓存过大易顶爆
         val memoryBytes = when {
             lowRam -> 4 * 1024 * 1024
-            memoryClassMb <= 96 -> 8 * 1024 * 1024
+            memoryClassMb <= 96 -> 6 * 1024 * 1024
+            memoryClassMb <= 128 -> 6 * 1024 * 1024
+            memoryClassMb <= 192 -> 8 * 1024 * 1024
             else -> 12 * 1024 * 1024
         }
-        val diskBytes = if (lowRam) 20L * 1024 * 1024 else 40L * 1024 * 1024
+        val diskBytes = when {
+            lowRam || memoryClassMb <= 128 -> 20L * 1024 * 1024
+            else -> 40L * 1024 * 1024
+        }
         return ImageCacheBudgets(memoryBytes, diskBytes)
     }
 

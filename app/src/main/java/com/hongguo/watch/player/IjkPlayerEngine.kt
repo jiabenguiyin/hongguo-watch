@@ -260,16 +260,24 @@ class IjkPlayerEngine(
             player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 0)
             player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "soundtouch", 1)
             player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "packet-buffering", 1)
-            // 缓冲保持与默认同级（或略大），避免中途缓冲退化；软解减负靠丢帧/skip，不靠砍缓冲
+            // 低堆手表：lightSoftLoad 改用更小缓冲（旧逻辑反而加到 8MB，OWW261 memClass=128 易 OOM）
             player.setOption(
                 IjkMediaPlayer.OPT_CATEGORY_PLAYER,
                 "max-buffer-size",
-                if (softDecode && lightSoftLoad) 8 * 1024 * 1024 else 6 * 1024 * 1024,
+                when {
+                    softDecode && lightSoftLoad -> 2L * 1024 * 1024
+                    softDecode -> 4L * 1024 * 1024
+                    else -> 6L * 1024 * 1024
+                },
             )
             player.setOption(
                 IjkMediaPlayer.OPT_CATEGORY_PLAYER,
                 "max_cached_duration",
-                if (softDecode && lightSoftLoad) 8_000L else 6_000L,
+                when {
+                    softDecode && lightSoftLoad -> 3_500L
+                    softDecode -> 5_000L
+                    else -> 6_000L
+                },
             )
             player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "min-frames", 5)
             if (softDecode && lightSoftLoad) {

@@ -14,7 +14,7 @@
 红果终端（hongguo-watch）是一款面向安卓手表与小屏 Android 设备的非官方红果短剧手表客户端，支持圆屏、方屏手表追剧、离线下载、弹幕、分集评论与账号历史续播。  
 Lightweight short-drama player for Android watches and small-screen devices.
 
-**[红果终端 APK 下载（最新版）](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)** · [安装指南](docs/install.md) · [更新记录](https://github.com/jiabenguiyin/hongguo-watch/releases) · [问题反馈](https://github.com/jiabenguiyin/hongguo-watch/issues/new/choose)
+**[项目官网](https://jiabenguiyin.github.io/hongguo-watch/)** · **[红果终端 APK 下载（最新版）](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)** · [安装指南](docs/install.md) · [更新记录](https://github.com/jiabenguiyin/hongguo-watch/releases) · [问题反馈](https://github.com/jiabenguiyin/hongguo-watch/issues/new/choose)
 
 </div>
 

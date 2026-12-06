@@ -1,6 +1,13 @@
 name: Deploy project website
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'website/index.html'
+      - 'website/icon.png'
+      - 'website/sitemap.xml'
+      - '.github/workflows/website-pages.yml'
 permissions:
   contents: read
   pages: write
@@ -19,7 +26,7 @@ jobs:
       - name: Prepare public website
         run: |
           mkdir -p _site
-          cp website/index.html website/icon.png _site/
+          cp website/index.html website/icon.png website/sitemap.xml _site/
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

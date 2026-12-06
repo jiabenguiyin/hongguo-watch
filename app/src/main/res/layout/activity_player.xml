@@ -218,7 +218,7 @@
         android:textSize="@dimen/watch_meta"
         android:visibility="gone" />
 
-    <!-- 锁定：左侧小解锁钮（与 lock 同侧），不盖画面；手势由代码吞掉 -->
+    <!-- 锁定：左侧小解锁钮；elevation 须高于 gestureLayer(1dp)，否则点到的是手势层 -->
     <ImageButton
         android:id="@+id/unlockButton"
         android:layout_width="34dp"
@@ -227,6 +227,7 @@
         android:layout_marginStart="14dp"
         android:background="@drawable/bg_lock_chip"
         android:contentDescription="@string/cd_unlock"
+        android:elevation="6dp"
         android:padding="7dp"
         android:scaleType="centerInside"
         android:src="@drawable/ic_unlock"

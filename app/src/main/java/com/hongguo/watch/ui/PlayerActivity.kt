@@ -13,8 +13,10 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.graphics.Rect
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
@@ -512,11 +514,13 @@ class PlayerActivity : WatchDisplayActivity() {
 
         binding.gestureLayer.isEnabled = true
         binding.gestureLayer.isClickable = true
-        // 叠层顺序：手势 → 控件栏 → 解锁钮 → sheet（与 XML elevation 一致，防 OEM 重排）
+        // 叠层：手势 → 控件栏 → sheet；锁定态解锁钮压在手势层之上（gestureLayer elevation=1dp 会抢触摸）
         binding.gestureLayer.bringToFront()
         binding.controlsOverlay.bringToFront()
-        binding.unlockButton.bringToFront()
         binding.sheetScrim.bringToFront()
+        if (locked && unlockChipVisible && !anyPlayerSheetVisible()) {
+            ensureUnlockChipInteractive()
+        }
 
         val topActions = listOf(
             binding.backButton,
@@ -1065,15 +1069,61 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun showUnlockChip(autoHide: Boolean) {
         if (!locked) return
         unlockChipVisible = true
-        binding.unlockButton.visibility = View.VISIBLE
+        ensureUnlockChipInteractive()
         if (autoHide) scheduleHideUnlockChip() else hideUnlockJob?.cancel()
     }
 
     private fun hideUnlockChip() {
         unlockChipVisible = false
         binding.unlockButton.visibility = View.GONE
+        binding.playerRoot.touchDelegate = null
         hideUnlockJob?.cancel()
         hideUnlockJob = null
+    }
+
+    /**
+     * 解锁钮须可点：gestureLayer elevation=1dp 会盖住无 elevation 的兄弟；
+     * 收小到 34dp 后扩大命中，避免只看见点不着。
+     */
+    private fun ensureUnlockChipInteractive() {
+        if (!::binding.isInitialized || !locked) return
+        val chip = binding.unlockButton
+        chip.visibility = View.VISIBLE
+        chip.isEnabled = true
+        chip.isClickable = true
+        chip.isFocusable = true
+        chip.elevation = WatchUi.dp(this, 6f).toFloat()
+        chip.bringToFront()
+        binding.playerRoot.post {
+            if (!::binding.isInitialized || !locked || !unlockChipVisible) return@post
+            expandUnlockTouchDelegate()
+        }
+    }
+
+    private fun expandUnlockTouchDelegate() {
+        val parent = binding.playerRoot
+        val child = binding.unlockButton
+        val hit = Rect()
+        child.getHitRect(hit)
+        val extra = WatchUi.dp(this, 14f)
+        hit.left = (hit.left - extra).coerceAtLeast(0)
+        hit.top = (hit.top - extra).coerceAtLeast(0)
+        hit.right = (hit.right + extra).coerceAtMost(parent.width)
+        hit.bottom = (hit.bottom + extra).coerceAtMost(parent.height)
+        parent.touchDelegate = TouchDelegate(hit, child)
+    }
+
+    /** 手势层坐标是否落在解锁钮（含扩大边）内。 */
+    private fun isWithinUnlockHit(event: MotionEvent): Boolean {
+        val chip = binding.unlockButton
+        if (chip.visibility != View.VISIBLE) return false
+        val extra = WatchUi.dp(this, 14f).toFloat()
+        val layer = binding.gestureLayer
+        val left = chip.left - layer.left - extra
+        val top = chip.top - layer.top - extra
+        val right = chip.right - layer.left + extra
+        val bottom = chip.bottom - layer.top + extra
+        return event.x in left..right && event.y in top..bottom
     }
 
     private fun scheduleHideUnlockChip() {
@@ -1116,7 +1166,14 @@ class PlayerActivity : WatchDisplayActivity() {
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 touchDownTime = null
-                if (action == MotionEvent.ACTION_UP && !tapCancelled) binding.gestureLayer.performClick()
+                if (action == MotionEvent.ACTION_UP && !tapCancelled) {
+                    // 兜底：部分机型 elevation/叠层异常时手势层仍吃到解锁区触摸
+                    if (unlockChipVisible && isWithinUnlockHit(event)) {
+                        setLocked(false)
+                    } else {
+                        binding.gestureLayer.performClick()
+                    }
+                }
             }
             return true
         }

@@ -116,6 +116,7 @@
     <string name="clear_video_cache">清除视频缓存</string>
     <!-- 离线段三列海报头副标题：占用摘要 -->
     <string name="library_cache_hook">离线缓存 · %1$s</string>
+    <!-- 无障碍/指示点说明；勿再 Toast 每集弹出 -->
     <string name="playing_from_cache">本地缓存播放</string>
     <string name="segment_offline">离线</string>
     <string name="offline_title">离线缓存</string>

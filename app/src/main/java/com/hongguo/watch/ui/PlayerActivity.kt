@@ -13,10 +13,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
-import android.graphics.Rect
 import android.view.GestureDetector
 import android.view.MotionEvent
-import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
@@ -69,6 +67,7 @@ import com.hongguo.watch.player.PlayerGestureArbiter
 import com.hongguo.watch.player.PlayerGestureZones
 import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.PlayerStatusHud
+import com.hongguo.watch.player.PlayerRoundControlsFit
 import com.hongguo.watch.player.PlayerTopChromeFit
 import com.hongguo.watch.player.PlayerVolumeControl
 import com.hongguo.watch.player.ScreenOffPlaybackPolicy
@@ -830,36 +829,7 @@ class PlayerActivity : WatchDisplayActivity() {
             bottomSidePad,
             bottomSafe,
         )
-        val available = resources.displayMetrics.widthPixels - bottomSidePad * 2
-        // Leave space for all five actions when large UI settings narrow the controls row.
-        val compact = available < WatchUi.dp(this, 208f)
-        listOf(
-            binding.episodesButton to android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            binding.playPauseButton to resources.getDimensionPixelSize(R.dimen.watch_play_h),
-            binding.speedButton to android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).forEach { (button, normalWidth) ->
-            val params = button.layoutParams as android.widget.LinearLayout.LayoutParams
-            val width = if (compact) 0 else normalWidth
-            val weight = if (compact) 1f else 0f
-            if (params.width != width || params.weight != weight) {
-                params.width = width
-                params.weight = weight
-                button.layoutParams = params
-                if (button is android.widget.TextView) {
-                    val h = WatchUi.dp(this, if (compact) 2f else 10f)
-                    button.setPadding(h, button.paddingTop, h, button.paddingBottom)
-                }
-            }
-        }
-        val iconPad = WatchUi.dp(this, if (compact) 5f else 8f)
-        val playPad = WatchUi.dp(this, if (compact) 6f else 14f)
-        // 竖/横屏均保底宽度，避免底栏 pad 变大时上/下集被压扁
-        val prevNextMin = WatchUi.dp(this, 36f)
-        binding.prevButton.minimumWidth = prevNextMin
-        binding.nextButton.minimumWidth = prevNextMin
-        binding.prevButton.setPadding(iconPad, iconPad, iconPad, iconPad)
-        binding.nextButton.setPadding(iconPad, iconPad, iconPad, iconPad)
-        binding.playPauseButton.setPadding(playPad, playPad, playPad, playPad)
+        applyBottomRoundControlsFit(bottomSidePad)
         val timeRow = binding.timeCurrent.parent as? android.view.View
         timeRow?.setPadding(sidePad, timeRow.paddingTop, sidePad, timeRow.paddingBottom)
         binding.seekBar.setPadding(sidePad, binding.seekBar.paddingTop, sidePad, binding.seekBar.paddingBottom)
@@ -910,14 +880,86 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     /**
-     * 小屏 / 界面缩放：收动作行，横屏钮钉右上并扩大命中，避免被 720p+弹+评论+画面挤出。
+     * 底栏圆形控件：始终 width=height，空间不够整体缩小方寸。
+     * 行：选集 · 上 · 播 · 下 · 横屏；倍速在中区右侧，不占底栏。
+     */
+    private fun applyBottomRoundControlsFit(bottomSidePad: Int) {
+        val density = resources.displayMetrics.density
+        val available = (resources.displayMetrics.widthPixels - bottomSidePad * 2).coerceAtLeast(0)
+        val spec = PlayerRoundControlsFit.fit(availablePx = available, density = density)
+
+        fun setSquareNoWeight(view: View, size: Int, pad: Int) {
+            val lp = view.layoutParams as? LinearLayout.LayoutParams ?: return
+            if (lp.width != size || lp.height != size || lp.weight != 0f) {
+                lp.width = size
+                lp.height = size
+                lp.weight = 0f
+                view.layoutParams = lp
+            }
+            view.minimumWidth = size
+            view.minimumHeight = size
+            view.setPadding(pad, pad, pad, pad)
+        }
+
+        setSquareNoWeight(binding.playPauseButton, spec.playSizePx, spec.playPadPx)
+        setSquareNoWeight(binding.episodesButton, spec.pillSizePx, spec.pillPadHPx)
+        setSquareNoWeight(binding.rotateButton, spec.pillSizePx, spec.iconPadPx)
+
+        // 上/下集：可吃剩余宽，高度与最小宽同档，避免压扁
+        listOf(binding.prevButton, binding.nextButton).forEach { button ->
+            val lp = button.layoutParams as? LinearLayout.LayoutParams ?: return@forEach
+            if (lp.height != spec.prevNextMinPx || lp.weight != 1f) {
+                lp.height = spec.prevNextMinPx
+                lp.width = 0
+                lp.weight = 1f
+                button.layoutParams = lp
+            }
+            button.minimumWidth = spec.prevNextMinPx
+            button.minimumHeight = spec.prevNextMinPx
+            button.setPadding(spec.iconPadPx, spec.iconPadPx, spec.iconPadPx, spec.iconPadPx)
+        }
+
+        // 中区侧控（锁/倍速）+ 解锁：偏小正方形，不抢画面
+        applyMidSideControlsFit()
+    }
+
+    /** 左锁 / 右倍速 / 解锁：紧凑 34dp 方控（低于旧 48dp）。 */
+    private fun applyMidSideControlsFit() {
+        val size = WatchUi.dp(this, 34f)
+        val iconPad = WatchUi.dp(this, 7f)
+        listOf(binding.lockButton, binding.unlockButton).forEach { chip ->
+            val lp = chip.layoutParams ?: return@forEach
+            if (lp.width != size || lp.height != size) {
+                lp.width = size
+                lp.height = size
+                chip.layoutParams = lp
+            }
+            chip.minimumWidth = size
+            chip.minimumHeight = size
+            chip.setPadding(iconPad, iconPad, iconPad, iconPad)
+        }
+        val speedLp = binding.speedButton.layoutParams as? LinearLayout.LayoutParams
+        if (speedLp != null) {
+            if (speedLp.width != size || speedLp.height != size || speedLp.weight != 0f) {
+                speedLp.width = size
+                speedLp.height = size
+                speedLp.weight = 0f
+                binding.speedButton.layoutParams = speedLp
+            }
+            binding.speedButton.minimumWidth = size
+            binding.speedButton.minimumHeight = size
+            binding.speedButton.setPadding(0, 0, 0, 0)
+            binding.speedButton.textSize = 10f
+        }
+    }
+
+    /**
+     * 小屏 / 界面缩放：收顶栏动作（横屏已改底栏右角，不再预留右上）。
      */
     private fun applyTopChromeFit(topSidePad: Int) {
         val density = resources.displayMetrics.density
         val available = (resources.displayMetrics.widthPixels - topSidePad * 2).coerceAtLeast(0)
         val spec = PlayerTopChromeFit.fit(availablePx = available, density = density)
-
-        binding.topBarActions.setPadding(0, 0, spec.rotateReservePx, 0)
 
         fun sizeSquare(view: View, size: Int) {
             val lp = view.layoutParams ?: return
@@ -968,25 +1010,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.commentsButton.setPadding(iconPad, iconPad, iconPad, iconPad)
         binding.aspectButton.setPadding(iconPad, iconPad, iconPad, iconPad)
         binding.danmakuGlyph.textSize = (spec.actionSizePx / density) * 0.44f
-
-        sizeSquare(binding.rotateButton, spec.rotateSizePx)
-        val rotatePad = (spec.rotateSizePx * 0.19f).roundToInt().coerceAtLeast(WatchUi.dp(this, 4f))
-        binding.rotateButton.setPadding(rotatePad, rotatePad, rotatePad, rotatePad)
-
-        // 右上扩大命中：即使图标贴边/略紧，点右上仍进横屏
-        binding.topBar.post {
-            if (!::binding.isInitialized) return@post
-            val parent = binding.topBar
-            val child = binding.rotateButton
-            val hit = Rect()
-            child.getHitRect(hit)
-            val extra = spec.rotateHitExtraPx
-            hit.left -= extra
-            hit.top -= extra
-            hit.right = parent.width + extra
-            hit.bottom += extra
-            parent.touchDelegate = TouchDelegate(hit, child)
-        }
+        // 清掉旧顶栏横屏 TouchDelegate（若有）
+        binding.topBar.touchDelegate = null
     }
 
     private fun setLocked(value: Boolean) {

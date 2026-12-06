@@ -2,8 +2,8 @@
 package com.hongguo.watch.player
 
 /**
- * 顶栏（返回/标题/清晰度/弹/评论/画面）在小屏 + 界面缩放下的收纳策略。
- * 横屏已改底栏右角、倍速在中区右侧，顶栏不再预留横屏位。
+ * 顶栏（返回/标题/清晰度/弹/评论/⋮）在小屏 + 界面缩放下的收纳策略。
+ * 画面进更多菜单；横屏在底栏右角；倍速在中区右侧。
  */
 object PlayerTopChromeFit {
     data class Spec(
@@ -30,7 +30,7 @@ object PlayerTopChromeFit {
             titleMin: Int,
         ): Int {
             val quality = qualityMin.coerceAtLeast(qualityPad * 2 + dp(28f))
-            val gaps = dp(1f) * 3 // 弹/评论/画面之间
+            val gaps = dp(1f) * 3 // 弹/评论/更多之间
             return back + titleMin + quality + action * 3 + gaps
         }
 

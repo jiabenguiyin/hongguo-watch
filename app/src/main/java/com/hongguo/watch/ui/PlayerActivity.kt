@@ -523,7 +523,7 @@ class PlayerActivity : WatchDisplayActivity() {
             binding.qualityButton,
             binding.danmakuButton,
             binding.commentsButton,
-            binding.aspectButton,
+            binding.moreButton,
             binding.rotateButton,
         )
         for (view in topActions) {
@@ -556,6 +556,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun anyPlayerSheetVisible(): Boolean =
         binding.qualitySheet.visibility == View.VISIBLE ||
             binding.speedSheet.visibility == View.VISIBLE ||
+            binding.moreSheet.visibility == View.VISIBLE ||
             binding.aspectSheet.visibility == View.VISIBLE ||
             binding.episodesSheet.visibility == View.VISIBLE ||
             binding.commentsSheet.visibility == View.VISIBLE
@@ -610,7 +611,11 @@ class PlayerActivity : WatchDisplayActivity() {
             // 点在解锁钮上：真正解锁（空白处只负责显隐）
             setLocked(false)
         }
-        binding.aspectButton.setOnClickListener {
+        binding.moreButton.setOnClickListener {
+            if (locked) return@setOnClickListener
+            openMoreSheet()
+        }
+        binding.moreAspectRow.setOnClickListener {
             if (locked) return@setOnClickListener
             openAspectSheet()
         }
@@ -1005,12 +1010,11 @@ class PlayerActivity : WatchDisplayActivity() {
 
         sizeSquare(binding.danmakuButton, spec.actionSizePx)
         sizeSquare(binding.commentsButton, spec.actionSizePx)
-        sizeSquare(binding.aspectButton, spec.actionSizePx)
+        sizeSquare(binding.moreButton, spec.actionSizePx)
         val iconPad = (spec.actionSizePx * 0.19f).roundToInt().coerceAtLeast(WatchUi.dp(this, 4f))
         binding.commentsButton.setPadding(iconPad, iconPad, iconPad, iconPad)
-        binding.aspectButton.setPadding(iconPad, iconPad, iconPad, iconPad)
+        binding.moreButton.setPadding(iconPad, iconPad, iconPad, iconPad)
         binding.danmakuGlyph.textSize = (spec.actionSizePx / density) * 0.44f
-        // 清掉旧顶栏横屏 TouchDelegate（若有）
         binding.topBar.touchDelegate = null
     }
 
@@ -1424,6 +1428,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.sheetScrim.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.VISIBLE
         binding.speedSheet.visibility = View.GONE
+        binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
@@ -1439,6 +1444,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.sheetScrim.visibility = View.VISIBLE
         binding.speedSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
+        binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
@@ -1448,10 +1454,25 @@ class PlayerActivity : WatchDisplayActivity() {
         showControls(autoHide = false)
     }
 
+    private fun openMoreSheet() {
+        if (locked) return
+        binding.sheetScrim.visibility = View.VISIBLE
+        binding.moreSheet.visibility = View.VISIBLE
+        binding.qualitySheet.visibility = View.GONE
+        binding.speedSheet.visibility = View.GONE
+        binding.aspectSheet.visibility = View.GONE
+        binding.episodesSheet.visibility = View.GONE
+        binding.commentsSheet.visibility = View.GONE
+        setCommentsSheetOpen(false)
+        hideControlsJob?.cancel()
+        showControls(autoHide = false)
+    }
+
     private fun openAspectSheet() {
         if (locked) return
         binding.sheetScrim.visibility = View.VISIBLE
         binding.aspectSheet.visibility = View.VISIBLE
+        binding.moreSheet.visibility = View.GONE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
@@ -1469,6 +1490,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.episodesSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
+        binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -1486,6 +1508,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.commentsSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
+        binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         setCommentsSheetOpen(true)
@@ -1597,6 +1620,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.sheetScrim.visibility = View.GONE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
+        binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
@@ -1626,7 +1650,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.aspectFit.isSelected = resizeMode == VideoResizeMode.FIT
         binding.aspectFill.isSelected = resizeMode == VideoResizeMode.FILL
         binding.aspectStretch.isSelected = resizeMode == VideoResizeMode.STRETCH
-        binding.aspectButton.contentDescription = getString(
+        binding.moreAspectRow.contentDescription = getString(
             when (resizeMode) {
                 VideoResizeMode.FIT -> R.string.aspect_hint_fit
                 VideoResizeMode.FILL -> R.string.aspect_hint_fill

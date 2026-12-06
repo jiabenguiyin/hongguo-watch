@@ -58,9 +58,25 @@ class MainActivity : AppCompatActivity() {
             }
             result.fold(
                 onSuccess = { collected ->
-                    binding.logView.text = collected.summary
+                    val header = if (collected.logcatEmpty) {
+                        "⚠️ logcat 为空（读不到系统崩溃日志）\n" +
+                            "PC 执行：\nadb shell pm grant ${packageName} android.permission.READ_LOGS\n" +
+                            "然后再复现闪退并采集。\n\n"
+                    } else {
+                        ""
+                    }
+                    binding.logView.text = header + collected.summary
+                    if (collected.logcatEmpty) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            R.string.toast_logcat_empty,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                     if (!upload) {
-                        binding.status.setText(R.string.status_done)
+                        binding.status.setText(
+                            if (collected.logcatEmpty) R.string.status_logcat_empty else R.string.status_done,
+                        )
                         busy = false
                         Toast.makeText(
                             this@MainActivity,
@@ -80,8 +96,13 @@ class MainActivity : AppCompatActivity() {
                     }
                     uploadResult.fold(
                         onSuccess = { ok ->
-                            binding.status.text = getString(R.string.status_done) +
-                                " · 已上传 ${ok.uploadedEventCount} 条"
+                            binding.status.text = if (collected.logcatEmpty) {
+                                getString(R.string.status_logcat_empty) +
+                                    " · 已上传 ${ok.uploadedEventCount} 条"
+                            } else {
+                                getString(R.string.status_done) +
+                                    " · 已上传 ${ok.uploadedEventCount} 条"
+                            }
                             binding.logView.append(
                                 "\n\n上传成功 install_id=${collected.installId}\n" +
                                     "事件 ${ok.uploadedEventCount} 条\n" +

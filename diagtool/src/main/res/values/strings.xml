@@ -3,7 +3,7 @@
     <string name="app_name">红果诊断助手</string>
     <string name="title">红果诊断助手</string>
     <string name="subtitle">临时工具 · 采集崩溃现场后上传</string>
-    <string name="hint_steps">用法：先打开红果终端复现闪退，再回本工具点「采集并上传」。</string>
+    <string name="hint_steps">用法：先打开红果终端复现闪退，再回本工具点「采集并上传」。若提示 logcat 空，请 PC：adb shell pm grant com.hongguo.watch.diag android.permission.READ_LOGS</string>
     <string name="btn_collect_upload">采集并上传</string>
     <string name="btn_collect_only">仅采集</string>
     <string name="btn_request_perms">申请权限</string>
@@ -12,4 +12,6 @@
     <string name="status_uploading">上传中…</string>
     <string name="status_done">完成</string>
     <string name="status_failed">失败</string>
+    <string name="status_logcat_empty">完成·但 logcat 空</string>
+    <string name="toast_logcat_empty">logcat 为空：需 PC 执行 pm grant READ_LOGS</string>
 </resources>

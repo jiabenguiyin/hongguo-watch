@@ -1,5 +1,6 @@
 package com.hongguo.watch.diag
 
+import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -7,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
@@ -19,6 +21,8 @@ internal data class CollectResult(
     val eventLines: List<String>,
     val summary: String,
     val reportFile: File,
+    /** true = 所有 logcat 尝试均为空（常见于未授予 READ_LOGS） */
+    val logcatEmpty: Boolean = false,
 )
 
 /**
@@ -56,6 +60,12 @@ internal class DiagCollector(private val context: Context) {
             "target ${BuildConfig.TARGET_APP_ID} NOT installed"
         }
 
+        val readLogsGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_LOGS,
+        ) == PackageManager.PERMISSION_GRANTED
+        val grantCmd = "adb shell pm grant ${context.packageName} android.permission.READ_LOGS"
+
         addEvent(
             "diag_tool_meta",
             JSONObject()
@@ -63,15 +73,23 @@ internal class DiagCollector(private val context: Context) {
                 .put("version_name", BuildConfig.VERSION_NAME)
                 .put("version_code", BuildConfig.VERSION_CODE)
                 .put("purpose", "qq_temp_crash_capture")
-                .put("endpoint", DiagUploadEndpoint.resolve(BuildConfig.DIAG_UPLOAD_URL) ?: ""),
+                .put("endpoint", DiagUploadEndpoint.resolve(BuildConfig.DIAG_UPLOAD_URL) ?: "")
+                .put("read_logs_granted", readLogsGranted)
+                .put("read_logs_grant_cmd", grantCmd),
         )
+        notes += if (readLogsGranted) {
+            "READ_LOGS=granted"
+        } else {
+            "READ_LOGS=DENIED — 需 PC: $grantCmd"
+        }
 
-        // logcat：优先过滤崩溃相关；再补一段全量尾部
-        val crashLog = shellCapture(
-            listOf(
+        // 多种 logcat 尝试：filtered → crash buffer → 无过滤尾部 → 全 buffer
+        val logAttempts = listOf(
+            "logcat_crash" to listOf(
                 "logcat", "-d", "-v", "threadtime",
                 "*:S",
                 "AndroidRuntime:E",
+                "FATAL:E",
                 "libc:F",
                 "DEBUG:I",
                 "ActivityManager:I",
@@ -80,17 +98,57 @@ internal class DiagCollector(private val context: Context) {
                 "NativeAbi:I",
                 "hongguo:V",
             ),
-            maxChars = 180_000,
+            "logcat_buf_crash" to listOf(
+                "logcat", "-b", "crash", "-d", "-v", "threadtime", "-t", "800",
+            ),
+            "logcat_tail" to listOf(
+                "logcat", "-d", "-v", "threadtime", "-t", "2500",
+            ),
+            "logcat_all_buffers" to listOf(
+                "logcat", "-b", "all", "-d", "-v", "threadtime", "-t", "1500",
+            ),
         )
-        notes += chunkText(events, "logcat_crash", crashLog.text, "logcat_crash")
-        if (crashLog.error != null) notes += "logcat_crash err=${crashLog.error}"
+        var anyLogcatChars = 0
+        val logcatAttemptNotes = ArrayList<String>(logAttempts.size)
+        for ((name, cmd) in logAttempts) {
+            val out = shellCapture(cmd, maxChars = if (name == "logcat_tail") 220_000 else 180_000)
+            val note = chunkText(events, name, out.text, name)
+            notes += note
+            logcatAttemptNotes += note
+            if (out.error != null) notes += "$name err=${out.error}"
+            anyLogcatChars += out.text.trim().length
+            // 权限拒绝常见文案
+            if (out.text.contains("Permission denied", ignoreCase = true) ||
+                out.error?.contains("Permission", ignoreCase = true) == true
+            ) {
+                notes += "$name PERMISSION_DENIED"
+            }
+        }
 
-        val fullLog = shellCapture(
-            listOf("logcat", "-d", "-v", "threadtime", "-t", "2500"),
-            maxChars = 220_000,
-        )
-        notes += chunkText(events, "logcat_tail", fullLog.text, "logcat_tail")
-        if (fullLog.error != null) notes += "logcat_tail err=${fullLog.error}"
+        val logcatEmpty = anyLogcatChars == 0
+        if (logcatEmpty) {
+            notes += "!!! LOGCAT_EMPTY !!! 无系统日志；侧载 App 默认读不到其它进程。请 PC 执行："
+            notes += grantCmd
+            notes += "然后重新：复现闪退 → 采集并上传"
+            addEvent(
+                "logcat_status",
+                JSONObject()
+                    .put("empty", true)
+                    .put("loud", true)
+                    .put("read_logs_granted", readLogsGranted)
+                    .put("hint", "pm grant READ_LOGS required for other-app crash lines")
+                    .put("grant_cmd", grantCmd)
+                    .put("attempts", logcatAttemptNotes.joinToString(" | ").take(240)),
+            )
+        } else {
+            addEvent(
+                "logcat_status",
+                JSONObject()
+                    .put("empty", false)
+                    .put("chars", anyLogcatChars)
+                    .put("read_logs_granted", readLogsGranted),
+            )
+        }
 
         // dumpsys meminfo / package
         val meminfo = shellCapture(
@@ -151,6 +209,11 @@ internal class DiagCollector(private val context: Context) {
             appendLine("hongguo-diagtool report")
             appendLine("time=${System.currentTimeMillis()}")
             appendLine("install_id=$installId")
+            appendLine("read_logs_granted=$readLogsGranted")
+            if (logcatEmpty) {
+                appendLine("!!! LOGCAT_EMPTY !!!")
+                appendLine(grantCmd)
+            }
             appendLine("--- notes ---")
             notes.forEach { appendLine(it) }
             appendLine("--- device ---")
@@ -161,8 +224,6 @@ internal class DiagCollector(private val context: Context) {
             pkg.keys().asSequence().forEach { key ->
                 appendLine("$key=${pkg.opt(key)}")
             }
-            appendLine("--- logcat_crash head ---")
-            appendLine(crashLog.text.take(4_000))
         }
         val reportFile = File(context.filesDir, "last_diag_report.txt")
         reportFile.writeText(report)
@@ -172,6 +233,7 @@ internal class DiagCollector(private val context: Context) {
             eventLines = events,
             summary = notes.joinToString("\n"),
             reportFile = reportFile,
+            logcatEmpty = logcatEmpty,
         )
     }
 

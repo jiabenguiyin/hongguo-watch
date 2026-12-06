@@ -277,21 +277,35 @@ internal class DiagCollector(private val context: Context) {
                     }
                 }
             }
-            // API 24 兼容：短轮询等待，避免永久卡死
+            // API 24–25 无 Process.isAlive() / destroyForcibly()（API 26+）。
+            // 用 exitValue()：未退出抛 IllegalThreadStateException。
             val deadline = System.currentTimeMillis() + 4_000L
-            while (proc.isAlive && System.currentTimeMillis() < deadline) {
+            while (!processHasExited(proc) && System.currentTimeMillis() < deadline) {
                 Thread.sleep(50L)
             }
-            if (proc.isAlive) {
-                proc.destroy()
+            if (!processHasExited(proc)) {
+                runCatching { proc.destroy() }
                 Thread.sleep(100L)
-                if (proc.isAlive) proc.destroyForcibly()
-                return ShellOut(text, "timeout")
+                if (!processHasExited(proc)) {
+                    // 仍挂起：再 destroy；勿调 destroyForcibly（API 26）
+                    runCatching { proc.destroy() }
+                    return ShellOut(text, "timeout")
+                }
             }
-            val code = proc.exitValue()
+            val code = runCatching { proc.exitValue() }.getOrDefault(-1)
             ShellOut(text, if (code == 0 || text.isNotBlank()) null else "exit=$code")
         } catch (error: Exception) {
             ShellOut("", error.javaClass.simpleName + ":" + (error.message ?: "").take(80))
+        }
+    }
+
+    /** minSdk 24 安全：勿用 Process.isAlive()（API 26）。 */
+    private fun processHasExited(proc: Process): Boolean {
+        return try {
+            proc.exitValue()
+            true
+        } catch (_: IllegalThreadStateException) {
+            false
         }
     }
 

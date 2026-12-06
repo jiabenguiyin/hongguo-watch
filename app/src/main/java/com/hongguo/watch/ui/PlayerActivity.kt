@@ -13,11 +13,14 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.graphics.Rect
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -66,6 +69,8 @@ import com.hongguo.watch.player.PlayerGestureArbiter
 import com.hongguo.watch.player.PlayerGestureZones
 import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.PlayerStatusHud
+import com.hongguo.watch.player.PlayerRoundControlsFit
+import com.hongguo.watch.player.PlayerTopChromeFit
 import com.hongguo.watch.player.PlayerVolumeControl
 import com.hongguo.watch.player.ScreenOffPlaybackPolicy
 import com.hongguo.watch.player.VideoAspectHelper
@@ -509,18 +514,20 @@ class PlayerActivity : WatchDisplayActivity() {
 
         binding.gestureLayer.isEnabled = true
         binding.gestureLayer.isClickable = true
-        // 叠层顺序：手势 → 控件栏 → 解锁钮 → sheet（与 XML elevation 一致，防 OEM 重排）
+        // 叠层：手势 → 控件栏 → sheet；锁定态解锁钮压在手势层之上（gestureLayer elevation=1dp 会抢触摸）
         binding.gestureLayer.bringToFront()
         binding.controlsOverlay.bringToFront()
-        binding.unlockButton.bringToFront()
         binding.sheetScrim.bringToFront()
+        if (locked && unlockChipVisible && !anyPlayerSheetVisible()) {
+            ensureUnlockChipInteractive()
+        }
 
         val topActions = listOf(
             binding.backButton,
             binding.qualityButton,
             binding.danmakuButton,
             binding.commentsButton,
-            binding.aspectButton,
+            binding.moreButton,
             binding.rotateButton,
         )
         for (view in topActions) {
@@ -532,14 +539,28 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         if (!locked && controlsVisible) {
             binding.controlsOverlay.visibility = View.VISIBLE
+            // 状态条在 overlay 内，但曾被 inset 回调单独 GONE；回前台时一并拉回。
+            syncStatusHudWithChrome()
         }
         ViewCompat.requestApplyInsets(binding.controlsOverlay)
+    }
+
+    /**
+     * 时间/电量在 controlsOverlay 内，隐藏靠 overlay；此处只在应显示时强制 VISIBLE。
+     * 切勿在 chrome 隐藏时单独 GONE——inset 回调会把条卡住，直到整页重开。
+     */
+    private fun syncStatusHudWithChrome() {
+        if (!::statusHud.isInitialized) return
+        if (!locked && controlsVisible) {
+            statusHud.setVisible(true)
+        }
     }
 
     /** 任一 sheet 可见才允许 scrim 盖住全屏；否则强制收起，避免挡顶栏点击。 */
     private fun anyPlayerSheetVisible(): Boolean =
         binding.qualitySheet.visibility == View.VISIBLE ||
             binding.speedSheet.visibility == View.VISIBLE ||
+            binding.moreSheet.visibility == View.VISIBLE ||
             binding.aspectSheet.visibility == View.VISIBLE ||
             binding.episodesSheet.visibility == View.VISIBLE ||
             binding.commentsSheet.visibility == View.VISIBLE
@@ -594,7 +615,11 @@ class PlayerActivity : WatchDisplayActivity() {
             // 点在解锁钮上：真正解锁（空白处只负责显隐）
             setLocked(false)
         }
-        binding.aspectButton.setOnClickListener {
+        binding.moreButton.setOnClickListener {
+            if (locked) return@setOnClickListener
+            openMoreSheet()
+        }
+        binding.moreAspectRow.setOnClickListener {
             if (locked) return@setOnClickListener
             openAspectSheet()
         }
@@ -813,36 +838,7 @@ class PlayerActivity : WatchDisplayActivity() {
             bottomSidePad,
             bottomSafe,
         )
-        val available = resources.displayMetrics.widthPixels - bottomSidePad * 2
-        // Leave space for all five actions when large UI settings narrow the controls row.
-        val compact = available < WatchUi.dp(this, 208f)
-        listOf(
-            binding.episodesButton to android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            binding.playPauseButton to resources.getDimensionPixelSize(R.dimen.watch_play_h),
-            binding.speedButton to android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).forEach { (button, normalWidth) ->
-            val params = button.layoutParams as android.widget.LinearLayout.LayoutParams
-            val width = if (compact) 0 else normalWidth
-            val weight = if (compact) 1f else 0f
-            if (params.width != width || params.weight != weight) {
-                params.width = width
-                params.weight = weight
-                button.layoutParams = params
-                if (button is android.widget.TextView) {
-                    val h = WatchUi.dp(this, if (compact) 2f else 10f)
-                    button.setPadding(h, button.paddingTop, h, button.paddingBottom)
-                }
-            }
-        }
-        val iconPad = WatchUi.dp(this, if (compact) 5f else 8f)
-        val playPad = WatchUi.dp(this, if (compact) 6f else 14f)
-        // 竖/横屏均保底宽度，避免底栏 pad 变大时上/下集被压扁
-        val prevNextMin = WatchUi.dp(this, 36f)
-        binding.prevButton.minimumWidth = prevNextMin
-        binding.nextButton.minimumWidth = prevNextMin
-        binding.prevButton.setPadding(iconPad, iconPad, iconPad, iconPad)
-        binding.nextButton.setPadding(iconPad, iconPad, iconPad, iconPad)
-        binding.playPauseButton.setPadding(playPad, playPad, playPad, playPad)
+        applyBottomRoundControlsFit(bottomSidePad)
         val timeRow = binding.timeCurrent.parent as? android.view.View
         timeRow?.setPadding(sidePad, timeRow.paddingTop, sidePad, timeRow.paddingBottom)
         binding.seekBar.setPadding(sidePad, binding.seekBar.paddingTop, sidePad, binding.seekBar.paddingBottom)
@@ -873,12 +869,14 @@ class PlayerActivity : WatchDisplayActivity() {
             cornerSafe -> WatchUi.dp(this, 4f)
             else -> WatchUi.dp(this, 2f)
         }
+        val topSidePad = maxOf(sidePad, topExtra)
         binding.topBar.setPadding(
-            maxOf(sidePad, topExtra),
+            topSidePad,
             binding.topBar.paddingTop,
-            maxOf(sidePad, topExtra),
+            topSidePad,
             binding.topBar.paddingBottom,
         )
+        applyTopChromeFit(topSidePad)
         // 解锁芯片靠左：与 midControls 左 padding 对齐
         (binding.unlockButton.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
             lp.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
@@ -886,10 +884,142 @@ class PlayerActivity : WatchDisplayActivity() {
             lp.marginEnd = 0
             binding.unlockButton.layoutParams = lp
         }
-        // 状态条随 controlsOverlay 显隐，不在此强制常驻
-        if (::statusHud.isInitialized) {
-            statusHud.setVisible(!locked && controlsVisible)
+        // 状态条只在 chrome 应显示时拉回 VISIBLE；隐藏交给 overlay，避免单独 GONE 卡住。
+        syncStatusHudWithChrome()
+    }
+
+    /**
+     * 底栏圆形控件：始终 width=height，空间不够整体缩小方寸。
+     * 行：选集 · 上 · 播 · 下 · 横屏；倍速在中区右侧，不占底栏。
+     */
+    private fun applyBottomRoundControlsFit(bottomSidePad: Int) {
+        val density = resources.displayMetrics.density
+        val available = (resources.displayMetrics.widthPixels - bottomSidePad * 2).coerceAtLeast(0)
+        val spec = PlayerRoundControlsFit.fit(availablePx = available, density = density)
+
+        fun setSquareNoWeight(view: View, size: Int, pad: Int) {
+            val lp = view.layoutParams as? LinearLayout.LayoutParams ?: return
+            if (lp.width != size || lp.height != size || lp.weight != 0f) {
+                lp.width = size
+                lp.height = size
+                lp.weight = 0f
+                view.layoutParams = lp
+            }
+            view.minimumWidth = size
+            view.minimumHeight = size
+            view.setPadding(pad, pad, pad, pad)
         }
+
+        setSquareNoWeight(binding.playPauseButton, spec.playSizePx, spec.playPadPx)
+        setSquareNoWeight(binding.episodesButton, spec.pillSizePx, spec.pillPadHPx)
+        setSquareNoWeight(binding.rotateButton, spec.pillSizePx, spec.iconPadPx)
+
+        // 上/下集：可吃剩余宽，高度与最小宽同档，避免压扁
+        listOf(binding.prevButton, binding.nextButton).forEach { button ->
+            val lp = button.layoutParams as? LinearLayout.LayoutParams ?: return@forEach
+            if (lp.height != spec.prevNextMinPx || lp.weight != 1f) {
+                lp.height = spec.prevNextMinPx
+                lp.width = 0
+                lp.weight = 1f
+                button.layoutParams = lp
+            }
+            button.minimumWidth = spec.prevNextMinPx
+            button.minimumHeight = spec.prevNextMinPx
+            button.setPadding(spec.iconPadPx, spec.iconPadPx, spec.iconPadPx, spec.iconPadPx)
+        }
+
+        // 中区侧控（锁/倍速）+ 解锁：偏小正方形，不抢画面
+        applyMidSideControlsFit()
+    }
+
+    /** 左锁 / 右倍速 / 解锁：紧凑 34dp 方控（低于旧 48dp）。 */
+    private fun applyMidSideControlsFit() {
+        val size = WatchUi.dp(this, 34f)
+        val iconPad = WatchUi.dp(this, 7f)
+        listOf(binding.lockButton, binding.unlockButton).forEach { chip ->
+            val lp = chip.layoutParams ?: return@forEach
+            if (lp.width != size || lp.height != size) {
+                lp.width = size
+                lp.height = size
+                chip.layoutParams = lp
+            }
+            chip.minimumWidth = size
+            chip.minimumHeight = size
+            chip.setPadding(iconPad, iconPad, iconPad, iconPad)
+        }
+        val speedLp = binding.speedButton.layoutParams as? LinearLayout.LayoutParams
+        if (speedLp != null) {
+            if (speedLp.width != size || speedLp.height != size || speedLp.weight != 0f) {
+                speedLp.width = size
+                speedLp.height = size
+                speedLp.weight = 0f
+                binding.speedButton.layoutParams = speedLp
+            }
+            binding.speedButton.minimumWidth = size
+            binding.speedButton.minimumHeight = size
+            binding.speedButton.setPadding(0, 0, 0, 0)
+            binding.speedButton.textSize = 10f
+        }
+    }
+
+    /**
+     * 小屏 / 界面缩放：收顶栏动作（横屏已改底栏右角，不再预留右上）。
+     */
+    private fun applyTopChromeFit(topSidePad: Int) {
+        val density = resources.displayMetrics.density
+        val available = (resources.displayMetrics.widthPixels - topSidePad * 2).coerceAtLeast(0)
+        val spec = PlayerTopChromeFit.fit(availablePx = available, density = density)
+
+        fun sizeSquare(view: View, size: Int) {
+            val lp = view.layoutParams ?: return
+            if (lp.width != size || lp.height != size) {
+                lp.width = size
+                lp.height = size
+                view.layoutParams = lp
+            }
+        }
+
+        sizeSquare(binding.backButton, spec.backSizePx)
+        binding.backButton.textSize = (spec.backSizePx / density) * 0.47f
+
+        val titleLp = binding.playerTitle.layoutParams as? LinearLayout.LayoutParams
+        if (titleLp != null) {
+            binding.playerTitle.minimumWidth = spec.titleMinWidthPx
+            val margin = if (spec.titleMinWidthPx == 0) 0 else WatchUi.dp(this, 2f)
+            if (titleLp.marginStart != margin || titleLp.marginEnd != margin) {
+                titleLp.marginStart = margin
+                titleLp.marginEnd = margin
+                binding.playerTitle.layoutParams = titleLp
+            }
+            binding.playerTitle.visibility =
+                if (spec.titleMinWidthPx == 0 && available < WatchUi.dp(this, 200f)) {
+                    View.GONE
+                } else {
+                    View.VISIBLE
+                }
+        }
+
+        val qualityLp = binding.qualityButton.layoutParams
+        if (qualityLp != null && qualityLp.height != spec.actionSizePx) {
+            qualityLp.height = spec.actionSizePx
+            binding.qualityButton.layoutParams = qualityLp
+        }
+        binding.qualityButton.minWidth = spec.qualityMinWidthPx
+        binding.qualityButton.setPadding(
+            spec.qualityPadHPx,
+            binding.qualityButton.paddingTop,
+            spec.qualityPadHPx,
+            binding.qualityButton.paddingBottom,
+        )
+
+        sizeSquare(binding.danmakuButton, spec.actionSizePx)
+        sizeSquare(binding.commentsButton, spec.actionSizePx)
+        sizeSquare(binding.moreButton, spec.actionSizePx)
+        val iconPad = (spec.actionSizePx * 0.19f).roundToInt().coerceAtLeast(WatchUi.dp(this, 4f))
+        binding.commentsButton.setPadding(iconPad, iconPad, iconPad, iconPad)
+        binding.moreButton.setPadding(iconPad, iconPad, iconPad, iconPad)
+        binding.danmakuGlyph.textSize = (spec.actionSizePx / density) * 0.44f
+        binding.topBar.touchDelegate = null
     }
 
     private fun setLocked(value: Boolean) {
@@ -939,15 +1069,61 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun showUnlockChip(autoHide: Boolean) {
         if (!locked) return
         unlockChipVisible = true
-        binding.unlockButton.visibility = View.VISIBLE
+        ensureUnlockChipInteractive()
         if (autoHide) scheduleHideUnlockChip() else hideUnlockJob?.cancel()
     }
 
     private fun hideUnlockChip() {
         unlockChipVisible = false
         binding.unlockButton.visibility = View.GONE
+        binding.playerRoot.touchDelegate = null
         hideUnlockJob?.cancel()
         hideUnlockJob = null
+    }
+
+    /**
+     * 解锁钮须可点：gestureLayer elevation=1dp 会盖住无 elevation 的兄弟；
+     * 收小到 34dp 后扩大命中，避免只看见点不着。
+     */
+    private fun ensureUnlockChipInteractive() {
+        if (!::binding.isInitialized || !locked) return
+        val chip = binding.unlockButton
+        chip.visibility = View.VISIBLE
+        chip.isEnabled = true
+        chip.isClickable = true
+        chip.isFocusable = true
+        chip.elevation = WatchUi.dp(this, 6f).toFloat()
+        chip.bringToFront()
+        binding.playerRoot.post {
+            if (!::binding.isInitialized || !locked || !unlockChipVisible) return@post
+            expandUnlockTouchDelegate()
+        }
+    }
+
+    private fun expandUnlockTouchDelegate() {
+        val parent = binding.playerRoot
+        val child = binding.unlockButton
+        val hit = Rect()
+        child.getHitRect(hit)
+        val extra = WatchUi.dp(this, 14f)
+        hit.left = (hit.left - extra).coerceAtLeast(0)
+        hit.top = (hit.top - extra).coerceAtLeast(0)
+        hit.right = (hit.right + extra).coerceAtMost(parent.width)
+        hit.bottom = (hit.bottom + extra).coerceAtMost(parent.height)
+        parent.touchDelegate = TouchDelegate(hit, child)
+    }
+
+    /** 手势层坐标是否落在解锁钮（含扩大边）内。 */
+    private fun isWithinUnlockHit(event: MotionEvent): Boolean {
+        val chip = binding.unlockButton
+        if (chip.visibility != View.VISIBLE) return false
+        val extra = WatchUi.dp(this, 14f).toFloat()
+        val layer = binding.gestureLayer
+        val left = chip.left - layer.left - extra
+        val top = chip.top - layer.top - extra
+        val right = chip.right - layer.left + extra
+        val bottom = chip.bottom - layer.top + extra
+        return event.x in left..right && event.y in top..bottom
     }
 
     private fun scheduleHideUnlockChip() {
@@ -990,7 +1166,14 @@ class PlayerActivity : WatchDisplayActivity() {
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 touchDownTime = null
-                if (action == MotionEvent.ACTION_UP && !tapCancelled) binding.gestureLayer.performClick()
+                if (action == MotionEvent.ACTION_UP && !tapCancelled) {
+                    // 兜底：部分机型 elevation/叠层异常时手势层仍吃到解锁区触摸
+                    if (unlockChipVisible && isWithinUnlockHit(event)) {
+                        setLocked(false)
+                    } else {
+                        binding.gestureLayer.performClick()
+                    }
+                }
             }
             return true
         }
@@ -1086,8 +1269,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 binding.brightnessMeter.visibility = View.VISIBLE
             }
             GestureMode.VOLUME -> {
-                // 下限 1%：系统 STREAM 一档常约 6–7%，卧看仍偏响；用播放器增益细调。
-                // 不把手势接到 0%（静音留给系统/硬键），对齐亮度可到 0% 的卧看诉求。
+                // 下限 0% 静音：系统 STREAM 一档常约 6–7%，用手势拆增益可细调到静音。
                 val next = PlayerVolumeControl.clampFraction(
                     volumeStart - dy / playerContentHeight(),
                 )
@@ -1243,7 +1425,7 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    /** @return UI 百分比 1…100 */
+    /** @return UI 百分比 0…100（0 = 静音） */
     private fun applyVolumeFraction(fraction: Float): Int {
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val applied = PlayerVolumeControl.resolve(fraction, max)
@@ -1271,6 +1453,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.controlsOverlay.visibility = View.VISIBLE
         binding.miniProgress.visibility = View.GONE
         binding.seasonBanner.visibility = if (nextSeasonWork != null) View.VISIBLE else View.GONE
+        // 状态条可能在 chrome 隐藏期间被 inset 回调设为 GONE，唤出时必须拉回。
+        syncStatusHudWithChrome()
         if (autoHide) scheduleHideControls() else hideControlsJob?.cancel()
     }
 
@@ -1281,6 +1465,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.controlsOverlay.visibility = View.GONE
         binding.seasonBanner.visibility = View.GONE
         binding.miniProgress.visibility = if (locked) View.GONE else View.VISIBLE
+        // 不单独 GONE 状态条：随 overlay 隐藏即可；避免再显时条仍 GONE。
         hideControlsJob?.cancel()
         updateSeekUi()
     }
@@ -1300,6 +1485,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.sheetScrim.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.VISIBLE
         binding.speedSheet.visibility = View.GONE
+        binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
@@ -1315,6 +1501,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.sheetScrim.visibility = View.VISIBLE
         binding.speedSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
+        binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
@@ -1324,10 +1511,25 @@ class PlayerActivity : WatchDisplayActivity() {
         showControls(autoHide = false)
     }
 
+    private fun openMoreSheet() {
+        if (locked) return
+        binding.sheetScrim.visibility = View.VISIBLE
+        binding.moreSheet.visibility = View.VISIBLE
+        binding.qualitySheet.visibility = View.GONE
+        binding.speedSheet.visibility = View.GONE
+        binding.aspectSheet.visibility = View.GONE
+        binding.episodesSheet.visibility = View.GONE
+        binding.commentsSheet.visibility = View.GONE
+        setCommentsSheetOpen(false)
+        hideControlsJob?.cancel()
+        showControls(autoHide = false)
+    }
+
     private fun openAspectSheet() {
         if (locked) return
         binding.sheetScrim.visibility = View.VISIBLE
         binding.aspectSheet.visibility = View.VISIBLE
+        binding.moreSheet.visibility = View.GONE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
@@ -1345,6 +1547,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.episodesSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
+        binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -1362,6 +1565,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.commentsSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
+        binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         setCommentsSheetOpen(true)
@@ -1473,6 +1677,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.sheetScrim.visibility = View.GONE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
+        binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
@@ -1502,7 +1707,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.aspectFit.isSelected = resizeMode == VideoResizeMode.FIT
         binding.aspectFill.isSelected = resizeMode == VideoResizeMode.FILL
         binding.aspectStretch.isSelected = resizeMode == VideoResizeMode.STRETCH
-        binding.aspectButton.contentDescription = getString(
+        binding.moreAspectRow.contentDescription = getString(
             when (resizeMode) {
                 VideoResizeMode.FIT -> R.string.aspect_hint_fit
                 VideoResizeMode.FILL -> R.string.aspect_hint_fill

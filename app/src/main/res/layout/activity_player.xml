@@ -218,16 +218,17 @@
         android:textSize="@dimen/watch_meta"
         android:visibility="gone" />
 
-    <!-- 锁定：左侧小解锁钮（与 lock 同侧），不盖画面；手势由代码吞掉 -->
+    <!-- 锁定：左侧小解锁钮；elevation 须高于 gestureLayer(1dp)，否则点到的是手势层 -->
     <ImageButton
         android:id="@+id/unlockButton"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
         android:layout_gravity="start|center_vertical"
         android:layout_marginStart="14dp"
         android:background="@drawable/bg_lock_chip"
         android:contentDescription="@string/cd_unlock"
-        android:padding="11dp"
+        android:elevation="6dp"
+        android:padding="7dp"
         android:scaleType="centerInside"
         android:src="@drawable/ic_unlock"
         android:visibility="gone" />
@@ -299,11 +300,12 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- 表盘顶栏：图标略收，给评论气泡挤位；480p 仍可读，勿换行/裁角 -->
+            <!-- 表盘顶栏：返回/标题/清晰度/弹/评论/⋮；画面进更多；横屏底右角；倍速中区右。 -->
             <LinearLayout
                 android:id="@+id/topBar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:clipChildren="false"
                 android:gravity="center_vertical"
                 android:minHeight="@dimen/watch_top_h"
                 android:orientation="horizontal"
@@ -332,6 +334,7 @@
                     android:focusable="true"
                     android:focusableInTouchMode="true"
                     android:marqueeRepeatLimit="marquee_forever"
+                    android:minWidth="0dp"
                     android:singleLine="true"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta"
@@ -384,7 +387,7 @@
                         android:visibility="gone" />
                 </FrameLayout>
 
-                <!-- 分集评论：icon-only 气泡，夹在「弹」与 PiP 之间；与 PiP 同视觉权重 -->
+                <!-- 分集评论：icon-only 气泡，夹在「弹」与画面之间 -->
                 <ImageButton
                     android:id="@+id/commentsButton"
                     android:layout_width="32dp"
@@ -404,31 +407,21 @@
                     android:visibility="gone"
                     android:text="@string/cache_action" />
 
+                <!-- 更多 ⋮：溢出动作（缩放/画面等）；勿再往顶栏硬塞 -->
                 <ImageButton
-                    android:id="@+id/aspectButton"
+                    android:id="@+id/moreButton"
                     android:layout_width="32dp"
                     android:layout_height="32dp"
                     android:layout_marginStart="1dp"
                     android:background="@drawable/bg_control_button"
-                    android:contentDescription="@string/cd_aspect"
+                    android:contentDescription="@string/cd_more"
                     android:padding="6dp"
                     android:scaleType="centerInside"
-                    android:src="@drawable/ic_aspect" />
-
-                <ImageButton
-                    android:id="@+id/rotateButton"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="1dp"
-                    android:background="@drawable/bg_control_button"
-                    android:contentDescription="@string/cd_rotate"
-                    android:padding="6dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_rotate" />
+                    android:src="@drawable/ic_more_vert" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 中区：仅左侧锁定；空白由手势层接收。评论入口在顶栏靠「弹」。 -->
+        <!-- 中区：左锁定 · 右倍速（对称）；空白由手势层接收。 -->
         <LinearLayout
             android:id="@+id/midControls"
             android:layout_width="match_parent"
@@ -438,13 +431,14 @@
             android:orientation="horizontal"
             android:paddingHorizontal="10dp">
 
+            <!-- 中区侧控偏小：不抢画面；保持正方形 -->
             <ImageButton
                 android:id="@+id/lockButton"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:background="@drawable/bg_lock_chip"
                 android:contentDescription="@string/cd_lock"
-                android:padding="11dp"
+                android:padding="7dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_lock" />
 
@@ -453,6 +447,18 @@
                 android:layout_height="0dp"
                 android:layout_weight="1" />
 
+            <TextView
+                android:id="@+id/speedButton"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_lock_chip"
+                android:contentDescription="@string/cd_speed"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="1.0x"
+                android:textColor="@color/text_primary"
+                android:textSize="10sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- 底栏贴物理底边；paddingBottom 由代码清零，圆角安全边只垫 bottomButtons -->
@@ -514,7 +520,7 @@
                     android:textSize="@dimen/watch_meta" />
             </LinearLayout>
 
-            <!-- 稿面：选集 · 上集 · 红圆播放 · 下集 · 倍速 -->
+            <!-- 稿面：选集 · 上集 · 红圆播放 · 下集 · 横屏（右下角）；倍速在中区右侧 -->
             <LinearLayout
                 android:id="@+id/bottomButtons"
                 android:layout_width="match_parent"
@@ -524,14 +530,14 @@
                 android:paddingHorizontal="8dp"
                 android:paddingTop="4dp">
 
+                <!-- 圆形控件：默认正方形；窄屏由 PlayerRoundControlsFit 等比缩小，勿用 weight 只拉宽 -->
                 <TextView
                     android:id="@+id/episodesButton"
-                    android:layout_width="wrap_content"
+                    android:layout_width="36dp"
                     android:layout_height="36dp"
                     android:background="@drawable/bg_player_pill"
                     android:gravity="center"
-                    android:minWidth="52dp"
-                    android:paddingHorizontal="10dp"
+                    android:paddingHorizontal="4dp"
                     android:text="@string/episodes"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta" />
@@ -545,6 +551,7 @@
                     android:background="@android:color/transparent"
                     android:contentDescription="@string/cd_prev"
                     android:minWidth="36dp"
+                    android:minHeight="36dp"
                     android:padding="8dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_prev" />
@@ -570,23 +577,21 @@
                     android:background="@android:color/transparent"
                     android:contentDescription="@string/cd_next"
                     android:minWidth="36dp"
+                    android:minHeight="36dp"
                     android:padding="8dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_next" />
 
-                <TextView
-                    android:id="@+id/speedButton"
-                    android:layout_width="wrap_content"
+                <!-- 横屏/全屏：底栏右角，正方形；圆角安全边由 bottomButtons padding 承担 -->
+                <ImageButton
+                    android:id="@+id/rotateButton"
+                    android:layout_width="36dp"
                     android:layout_height="36dp"
                     android:background="@drawable/bg_player_pill"
-                    android:contentDescription="@string/cd_speed"
-                    android:gravity="center"
-                    android:minWidth="48dp"
-                    android:paddingHorizontal="10dp"
-                    android:text="1.0x"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_meta"
-                    android:textStyle="bold" />
+                    android:contentDescription="@string/cd_rotate"
+                    android:padding="6dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_rotate" />
 
                 <!-- 兼容旧绑定：隐藏 speedLabel -->
                 <TextView
@@ -684,6 +689,57 @@
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 顶栏更多：手表精简列表，首项缩放/画面；后续功能往这里加 -->
+        <LinearLayout
+            android:id="@+id/moreSheet"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginHorizontal="18dp"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical"
+            android:padding="10dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/more_sheet_title"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/watch_body"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/moreAspectRow"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_control_button"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="10dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:contentDescription="@null"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_aspect" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:text="@string/more_aspect"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body" />
             </LinearLayout>
         </LinearLayout>
 

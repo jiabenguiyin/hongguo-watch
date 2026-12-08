@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/splashRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_splash_atmosphere"
+    android:contentDescription="@string/splash_a11y">
+
+    <com.hongguo.watch.ui.SplashRingView
+        android:id="@+id/splashRing"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="center"
+        android:layout_margin="@dimen/splash_ring_margin" />
+
+    <LinearLayout
+        android:id="@+id/splashBrandGroup"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingHorizontal="@dimen/splash_content_pad_h">
+
+        <FrameLayout
+            android:layout_width="@dimen/splash_mark_halo"
+            android:layout_height="@dimen/splash_mark_halo"
+            android:layout_gravity="center_horizontal">
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_splash_mark_glow" />
+
+            <ImageView
+                android:id="@+id/splashMark"
+                android:layout_width="@dimen/splash_mark_size"
+                android:layout_height="@dimen/splash_mark_size"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:importantForAccessibility="no"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_splash_mark" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/splashTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/splash_title_gap"
+            android:ellipsize="none"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:text="@string/app_name"
+            android:textColor="#FFFFFF"
+            android:textSize="@dimen/splash_title_size"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/splashSubtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/splash_subtitle_gap"
+            android:ellipsize="none"
+            android:includeFontPadding="false"
+            android:letterSpacing="0.10"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:text="@string/splash_subtitle"
+            android:textColor="@color/splash_subtitle"
+            android:textSize="@dimen/splash_subtitle_size" />
+    </LinearLayout>
+</FrameLayout>

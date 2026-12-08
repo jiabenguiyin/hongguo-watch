@@ -1,26 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Watch-side series 剧评：匿名只读；contour 对齐分集评论 list，group_id=seriesId。
+// 条目复用 [EpisodeComment]，UI 与分集评论同一套（头像/表情/附图/日期/登录后赞）。
 package com.hongguo.watch.upstream
 
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 整剧剧评条目（只读；可带评分，无写接口）。 */
-data class SeriesReview(
-    val id: String,
-    val author: String,
-    val content: String,
-    /** Unix 秒；0 表示未知。 */
-    val createdEpochSec: Long,
-    /** 1–10 评分；0=无。 */
-    val rating: Double = 0.0,
-    val avatarUrl: String = "",
-)
-
 data class SeriesReviewPage(
     val seriesId: String,
     val total: Long,
-    val items: List<SeriesReview>,
+    val items: List<EpisodeComment>,
     val nextCursor: String,
     val hasMore: Boolean,
     /** true=本页来自分集评论兜底（整剧页为空时）。 */
@@ -77,15 +66,7 @@ class SeriesReviews(
                 page = SeriesReviewPage(
                     seriesId = series,
                     total = episodePage.total,
-                    items = episodePage.items.map {
-                        SeriesReview(
-                            id = it.id,
-                            author = it.author,
-                            content = it.content,
-                            createdEpochSec = it.createdEpochSec,
-                            avatarUrl = it.avatarUrl,
-                        )
-                    },
+                    items = episodePage.items,
                     nextCursor = "",
                     hasMore = false,
                     fromEpisodeFallback = true,
@@ -138,7 +119,7 @@ class SeriesReviews(
                 }
             }
             val rows = data.optJSONArray("data_list") ?: JSONArray()
-            val items = mutableListOf<SeriesReview>()
+            val items = mutableListOf<EpisodeComment>()
             val seen = mutableSetOf<String>()
             for (i in 0 until minOf(rows.length(), 100)) {
                 val row = rows.optJSONObject(i)?.optJSONObject("comment") ?: continue
@@ -149,23 +130,34 @@ class SeriesReviews(
                 if (!groupOk || !bookOk) continue
                 if (common.optInt("status", -1) != 1) continue
                 val id = row.optString("comment_id").take(120)
-                val content = EpisodeComments.sanitizeText(
-                    common.optJSONObject("content")?.optString("text").orEmpty(),
-                )
-                if (id.isBlank() || content.isBlank() || !seen.add(id)) continue
+                val contentObj = common.optJSONObject("content")
+                val rawText = contentObj?.optString("text").orEmpty()
+                val stickerOnly = EpisodeComments.isStickerOnlyText(rawText)
+                val media = EpisodeComments.parseMedia(contentObj, stickerOnly)
+                val content =
+                    if (stickerOnly) "" else EpisodeComments.sanitizeText(rawText)
+                if (id.isBlank() ||
+                    (content.isBlank() && media.images.isEmpty() && media.stickers.isEmpty()) ||
+                    !seen.add(id)
+                ) {
+                    continue
+                }
                 val user = common.optJSONObject("user_info")?.optJSONObject("base_info")
-                val rating = readRating(common, expand, row)
-                items += SeriesReview(
+                val digg =
+                    row.optJSONObject("stat")?.optLong("digg_count", 0)?.coerceAtLeast(0) ?: 0L
+                items += EpisodeComment(
                     id = id,
                     author = user?.optString("user_name").orEmpty().trim().take(200)
                         .ifBlank { "用户" },
                     content = content,
                     createdEpochSec = common.optLong("create_timestamp", 0).coerceAtLeast(0),
-                    rating = rating,
                     avatarUrl = user?.optString("user_avatar").orEmpty()
                         .take(4_096)
                         .takeIf { it.startsWith("https://") }
                         .orEmpty(),
+                    images = media.images,
+                    stickers = media.stickers,
+                    diggCount = digg,
                 )
                 if (items.size >= PAGE_SIZE) break
             }
@@ -178,30 +170,16 @@ class SeriesReviews(
             )
         }
 
-        private fun readRating(common: JSONObject, expand: JSONObject, row: JSONObject): Double {
-            for (node in listOf(expand, common, row)) {
-                for (key in listOf("score", "rating", "grade", "star_count", "comment_score")) {
-                    val n = when (val raw = node.opt(key)) {
-                        is Number -> raw.toDouble()
-                        is String -> raw.toDoubleOrNull() ?: continue
-                        else -> continue
-                    }
-                    if (n in 0.5..10.0) return n
-                }
-            }
-            return 0.0
-        }
-
         fun fakePage(seriesId: String = "1234567890123456789", page: Int = 0): SeriesReviewPage {
             val offset = page * PAGE_SIZE
             val items = (0 until PAGE_SIZE).map { i ->
                 val n = offset + i + 1
-                SeriesReview(
+                EpisodeComment(
                     id = "fake-review-$n",
                     author = "观众$n",
-                    content = "这是第 $n 条测试剧评，用于手表列表密度与分页滚动量测。",
+                    content = "这是第 $n 条测试剧评，用于手表列表密度与分页滚动量测。[笑哭]",
                     createdEpochSec = 1_700_000_000L - n * 3_600L,
-                    rating = if (n % 3 == 0) 9.0 else 0.0,
+                    diggCount = if (n % 4 == 0) n.toLong() else 0L,
                 )
             }
             val hasMore = page < 1

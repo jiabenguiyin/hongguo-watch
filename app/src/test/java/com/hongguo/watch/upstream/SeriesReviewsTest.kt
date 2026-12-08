@@ -18,7 +18,9 @@ class SeriesReviewsTest {
         status: Int = 1,
         text: String = "好看",
         name: String = "作者",
-        rating: Double = 0.0,
+        avatar: String = "https://example.com/a.jpg",
+        digg: Long = 0L,
+        images: JSONArray? = null,
     ) =
         JSONObject()
             .put(
@@ -31,25 +33,30 @@ class SeriesReviewsTest {
                             .put("group_id", series)
                             .put("status", status)
                             .put("create_timestamp", 1_700_000_000L)
-                            .put("content", JSONObject().put("text", text))
+                            .put(
+                                "content",
+                                JSONObject()
+                                    .put("text", text)
+                                    .also { c ->
+                                        if (images != null) c.put("image_data_list", images)
+                                    },
+                            )
                             .put(
                                 "user_info",
                                 JSONObject().put(
                                     "base_info",
-                                    JSONObject().put("user_name", name),
+                                    JSONObject()
+                                        .put("user_name", name)
+                                        .put("user_avatar", avatar),
                                 ),
                             ),
                     )
-                    .put(
-                        "expand",
-                        JSONObject()
-                            .put("book_id", series)
-                            .put("score", rating),
-                    ),
+                    .put("expand", JSONObject().put("book_id", series))
+                    .put("stat", JSONObject().put("digg_count", digg)),
             )
 
     @Test
-    fun parseSeriesReviewsWithRating() {
+    fun parseSeriesReviewsWithAvatarDiggAndEmojiText() {
         val series = "1234567890123456789"
         val root = JSONObject()
             .put("code", 0)
@@ -63,13 +70,56 @@ class SeriesReviewsTest {
                             .put("cursor", "")
                             .put("total", 1),
                     )
-                    .put("data_list", JSONArray().put(row(series = series, rating = 9.5))),
+                    .put(
+                        "data_list",
+                        JSONArray().put(
+                            row(
+                                series = series,
+                                text = "好看[笑哭]",
+                                digg = 12L,
+                            ),
+                        ),
+                    ),
             )
         val page = SeriesReviews.parse(root, series, "")
         assertEquals(1, page.items.size)
-        assertEquals(9.5, page.items[0].rating, 0.001)
-        assertEquals("好看", page.items[0].content)
+        assertEquals("好看[笑哭]", page.items[0].content)
+        assertEquals("https://example.com/a.jpg", page.items[0].avatarUrl)
+        assertEquals(12L, page.items[0].diggCount)
         assertFalse(page.hasMore)
+    }
+
+    @Test
+    fun parseSeriesReviewsKeepsImages() {
+        val series = "1234567890123456789"
+        val images =
+            JSONArray().put(
+                JSONObject()
+                    .put("thumb_url", "https://cdn.example/t.webp")
+                    .put("origin_url", "https://cdn.example/o.webp"),
+            )
+        val root = JSONObject()
+            .put("code", 0)
+            .put(
+                "data",
+                JSONObject()
+                    .put(
+                        "common_list_info",
+                        JSONObject()
+                            .put("has_more", false)
+                            .put("cursor", "")
+                            .put("total", 1),
+                    )
+                    .put(
+                        "data_list",
+                        JSONArray().put(row(series = series, text = "附图", images = images)),
+                    ),
+            )
+        val page = SeriesReviews.parse(root, series, "")
+        assertEquals(1, page.items.size)
+        assertEquals(1, page.items[0].images.size)
+        assertEquals("https://cdn.example/t.webp", page.items[0].images[0].thumbUrl)
+        assertEquals("https://cdn.example/o.webp", page.items[0].images[0].fullUrl)
     }
 
     @Test

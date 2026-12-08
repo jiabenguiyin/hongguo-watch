@@ -556,4 +556,56 @@
                 android:visibility="gone" />
         </FrameLayout>
     </LinearLayout>
+
+    <!-- 剧评附图全屏预览：点缩略图打开，点空白/关闭；盖住剧评 sheet -->
+    <FrameLayout
+        android:id="@+id/reviewImageViewer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#E6000000"
+        android:clickable="true"
+        android:elevation="40dp"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/reviewImageFull"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/cd_comment_image"
+            android:padding="8dp"
+            android:scaleType="fitCenter" />
+
+        <ProgressBar
+            android:id="@+id/reviewImageLoading"
+            style="?android:attr/progressBarStyle"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_gravity="center"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/reviewImageError"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:padding="12dp"
+            android:text="@string/comment_image_load_failed"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/watch_body"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/reviewImageClose"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="10dp"
+            android:background="@drawable/bg_control_button"
+            android:contentDescription="@string/cd_comment_image_close"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_close"
+            android:tint="@color/text_primary" />
+    </FrameLayout>
 </FrameLayout>

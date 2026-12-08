@@ -1000,10 +1000,9 @@ class DetailActivity : WatchDisplayActivity() {
             try {
                 if (like) {
                     val nextDigged = !snapshot.userDigged
-                    redfruitAccount.diggNovelComment(
+                    redfruitAccount.agreePlayletComment(
                         commentId = snapshot.id,
-                        bookId = seriesId,
-                        digg = nextDigged,
+                        agree = nextDigged,
                     )
                     reviewAdapter.patch(snapshot.id) { row ->
                         val count =
@@ -1020,10 +1019,9 @@ class DetailActivity : WatchDisplayActivity() {
                     }
                 } else {
                     if (snapshot.userDigged) {
-                        redfruitAccount.diggNovelComment(
+                        redfruitAccount.agreePlayletComment(
                             commentId = snapshot.id,
-                            bookId = seriesId,
-                            digg = false,
+                            agree = false,
                         )
                     }
                     reviewAdapter.patch(snapshot.id) { row ->

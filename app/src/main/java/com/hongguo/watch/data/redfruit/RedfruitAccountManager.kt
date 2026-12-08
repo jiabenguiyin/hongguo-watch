@@ -169,7 +169,7 @@ internal class RedfruitAccountManager(
     }
 
     /**
-     * 剧评/分集评论点赞或取消。需已登录红果账号。
+     * 分集评论点赞或取消（account digg API）。需已登录红果账号。
      * @param digg true=点赞，false=取消点赞（踩掉已赞时也走取消）。
      */
     suspend fun diggNovelComment(
@@ -183,6 +183,23 @@ internal class RedfruitAccountManager(
         }
         withContext(Dispatchers.IO) {
             cloud.diggNovelComment(credentials, commentId, bookId, digg = digg)
+        }
+    }
+
+    /**
+     * 剧评点赞或取消（commentapi `do_action` Agree）。需已登录红果账号。
+     * @param agree true=点赞，false=取消点赞。
+     */
+    suspend fun agreePlayletComment(
+        commentId: String,
+        agree: Boolean,
+    ) {
+        val credentials = session ?: throw RedfruitCloudException("请先登录红果账号", authenticationRejected = true)
+        if (mutableStatus.value.needsInitialMergeChoice) {
+            throw RedfruitCloudException("请先完成登录合并选择")
+        }
+        withContext(Dispatchers.IO) {
+            cloud.agreePlayletComment(credentials, commentId, agree = agree)
         }
     }
 

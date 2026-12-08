@@ -216,10 +216,12 @@ class EpisodeComments(
             )
         }
 
+        /**
+         * 保留 `[笑哭]` 短码给评论区 [com.hongguo.watch.ui.CommentEmoji] 渲官方贴图；
+         * 不做 Unicode 替换（弹幕 Canvas 仍走 [DanmakuEmoji.displayText]）。
+         */
         fun sanitizeText(raw: String): String =
-            DanmakuEmoji.displayText(
-                raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " "),
-            )
+            raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " ")
                 .replace(Regex("\\s{2,}"), " ")
                 .trim()
                 .take(MAX_TEXT_LEN)

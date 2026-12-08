@@ -17,7 +17,7 @@ import com.hongguo.watch.upstream.RelativeCommentTime
 
 /**
  * 分集评论只读列表（靠拢官方排版）：
- * 头像 | 昵称 / 正文(短码→Unicode) / 贴纸图 / 附图 / 日期 |（登录后）点赞展示。
+ * 头像 | 昵称 / 正文(短码→官方贴图) / 贴纸图 / 附图 / 日期 |（登录后）点赞展示。
  * 未登录不展示赞/踩；不展示「回复」；点附图可看原图。
  */
 class EpisodeCommentAdapter(
@@ -108,7 +108,10 @@ class EpisodeCommentAdapter(
             binding.commentBody.visibility = if (hasText) View.VISIBLE else View.GONE
             if (hasText) {
                 binding.commentBody.maxLines = if (open) Int.MAX_VALUE else COLLAPSED_LINES
-                binding.commentBody.text = item.content
+                val emojiSize =
+                    (binding.commentBody.textSize * 1.15f).toInt().coerceIn(EMOJI_MIN_PX, EMOJI_MAX_PX)
+                binding.commentBody.text =
+                    CommentEmoji.spannable(binding.root.context, item.content, emojiSize)
                 binding.commentBody.setOnClickListener {
                     if (item.id in expanded) expanded.remove(item.id) else expanded.add(item.id)
                     notifyItemChanged(bindingAdapterPosition)
@@ -216,6 +219,8 @@ class EpisodeCommentAdapter(
 
     companion object {
         private const val COLLAPSED_LINES = 5
+        private const val EMOJI_MIN_PX = 14
+        private const val EMOJI_MAX_PX = 28
         private const val THUMB_DP = 56f
         private const val AVATAR_PX = 84
         private const val STICKER_W_PX = 288

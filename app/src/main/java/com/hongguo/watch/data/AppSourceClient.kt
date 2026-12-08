@@ -3,7 +3,6 @@ package com.hongguo.watch.data
 import android.content.Context
 import android.os.SystemClock
 import com.hongguo.watch.data.model.CatalogPage
-import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.HomeCategory
 import com.hongguo.watch.data.model.RelatedWork
 import com.hongguo.watch.data.model.SearchPage
@@ -378,23 +377,81 @@ class AppSourceClient(
         val id = seriesId.trim()
         require(SERIES_ID.matches(id)) { "无效剧集 ID" }
         ensureDevice()
+        // 主路径：video_detail/v1（2026-12-07 探针同身份下稳定有分集体；preload 全空）
         return try {
-            fetchDetailFromMultiVideo(id)
+            fetchDetailFromVideoDetail(id)
         } catch (primary: Exception) {
             if (!BookapiDirectoryDetailParser.shouldUseDirectoryFallback(primary)) throw primary
-            PlayerDiagLog.w("multi_video_detail unavailable → bookapi directory (${primary.message})")
+            PlayerDiagLog.w("video_detail unavailable → bookapi directory (${primary.message})")
             try {
                 fetchDetailFromBookapiDirectory(id)
-            } catch (fallback: Exception) {
-                fallback.addSuppressed(primary)
-                throw fallback
+            } catch (directory: Exception) {
+                // 末位廉价再试旧 preload；不作为主路径
+                PlayerDiagLog.w(
+                    "bookapi directory failed → multi_video_detail/preload last try (${directory.message})",
+                )
+                try {
+                    fetchDetailFromMultiVideo(id)
+                } catch (preload: Exception) {
+                    directory.addSuppressed(primary)
+                    directory.addSuppressed(preload)
+                    throw directory
+                }
             }
         }
     }
 
     /**
-     * 官方详情选集：`POST …/novel/player/multi_video_detail/preload/v1`。
-     * 2026-12-03 起上游常对匿名客户端整端点 HTTP 200 / 0B。
+     * 详情主路径：`POST …/novel/player/video_detail/v1/`。
+     * Body 对齐 openhongguo `SeriesBody`（series_id + biz_param.source=4）；沿用现有 Signer，不嵌 AAR。
+     */
+    private fun fetchDetailFromVideoDetail(id: String): SeriesDetail {
+        val body = JSONObject()
+            .put("series_id", id)
+            .put(
+                "biz_param",
+                JSONObject()
+                    .put("caller_scene", "single_col")
+                    .put("detail_page_version", 0)
+                    .put("from_video_id", "")
+                    .put("need_all_video_definition", false)
+                    .put("need_mp4_align", false)
+                    .put("source", 4)
+                    .put("video_id_type", 1),
+            )
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+
+        var last: Exception? = null
+        for (host in FEED_HOSTS) {
+            try {
+                val signed = signer.sign(
+                    "https://$host/novel/player/video_detail/v1/",
+                    identityQuery(),
+                    body = body,
+                )
+                val text = execute(signed)
+                val root = JSONObject(text)
+                val detail = VideoDetailParser.parseSingle(root, id)
+                PlayerDiagLog.i(
+                    "video_detail ok host=$host seriesId=$id bodyLen=${text.length} " +
+                        "episodes=${detail.episodes.size}",
+                )
+                return detail
+            } catch (e: Exception) {
+                last = e
+                PlayerDiagLog.w(
+                    "video_detail failed host=$host seriesId=$id " +
+                        "store-region=${storeRegionLabel()} err=${e.message}",
+                )
+            }
+        }
+        throw IllegalStateException(last?.message ?: "分集暂时无法加载", last)
+    }
+
+    /**
+     * 末位兜底：`POST …/novel/player/multi_video_detail/preload/v1`。
+     * 2026-12-03 起上游常对匿名客户端整端点 HTTP 200 / 0B；不再作主路径。
      */
     private fun fetchDetailFromMultiVideo(id: String): SeriesDetail {
         val body = JSONObject()
@@ -420,62 +477,11 @@ class AppSourceClient(
             values,
             body = body,
         )
-        val root = JSONObject(execute(signed))
-        if (root.optInt("code", -1) != 0) {
-            throw IllegalStateException("App 分集接口暂不可用（code=${root.optInt("code")})")
-        }
-        val data = root.optJSONObject("data") ?: throw IllegalStateException("分集数据为空")
-        if (!data.has(id)) throw IllegalStateException("返回剧集与请求不一致")
-        val seriesNode = data.optJSONObject(id) ?: throw IllegalStateException("返回剧集与请求不一致")
-        val videoData = seriesNode.optJSONObject("video_data")
-            ?: throw IllegalStateException("无 video_data")
-        val list = videoData.optJSONArray("video_list") ?: JSONArray()
-        if (list.length() == 0) throw IllegalStateException("分集列表为空")
-
-        val title = videoData.str("series_title").ifBlank { "未命名短剧" }
-        val cover = safeCover(
-            videoData.str("series_cover").ifEmpty { videoData.str("cover_url") },
-        )
-        val episodes = ArrayList<Episode>(list.length())
-        for (i in 0 until list.length()) {
-            val item = list.optJSONObject(i) ?: continue
-            val vid = item.str("vid")
-            if (!SERIES_ID.matches(vid)) continue
-            val number = item.optInt("vid_index", i + 1).coerceAtLeast(1)
-            episodes += Episode(
-                id = vid,
-                number = number,
-                title = item.str("title").ifBlank { "第 $number 集" },
-                seriesId = id,
-                seriesTitle = title,
-                cover = safeCover(item.str("cover_url").ifEmpty { cover }),
-            )
-        }
-        if (episodes.isEmpty()) throw IllegalStateException("分集列表为空")
-        episodes.sortBy { it.number }
-
-        // 详情社交收藏数：实测字段 video_data.followed_cnt（非 favorite_cnt）
-        val collectCount = listOf(videoData, seriesNode)
-            .map { CollectCountParser.parse(it) }
-            .firstOrNull { it > 0L }
-            ?: 0L
-
-        return SeriesDetail(
-            series = Series(
-                id = id,
-                title = title,
-                cover = cover,
-                description = videoData.str("series_intro").ifEmpty { videoData.str("video_desc") },
-                episodeCount = episodes.size,
-                source = SeriesSource.APP,
-                collectCount = collectCount,
-            ),
-            episodes = episodes,
-        )
+        return VideoDetailParser.parseKeyed(JSONObject(execute(signed)), id)
     }
 
     /**
-     * bookapi 目录兜底：multi-detail 元数据 + directory/all_items 选集。
+     * bookapi 目录次兜底：multi-detail 元数据 + directory/all_items 选集。
      * live：`item_data_list[].item_id` 可直接取模播放。
      */
     private fun fetchDetailFromBookapiDirectory(id: String): SeriesDetail {
@@ -492,8 +498,16 @@ class AppSourceClient(
                     values,
                 )
                 val root = JSONObject(execute(signed, cookies))
-                if (root.optInt("code", -1) != 0) {
-                    throw IllegalStateException("目录接口暂不可用（code=${root.optInt("code")})")
+                val code = root.optInt("code", -1)
+                val message = root.str("message").ifBlank { root.str("msg") }
+                if (code != 0) {
+                    PlayerDiagLog.w(
+                        "bookapi directory failed code=$code message=${message.ifBlank { "-" }} " +
+                            "host=$host seriesId=$id store-region=${storeRegionLabel(cookies)}",
+                    )
+                    throw IllegalStateException(
+                        "目录接口暂不可用（code=$code message=${message.ifBlank { "-" }}）",
+                    )
                 }
                 val title = meta?.title ?: "未命名短剧"
                 val cover = meta?.cover.orEmpty()
@@ -503,13 +517,32 @@ class AppSourceClient(
                     seriesTitle = title,
                     cover = cover,
                 )
-                if (episodes.isEmpty()) throw IllegalStateException("分集列表为空")
+                if (episodes.isEmpty()) {
+                    PlayerDiagLog.w(
+                        "bookapi directory failed code=$code message=分集列表为空 " +
+                            "host=$host seriesId=$id store-region=${storeRegionLabel(cookies)}",
+                    )
+                    throw IllegalStateException("分集列表为空")
+                }
                 return BookapiDirectoryDetailParser.toSeriesDetail(id, meta, episodes)
             } catch (e: Exception) {
+                if (e.message?.startsWith("目录接口暂不可用") != true &&
+                    e.message != "分集列表为空"
+                ) {
+                    PlayerDiagLog.w(
+                        "bookapi directory failed code=- message=${e.message ?: "-"} " +
+                            "host=$host seriesId=$id store-region=${storeRegionLabel(cookies)}",
+                    )
+                }
                 last = e
             }
         }
         throw IllegalStateException(last?.message ?: "分集目录暂时无法加载", last)
+    }
+
+    /** 登记游客 Cookie 中的 store-region，便于对照空包 / 101104。 */
+    private fun storeRegionLabel(cookies: Map<String, String> = registerCookies()): String {
+        return cookies["store-region"].orEmpty().ifBlank { "-" }
     }
 
     private fun fetchBookapiMultiDetailMeta(

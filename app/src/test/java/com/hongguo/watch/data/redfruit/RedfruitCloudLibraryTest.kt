@@ -202,11 +202,13 @@ class RedfruitCloudLibraryTest {
         val digg = JSONObject(requests[0].bodyText())
         assertEquals("cmt-1001", digg.getString("comment_id"))
         assertEquals("9999999999999999999", digg.getString("book_id"))
-        assertEquals(5, digg.getInt("target_type"))
+        assertEquals(1, digg.getInt("target_type"))
         assertEquals(1, digg.getInt("digg_type"))
-        assertEquals(30, digg.getInt("service_id"))
+        assertFalse(digg.has("service_id"))
         val undigg = JSONObject(requests[1].bodyText())
         assertEquals(3, undigg.getInt("digg_type"))
+        assertEquals(1, undigg.getInt("target_type"))
+        assertFalse(undigg.has("service_id"))
     }
 
     @Test

@@ -38,6 +38,8 @@ object BookapiDirectoryDetailParser {
         val description: String,
         val declaredEpisodeCount: Int,
         val collectCount: Long,
+        val ratingText: String = "",
+        val heatText: String = "",
     )
 
     fun parseMeta(root: JSONObject, seriesId: String): Meta? {
@@ -68,6 +70,8 @@ object BookapiDirectoryDetailParser {
             description = description,
             declaredEpisodeCount = declared,
             collectCount = collectCount,
+            ratingText = DetailSecondaryMeta.ratingText(row),
+            heatText = DetailSecondaryMeta.heatText(row),
         )
     }
 
@@ -134,6 +138,8 @@ object BookapiDirectoryDetailParser {
                 episodeCount = maxOf(withTitle.size, meta?.declaredEpisodeCount ?: 0),
                 source = SeriesSource.APP,
                 collectCount = meta?.collectCount ?: 0L,
+                ratingText = meta?.ratingText.orEmpty(),
+                heatText = meta?.heatText.orEmpty(),
             ),
             episodes = withTitle,
         )

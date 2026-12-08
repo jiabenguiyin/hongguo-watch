@@ -72,6 +72,11 @@
     <string name="detail_meta_ongoing">共%1$d集 · 连载中</string>
     <string name="detail_rating">%1$s分</string>
     <string name="detail_heat">%1$s热度</string>
+    <string name="series_reviews">剧评</string>
+    <string name="series_reviews_empty">暂无剧评</string>
+    <string name="series_reviews_load_failed">加载失败，点按重试</string>
+    <string name="cd_series_reviews">打开剧评</string>
+    <string name="cd_series_reviews_close">关闭剧评</string>
     <string name="episodes_with_total">选集（共%1$d集）</string>
     <string name="episode_order_asc">正序</string>
     <string name="episode_order_desc">倒序</string>

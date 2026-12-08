@@ -18,6 +18,8 @@ import com.hongguo.watch.upstream.DeviceRegister
 import com.hongguo.watch.upstream.EmptyPlaybackResponseException
 import com.hongguo.watch.upstream.EpisodeCommentPage
 import com.hongguo.watch.upstream.EpisodeComments
+import com.hongguo.watch.upstream.SeriesReviewPage
+import com.hongguo.watch.upstream.SeriesReviews
 import com.hongguo.watch.upstream.LadderParseResult
 import com.hongguo.watch.upstream.MetaSecPlayback
 import com.hongguo.watch.upstream.MobilePlayback
@@ -88,6 +90,21 @@ class AppSourceClient(
                     serverChannel = EpisodeComments.SERVER_CHANNEL,
                 )
             },
+        )
+    }
+    private val seriesReviews by lazy {
+        SeriesReviews(
+            identityProvider = ::requireCommentIdentity,
+            transport = { seriesId, payload, identity ->
+                postCommentList(
+                    episodeId = seriesId,
+                    payload = payload,
+                    identity = identity,
+                    commentSource = SeriesReviews.COMMENT_SOURCE,
+                    serverChannel = SeriesReviews.SERVER_CHANNEL,
+                )
+            },
+            episodeComments = episodeComments,
         )
     }
 
@@ -722,6 +739,31 @@ class AppSourceClient(
 
     fun clearEpisodeCommentsFor(seriesId: String, episodeId: String) =
         episodeComments.clearEpisode(seriesId, episodeId)
+
+    /**
+     * 整剧剧评分页（只读）。用户打开详情「剧评」后再请求；可带首集 id 作空页兜底。
+     */
+    fun readSeriesReviews(
+        seriesId: String,
+        cursor: String = "",
+        fallbackEpisodeId: String = "",
+    ): SeriesReviewPage {
+        val previous = Process.getThreadPriority(Process.myTid())
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        return try {
+            seriesReviews.read(
+                seriesId = seriesId.trim(),
+                cursor = cursor,
+                fallbackEpisodeId = fallbackEpisodeId,
+            )
+        } finally {
+            Process.setThreadPriority(previous)
+        }
+    }
+
+    fun clearSeriesReviewsCache() = seriesReviews.clearCache()
+
+    fun clearSeriesReviewsFor(seriesId: String) = seriesReviews.clearSeries(seriesId)
 
     /**
      * 取流 + 完整阶梯（供播放失败自动切流复用，避免每次重拉）。

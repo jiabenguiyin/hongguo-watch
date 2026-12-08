@@ -168,6 +168,24 @@ internal class RedfruitAccountManager(
         return withContext(Dispatchers.IO) { cloud.bookshelfFolderItems(credentials, folderId) }
     }
 
+    /**
+     * 剧评/分集评论点赞或取消。需已登录红果账号。
+     * @param digg true=点赞，false=取消点赞（踩掉已赞时也走取消）。
+     */
+    suspend fun diggNovelComment(
+        commentId: String,
+        bookId: String,
+        digg: Boolean,
+    ) {
+        val credentials = session ?: throw RedfruitCloudException("请先登录红果账号", authenticationRejected = true)
+        if (mutableStatus.value.needsInitialMergeChoice) {
+            throw RedfruitCloudException("请先完成登录合并选择")
+        }
+        withContext(Dispatchers.IO) {
+            cloud.diggNovelComment(credentials, commentId, bookId, digg = digg)
+        }
+    }
+
     suspend fun createBookshelfFolder(name: String, publish: Boolean) {
         val credentials = session ?: throw RedfruitCloudException("请先登录红果账号", authenticationRejected = true)
         if (mutableStatus.value.needsInitialMergeChoice) {

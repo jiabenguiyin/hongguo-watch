@@ -179,6 +179,37 @@ class RedfruitCloudLibraryTest {
     }
 
     @Test
+    fun diggNovelCommentPostsOfficialDiggBody() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(requests)
+
+        cloud.diggNovelComment(
+            credentials,
+            commentId = "cmt-1001",
+            bookId = "9999999999999999999",
+            digg = true,
+        )
+        cloud.diggNovelComment(
+            credentials,
+            commentId = "cmt-1001",
+            bookId = "9999999999999999999",
+            digg = false,
+        )
+
+        assertEquals(2, requests.size)
+        assertEquals("/reading/ugc/novel_comment/digg/v1/", requests[0].url.encodedPath)
+        assertEquals("POST", requests[0].method)
+        val digg = JSONObject(requests[0].bodyText())
+        assertEquals("cmt-1001", digg.getString("comment_id"))
+        assertEquals("9999999999999999999", digg.getString("book_id"))
+        assertEquals(5, digg.getInt("target_type"))
+        assertEquals(1, digg.getInt("digg_type"))
+        assertEquals(30, digg.getInt("service_id"))
+        val undigg = JSONObject(requests[1].bodyText())
+        assertEquals(3, undigg.getInt("digg_type"))
+    }
+
+    @Test
     fun reservationsUsesOfficialSubscribeListPathAndHeat() = runBlocking {
         val requests = mutableListOf<okhttp3.Request>()
         val cloud = cloud(

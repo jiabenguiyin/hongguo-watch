@@ -441,6 +441,54 @@ internal class RedfruitCloudLibrary(
     }
 
     /**
+     * 评论点赞/取消。SoT：DEX `UgcApi_novelCommentDigg` →
+     * `POST /reading/ugc/novel_comment/digg/v1/`，body 字段名来自
+     * `DiggRequest` kotlinx 序列化（`comment_id` / `book_id` / `target_type` /
+     * `digg_type` / `service_id`）。
+     *
+     * - [digg]=true → `DiggActionType.Digg` value=1
+     * - [digg]=false → `DiggActionType.UnDigg` value=3
+     * - [targetType] 默认 [DIGG_TARGET_PLAYLET_COMMENT]=5（短剧评论）
+     * - [serviceId] 默认 30，对齐 commentapi `group_type`
+     */
+    suspend fun diggNovelComment(
+        credentials: RedfruitCredentials,
+        commentId: String,
+        bookId: String,
+        digg: Boolean,
+        serviceId: Int = DIGG_SERVICE_GROUP_TYPE,
+        targetType: Int = DIGG_TARGET_PLAYLET_COMMENT,
+    ) {
+        val cid = commentId.trim()
+        require(cid.isNotEmpty() && cid.length <= 120) { "评论编号无效" }
+        require(bookId.isSeriesId()) { "剧集编号无效" }
+        val body = JSONObject()
+            .put("comment_id", cid)
+            .put("book_id", bookId)
+            .put("target_type", targetType)
+            .put("digg_type", if (digg) DIGG_ACTION_DIGG else DIGG_ACTION_UNDIGG)
+            .put("service_id", serviceId)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        try {
+            request(
+                credentials,
+                DIGG_COMMENT_PATH_V1,
+                params = emptyMap(),
+                body = body,
+            )
+        } catch (error: RedfruitCloudException) {
+            if (error.httpStatus != 404 && error.httpStatus != 405) throw error
+            request(
+                credentials,
+                DIGG_COMMENT_PATH_V,
+                params = emptyMap(),
+                body = body,
+            )
+        }
+    }
+
+    /**
      * Add or remove a video from the official account shelf.
      *
      * The endpoint acknowledges the operation but does not guarantee that the
@@ -917,6 +965,16 @@ internal class RedfruitCloudLibrary(
         const val RESERVATIONS_PAGE_SIZE = 100
         /** DEX / aston：点赞 Digg ≈ 3（`UgcActionType` / DiggAction）。 */
         const val UGC_ACTION_TYPE_DIGG = 3
+        /** DEX `DiggActionType.Digg` value。 */
+        const val DIGG_ACTION_DIGG = 1
+        /** DEX `DiggActionType.UnDigg` value（中间跳过 2）。 */
+        const val DIGG_ACTION_UNDIGG = 3
+        /** DEX `DiggTargetType.PlayletComment` value。 */
+        const val DIGG_TARGET_PLAYLET_COMMENT = 5
+        /** 与 commentapi 列表 `group_type=30` 对齐。 */
+        const val DIGG_SERVICE_GROUP_TYPE = 30
+        const val DIGG_COMMENT_PATH_V1 = "/reading/ugc/novel_comment/digg/v1/"
+        const val DIGG_COMMENT_PATH_V = "/reading/ugc/novel_comment/digg/v/"
         const val FOLDER_LIST_PATH = "/reading/distribution/bookshelf_folder/list/v1/"
         const val FOLDER_DETAIL_PATH = "/reading/distribution/bookshelf_folder/detail/v1/"
         const val FOLDER_UPDATE_PATH = "/reading/distribution/bookshelf_folder/update/v1/"

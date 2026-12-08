@@ -95,11 +95,15 @@ object VideoDetailParser {
         if (episodes.isEmpty()) throw IllegalStateException("分集列表为空")
         episodes.sortBy { it.number }
 
-        val collectCount = (listOf(videoData) + collectExtras)
+        val nodes = listOf(videoData) + collectExtras
+        val collectCount = nodes
             .map { CollectCountParser.parse(it) }
             .firstOrNull { it > 0L }
             ?: 0L
         val declared = videoData.optInt("episode_cnt", 0).coerceAtLeast(0)
+        val ratingText = DetailSecondaryMeta.ratingText(*nodes.toTypedArray())
+        val heatText = DetailSecondaryMeta.heatText(*nodes.toTypedArray())
+        val genreTags = genreTagsFromSecondary(videoData)
 
         return SeriesDetail(
             series = Series(
@@ -108,10 +112,34 @@ object VideoDetailParser {
                 cover = cover,
                 description = videoData.str("series_intro").ifEmpty { videoData.str("video_desc") },
                 episodeCount = maxOf(episodes.size, declared),
+                tags = genreTags,
                 source = SeriesSource.APP,
                 collectCount = collectCount,
+                ratingText = ratingText,
+                heatText = heatText,
             ),
             episodes = episodes,
         )
+    }
+
+    /** secondary_infos 题材芯片（data_type=3）；季/角色等留给别处。 */
+    private fun genreTagsFromSecondary(videoData: JSONObject): List<String> {
+        val rows = videoData.optJSONArray("secondary_infos")
+            ?: videoData.optJSONArray("secondary_info_list")
+            ?: return emptyList()
+        val out = ArrayList<String>(3)
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            val type = row.optInt("data_type", -1)
+            if (type != 3 && type != 32) continue
+            val content = row.optString("content").trim()
+            if (content.isBlank() || content.length > 12) continue
+            if (DetailSecondaryMeta.parseRatingFromLabel(content) != null) continue
+            if (DetailSecondaryMeta.looksHeat(content)) continue
+            if (content.contains("收藏")) continue
+            if (out.none { it == content }) out += content
+            if (out.size >= 3) break
+        }
+        return out
     }
 }

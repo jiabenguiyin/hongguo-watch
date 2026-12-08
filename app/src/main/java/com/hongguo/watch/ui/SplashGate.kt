@@ -4,7 +4,8 @@ package com.hongguo.watch.ui
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 冷启动开屏门闩：每进程仅一次；热启动（同进程再次进 Splash）直接放行到 Main。
+ * 冷启动开屏门闩：[HongguoWatchApp.onCreate] 置位，[MainActivity] 消费后盖 Splash。
+ * 每进程仅一次 → 回前台 / Activity recreate / 点图标置顶任务都不会再闪开屏。
  * [notifyHomeReady] 由 Splash 入场结束后回调（开屏不发网），供提前收场。
  */
 object SplashGate {

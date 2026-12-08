@@ -1,0 +1,14 @@
+Official 红果 (com.phoenix.read) comment emoji assets.
+
+Source: official APK 7.4.7.32 (package com.phoenix.read), local drawable
+fallbacks resolved from assets/emoji_config.json + R.drawable IDs in
+v27.w0.h0() / KmpCSSEmojiImageDataManager gecko pack layout
+({geckoDir}/emoji/{version}/res/images/emoji_dr_{id}.png).
+
+Shortcode map: assets/emoji_config.json (version 5, 53 tags).
+Image files: emoji_dr_{1..53}.webp extracted from APK res/f/d*.webp
+drawables referenced by those resource IDs.
+
+Copyright: Beijing ByteDance / 红果短剧. Bundled only for display parity
+in this non-commercial client; not a redistributable sticker pack.
+Do not substitute Douyin / Fluent / third-party packs as source of truth.

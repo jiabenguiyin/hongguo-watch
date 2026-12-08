@@ -73,6 +73,17 @@ class DetailActivity : WatchDisplayActivity() {
     private var downloadStatusJob: Job? = null
     private var downloadEnqueueJob: Job? = null
 
+    private lateinit var reviewAdapter: EpisodeCommentAdapter
+    private var reviewsJob: Job? = null
+    private var reviewsNextCursor: String = ""
+    private var reviewsHasMore: Boolean = false
+    private var reviewsLoading: Boolean = false
+    private var reviewsLoadedOnce: Boolean = false
+    private var reviewsSheetWasOpen: Boolean = false
+    private var detailRatingText: String = ""
+    private var detailHeatText: String = ""
+    private val redfruitAccount get() = container.redfruitAccount
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityDetailBinding.inflate(layoutInflater)
@@ -101,14 +112,22 @@ class DetailActivity : WatchDisplayActivity() {
         binding.synopsisExpandToggle.setOnClickListener { toggleSynopsisExpansion() }
 
         binding.backButton.setOnClickListener {
-            if (downloadSelectMode) {
-                exitDownloadSelectMode()
-            } else {
-                finish()
+            when {
+                binding.reviewImageViewer.visibility == View.VISIBLE -> closeReviewImageViewer()
+                binding.reviewsSheet.visibility == View.VISIBLE -> closeReviewsSheet()
+                downloadSelectMode -> exitDownloadSelectMode()
+                else -> finish()
             }
         }
         binding.favoriteAction.setOnClickListener { toggleFavorite() }
         binding.favoriteButton.setOnClickListener { toggleFavorite() }
+        binding.reviewsAction.setOnClickListener { openReviewsSheet() }
+        binding.reviewsAction.contentDescription = getString(R.string.cd_series_reviews)
+        binding.reviewsSheetClose.setOnClickListener { closeReviewsSheet() }
+        binding.reviewsError.setOnClickListener { loadReviews(append = false, force = true) }
+        binding.reviewImageClose.setOnClickListener { closeReviewImageViewer() }
+        binding.reviewImageViewer.setOnClickListener { closeReviewImageViewer() }
+        binding.reviewImageFull.setOnClickListener { closeReviewImageViewer() }
         binding.cacheAction.setOnClickListener { enterDownloadSelectMode() }
         binding.downloadRangeButton.setOnClickListener { enqueueDownload(mode = DownloadEnqueueMode.CURRENT_RANGE) }
         binding.downloadSelectRangeButton.setOnClickListener { toggleCurrentRangeSelection() }
@@ -167,7 +186,37 @@ class DetailActivity : WatchDisplayActivity() {
         binding.relatedList.adapter = relatedAdapter
         binding.relatedList.itemAnimator = null
 
+        reviewAdapter = EpisodeCommentAdapter(
+            onImageClick = ::openReviewImageViewer,
+            showDiggActions = redfruitAccount.hasCloudSession(),
+        )
+        binding.reviewsList.layoutManager = LinearLayoutManager(this)
+        binding.reviewsList.adapter = reviewAdapter
+        binding.reviewsList.itemAnimator = null
+        binding.reviewsList.addOnScrollListener(
+            object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+                override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
+                    if (dy <= 0 || !reviewsHasMore || reviewsLoading) return
+                    val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
+                    val last = lm.findLastVisibleItemPosition()
+                    if (last >= reviewAdapter.itemCount - 3) {
+                        loadReviews(append = true)
+                    }
+                }
+            },
+        )
+
         loadDetail()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            binding.reviewImageViewer.visibility == View.VISIBLE -> closeReviewImageViewer()
+            binding.reviewsSheet.visibility == View.VISIBLE -> closeReviewsSheet()
+            downloadSelectMode -> exitDownloadSelectMode()
+            else -> super.onBackPressed()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -216,9 +265,14 @@ class DetailActivity : WatchDisplayActivity() {
                 if (collectCount <= 0L) {
                     collectCount = collectCountFromTags(tags)
                 }
+                detailRatingText = detail.series.ratingText
+                detailHeatText = detail.series.heatText
                 bindTags(tags)
                 bindHeatAndRating(tags)
                 episodes = detail.episodes
+                // 换剧后清剧评缓存，避免串页。
+                repo.clearSeriesReviewsFor(seriesId)
+                resetReviewsState()
                 binding.episodesLabel.text = getString(R.string.episodes_with_total, episodes.size)
                 binding.episodesMeta.text = getString(
                     if (episodes.size >= 20) R.string.detail_meta_done else R.string.detail_meta_ongoing,
@@ -802,29 +856,189 @@ class DetailActivity : WatchDisplayActivity() {
     }
 
     private fun bindHeatAndRating(tags: List<String>) {
-        val rating = tags.firstOrNull { it.contains("评分") || (it.contains("分") && it.any(Char::isDigit)) }
-            ?.replace("评分", "")?.trim()
+        val ratingFromTags = tags.firstOrNull {
+            it.contains("评分") || (it.contains("分") && it.any(Char::isDigit) && !it.contains("集"))
+        }?.let { raw ->
+            com.hongguo.watch.data.DetailSecondaryMeta.parseRatingFromLabel(raw)
+                ?: raw.replace("评分", "").removeSuffix("分").trim().takeIf { it.any(Char::isDigit) }
+        }
         // 「X万收藏」留给收藏按钮，不当热度再画一遍。
-        val heat = tags.firstOrNull {
+        val heatFromTags = tags.firstOrNull {
             !it.contains("收藏") && (
                 it.contains("热度") ||
                     it.contains("点赞") ||
                     (it.contains("万") && (it.contains("热") || it.contains("播")))
                 )
-        }
-        if (!rating.isNullOrBlank()) {
-            val score = rating.removeSuffix("分")
+        }?.removeSuffix("热度")?.trim()
+        val rating = detailRatingText.ifBlank { ratingFromTags.orEmpty() }
+        val heat = detailHeatText.ifBlank { heatFromTags.orEmpty() }
+        if (rating.isNotBlank()) {
             binding.ratingText.visibility = View.VISIBLE
-            binding.ratingText.text = getString(R.string.detail_rating, score)
+            binding.ratingText.text = getString(R.string.detail_rating, rating)
         } else {
             binding.ratingText.visibility = View.GONE
         }
-        if (!heat.isNullOrBlank()) {
+        if (heat.isNotBlank()) {
             binding.heatText.visibility = View.VISIBLE
-            binding.heatText.text = getString(R.string.detail_heat, heat.removeSuffix("热度").trim())
+            binding.heatText.text = getString(R.string.detail_heat, heat)
         } else {
             binding.heatText.visibility = View.GONE
         }
+    }
+
+    private fun openReviewsSheet() {
+        if (downloadSelectMode) {
+            Toast.makeText(this, R.string.download_hint, Toast.LENGTH_SHORT).show()
+            return
+        }
+        closeReviewImageViewer(restoreSheet = false)
+        reviewAdapter.setShowDiggActions(redfruitAccount.hasCloudSession())
+        reviewsSheetWasOpen = true
+        binding.reviewsSheet.visibility = View.VISIBLE
+        if (!reviewsLoadedOnce) {
+            loadReviews(append = false)
+        } else {
+            showReviewsContentState()
+        }
+    }
+
+    private fun closeReviewsSheet() {
+        closeReviewImageViewer(restoreSheet = false)
+        reviewsSheetWasOpen = false
+        binding.reviewsSheet.visibility = View.GONE
+    }
+
+    private fun resetReviewsState() {
+        reviewsJob?.cancel()
+        reviewsJob = null
+        reviewsNextCursor = ""
+        reviewsHasMore = false
+        reviewsLoading = false
+        reviewsLoadedOnce = false
+        reviewAdapter.clear()
+        binding.reviewsList.scrollToPosition(0)
+        closeReviewsSheet()
+    }
+
+    /** 剧评附图全屏：盖住 sheet；关闭后若仍在剧评流程则恢复 sheet。 */
+    private fun openReviewImageViewer(image: com.hongguo.watch.upstream.EpisodeCommentImage) {
+        val full =
+            CoverUrls.normalize(image.fullUrl)
+                .ifBlank { CoverUrls.normalize(image.thumbUrl) }
+                .ifBlank { null }
+        val thumb = CoverUrls.normalize(image.thumbUrl).ifBlank { null }
+        reviewsSheetWasOpen = binding.reviewsSheet.visibility == View.VISIBLE || reviewsSheetWasOpen
+        binding.reviewsSheet.visibility = View.GONE
+        binding.reviewImageViewer.visibility = View.VISIBLE
+        binding.reviewImageViewer.bringToFront()
+        binding.reviewImageViewer.elevation = 48f
+        binding.reviewImageError.visibility = View.GONE
+        binding.reviewImageLoading.visibility = View.VISIBLE
+        binding.reviewImageFull.setImageDrawable(null)
+        val primary = full ?: thumb
+        if (primary == null) {
+            binding.reviewImageLoading.visibility = View.GONE
+            binding.reviewImageError.visibility = View.VISIBLE
+            return
+        }
+        binding.reviewImageFull.load(primary) {
+            crossfade(false)
+            listener(
+                onSuccess = { _, _ ->
+                    binding.reviewImageLoading.visibility = View.GONE
+                    binding.reviewImageError.visibility = View.GONE
+                },
+                onError = { _, _ ->
+                    if (thumb != null && thumb != primary) {
+                        binding.reviewImageFull.load(thumb) {
+                            crossfade(false)
+                            listener(
+                                onSuccess = { _, _ ->
+                                    binding.reviewImageLoading.visibility = View.GONE
+                                    binding.reviewImageError.visibility = View.GONE
+                                },
+                                onError = { _, _ ->
+                                    binding.reviewImageLoading.visibility = View.GONE
+                                    binding.reviewImageError.visibility = View.VISIBLE
+                                },
+                            )
+                        }
+                    } else {
+                        binding.reviewImageLoading.visibility = View.GONE
+                        binding.reviewImageError.visibility = View.VISIBLE
+                    }
+                },
+            )
+        }
+    }
+
+    private fun closeReviewImageViewer(restoreSheet: Boolean = true) {
+        if (binding.reviewImageViewer.visibility != View.VISIBLE) return
+        binding.reviewImageViewer.visibility = View.GONE
+        binding.reviewImageLoading.visibility = View.GONE
+        binding.reviewImageError.visibility = View.GONE
+        binding.reviewImageFull.setImageDrawable(null)
+        if (restoreSheet && reviewsSheetWasOpen) {
+            binding.reviewsSheet.visibility = View.VISIBLE
+        }
+    }
+
+    private fun loadReviews(append: Boolean, force: Boolean = false) {
+        if (seriesId.isBlank()) return
+        if (reviewsLoading) return
+        if (append && !reviewsHasMore) return
+        if (!append && reviewsLoadedOnce && !force) return
+        val cursor = if (append) reviewsNextCursor else ""
+        reviewsLoading = true
+        if (!append) {
+            binding.reviewsLoading.visibility = View.VISIBLE
+            binding.reviewsEmpty.visibility = View.GONE
+            binding.reviewsError.visibility = View.GONE
+            if (force) reviewAdapter.clear()
+        }
+        val fallbackEpisode = episodes.firstOrNull()?.id.orEmpty()
+        reviewsJob?.cancel()
+        reviewsJob = lifecycleScope.launch {
+            try {
+                val page = repo.seriesReviews(
+                    seriesId = seriesId,
+                    cursor = cursor,
+                    fallbackEpisodeId = if (append) "" else fallbackEpisode,
+                )
+                if (!append) reviewAdapter.clear()
+                reviewsNextCursor = page.nextCursor
+                reviewsHasMore = page.hasMore
+                reviewsLoadedOnce = true
+                reviewAdapter.submit(page.items, append = append)
+                showReviewsContentState()
+            } catch (_: Exception) {
+                if (!append && reviewAdapter.itemCount == 0) {
+                    showReviewsError()
+                }
+            } finally {
+                reviewsLoading = false
+                binding.reviewsLoading.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun showReviewsContentState() {
+        binding.reviewsLoading.visibility = View.GONE
+        binding.reviewsError.visibility = View.GONE
+        if (reviewAdapter.itemCount == 0) {
+            binding.reviewsEmpty.visibility = View.VISIBLE
+            binding.reviewsList.visibility = View.INVISIBLE
+        } else {
+            binding.reviewsEmpty.visibility = View.GONE
+            binding.reviewsList.visibility = View.VISIBLE
+        }
+    }
+
+    private fun showReviewsError() {
+        binding.reviewsLoading.visibility = View.GONE
+        binding.reviewsEmpty.visibility = View.GONE
+        binding.reviewsError.visibility = View.VISIBLE
+        binding.reviewsList.visibility = View.INVISIBLE
     }
 
     private suspend fun loadRelated() {

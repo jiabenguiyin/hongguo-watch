@@ -19,10 +19,14 @@ data class EpisodeComment(
     val content: String,
     /** Unix 秒；0 表示未知。 */
     val createdEpochSec: Long,
-    /** https 头像；v1 可不展示。 */
+    /** https 头像。 */
     val avatarUrl: String = "",
-    /** 用户附图（非表情贴纸）；手表列表缩略图 + 点按全屏。 */
+    /** 用户附图（非表情贴纸）；缩略图 + 点按全屏。 */
     val images: List<EpisodeCommentImage> = emptyList(),
+    /** 官方 CDN 表情贴纸图（正文仅为 `[表情]` 时由 image_data_list 提供）。 */
+    val stickers: List<EpisodeCommentImage> = emptyList(),
+    /** 点赞数（只展示，不写回）。 */
+    val diggCount: Long = 0,
 )
 
 /** 一页评论（默认 ≤20）。 */
@@ -170,16 +174,25 @@ class EpisodeComments(
                 ) { "评论剧集或分集不匹配" }
                 if (common.optInt("status", -1) != 1) continue
                 val id = row.optString("comment_id").take(120)
-                val rawText = common.optJSONObject("content")?.optString("text").orEmpty()
-                val content = sanitizeText(rawText)
-                val images = parseImages(common.optJSONObject("content"), rawText)
-                if (id.isBlank() || (content.isBlank() && images.isEmpty()) || !seen.add(id)) continue
+                val contentObj = common.optJSONObject("content")
+                val rawText = contentObj?.optString("text").orEmpty()
+                val stickerOnly = isStickerOnlyText(rawText)
+                val media = parseMedia(contentObj, stickerOnly)
+                val content = if (stickerOnly) "" else sanitizeText(rawText)
+                if (id.isBlank() ||
+                    (content.isBlank() && media.images.isEmpty() && media.stickers.isEmpty()) ||
+                    !seen.add(id)
+                ) {
+                    continue
+                }
                 val user = common.optJSONObject("user_info")?.optJSONObject("base_info")
                 val avatar =
                     user?.optString("user_avatar").orEmpty()
                         .take(4_096)
                         .takeIf { it.startsWith("https://") }
                         .orEmpty()
+                val digg =
+                    row.optJSONObject("stat")?.optLong("digg_count", 0)?.coerceAtLeast(0) ?: 0L
                 items += EpisodeComment(
                     id = id,
                     author = user?.optString("user_name").orEmpty().trim().take(200)
@@ -187,7 +200,9 @@ class EpisodeComments(
                     content = content,
                     createdEpochSec = common.optLong("create_timestamp", 0).coerceAtLeast(0),
                     avatarUrl = avatar,
-                    images = images,
+                    images = media.images,
+                    stickers = media.stickers,
+                    diggCount = digg,
                 )
                 if (items.size >= PAGE_SIZE) break
             }
@@ -209,16 +224,22 @@ class EpisodeComments(
                 .trim()
                 .take(MAX_TEXT_LEN)
 
-        /**
-         * 从 `comment.common.content.image_data_list` 取附图。
-         * 正文仅为 `[表情]` 占位时视为贴纸，不当成用户原图。
-         */
-        fun parseImages(content: JSONObject?, rawText: String): List<EpisodeCommentImage> {
-            if (content == null) return emptyList()
+        fun isStickerOnlyText(rawText: String): Boolean {
             val compact = rawText.replace(Regex("\\s+"), "")
-            if (compact.isNotEmpty() && STICKER_ONLY.matches(compact)) return emptyList()
+            return compact.isNotEmpty() && STICKER_ONLY.matches(compact)
+        }
+
+        /**
+         * 从 `comment.common.content.image_data_list` 取图。
+         * 正文仅为 `[表情]` → 官方 CDN 贴纸；否则为用户附图。
+         */
+        fun parseMedia(
+            content: JSONObject?,
+            stickerOnly: Boolean,
+        ): CommentMedia {
+            if (content == null) return CommentMedia()
             val objs = imageObjects(content)
-            if (objs.isEmpty()) return emptyList()
+            if (objs.isEmpty()) return CommentMedia()
             val out = ArrayList<EpisodeCommentImage>(minOf(objs.size, MAX_IMAGES_PER_COMMENT))
             val seen = mutableSetOf<String>()
             for (obj in objs) {
@@ -229,8 +250,21 @@ class EpisodeComments(
                 if (!seen.add(key)) continue
                 out += EpisodeCommentImage(thumbUrl = thumb, fullUrl = full)
             }
-            return out
+            return if (stickerOnly) {
+                CommentMedia(stickers = out)
+            } else {
+                CommentMedia(images = out)
+            }
         }
+
+        /** @deprecated 用 [parseMedia]；保留给旧测。 */
+        fun parseImages(content: JSONObject?, rawText: String): List<EpisodeCommentImage> =
+            parseMedia(content, isStickerOnlyText(rawText)).images
+
+        data class CommentMedia(
+            val images: List<EpisodeCommentImage> = emptyList(),
+            val stickers: List<EpisodeCommentImage> = emptyList(),
+        )
 
         private fun imageObjects(content: JSONObject): List<JSONObject> {
             val list = content.opt("image_data_list") ?: return emptyList()
@@ -316,17 +350,37 @@ class EpisodeComments(
                     } else {
                         emptyList()
                     }
+                val stickers =
+                    if (n % 7 == 0) {
+                        listOf(
+                            EpisodeCommentImage(
+                                thumbUrl = "https://p3-novel.byteimg.com/sticker-$n.webp",
+                                fullUrl = "https://p3-novel.byteimg.com/sticker-$n.webp",
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    }
                 EpisodeComment(
                     id = "fake-$n",
                     author = "观众$n",
                     content =
-                        if (images.isEmpty()) {
-                            "这是第 $n 条测试评论，用于手表列表密度与分页滚动量测。"
-                        } else {
-                            "第 $n 条带附图的测试评论。"
-                        },
+                        when {
+                            stickers.isNotEmpty() -> ""
+                            images.isEmpty() ->
+                                "这是第 $n 条测试评论，用于手表列表密度与分页滚动量测。[笑哭]"
+                            else -> "第 $n 条带附图的测试评论。[赞]"
+                        }.let { if (stickers.isNotEmpty()) "" else sanitizeText(it) },
                     createdEpochSec = 1_700_000_000L - n * 3_600L,
+                    avatarUrl =
+                        if (n % 3 == 0) {
+                            "https://p3-novel.byteimg.com/avatar-$n.webp"
+                        } else {
+                            ""
+                        },
                     images = images,
+                    stickers = stickers,
+                    diggCount = if (n % 4 == 0) n.toLong() else 0L,
                 )
             }
             val hasMore = page < 2
@@ -349,7 +403,7 @@ class EpisodeComments(
     }
 }
 
-/** 相对时间文案（手表列表）；纯函数便于单测。 */
+/** 相对时间 / 官方式日期文案（手表列表）；纯函数便于单测。 */
 object RelativeCommentTime {
     fun format(epochSec: Long, nowMs: Long = System.currentTimeMillis()): String {
         if (epochSec <= 0L) return ""
@@ -364,5 +418,15 @@ object RelativeCommentTime {
                 if (days < 365L) "${days / 30L}个月前" else "${days / 365L}年前"
             }
         }
+    }
+
+    /** 官方评论区常见 `MM-dd`（本地时区）。 */
+    fun formatMonthDay(epochSec: Long): String {
+        if (epochSec <= 0L) return ""
+        val cal = java.util.Calendar.getInstance()
+        cal.timeInMillis = epochSec * 1_000L
+        val m = cal.get(java.util.Calendar.MONTH) + 1
+        val d = cal.get(java.util.Calendar.DAY_OF_MONTH)
+        return "%02d-%02d".format(m, d)
     }
 }

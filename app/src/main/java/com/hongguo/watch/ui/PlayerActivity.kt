@@ -414,6 +414,36 @@ class PlayerActivity : WatchDisplayActivity() {
             }
             loadCurrent()
             bindEpisodeWheel()
+            // DEBUG only：便于模拟器抓评论附图（adb --ez debug_open_comments true）
+            if (BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_DEBUG_OPEN_COMMENTS, false)) {
+                val openImage = intent.getBooleanExtra(EXTRA_DEBUG_OPEN_COMMENT_IMAGE, false)
+                binding.root.postDelayed({
+                    if (isFinishing || isDestroyed) return@postDelayed
+                    openCommentsSheet()
+                    lifecycleScope.launch {
+                        // 等首屏评论就绪；若首屏无图则继续翻页直到找到附图/贴纸
+                        repeat(24) { step ->
+                            delay(500L)
+                            if (isFinishing || isDestroyed) return@launch
+                            val media = commentAdapter.firstImageOrSticker()
+                            if (media != null) {
+                                val idx = commentAdapter.firstImageOrStickerIndex()
+                                if (idx >= 0) {
+                                    binding.commentsList.scrollToPosition(idx)
+                                }
+                                delay(900L) // 给 Coil 缩略图一点时间
+                                if (openImage) {
+                                    openCommentImageViewer(media)
+                                }
+                                return@launch
+                            }
+                            if (!commentsLoading && commentsHasMore && step >= 2) {
+                                loadComments(append = true)
+                            }
+                        }
+                    }
+                }, 2_500L)
+            }
         }
     }
 
@@ -1702,7 +1732,11 @@ class PlayerActivity : WatchDisplayActivity() {
                 .ifBlank { CoverUrls.normalize(image.thumbUrl) }
                 .ifBlank { null }
         val thumb = CoverUrls.normalize(image.thumbUrl).ifBlank { null }
+        // 全屏盖住评论 sheet，避免缩略图点开后仍被半高面板挡住
+        binding.commentsSheet.visibility = View.GONE
         binding.commentImageViewer.visibility = View.VISIBLE
+        binding.commentImageViewer.bringToFront()
+        binding.commentImageViewer.elevation = 48f
         binding.commentImageError.visibility = View.GONE
         binding.commentImageLoading.visibility = View.VISIBLE
         binding.commentImageFull.setImageDrawable(null)
@@ -1749,6 +1783,17 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.commentImageLoading.visibility = View.GONE
         binding.commentImageError.visibility = View.GONE
         binding.commentImageFull.setImageDrawable(null)
+        // 从原图返回时恢复评论 sheet（若仍在评论流程中）
+        if (binding.sheetScrim.visibility == View.VISIBLE &&
+            binding.qualitySheet.visibility != View.VISIBLE &&
+            binding.speedSheet.visibility != View.VISIBLE &&
+            binding.moreSheet.visibility != View.VISIBLE &&
+            binding.aspectSheet.visibility != View.VISIBLE &&
+            binding.episodesSheet.visibility != View.VISIBLE
+        ) {
+            binding.commentsSheet.visibility = View.VISIBLE
+            setCommentsSheetOpen(true)
+        }
     }
 
     private fun applyResizeMode(mode: VideoResizeMode) {
@@ -3512,6 +3557,10 @@ class PlayerActivity : WatchDisplayActivity() {
         const val EXTRA_EPISODE_NUMBERS = "episode_numbers"
         const val EXTRA_START_POSITION_MS = "start_position_ms"
         const val EXTRA_OFFLINE_ONLY = "offline_only"
+        /** DEBUG：启动后自动打开评论 sheet（仅 BuildConfig.DEBUG）。 */
+        const val EXTRA_DEBUG_OPEN_COMMENTS = "debug_open_comments"
+        /** DEBUG：评论加载后自动打开首张附图/贴纸全屏（仅 BuildConfig.DEBUG）。 */
+        const val EXTRA_DEBUG_OPEN_COMMENT_IMAGE = "debug_open_comment_image"
 
         private val mediaHttp: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)

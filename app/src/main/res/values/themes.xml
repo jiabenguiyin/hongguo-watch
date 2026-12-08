@@ -14,9 +14,11 @@
         <item name="materialAlertDialogTheme">@style/Theme.HongguoWatch.AlertDialog</item>
     </style>
 
-    <!-- 冷启动 Theme 首帧：近黑 + 红 squircle，禁白闪 / 系统橙闪 -->
+    <style name="Theme.HongguoWatch.Launcher" parent="Theme.HongguoWatch" />
+
+    <!-- 开屏层使用近黑窗口底色。 -->
     <style name="Theme.HongguoWatch.Splash" parent="Theme.HongguoWatch">
-        <item name="android:windowBackground">@drawable/bg_splash_window</item>
+        <item name="android:windowBackground">@color/splash_bg</item>
         <item name="android:statusBarColor">@color/splash_bg</item>
         <item name="android:navigationBarColor">@color/splash_bg</item>
         <item name="android:windowFullscreen">true</item>

@@ -1,75 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.watch.ui
 
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SplashTimingPolicyTest {
     @Test
-    fun waitsUntilEnterFinishesEvenIfHomeReady() {
-        assertFalse(
-            SplashTimingPolicy.shouldDismiss(
-                visibleElapsedMs = 80L,
-                artificialElapsedMs = 100L,
-                homeReady = true,
-                enterFinished = false,
-            ),
-        )
+    fun leavesTimeToReadBrandAfterEntrance() {
+        assertEquals(320L, SplashTimingPolicy.visibleDurationMs(25L))
     }
 
     @Test
-    fun earlyDismissWhenHomeReadyAndEnterDone() {
-        assertTrue(
-            SplashTimingPolicy.shouldDismiss(
-                visibleElapsedMs = 160L,
-                artificialElapsedMs = 200L,
-                homeReady = true,
-                enterFinished = true,
-            ),
-        )
+    fun shortensTheHoldWhenFirstFrameIsSlow() {
+        assertEquals(190L, SplashTimingPolicy.visibleDurationMs(410L))
     }
 
     @Test
-    fun maxVisibleForcesDismiss() {
-        assertTrue(
-            SplashTimingPolicy.shouldDismiss(
-                visibleElapsedMs = SplashTimingPolicy.MAX_VISIBLE_MS,
-                artificialElapsedMs = 300L,
-                homeReady = false,
-                enterFinished = false,
-            ),
-        )
-    }
-
-    @Test
-    fun maxArtificialForcesDismiss() {
-        assertTrue(
-            SplashTimingPolicy.shouldDismiss(
-                visibleElapsedMs = 100L,
-                artificialElapsedMs = SplashTimingPolicy.MAX_ARTIFICIAL_MS,
-                homeReady = false,
-                enterFinished = false,
-            ),
-        )
-    }
-
-    @Test
-    fun noMinVisibleForced() {
-        assertTrue(
-            SplashTimingPolicy.shouldDismiss(
-                visibleElapsedMs = 1L,
-                artificialElapsedMs = 1L,
-                homeReady = true,
-                enterFinished = true,
-            ),
-        )
-    }
-
-    @Test
-    fun fadeBudgetFitsArtificialCap() {
-        val latest = SplashTimingPolicy.latestFadeStartVisibleMs()
-        assertTrue(latest + SplashTimingPolicy.FADE_OUT_MS <= SplashTimingPolicy.MAX_ARTIFICIAL_MS)
-        assertTrue(latest <= SplashTimingPolicy.MAX_VISIBLE_MS)
+    fun addsNoDelayAfterBudgetIsSpent() {
+        assertEquals(0L, SplashTimingPolicy.visibleDurationMs(650L))
     }
 }

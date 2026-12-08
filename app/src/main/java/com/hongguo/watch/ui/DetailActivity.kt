@@ -1036,7 +1036,11 @@ class DetailActivity : WatchDisplayActivity() {
                         )
                     }
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                com.hongguo.watch.player.PlayerDiagLog.e(
+                    "review digg failed id=${snapshot.id} book=$seriesId like=$like",
+                    error,
+                )
                 Toast.makeText(this@DetailActivity, R.string.comment_digg_failed, Toast.LENGTH_SHORT)
                     .show()
             } finally {

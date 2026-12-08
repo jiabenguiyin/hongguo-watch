@@ -441,35 +441,37 @@ internal class RedfruitCloudLibrary(
     }
 
     /**
-     * 评论点赞/取消。SoT：DEX `UgcApi_novelCommentDigg` →
-     * `POST /reading/ugc/novel_comment/digg/v1/`，body 字段名来自
-     * `DiggRequest` kotlinx 序列化（`comment_id` / `book_id` / `target_type` /
-     * `digg_type` / `service_id`）。
+     * 评论点赞/取消。SoT：官方 7.4.9.32 DEX `UgcApi_novelCommentDigg` /
+     * `DiggRequest` + 调用点 `z37.c0.t(NovelComment, isDigg)` →
+     * `POST /reading/ugc/novel_comment/digg/v1/`。
      *
-     * - [digg]=true → `DiggActionType.Digg` value=1
-     * - [digg]=false → `DiggActionType.UnDigg` value=3
-     * - [targetType] 默认 [DIGG_TARGET_PLAYLET_COMMENT]=5（短剧评论）
-     * - [serviceId] 默认 30，对齐 commentapi `group_type`
+     * Body（kotlinx `@SerializedName`）：`comment_id` / `book_id` /
+     * `target_type` / `digg_type`；`service_id` 可空，NovelComment 点赞官方
+     * **不传**（仅 Topic 等场景才带 `UgcCommentGroupType`）。
+     *
+     * - [digg]=true → `DiggActionType.Digg`=1；false → `UnDigg`=3
+     * - [targetType] 默认 [DIGG_TARGET_COMMENT]=1（`DiggTargetType.Comment`）
+     * - commentapi 列表 `group_type=30` 是 `UgcRelativeType.SeriesVideo`，
+     *   **不是** DiggRequest.`service_id`（后者是 `UgcCommentGroupType`，无 30）
      */
     suspend fun diggNovelComment(
         credentials: RedfruitCredentials,
         commentId: String,
         bookId: String,
         digg: Boolean,
-        serviceId: Int = DIGG_SERVICE_GROUP_TYPE,
-        targetType: Int = DIGG_TARGET_PLAYLET_COMMENT,
+        serviceId: Int? = null,
+        targetType: Int = DIGG_TARGET_COMMENT,
     ) {
         val cid = commentId.trim()
         require(cid.isNotEmpty() && cid.length <= 120) { "评论编号无效" }
         require(bookId.isSeriesId()) { "剧集编号无效" }
-        val body = JSONObject()
+        val bodyJson = JSONObject()
             .put("comment_id", cid)
             .put("book_id", bookId)
             .put("target_type", targetType)
             .put("digg_type", if (digg) DIGG_ACTION_DIGG else DIGG_ACTION_UNDIGG)
-            .put("service_id", serviceId)
-            .toString()
-            .toByteArray(Charsets.UTF_8)
+        if (serviceId != null) bodyJson.put("service_id", serviceId)
+        val body = bodyJson.toString().toByteArray(Charsets.UTF_8)
         try {
             request(
                 credentials,
@@ -969,10 +971,10 @@ internal class RedfruitCloudLibrary(
         const val DIGG_ACTION_DIGG = 1
         /** DEX `DiggActionType.UnDigg` value（中间跳过 2）。 */
         const val DIGG_ACTION_UNDIGG = 3
-        /** DEX `DiggTargetType.PlayletComment` value。 */
+        /** DEX `DiggTargetType.Comment`：NovelComment / 分集评论 / 剧评列表点赞。 */
+        const val DIGG_TARGET_COMMENT = 1
+        /** DEX `DiggTargetType.PlayletComment`：SaaS 剧评社区模块专用，本端 commentapi 不用。 */
         const val DIGG_TARGET_PLAYLET_COMMENT = 5
-        /** 与 commentapi 列表 `group_type=30` 对齐。 */
-        const val DIGG_SERVICE_GROUP_TYPE = 30
         const val DIGG_COMMENT_PATH_V1 = "/reading/ugc/novel_comment/digg/v1/"
         const val DIGG_COMMENT_PATH_V = "/reading/ugc/novel_comment/digg/v/"
         const val FOLDER_LIST_PATH = "/reading/distribution/bookshelf_folder/list/v1/"

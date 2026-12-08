@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深炭黑气氛底 + 软红光晕（非平涂死黑；无紫霓虹） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/splash_bg" />
+        </shape>
+    </item>
+    <item
+        android:width="180dp"
+        android:height="180dp"
+        android:gravity="top|end"
+        android:right="-36dp"
+        android:top="-48dp">
+        <shape android:shape="oval">
+            <gradient
+                android:centerColor="#33FF3B5C"
+                android:endColor="#00000000"
+                android:gradientRadius="90dp"
+                android:startColor="#55FF5A3C"
+                android:type="radial" />
+        </shape>
+    </item>
+    <item
+        android:width="160dp"
+        android:height="160dp"
+        android:bottom="-40dp"
+        android:gravity="bottom|start"
+        android:left="-28dp">
+        <shape android:shape="oval">
+            <gradient
+                android:centerColor="#28FF3B5C"
+                android:endColor="#00000000"
+                android:gradientRadius="80dp"
+                android:startColor="#40FF3B5C"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

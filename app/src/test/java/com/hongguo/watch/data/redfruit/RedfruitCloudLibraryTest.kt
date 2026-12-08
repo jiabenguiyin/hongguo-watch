@@ -212,6 +212,44 @@ class RedfruitCloudLibraryTest {
     }
 
     @Test
+    fun agreePlayletCommentPostsOfficialDoActionBody() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(requests)
+
+        cloud.agreePlayletComment(credentials, commentId = "7705455371081466649", agree = true)
+        cloud.agreePlayletComment(credentials, commentId = "7705455371081466649", agree = false)
+
+        assertEquals(2, requests.size)
+        assertEquals("api5-normal-sinfonlineb.fqnovel.com", requests[0].url.host)
+        assertEquals("/novel/commentapi/comment/do_action/v1/", requests[0].url.encodedPath)
+        assertEquals("POST", requests[0].method)
+        assertEquals("4", requests[0].header("Comment-Source"))
+        assertEquals("18", requests[0].header("Server-Channel"))
+        val agree = JSONObject(requests[0].bodyText())
+        assertEquals("7705455371081466649", agree.getString("object_id"))
+        assertEquals(2, agree.getInt("object_type"))
+        assertEquals(8, agree.getInt("action_type"))
+        assertEquals(2, agree.getInt("comment_type"))
+        assertEquals(8662, agree.getInt("aid"))
+        assertEquals(
+            "playlet_comment",
+            agree.getJSONObject("business_param")
+                .getJSONObject("shark_param")
+                .getString("comment_type"),
+        )
+        val cancel = JSONObject(requests[1].bodyText())
+        assertEquals(9, cancel.getInt("action_type"))
+    }
+
+    @Test
+    fun agreePlayletCommentTreatsRepeatDiggAsSuccess() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(requests, responseBody = """{"code":103010,"message":"repeat"}""")
+        cloud.agreePlayletComment(credentials, commentId = "7705455371081466649", agree = true)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
     fun reservationsUsesOfficialSubscribeListPathAndHeat() = runBlocking {
         val requests = mutableListOf<okhttp3.Request>()
         val cloud = cloud(

@@ -441,18 +441,15 @@ internal class RedfruitCloudLibrary(
     }
 
     /**
-     * 评论点赞/取消。SoT：官方 7.4.9.32 DEX `UgcApi_novelCommentDigg` /
+     * 分集评论点赞/取消。SoT：官方 7.4.9.32 DEX `UgcApi_novelCommentDigg` /
      * `DiggRequest` + 调用点 `z37.c0.t(NovelComment, isDigg)` →
-     * `POST /reading/ugc/novel_comment/digg/v1/`。
+     * `POST /reading/ugc/novel_comment/digg/v1/`（account host sinfonlinea）。
      *
-     * Body（kotlinx `@SerializedName`）：`comment_id` / `book_id` /
-     * `target_type` / `digg_type`；`service_id` 可空，NovelComment 点赞官方
-     * **不传**（仅 Topic 等场景才带 `UgcCommentGroupType`）。
+     * Body：`comment_id` / `book_id` / `target_type` / `digg_type`；
+     * NovelComment 点赞官方 **不传** `service_id`。
      *
-     * - [digg]=true → `DiggActionType.Digg`=1；false → `UnDigg`=3
-     * - [targetType] 默认 [DIGG_TARGET_COMMENT]=1（`DiggTargetType.Comment`）
-     * - commentapi 列表 `group_type=30` 是 `UgcRelativeType.SeriesVideo`，
-     *   **不是** DiggRequest.`service_id`（后者是 `UgcCommentGroupType`，无 30）
+     * 剧评（playlet/series review）不要走此接口——官方用
+     * [agreePlayletComment]（commentapi `do_action` Agree）。
      */
     suspend fun diggNovelComment(
         credentials: RedfruitCredentials,
@@ -488,6 +485,45 @@ internal class RedfruitCloudLibrary(
                 body = body,
             )
         }
+    }
+
+    /**
+     * 剧评点赞/取消。SoT：官方 KMP playlet comment →
+     * `DoActionRequest` + `CommentApiService.doAction` →
+     * `POST /novel/commentapi/comment/do_action/v1/`（comment host sinfonlineb）。
+     *
+     * - [agree]=true → `UgcActionType.Agree`=8；false → `CancelAgree`=9
+     * - `object_type`=`Comment`=2；`comment_type` 默认 Outter.`Book`=2
+     * - playlet：`business_param.shark_param.comment_type=playlet_comment`
+     * - `CommentApiERR.RepeatDiggError`=103010 视为已成功（与官方一致）
+     */
+    suspend fun agreePlayletComment(
+        credentials: RedfruitCredentials,
+        commentId: String,
+        agree: Boolean,
+        commentType: Int = COMMENT_TYPE_OUTTER_BOOK,
+    ) {
+        val cid = commentId.trim()
+        require(cid.isNotEmpty() && cid.length <= 120) { "评论编号无效" }
+        val bodyJson = JSONObject()
+            .put("object_id", cid)
+            .put("object_type", UGC_ACTION_OBJECT_COMMENT)
+            .put("action_type", if (agree) UGC_ACTION_AGREE else UGC_ACTION_CANCEL_AGREE)
+            .put("comment_type", commentType)
+            .put("aid", COMMENT_AID)
+            .put(
+                "business_param",
+                JSONObject().put(
+                    "shark_param",
+                    JSONObject().put("comment_type", "playlet_comment"),
+                ),
+            )
+        requestCommentApi(
+            credentials,
+            DO_ACTION_PATH_V1,
+            bodyJson.toString().toByteArray(Charsets.UTF_8),
+            acceptedCodes = setOf("0", COMMENT_API_REPEAT_DIGG.toString()),
+        )
     }
 
     /**
@@ -839,6 +875,44 @@ internal class RedfruitCloudLibrary(
         path: String,
         params: Map<String, String>,
         body: ByteArray?,
+    ): JSONObject = requestOnHost(
+        credentials = credentials,
+        origin = API_ORIGIN,
+        host = API_HOST,
+        path = path,
+        params = params,
+        body = body,
+    )
+
+    /** commentapi 写路径（剧评 Agree 等）；host 为 sinfonlineb。 */
+    private suspend fun requestCommentApi(
+        credentials: RedfruitCredentials,
+        path: String,
+        body: ByteArray,
+        acceptedCodes: Set<String> = setOf("0"),
+    ): JSONObject = requestOnHost(
+        credentials = credentials,
+        origin = COMMENT_API_ORIGIN,
+        host = COMMENT_API_HOST,
+        path = path,
+        params = emptyMap(),
+        body = body,
+        acceptedCodes = acceptedCodes,
+        extraHeaders = mapOf(
+            "Comment-Source" to COMMENT_SOURCE.toString(),
+            "Server-Channel" to SERVER_CHANNEL.toString(),
+        ),
+    )
+
+    private suspend fun requestOnHost(
+        credentials: RedfruitCredentials,
+        origin: String,
+        host: String,
+        path: String,
+        params: Map<String, String>,
+        body: ByteArray?,
+        acceptedCodes: Set<String> = setOf("0"),
+        extraHeaders: Map<String, String> = emptyMap(),
     ): JSONObject {
         val cookie = credentials.cookie
         val token = credentials.token
@@ -853,16 +927,17 @@ internal class RedfruitCloudLibrary(
         val identity = VendorConstants.device + signingDevice + ACCOUNT_VERSION
         val signer = Signer(device = identity)
         val signed = signer.sign(
-            "${API_ORIGIN}${path}",
+            "${origin}${path}",
             identity + params,
             body = body,
             identity = identity,
         )
         val url = signed.url.toHttpUrlOrNull()
-            ?.takeIf { it.isHttps && it.host == API_HOST && it.port == 443 && it.encodedPath == path }
+            ?.takeIf { it.isHttps && it.host == host && it.port == 443 && it.encodedPath == path }
             ?: throw RedfruitCloudException("红果账号请求地址无效")
         val request = Request.Builder().url(url).apply {
             signed.headers.forEach { (name, value) -> header(name, value) }
+            extraHeaders.forEach { (name, value) -> header(name, value) }
             val deviceCookies = registered.entries
                 .filter { it.key.startsWith("cookie_") }
                 .map { "${it.key.removePrefix("cookie_")}=${it.value}" }
@@ -880,7 +955,7 @@ internal class RedfruitCloudLibrary(
             if (body == null) get()
             else post(body.toRequestBody(JSON_MEDIA_TYPE))
         }.build()
-        return read(request)
+        return read(request, acceptedCodes)
     }
 
     private suspend fun requestVariants(
@@ -900,7 +975,10 @@ internal class RedfruitCloudLibrary(
         throw last ?: RedfruitCloudException("红果账号请求地址无效")
     }
 
-    private suspend fun read(request: Request): JSONObject = suspendCancellableCoroutine { continuation ->
+    private suspend fun read(
+        request: Request,
+        acceptedCodes: Set<String> = setOf("0"),
+    ): JSONObject = suspendCancellableCoroutine { continuation ->
         val call = http.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -909,12 +987,14 @@ internal class RedfruitCloudLibrary(
             }
 
             override fun onResponse(call: Call, response: Response) {
-                continuation.resumeWith(runCatching { response.use { it.readCloudJson() } })
+                continuation.resumeWith(
+                    runCatching { response.use { it.readCloudJson(acceptedCodes) } },
+                )
             }
         })
     }
 
-    private fun Response.readCloudJson(): JSONObject {
+    private fun Response.readCloudJson(acceptedCodes: Set<String> = setOf("0")): JSONObject {
         if (!isSuccessful) {
             val message = when (code) {
                 401 -> "红果账号会话已失效，请重新登录"
@@ -936,8 +1016,11 @@ internal class RedfruitCloudLibrary(
         }
         val code = json.exactNumber("code")
         val innerCode = json.optJSONObject("data")?.exactNumber("error_code")
-        if (code != "0" || (innerCode != null && innerCode != "0")) {
-            val safeCode = (innerCode?.takeUnless { it == "0" } ?: code)?.takeIf { it.length <= 10 }
+        val codeOk = code != null && code in acceptedCodes
+        val innerOk = innerCode == null || innerCode == "0" || innerCode in acceptedCodes
+        if (!codeOk || !innerOk) {
+            val safeCode = (innerCode?.takeUnless { it == "0" || it in acceptedCodes } ?: code)
+                ?.takeIf { it.length <= 10 }
             val hint = if (safeCode == null) "" else "（$safeCode）"
             throw RedfruitCloudException("红果账号服务未确认读取成功$hint")
         }
@@ -947,6 +1030,9 @@ internal class RedfruitCloudLibrary(
     private companion object {
         const val API_ORIGIN = "https://api5-normal-sinfonlinea.fqnovel.com"
         val API_HOST = API_ORIGIN.toHttpUrl().host
+        /** 剧评/commentapi 与列表同 host（sinfonlineb）。 */
+        const val COMMENT_API_ORIGIN = "https://api5-normal-sinfonlineb.fqnovel.com"
+        val COMMENT_API_HOST = COMMENT_API_ORIGIN.toHttpUrl().host
         val ACCOUNT_VERSION = mapOf(
             "version_code" to "72232",
             "manifest_version_code" to "72232",
@@ -971,12 +1057,27 @@ internal class RedfruitCloudLibrary(
         const val DIGG_ACTION_DIGG = 1
         /** DEX `DiggActionType.UnDigg` value（中间跳过 2）。 */
         const val DIGG_ACTION_UNDIGG = 3
-        /** DEX `DiggTargetType.Comment`：NovelComment / 分集评论 / 剧评列表点赞。 */
+        /** DEX `DiggTargetType.Comment`：NovelComment / 分集评论点赞。 */
         const val DIGG_TARGET_COMMENT = 1
-        /** DEX `DiggTargetType.PlayletComment`：SaaS 剧评社区模块专用，本端 commentapi 不用。 */
+        /** DEX `DiggTargetType.PlayletComment`：legacy Digg 枚举；剧评实际走 do_action。 */
         const val DIGG_TARGET_PLAYLET_COMMENT = 5
         const val DIGG_COMMENT_PATH_V1 = "/reading/ugc/novel_comment/digg/v1/"
         const val DIGG_COMMENT_PATH_V = "/reading/ugc/novel_comment/digg/v/"
+        /** SaaS `CommentApiService` 剧评 Agree / CancelAgree。 */
+        const val DO_ACTION_PATH_V1 = "/novel/commentapi/comment/do_action/v1/"
+        /** `UgcActionObjectType.Comment`。 */
+        const val UGC_ACTION_OBJECT_COMMENT = 2
+        /** `UgcActionType.Agree` / `CancelAgree`。 */
+        const val UGC_ACTION_AGREE = 8
+        const val UGC_ACTION_CANCEL_AGREE = 9
+        /** `UgcCommentGroupTypeOutter.Book`（剧评 serviceId）。 */
+        const val COMMENT_TYPE_OUTTER_BOOK = 2
+        /** 与 SeriesReviews / VendorConstants 一致。 */
+        const val COMMENT_AID = 8662
+        const val COMMENT_SOURCE = 4
+        const val SERVER_CHANNEL = 18
+        /** `CommentApiERR.RepeatDiggError`：重复点赞当作成功。 */
+        const val COMMENT_API_REPEAT_DIGG = 103010
         const val FOLDER_LIST_PATH = "/reading/distribution/bookshelf_folder/list/v1/"
         const val FOLDER_DETAIL_PATH = "/reading/distribution/bookshelf_folder/detail/v1/"
         const val FOLDER_UPDATE_PATH = "/reading/distribution/bookshelf_folder/update/v1/"

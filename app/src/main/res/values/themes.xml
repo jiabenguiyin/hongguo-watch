@@ -14,6 +14,16 @@
         <item name="materialAlertDialogTheme">@style/Theme.HongguoWatch.AlertDialog</item>
     </style>
 
+    <!-- 冷启动 Theme 首帧：近黑 + 红 squircle，禁白闪 / 系统橙闪 -->
+    <style name="Theme.HongguoWatch.Splash" parent="Theme.HongguoWatch">
+        <item name="android:windowBackground">@drawable/bg_splash_window</item>
+        <item name="android:statusBarColor">@color/splash_bg</item>
+        <item name="android:navigationBarColor">@color/splash_bg</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <!--
       用完整 MaterialComponents.Dialog.Alert（暗色，非 ThemeOverlay / Light）：
       Overlay 叠在 DayNight 亮色底上时，列表项常仍走黑字。

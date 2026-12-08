@@ -123,6 +123,8 @@ class MainActivity : WatchDisplayActivity() {
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
         applyWatchChrome()
+        // 仅进程冷启动盖开屏；配置变更 recreate / 回前台不闪。
+        maybeShowColdStartSplash(savedInstanceState)
 
         adapter = SeriesListAdapter(
             onFavoriteClick = { series, currentlyFavorited ->
@@ -2739,6 +2741,19 @@ class MainActivity : WatchDisplayActivity() {
         LibrarySegmentPolicy.Segment.entries.firstOrNull {
             it.name == intent.getStringExtra(EXTRA_OPEN_LIBRARY_SEGMENT)
         } ?: LibrarySegmentPolicy.Segment.FAVORITES
+
+    /**
+     * 进程首次创建且非系统恢复时盖 [SplashActivity]；门闩每进程只消费一次。
+     */
+    private fun maybeShowColdStartSplash(savedInstanceState: Bundle?) {
+        if (savedInstanceState != null) return
+        if (!SplashGate.consumeColdSplash()) return
+        startActivity(
+            Intent(this, SplashActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION),
+        )
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
+    }
 
     companion object {
         const val EXTRA_OPEN_LIBRARY_OFFLINE = "open_library_offline"

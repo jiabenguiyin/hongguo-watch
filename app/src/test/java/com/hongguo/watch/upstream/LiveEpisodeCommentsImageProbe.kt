@@ -72,6 +72,31 @@ class LiveEpisodeCommentsImageProbe {
                 "PROBE page#$pages total=${page.total} items=${page.items.size} " +
                     "images=${page.items.count { it.images.isNotEmpty() }} hasMore=${page.hasMore}",
             )
+            val rows = root.optJSONObject("data")?.optJSONArray("data_list")
+            if (rows != null) {
+                for (i in 0 until rows.length()) {
+                    val content =
+                        rows.optJSONObject(i)
+                            ?.optJSONObject("comment")
+                            ?.optJSONObject("common")
+                            ?.optJSONObject("content")
+                            ?: continue
+                    val imageList = content.opt("image_data_list")
+                    val text = content.optString("text")
+                    val nonempty =
+                        when (imageList) {
+                            is org.json.JSONObject -> imageList.length() > 0
+                            is org.json.JSONArray -> imageList.length() > 0
+                            else -> false
+                        }
+                    if (!nonempty) continue
+                    println(
+                        "PROBE RAWIMG text=${text.take(40)} keys=${(imageList as? org.json.JSONObject)?.keys()?.asSequence()?.toList()} " +
+                            "payload=${imageList.toString().take(800)}",
+                    )
+                    break
+                }
+            }
             for (item in page.items) {
                 if (item.images.isEmpty()) continue
                 withImages++
@@ -84,20 +109,6 @@ class LiveEpisodeCommentsImageProbe {
                             "full=${sampleFull.take(120)}",
                     )
                 }
-            }
-            // Also dump raw content keys once for schema confirmation
-            if (pages == 1) {
-                val rows = root.optJSONObject("data")?.optJSONArray("data_list")
-                val firstContent =
-                    rows?.optJSONObject(0)
-                        ?.optJSONObject("comment")
-                        ?.optJSONObject("common")
-                        ?.optJSONObject("content")
-                println(
-                    "PROBE raw content keys=${firstContent?.keys()?.asSequence()?.toList()}",
-                )
-                val imageList = firstContent?.opt("image_data_list")
-                println("PROBE raw image_data_list type=${imageList?.javaClass?.simpleName} value=${imageList?.toString()?.take(240)}")
             }
             if (!page.hasMore || page.nextCursor.isBlank()) break
             cursor = page.nextCursor

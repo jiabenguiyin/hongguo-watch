@@ -271,6 +271,36 @@ class EpisodeCommentsTest {
         assertEquals(2, result.items[1].images.size)
         assertEquals("sticker", result.items[2].id)
         assertTrue(result.items[2].images.isEmpty())
+        assertEquals(1, result.items[2].stickers.size)
+        assertEquals(
+            "https://p3-novel.byteimg.com/sticker.webp",
+            result.items[2].stickers[0].thumbUrl,
+        )
+        assertEquals("", result.items[2].content)
+    }
+
+    @Test
+    fun parsesDiggAndInlineEmojiWithoutRawBrackets() {
+        val result =
+            EpisodeComments.parse(
+                page(
+                    JSONArray()
+                        .put(
+                            row(id = "e1", text = "厉害[笑哭]一顿杀杀杀")
+                                .also { root ->
+                                    root.getJSONObject("comment")
+                                        .put("stat", JSONObject().put("digg_count", 27))
+                                },
+                        ),
+                ),
+                "123456",
+                "234567",
+                "",
+            )
+        assertEquals(1, result.items.size)
+        assertEquals(27L, result.items[0].diggCount)
+        assertFalse(result.items[0].content.contains("["))
+        assertTrue(result.items[0].content.contains("😂"))
     }
 
     @Test

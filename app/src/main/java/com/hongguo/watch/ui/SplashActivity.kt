@@ -4,7 +4,6 @@ package com.hongguo.watch.ui
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
-import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -23,9 +22,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.min
 
 /**
- * 冷启动开屏（v3）：玻璃红 squircle +「红果终端」+ 副标。
- * Theme 防白闪；首帧就绪后可早于 450ms 收场进 Main；热启动不闪。
- * 开屏路径不发网 / 不启解码器；GPL 仍在 Main RESUMED 后弹出。
+ * 冷启动开屏层（v3）：由 [MainActivity] 在进程首次创建时盖上。
+ * 非 LAUNCHER；收场只 [finish]，不二次启动 Main。回前台不会再进本页。
  */
 class SplashActivity : WatchDisplayActivity() {
     override val useCustomDisplaySize: Boolean = false
@@ -42,16 +40,17 @@ class SplashActivity : WatchDisplayActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         artificialStartedAt = SystemClock.uptimeMillis()
-
-        if (!SplashGate.consumeColdSplash()) {
-            goMainAndFinish(animated = false)
+        // 配置变更 recreate：不再重播开屏（门闩已在 Main 消费）。
+        if (savedInstanceState != null) {
+            finish()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
             return
         }
 
         binding = ActivitySplashBinding.inflate(layoutInflater)
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        // 显式钉死文案，避免资源/主题把字色或内容弄丢。
         binding.splashTitle.setText(R.string.app_name)
         binding.splashSubtitle.setText(R.string.splash_subtitle)
         binding.splashTitle.visibility = View.VISIBLE
@@ -74,7 +73,6 @@ class SplashActivity : WatchDisplayActivity() {
             resources.displayMetrics.widthPixels,
             resources.displayMetrics.heightPixels,
         )
-        // 圆：短边约 5–8%；方：约 8–10%
         val fraction = if (round) 0.065f else 0.09f
         val margin = (shortest * fraction).toInt().coerceAtLeast(
             resources.getDimensionPixelSize(R.dimen.splash_ring_margin),
@@ -101,7 +99,6 @@ class SplashActivity : WatchDisplayActivity() {
                     visibleStartedAt = SystemClock.uptimeMillis()
                     startEnterOrStatic()
                     startDismissPolling()
-                    // 入场结束后再标首页就绪，避免首帧 alpha=0 时过早收场。
                     return true
                 }
             },
@@ -120,7 +117,6 @@ class SplashActivity : WatchDisplayActivity() {
             return
         }
 
-        // 字标/玻璃印保持可见；仅轻缩放 + 弧高光淡入（对齐参考稳态构图）。
         binding.splashBrandGroup.alpha = 1f
         binding.splashBrandGroup.scaleX = SplashTimingPolicy.ENTER_SCALE_FROM
         binding.splashBrandGroup.scaleY = SplashTimingPolicy.ENTER_SCALE_FROM
@@ -183,44 +179,30 @@ class SplashActivity : WatchDisplayActivity() {
         ) {
             return
         }
-        dismissToMain()
+        dismissSplash()
     }
 
-    private fun dismissToMain() {
+    private fun dismissSplash() {
         if (dismissing) return
         dismissing = true
         pollJob?.cancel()
         enterAnim?.cancel()
         arcAnim?.cancel()
 
-        val go = {
-            goMainAndFinish(animated = false)
+        val finishNow = {
+            finish()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
         }
         if (reduceMotion() || binding.splashRoot.alpha < 0.05f) {
-            go()
+            finishNow()
             return
         }
         binding.splashRoot.animate()
             .alpha(0f)
             .setDuration(SplashTimingPolicy.FADE_OUT_MS)
-            .withEndAction { go() }
+            .withEndAction { finishNow() }
             .start()
-    }
-
-    private fun goMainAndFinish(animated: Boolean) {
-        startActivity(
-            Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            },
-        )
-        if (animated) {
-            @Suppress("DEPRECATION")
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-        } else {
-            @Suppress("DEPRECATION")
-            overridePendingTransition(0, 0)
-        }
-        finish()
     }
 
     private fun reduceMotion(): Boolean {

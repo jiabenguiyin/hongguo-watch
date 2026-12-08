@@ -45,9 +45,11 @@ import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import coil.load
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
+import com.hongguo.watch.data.CoverUrls
 import com.hongguo.watch.data.NoPlayableRenditionException
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.StreamSelection
@@ -80,6 +82,7 @@ import com.hongguo.watch.player.WatchDecodePolicy
 import com.hongguo.watch.upstream.DanmakuItem
 import com.hongguo.watch.upstream.CodecLabels
 import com.hongguo.watch.upstream.EmptyPlaybackResponseException
+import com.hongguo.watch.upstream.EpisodeCommentImage
 import com.hongguo.watch.upstream.MediaRangeFormatException
 import com.hongguo.watch.upstream.MediaRangeHttpException
 import com.hongguo.watch.upstream.PlaybackSourceException
@@ -328,7 +331,9 @@ class PlayerActivity : WatchDisplayActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (binding.sheetScrim.visibility == View.VISIBLE) {
+                    if (binding.commentImageViewer.visibility == View.VISIBLE) {
+                        closeCommentImageViewer()
+                    } else if (binding.sheetScrim.visibility == View.VISIBLE) {
                         closeSheets()
                     } else {
                         isEnabled = false
@@ -694,7 +699,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.episodePicker.layoutManager = GridLayoutManager(this, WatchUi.episodeColumns(this))
         binding.episodePicker.adapter = episodeAdapter
 
-        commentAdapter = EpisodeCommentAdapter()
+        commentAdapter = EpisodeCommentAdapter(onImageClick = ::openCommentImageViewer)
         binding.commentsList.layoutManager = LinearLayoutManager(this)
         binding.commentsList.adapter = commentAdapter
         binding.commentsList.addOnScrollListener(
@@ -713,6 +718,9 @@ class PlayerActivity : WatchDisplayActivity() {
             loadComments(append = false, force = true)
         }
         binding.commentsSheetClose.setOnClickListener { closeSheets() }
+        binding.commentImageClose.setOnClickListener { closeCommentImageViewer() }
+        binding.commentImageViewer.setOnClickListener { closeCommentImageViewer() }
+        binding.commentImageFull.setOnClickListener { closeCommentImageViewer() }
 
         binding.sheetScrim.setOnClickListener { closeSheets() }
         binding.quality480.setOnClickListener { applyQuality(480) }
@@ -1674,6 +1682,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun closeSheets() {
+        closeCommentImageViewer()
         binding.sheetScrim.visibility = View.GONE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
@@ -1684,6 +1693,62 @@ class PlayerActivity : WatchDisplayActivity() {
         setCommentsSheetOpen(false)
         ensureSheetScrimConsistent()
         scheduleHideControls()
+    }
+
+    /** 手表精简全屏：点缩略图看原图/大图，再点关闭；不暂停播放。 */
+    private fun openCommentImageViewer(image: EpisodeCommentImage) {
+        val full =
+            CoverUrls.normalize(image.fullUrl)
+                .ifBlank { CoverUrls.normalize(image.thumbUrl) }
+                .ifBlank { null }
+        val thumb = CoverUrls.normalize(image.thumbUrl).ifBlank { null }
+        binding.commentImageViewer.visibility = View.VISIBLE
+        binding.commentImageError.visibility = View.GONE
+        binding.commentImageLoading.visibility = View.VISIBLE
+        binding.commentImageFull.setImageDrawable(null)
+        val primary = full ?: thumb
+        if (primary == null) {
+            binding.commentImageLoading.visibility = View.GONE
+            binding.commentImageError.visibility = View.VISIBLE
+            return
+        }
+        binding.commentImageFull.load(primary) {
+            crossfade(false)
+            listener(
+                onSuccess = { _, _ ->
+                    binding.commentImageLoading.visibility = View.GONE
+                    binding.commentImageError.visibility = View.GONE
+                },
+                onError = { _, _ ->
+                    if (thumb != null && thumb != primary) {
+                        binding.commentImageFull.load(thumb) {
+                            crossfade(false)
+                            listener(
+                                onSuccess = { _, _ ->
+                                    binding.commentImageLoading.visibility = View.GONE
+                                    binding.commentImageError.visibility = View.GONE
+                                },
+                                onError = { _, _ ->
+                                    binding.commentImageLoading.visibility = View.GONE
+                                    binding.commentImageError.visibility = View.VISIBLE
+                                },
+                            )
+                        }
+                    } else {
+                        binding.commentImageLoading.visibility = View.GONE
+                        binding.commentImageError.visibility = View.VISIBLE
+                    }
+                },
+            )
+        }
+    }
+
+    private fun closeCommentImageViewer() {
+        if (binding.commentImageViewer.visibility != View.VISIBLE) return
+        binding.commentImageViewer.visibility = View.GONE
+        binding.commentImageLoading.visibility = View.GONE
+        binding.commentImageError.visibility = View.GONE
+        binding.commentImageFull.setImageDrawable(null)
     }
 
     private fun applyResizeMode(mode: VideoResizeMode) {

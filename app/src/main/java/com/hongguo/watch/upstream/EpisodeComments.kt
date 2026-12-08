@@ -6,6 +6,12 @@ package com.hongguo.watch.upstream
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** 评论附图：列表用缩略图，点按看原图/大图。 */
+data class EpisodeCommentImage(
+    val thumbUrl: String,
+    val fullUrl: String,
+)
+
 /** 分集普通评论条目（只读浏览；无点赞/回复写入）。 */
 data class EpisodeComment(
     val id: String,
@@ -15,6 +21,8 @@ data class EpisodeComment(
     val createdEpochSec: Long,
     /** https 头像；v1 可不展示。 */
     val avatarUrl: String = "",
+    /** 用户附图（非表情贴纸）；手表列表缩略图 + 点按全屏。 */
+    val images: List<EpisodeCommentImage> = emptyList(),
 )
 
 /** 一页评论（默认 ≤20）。 */
@@ -81,6 +89,28 @@ class EpisodeComments(
         const val PAGE_SIZE = 20
         const val COMMENT_SOURCE = 4
         const val SERVER_CHANNEL = 18
+        const val MAX_IMAGES_PER_COMMENT = 9
+        private val STICKER_ONLY = Regex("""^(?:\[[^\[\]]+\])+$""")
+        private val THUMB_KEYS =
+            listOf(
+                "thumb_url",
+                "dynamic_url",
+                "web_uri",
+                "web_url",
+                "expand_web_url",
+                "url",
+                "origin_url",
+            )
+        private val FULL_KEYS =
+            listOf(
+                "origin_url",
+                "expand_web_url",
+                "web_url",
+                "url",
+                "web_uri",
+                "dynamic_url",
+                "thumb_url",
+            )
 
         fun buildPayload(
             seriesId: String,
@@ -140,10 +170,10 @@ class EpisodeComments(
                 ) { "评论剧集或分集不匹配" }
                 if (common.optInt("status", -1) != 1) continue
                 val id = row.optString("comment_id").take(120)
-                val content = sanitizeText(
-                    common.optJSONObject("content")?.optString("text").orEmpty(),
-                )
-                if (id.isBlank() || content.isBlank() || !seen.add(id)) continue
+                val rawText = common.optJSONObject("content")?.optString("text").orEmpty()
+                val content = sanitizeText(rawText)
+                val images = parseImages(common.optJSONObject("content"), rawText)
+                if (id.isBlank() || (content.isBlank() && images.isEmpty()) || !seen.add(id)) continue
                 val user = common.optJSONObject("user_info")?.optJSONObject("base_info")
                 val avatar =
                     user?.optString("user_avatar").orEmpty()
@@ -157,6 +187,7 @@ class EpisodeComments(
                     content = content,
                     createdEpochSec = common.optLong("create_timestamp", 0).coerceAtLeast(0),
                     avatarUrl = avatar,
+                    images = images,
                 )
                 if (items.size >= PAGE_SIZE) break
             }
@@ -178,6 +209,93 @@ class EpisodeComments(
                 .trim()
                 .take(MAX_TEXT_LEN)
 
+        /**
+         * 从 `comment.common.content.image_data_list` 取附图。
+         * 正文仅为 `[表情]` 占位时视为贴纸，不当成用户原图。
+         */
+        fun parseImages(content: JSONObject?, rawText: String): List<EpisodeCommentImage> {
+            if (content == null) return emptyList()
+            val compact = rawText.replace(Regex("\\s+"), "")
+            if (compact.isNotEmpty() && STICKER_ONLY.matches(compact)) return emptyList()
+            val objs = imageObjects(content)
+            if (objs.isEmpty()) return emptyList()
+            val out = ArrayList<EpisodeCommentImage>(minOf(objs.size, MAX_IMAGES_PER_COMMENT))
+            val seen = mutableSetOf<String>()
+            for (obj in objs) {
+                if (out.size >= MAX_IMAGES_PER_COMMENT) break
+                val thumb = pickHttps(obj, THUMB_KEYS, preferNonHeic = true) ?: continue
+                val full = pickHttps(obj, FULL_KEYS, preferNonHeic = true) ?: thumb
+                val key = "$thumb|$full"
+                if (!seen.add(key)) continue
+                out += EpisodeCommentImage(thumbUrl = thumb, fullUrl = full)
+            }
+            return out
+        }
+
+        private fun imageObjects(content: JSONObject): List<JSONObject> {
+            val list = content.opt("image_data_list") ?: return emptyList()
+            val raw =
+                when (list) {
+                    is JSONArray -> list
+                    is JSONObject -> {
+                        val nested = list.opt("image_data")
+                        when (nested) {
+                            is JSONArray -> nested
+                            else -> {
+                                val values = JSONArray()
+                                for (key in list.keys()) {
+                                    list.optJSONObject(key)?.let { values.put(it) }
+                                }
+                                values
+                            }
+                        }
+                    }
+                    else -> return emptyList()
+                }
+            return (0 until minOf(raw.length(), 24)).mapNotNull { raw.optJSONObject(it) }
+        }
+
+        private fun pickHttps(
+            obj: JSONObject,
+            keys: List<String>,
+            preferNonHeic: Boolean = false,
+        ): String? {
+            var heicFallback: String? = null
+            fun consider(raw: String): String? {
+                if (!raw.startsWith("https://")) return null
+                if (!preferNonHeic || !looksHeic(raw)) return raw
+                if (heicFallback == null) heicFallback = raw
+                return null
+            }
+            for (key in keys) {
+                consider(cleanUrl(obj.optString(key)).take(4_096))?.let { return it }
+                val arr = obj.optJSONArray(key) ?: continue
+                for (i in 0 until minOf(arr.length(), 8)) {
+                    val nested = arr.optJSONObject(i)
+                    val fromNested =
+                        nested?.let {
+                            cleanUrl(
+                                it.optString("url")
+                                    .ifBlank { it.optString("url_list") },
+                            ).take(4_096)
+                        }.orEmpty()
+                    consider(fromNested)?.let { return it }
+                    consider(cleanUrl(arr.optString(i)).take(4_096))?.let { return it }
+                }
+            }
+            val urlList = obj.optJSONArray("url_list")
+            if (urlList != null) {
+                for (i in 0 until minOf(urlList.length(), 8)) {
+                    consider(cleanUrl(urlList.optString(i)).take(4_096))?.let { return it }
+                }
+            }
+            return heicFallback
+        }
+
+        private fun looksHeic(url: String): Boolean =
+            url.contains(".heic", ignoreCase = true) ||
+                url.contains(".heif", ignoreCase = true)
+
         /** 布局量测 / 单测用假数据；不进 APK 密钥，不含真实身份。 */
         fun fakePage(
             seriesId: String = "1234567890123456789",
@@ -187,11 +305,28 @@ class EpisodeComments(
             val offset = page * PAGE_SIZE
             val items = (0 until PAGE_SIZE).map { i ->
                 val n = offset + i + 1
+                val images =
+                    if (n % 5 == 0) {
+                        listOf(
+                            EpisodeCommentImage(
+                                thumbUrl = "https://p3-novel.byteimg.com/comment-thumb-$n.webp",
+                                fullUrl = "https://p3-novel.byteimg.com/comment-full-$n.webp",
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    }
                 EpisodeComment(
                     id = "fake-$n",
                     author = "观众$n",
-                    content = "这是第 $n 条测试评论，用于手表列表密度与分页滚动量测。",
+                    content =
+                        if (images.isEmpty()) {
+                            "这是第 $n 条测试评论，用于手表列表密度与分页滚动量测。"
+                        } else {
+                            "第 $n 条带附图的测试评论。"
+                        },
                     createdEpochSec = 1_700_000_000L - n * 3_600L,
+                    images = images,
                 )
             }
             val hasMore = page < 2

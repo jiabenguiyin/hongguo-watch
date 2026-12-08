@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 官方式只读评论行：头像 | 昵称/正文/贴纸/附图/日期+回复 | 点赞展示 -->
+<!-- 官方式只读评论行：头像 | 昵称/正文/贴纸/附图/日期 | 点赞展示（无回复） -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

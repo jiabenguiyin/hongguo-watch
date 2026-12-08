@@ -22,8 +22,15 @@ class EpisodeCommentsTest {
         name: String = "作者",
         avatar: String = "javascript:bad",
         created: Long = 1_700_000_000L,
-    ) =
-        JSONObject()
+        contentExtra: JSONObject? = null,
+    ): JSONObject {
+        val content = JSONObject().put("text", text)
+        if (contentExtra != null) {
+            for (key in contentExtra.keys()) {
+                content.put(key, contentExtra.get(key))
+            }
+        }
+        return JSONObject()
             .put(
                 "comment",
                 JSONObject()
@@ -34,7 +41,7 @@ class EpisodeCommentsTest {
                             .put("group_id", episode)
                             .put("status", status)
                             .put("create_timestamp", created)
-                            .put("content", JSONObject().put("text", text))
+                            .put("content", content)
                             .put(
                                 "user_info",
                                 JSONObject()
@@ -48,6 +55,7 @@ class EpisodeCommentsTest {
                     )
                     .put("expand", JSONObject().put("book_id", series)),
             )
+    }
 
     private fun page(
         rows: JSONArray = JSONArray().put(row()),
@@ -184,5 +192,120 @@ class EpisodeCommentsTest {
         assertEquals("2小时前", RelativeCommentTime.format(now / 1000 - 7_200, now))
         assertEquals("3天前", RelativeCommentTime.format(now / 1000 - 3 * 86_400, now))
         assertEquals("", RelativeCommentTime.format(0, now))
+    }
+
+    @Test
+    fun parsesAttachedImagesAndKeepsImageOnlyRows() {
+        val images =
+            JSONObject()
+                .put(
+                    "image_data",
+                    JSONArray()
+                        .put(
+                            JSONObject()
+                                .put("thumb_url", "https://p3-novel.byteimg.com/t.webp")
+                                .put("web_url", "https://p3-novel.byteimg.com/full.webp")
+                                .put("origin_url", "https://p3-novel.byteimg.com/origin.webp"),
+                        )
+                        .put(
+                            JSONObject()
+                                .put("web_uri", "https://p3-novel.byteimg.com/second.webp"),
+                        ),
+                )
+        val result =
+            EpisodeComments.parse(
+                page(
+                    JSONArray()
+                        .put(
+                            row(
+                                id = "img-1",
+                                text = "看看这图",
+                                contentExtra = JSONObject().put("image_data_list", images),
+                            ),
+                        )
+                        .put(
+                            row(
+                                id = "img-only",
+                                text = "   ",
+                                contentExtra = JSONObject().put("image_data_list", images),
+                            ),
+                        )
+                        .put(
+                            row(
+                                id = "sticker",
+                                text = "[哭][震惊]",
+                                contentExtra =
+                                    JSONObject()
+                                        .put(
+                                            "image_data_list",
+                                            JSONObject()
+                                                .put(
+                                                    "image_data",
+                                                    JSONArray()
+                                                        .put(
+                                                            JSONObject()
+                                                                .put(
+                                                                    "dynamic_url",
+                                                                    "https://p3-novel.byteimg.com/sticker.webp",
+                                                                ),
+                                                        ),
+                                                ),
+                                        ),
+                            ),
+                        ),
+                ),
+                "123456",
+                "234567",
+                "",
+            )
+        assertEquals(3, result.items.size)
+        val withText = result.items[0]
+        assertEquals("img-1", withText.id)
+        assertEquals(2, withText.images.size)
+        assertEquals("https://p3-novel.byteimg.com/t.webp", withText.images[0].thumbUrl)
+        assertEquals("https://p3-novel.byteimg.com/origin.webp", withText.images[0].fullUrl)
+        assertEquals("https://p3-novel.byteimg.com/second.webp", withText.images[1].thumbUrl)
+        assertEquals("https://p3-novel.byteimg.com/second.webp", withText.images[1].fullUrl)
+        assertEquals("img-only", result.items[1].id)
+        assertEquals("", result.items[1].content)
+        assertEquals(2, result.items[1].images.size)
+        assertEquals("sticker", result.items[2].id)
+        assertTrue(result.items[2].images.isEmpty())
+        assertEquals(1, result.items[2].stickers.size)
+        assertEquals(
+            "https://p3-novel.byteimg.com/sticker.webp",
+            result.items[2].stickers[0].thumbUrl,
+        )
+        assertEquals("", result.items[2].content)
+    }
+
+    @Test
+    fun parsesDiggAndKeepsOfficialEmojiShortcodes() {
+        val result =
+            EpisodeComments.parse(
+                page(
+                    JSONArray()
+                        .put(
+                            row(id = "e1", text = "厉害[笑哭]一顿杀杀杀")
+                                .also { root ->
+                                    root.getJSONObject("comment")
+                                        .put("stat", JSONObject().put("digg_count", 27))
+                                },
+                        ),
+                ),
+                "123456",
+                "234567",
+                "",
+            )
+        assertEquals(1, result.items.size)
+        assertEquals(27L, result.items[0].diggCount)
+        // 评论区交给 CommentEmoji 用官方贴图；短码保留，不提前换成 Unicode。
+        assertEquals("厉害[笑哭]一顿杀杀杀", result.items[0].content)
+    }
+
+    @Test
+    fun fakePageIncludesImageSamples() {
+        val page0 = EpisodeComments.fakePage(page = 0)
+        assertTrue(page0.items.any { it.images.isNotEmpty() })
     }
 }

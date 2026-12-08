@@ -13,10 +13,10 @@
         android:gravity="center">
         <shape android:shape="oval">
             <gradient
-                android:centerColor="#40FF3B5C"
+                android:centerColor="#12FF3B5C"
                 android:endColor="#00000000"
                 android:gradientRadius="110dp"
-                android:startColor="#66FF5A45"
+                android:startColor="#22FF5A45"
                 android:type="radial" />
         </shape>
     </item>
@@ -28,10 +28,10 @@
         android:top="-56dp">
         <shape android:shape="oval">
             <gradient
-                android:centerColor="#44FF3B5C"
+                android:centerColor="#19FF3B5C"
                 android:endColor="#00000000"
                 android:gradientRadius="100dp"
-                android:startColor="#66FF6B4A"
+                android:startColor="#32FF6B4A"
                 android:type="radial" />
         </shape>
     </item>
@@ -43,10 +43,10 @@
         android:left="-40dp">
         <shape android:shape="oval">
             <gradient
-                android:centerColor="#38FF3B5C"
+                android:centerColor="#18FF3B5C"
                 android:endColor="#00000000"
                 android:gradientRadius="95dp"
-                android:startColor="#55FF3B5C"
+                android:startColor="#2AFF3B5C"
                 android:type="radial" />
         </shape>
     </item>

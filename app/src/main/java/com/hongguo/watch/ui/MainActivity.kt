@@ -626,7 +626,9 @@ class MainActivity : WatchDisplayActivity() {
                 if (token != listGeneration || mode != Mode.HOME) return@launch
                 // 已有缓存/旧内容时只 Toast，勿清空（含冷启动先画缓存后刷网失败）
                 if (adapter.itemCount > 0) {
-                    Toast.makeText(this@MainActivity, R.string.error_network, Toast.LENGTH_SHORT).show()
+                    if (hasWindowFocus()) {
+                        Toast.makeText(this@MainActivity, R.string.error_network, Toast.LENGTH_SHORT).show()
+                    }
                 } else {
                     showHomeError(e)
                 }
@@ -677,11 +679,14 @@ class MainActivity : WatchDisplayActivity() {
         adapter.submit(emptyList())
         binding.emptyView.visibility = View.VISIBLE
         binding.emptyView.text = e.message ?: getString(R.string.error_network)
-        Toast.makeText(
-            this,
-            e.message ?: getString(R.string.error_network),
-            Toast.LENGTH_LONG,
-        ).show()
+        // 首页在开屏下方加载时，错误留在首页状态文案里。
+        if (hasWindowFocus()) {
+            Toast.makeText(
+                this,
+                binding.emptyView.text,
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     /** 同一时刻只亮一种加载指示器（中心圈 / 下拉圈 / 无）。 */

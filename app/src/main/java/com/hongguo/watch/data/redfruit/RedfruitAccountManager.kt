@@ -203,6 +203,31 @@ internal class RedfruitAccountManager(
         }
     }
 
+    /**
+     * 分集评论点赞或取消（commentapi `do_action` Agree / NewItem）。
+     */
+    suspend fun agreeVideoComment(
+        commentId: String,
+        agree: Boolean,
+    ) {
+        val credentials = session ?: throw RedfruitCloudException("请先登录红果账号", authenticationRejected = true)
+        if (mutableStatus.value.needsInitialMergeChoice) {
+            throw RedfruitCloudException("请先完成登录合并选择")
+        }
+        withContext(Dispatchers.IO) {
+            cloud.agreeVideoComment(credentials, commentId, agree = agree)
+        }
+    }
+
+    /** 评论列表用：账号 Cookie + token（游客态返回 null）。 */
+    fun commentListAuthOrNull(): RedfruitCommentListAuth? {
+        val credentials = session ?: return null
+        if (mutableStatus.value.needsInitialMergeChoice) return null
+        val cookie = credentials.cookie.trim()
+        if (cookie.isEmpty()) return null
+        return RedfruitCommentListAuth(cookieHeader = cookie, token = credentials.token.trim())
+    }
+
     suspend fun createBookshelfFolder(name: String, publish: Boolean) {
         val credentials = session ?: throw RedfruitCloudException("请先登录红果账号", authenticationRejected = true)
         if (mutableStatus.value.needsInitialMergeChoice) {

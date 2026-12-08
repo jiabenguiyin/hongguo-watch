@@ -1652,6 +1652,8 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private val commentDiggInFlight = mutableSetOf<String>()
+    /** 本会话成功点赞态；刷新列表时盖过服务端/缓存，避免 user_digged 丢。 */
+    private val commentDiggOverrides = mutableMapOf<String, Boolean>()
 
     private fun toggleCommentDigg(
         comment: com.hongguo.watch.upstream.EpisodeComment,
@@ -1664,15 +1666,19 @@ class PlayerActivity : WatchDisplayActivity() {
         if (seriesId.isBlank() || comment.id.isBlank()) return
         if (!commentDiggInFlight.add(comment.id)) return
         val snapshot = commentAdapter.find(comment.id) ?: comment
+        val episodeId = episodeIds.getOrNull(episodeIndex).orEmpty()
         lifecycleScope.launch {
             try {
                 if (like) {
                     val nextDigged = !snapshot.userDigged
-                    redfruitAccount.diggNovelComment(
+                    redfruitAccount.agreeVideoComment(
                         commentId = snapshot.id,
-                        bookId = seriesId,
-                        digg = nextDigged,
+                        agree = nextDigged,
                     )
+                    commentDiggOverrides[snapshot.id] = nextDigged
+                    if (episodeId.isNotBlank()) {
+                        repo.clearEpisodeCommentsFor(seriesId, episodeId)
+                    }
                     commentAdapter.patch(snapshot.id) { row ->
                         val count =
                             when {
@@ -1688,11 +1694,14 @@ class PlayerActivity : WatchDisplayActivity() {
                     }
                 } else {
                     if (snapshot.userDigged) {
-                        redfruitAccount.diggNovelComment(
+                        redfruitAccount.agreeVideoComment(
                             commentId = snapshot.id,
-                            bookId = seriesId,
-                            digg = false,
+                            agree = false,
                         )
+                        commentDiggOverrides[snapshot.id] = false
+                        if (episodeId.isNotBlank()) {
+                            repo.clearEpisodeCommentsFor(seriesId, episodeId)
+                        }
                     }
                     commentAdapter.patch(snapshot.id) { row ->
                         val undigged = row.userDigged
@@ -1744,7 +1753,11 @@ class PlayerActivity : WatchDisplayActivity() {
                 commentsNextCursor = page.nextCursor
                 commentsHasMore = page.hasMore
                 commentsLoadedOnce = true
-                commentAdapter.submit(page.items, append = append)
+                commentAdapter.submit(
+                    page.items,
+                    append = append,
+                    diggOverrides = commentDiggOverrides,
+                )
                 showCommentsContentState()
             } catch (_: Exception) {
                 if (!append && commentAdapter.itemCount == 0) {

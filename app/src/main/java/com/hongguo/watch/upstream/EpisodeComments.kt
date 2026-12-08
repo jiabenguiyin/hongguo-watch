@@ -72,19 +72,25 @@ class EpisodeComments(
         val episode = episodeId.trim()
         require(SERIES_ID.matches(series) && SERIES_ID.matches(episode))
         validateCursor(cursor)
-        val key = "$series/$episode/$cursor"
-        synchronized(cache) {
-            cache[key]
-                ?.takeIf { clock() - it.first < CACHE_TTL_MS }
-                ?.let { return it.second }
-        }
         val identity = identityProvider()
+        // 登录态列表带 user_digged：勿复用游客缓存。
+        val authed = identity.cookies.keys.any { it.equals("sessionid", ignoreCase = true) }
+        val key = "$series/$episode/$cursor" + if (authed) "/auth" else ""
+        if (!authed) {
+            synchronized(cache) {
+                cache[key]
+                    ?.takeIf { clock() - it.first < CACHE_TTL_MS }
+                    ?.let { return it.second }
+            }
+        }
         val payload = buildPayload(series, episode, cursor)
         val root = transport.post(episode, payload, identity)
         val page = parse(root, series, episode, cursor)
-        synchronized(cache) {
-            cache[key] = clock() to page
-            while (cache.size > CACHE_MAX) cache.remove(cache.keys.first())
+        if (!authed) {
+            synchronized(cache) {
+                cache[key] = clock() to page
+                while (cache.size > CACHE_MAX) cache.remove(cache.keys.first())
+            }
         }
         return page
     }

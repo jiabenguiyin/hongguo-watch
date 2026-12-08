@@ -488,23 +488,53 @@ internal class RedfruitCloudLibrary(
     }
 
     /**
-     * 剧评点赞/取消。SoT：官方 KMP playlet comment →
-     * `DoActionRequest` + `CommentApiService.doAction` →
-     * `POST /novel/commentapi/comment/do_action/v1/`（comment host sinfonlineb）。
-     *
-     * - [agree]=true → `UgcActionType.Agree`=8；false → `CancelAgree`=9
-     * - `object_type`=`Comment`=2；`comment_type` 默认 Outter.`Book`=2
-     * - playlet：`business_param.shark_param.comment_type=playlet_comment`
-     * - `CommentApiERR.RepeatDiggError`=103010 视为已成功（与官方一致）
+     * 剧评点赞/取消。SoT：官方 KMP playlet → commentapi `do_action`
+     *（`comment_type`=Outter.Book，shark=`playlet_comment`）。
      */
     suspend fun agreePlayletComment(
         credentials: RedfruitCredentials,
         commentId: String,
         agree: Boolean,
-        commentType: Int = COMMENT_TYPE_OUTTER_BOOK,
+    ) = agreeComment(
+        credentials = credentials,
+        commentId = commentId,
+        agree = agree,
+        commentType = COMMENT_TYPE_OUTTER_BOOK,
+        sharkCommentType = "playlet_comment",
+    )
+
+    /**
+     * 分集评论点赞/取消。SoT：官方 KMP video comment → commentapi `do_action`
+     *（`comment_type`=Outter.NewItem，shark=`video_comment`）。
+     * 勿再走 `novel_comment/digg`（CD_Watch_A 上会 101013）。
+     */
+    suspend fun agreeVideoComment(
+        credentials: RedfruitCredentials,
+        commentId: String,
+        agree: Boolean,
+    ) = agreeComment(
+        credentials = credentials,
+        commentId = commentId,
+        agree = agree,
+        commentType = COMMENT_TYPE_OUTTER_NEW_ITEM,
+        sharkCommentType = "video_comment",
+    )
+
+    /**
+     * SaaS `DoActionRequest` Agree/CancelAgree。
+     * `CommentApiERR.RepeatDiggError`=103010 视为已成功。
+     */
+    suspend fun agreeComment(
+        credentials: RedfruitCredentials,
+        commentId: String,
+        agree: Boolean,
+        commentType: Int,
+        sharkCommentType: String,
     ) {
         val cid = commentId.trim()
         require(cid.isNotEmpty() && cid.length <= 120) { "评论编号无效" }
+        val shark = sharkCommentType.trim()
+        require(shark.isNotEmpty() && shark.length <= 64) { "评论类型无效" }
         val bodyJson = JSONObject()
             .put("object_id", cid)
             .put("object_type", UGC_ACTION_OBJECT_COMMENT)
@@ -515,7 +545,7 @@ internal class RedfruitCloudLibrary(
                 "business_param",
                 JSONObject().put(
                     "shark_param",
-                    JSONObject().put("comment_type", "playlet_comment"),
+                    JSONObject().put("comment_type", shark),
                 ),
             )
         requestCommentApi(
@@ -1072,6 +1102,8 @@ internal class RedfruitCloudLibrary(
         const val UGC_ACTION_CANCEL_AGREE = 9
         /** `UgcCommentGroupTypeOutter.Book`（剧评 serviceId）。 */
         const val COMMENT_TYPE_OUTTER_BOOK = 2
+        /** `UgcCommentGroupTypeOutter.NewItem`（分集视频评论 serviceId）。 */
+        const val COMMENT_TYPE_OUTTER_NEW_ITEM = 4
         /** 与 SeriesReviews / VendorConstants 一致。 */
         const val COMMENT_AID = 8662
         const val COMMENT_SOURCE = 4

@@ -984,6 +984,8 @@ class DetailActivity : WatchDisplayActivity() {
     }
 
     private val reviewDiggInFlight = mutableSetOf<String>()
+    /** 本会话成功点赞态；刷新剧评时盖过服务端/缓存。 */
+    private val reviewDiggOverrides = mutableMapOf<String, Boolean>()
 
     /**
      * @param like true=点赞/取消赞；false=点踩（已赞则先取消赞，并切换本地踩态）。
@@ -1004,6 +1006,8 @@ class DetailActivity : WatchDisplayActivity() {
                         commentId = snapshot.id,
                         agree = nextDigged,
                     )
+                    reviewDiggOverrides[snapshot.id] = nextDigged
+                    repo.clearSeriesReviewsFor(seriesId)
                     reviewAdapter.patch(snapshot.id) { row ->
                         val count =
                             when {
@@ -1023,6 +1027,8 @@ class DetailActivity : WatchDisplayActivity() {
                             commentId = snapshot.id,
                             agree = false,
                         )
+                        reviewDiggOverrides[snapshot.id] = false
+                        repo.clearSeriesReviewsFor(seriesId)
                     }
                     reviewAdapter.patch(snapshot.id) { row ->
                         val undigged = row.userDigged
@@ -1073,7 +1079,11 @@ class DetailActivity : WatchDisplayActivity() {
                 reviewsNextCursor = page.nextCursor
                 reviewsHasMore = page.hasMore
                 reviewsLoadedOnce = true
-                reviewAdapter.submit(page.items, append = append)
+                reviewAdapter.submit(
+                    page.items,
+                    append = append,
+                    diggOverrides = reviewDiggOverrides,
+                )
                 showReviewsContentState()
             } catch (_: Exception) {
                 if (!append && reviewAdapter.itemCount == 0) {

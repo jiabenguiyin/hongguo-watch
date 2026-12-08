@@ -1,38 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 深炭黑气氛底 + 软红光晕（非平涂死黑；无紫霓虹） -->
+<!-- 深炭黑 + 软红气氛光（对齐参考 05：角落/中心后方光晕，非紫霓虹） -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
             <solid android:color="@color/splash_bg" />
         </shape>
     </item>
+    <!-- 中心后方软红晕（在印后方） -->
     <item
-        android:width="180dp"
-        android:height="180dp"
-        android:gravity="top|end"
-        android:right="-36dp"
-        android:top="-48dp">
+        android:width="220dp"
+        android:height="220dp"
+        android:gravity="center">
         <shape android:shape="oval">
             <gradient
-                android:centerColor="#33FF3B5C"
+                android:centerColor="#40FF3B5C"
                 android:endColor="#00000000"
-                android:gradientRadius="90dp"
-                android:startColor="#55FF5A3C"
+                android:gradientRadius="110dp"
+                android:startColor="#66FF5A45"
                 android:type="radial" />
         </shape>
     </item>
     <item
-        android:width="160dp"
-        android:height="160dp"
-        android:bottom="-40dp"
-        android:gravity="bottom|start"
-        android:left="-28dp">
+        android:width="200dp"
+        android:height="200dp"
+        android:gravity="top|end"
+        android:right="-48dp"
+        android:top="-56dp">
         <shape android:shape="oval">
             <gradient
-                android:centerColor="#28FF3B5C"
+                android:centerColor="#44FF3B5C"
                 android:endColor="#00000000"
-                android:gradientRadius="80dp"
-                android:startColor="#40FF3B5C"
+                android:gradientRadius="100dp"
+                android:startColor="#66FF6B4A"
+                android:type="radial" />
+        </shape>
+    </item>
+    <item
+        android:width="190dp"
+        android:height="190dp"
+        android:bottom="-52dp"
+        android:gravity="bottom|start"
+        android:left="-40dp">
+        <shape android:shape="oval">
+            <gradient
+                android:centerColor="#38FF3B5C"
+                android:endColor="#00000000"
+                android:gradientRadius="95dp"
+                android:startColor="#55FF3B5C"
                 android:type="radial" />
         </shape>
     </item>

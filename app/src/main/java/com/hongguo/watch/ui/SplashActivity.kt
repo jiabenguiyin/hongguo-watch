@@ -120,13 +120,12 @@ class SplashActivity : WatchDisplayActivity() {
             return
         }
 
-        // 从略透明起淡入，避免 0→1 窗口里只见 Theme 红印不见字标。
-        binding.splashBrandGroup.alpha = 0.35f
+        // 字标/玻璃印保持可见；仅轻缩放 + 弧高光淡入（对齐参考稳态构图）。
+        binding.splashBrandGroup.alpha = 1f
         binding.splashBrandGroup.scaleX = SplashTimingPolicy.ENTER_SCALE_FROM
         binding.splashBrandGroup.scaleY = SplashTimingPolicy.ENTER_SCALE_FROM
         binding.splashRing.arcAlpha = 0f
 
-        val brandAlpha = ObjectAnimator.ofFloat(binding.splashBrandGroup, View.ALPHA, 0.35f, 1f)
         val brandSx = ObjectAnimator.ofFloat(
             binding.splashBrandGroup,
             View.SCALE_X,
@@ -143,7 +142,7 @@ class SplashActivity : WatchDisplayActivity() {
         enterAnim = AnimatorSet().apply {
             duration = SplashTimingPolicy.ENTER_MS
             interpolator = DecelerateInterpolator()
-            playTogether(brandAlpha, brandSx, brandSy)
+            playTogether(brandSx, brandSy)
             doOnEnd {
                 enterFinished = true
                 SplashGate.notifyHomeReady()

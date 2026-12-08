@@ -24,7 +24,7 @@
     <!-- 历史封面观看进度条沿用品牌红，与筛选/确定一致 -->
     <color name="history_progress">@color/accent</color>
     <!-- 开屏 v3：深炭黑气氛 + 浅灰副标 + 细轨 -->
-    <color name="splash_bg">#070708</color>
-    <color name="splash_subtitle">#C8C8C8</color>
-    <color name="splash_ring_track">#33FFFFFF</color>
+    <color name="splash_bg">#050506</color>
+    <color name="splash_subtitle">#E6E6E6</color>
+    <color name="splash_ring_track">#55FFFFFF</color>
 </resources>

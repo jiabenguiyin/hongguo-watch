@@ -22,13 +22,26 @@
         android:orientation="vertical"
         android:paddingHorizontal="@dimen/splash_content_pad_h">
 
-        <ImageView
-            android:id="@+id/splashMark"
-            android:layout_width="@dimen/splash_mark_size"
-            android:layout_height="@dimen/splash_mark_size"
-            android:contentDescription="@null"
-            android:importantForAccessibility="no"
-            android:src="@drawable/ic_splash_squircle" />
+        <FrameLayout
+            android:layout_width="@dimen/splash_mark_halo"
+            android:layout_height="@dimen/splash_mark_halo"
+            android:layout_gravity="center_horizontal">
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_splash_mark_glow" />
+
+            <ImageView
+                android:id="@+id/splashMark"
+                android:layout_width="@dimen/splash_mark_size"
+                android:layout_height="@dimen/splash_mark_size"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:importantForAccessibility="no"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_splash_mark" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/splashTitle"
@@ -51,11 +64,11 @@
             android:layout_marginTop="@dimen/splash_subtitle_gap"
             android:ellipsize="none"
             android:includeFontPadding="false"
-            android:letterSpacing="0.06"
+            android:letterSpacing="0.10"
             android:maxLines="1"
             android:singleLine="true"
             android:text="@string/splash_subtitle"
-            android:textColor="#C8C8C8"
+            android:textColor="@color/splash_subtitle"
             android:textSize="@dimen/splash_subtitle_size" />
     </LinearLayout>
 </FrameLayout>

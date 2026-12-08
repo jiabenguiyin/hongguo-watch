@@ -13,6 +13,7 @@ import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.EpisodeCommentPage
+import com.hongguo.watch.upstream.SeriesReviewPage
 import com.hongguo.watch.upstream.Rendition
 import com.hongguo.watch.upstream.RequestScope
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +121,25 @@ class ContentRepository internal constructor(
 
     fun clearEpisodeCommentsFor(seriesId: String, episodeId: String) =
         appSource.clearEpisodeCommentsFor(seriesId, episodeId)
+
+    /**
+     * 整剧剧评（只读）。打开详情剧评 sheet 后再拉；整剧空页时可带首集兜底。
+     */
+    suspend fun seriesReviews(
+        seriesId: String,
+        cursor: String = "",
+        fallbackEpisodeId: String = "",
+    ): SeriesReviewPage = withContext(Dispatchers.IO) {
+        appSource.readSeriesReviews(
+            seriesId = seriesId,
+            cursor = cursor,
+            fallbackEpisodeId = fallbackEpisodeId,
+        )
+    }
+
+    fun clearSeriesReviewsCache() = appSource.clearSeriesReviewsCache()
+
+    fun clearSeriesReviewsFor(seriesId: String) = appSource.clearSeriesReviewsFor(seriesId)
 
     suspend fun stream(
         seriesId: String,

@@ -92,33 +92,58 @@
         android:paddingTop="2dp"
         android:paddingEnd="2dp">
 
-        <ImageView
-            android:layout_width="12dp"
-            android:layout_height="12dp"
-            android:contentDescription="@null"
-            android:importantForAccessibility="no"
-            android:src="@drawable/ic_comment_like"
-            android:tint="@color/text_secondary" />
+        <LinearLayout
+            android:id="@+id/commentLikeHit"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/comment_like"
+            android:gravity="center_vertical"
+            android:minHeight="28dp"
+            android:orientation="horizontal"
+            android:paddingHorizontal="4dp"
+            android:paddingVertical="4dp">
 
-        <TextView
-            android:id="@+id/commentDigg"
+            <ImageView
+                android:id="@+id/commentLikeIcon"
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_comment_like"
+                android:tint="@color/text_secondary" />
+
+            <TextView
+                android:id="@+id/commentDigg"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="2dp"
+                android:ellipsize="end"
+                android:maxWidth="40dp"
+                android:maxLines="1"
+                android:text="@string/comment_like"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/watch_meta" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/commentDislikeHit"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="2dp"
-            android:ellipsize="end"
-            android:maxWidth="40dp"
-            android:maxLines="1"
-            android:text="@string/comment_like"
-            android:textColor="@color/text_secondary"
-            android:textSize="@dimen/watch_meta" />
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/comment_dislike"
+            android:minHeight="28dp"
+            android:minWidth="28dp"
+            android:padding="4dp">
 
-        <ImageView
-            android:layout_width="12dp"
-            android:layout_height="12dp"
-            android:layout_marginStart="6dp"
-            android:contentDescription="@null"
-            android:importantForAccessibility="no"
-            android:src="@drawable/ic_comment_dislike"
-            android:tint="@color/text_secondary" />
+            <ImageView
+                android:id="@+id/commentDislikeIcon"
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_comment_dislike"
+                android:tint="@color/text_secondary" />
+        </FrameLayout>
     </LinearLayout>
 </LinearLayout>

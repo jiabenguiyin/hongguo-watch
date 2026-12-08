@@ -12,7 +12,7 @@ data class EpisodeCommentImage(
     val fullUrl: String,
 )
 
-/** 分集普通评论条目（只读浏览；无点赞/回复写入）。 */
+/** 分集/剧评评论条目。赞/踩写入走登录态 `novel_comment/digg`。 */
 data class EpisodeComment(
     val id: String,
     val author: String,
@@ -25,8 +25,12 @@ data class EpisodeComment(
     val images: List<EpisodeCommentImage> = emptyList(),
     /** 官方 CDN 表情贴纸图（正文仅为 `[表情]` 时由 image_data_list 提供）。 */
     val stickers: List<EpisodeCommentImage> = emptyList(),
-    /** 点赞数（只展示，不写回）。 */
+    /** 点赞数。 */
     val diggCount: Long = 0,
+    /** 当前账号是否已赞（列表 `user_digged` / `user_digg`）。 */
+    val userDigged: Boolean = false,
+    /** 当前账号是否已踩（列表 `user_dislike`；无独立写接口时本地也可切换）。 */
+    val userDisliked: Boolean = false,
 )
 
 /** 一页评论（默认 ≤20）。 */
@@ -193,6 +197,7 @@ class EpisodeComments(
                         .orEmpty()
                 val digg =
                     row.optJSONObject("stat")?.optLong("digg_count", 0)?.coerceAtLeast(0) ?: 0L
+                val flags = parseUserDiggFlags(row, common)
                 items += EpisodeComment(
                     id = id,
                     author = user?.optString("user_name").orEmpty().trim().take(200)
@@ -203,6 +208,8 @@ class EpisodeComments(
                     images = media.images,
                     stickers = media.stickers,
                     diggCount = digg,
+                    userDigged = flags.digged,
+                    userDisliked = flags.disliked,
                 )
                 if (items.size >= PAGE_SIZE) break
             }
@@ -331,6 +338,45 @@ class EpisodeComments(
         private fun looksHeic(url: String): Boolean =
             url.contains(".heic", ignoreCase = true) ||
                 url.contains(".heif", ignoreCase = true)
+
+        data class UserDiggFlags(val digged: Boolean, val disliked: Boolean)
+
+        /** 从 comment / common / user_action 宽松读出当前账号赞踩态。 */
+        fun parseUserDiggFlags(row: JSONObject, common: JSONObject? = null): UserDiggFlags {
+            val sources =
+                listOfNotNull(
+                    row,
+                    common,
+                    row.optJSONObject("stat"),
+                    row.optJSONObject("user_action"),
+                    common?.optJSONObject("user_action"),
+                    row.optJSONObject("expand"),
+                    common?.optJSONObject("expand"),
+                )
+            fun truthy(obj: JSONObject, vararg keys: String): Boolean {
+                for (key in keys) {
+                    if (!obj.has(key)) continue
+                    when (val v = obj.opt(key)) {
+                        is Boolean -> if (v) return true
+                        is Number -> if (v.toInt() != 0) return true
+                        is String -> {
+                            val t = v.trim()
+                            if (t == "1" || t.equals("true", ignoreCase = true)) return true
+                        }
+                    }
+                }
+                return false
+            }
+            var digged = false
+            var disliked = false
+            for (src in sources) {
+                if (truthy(src, "user_digged", "user_digg", "has_digg", "is_digg")) digged = true
+                if (truthy(src, "user_dislike", "user_disliked", "has_dislike", "is_dislike")) {
+                    disliked = true
+                }
+            }
+            return UserDiggFlags(digged = digged, disliked = disliked)
+        }
 
         /** 布局量测 / 单测用假数据；不进 APK 密钥，不含真实身份。 */
         fun fakePage(

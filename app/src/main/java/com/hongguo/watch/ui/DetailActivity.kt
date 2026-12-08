@@ -188,7 +188,8 @@ class DetailActivity : WatchDisplayActivity() {
 
         reviewAdapter = EpisodeCommentAdapter(
             onImageClick = ::openReviewImageViewer,
-            showDiggActions = redfruitAccount.hasCloudSession(),
+            onLikeClick = { comment -> toggleReviewDigg(comment, like = true) },
+            onDislikeClick = { comment -> toggleReviewDigg(comment, like = false) },
         )
         binding.reviewsList.layoutManager = LinearLayoutManager(this)
         binding.reviewsList.adapter = reviewAdapter
@@ -892,7 +893,6 @@ class DetailActivity : WatchDisplayActivity() {
             return
         }
         closeReviewImageViewer(restoreSheet = false)
-        reviewAdapter.setShowDiggActions(redfruitAccount.hasCloudSession())
         reviewsSheetWasOpen = true
         binding.reviewsSheet.visibility = View.VISIBLE
         if (!reviewsLoadedOnce) {
@@ -980,6 +980,68 @@ class DetailActivity : WatchDisplayActivity() {
         binding.reviewImageFull.setImageDrawable(null)
         if (restoreSheet && reviewsSheetWasOpen) {
             binding.reviewsSheet.visibility = View.VISIBLE
+        }
+    }
+
+    private val reviewDiggInFlight = mutableSetOf<String>()
+
+    /**
+     * @param like true=点赞/取消赞；false=点踩（已赞则先取消赞，并切换本地踩态）。
+     */
+    private fun toggleReviewDigg(comment: com.hongguo.watch.upstream.EpisodeComment, like: Boolean) {
+        if (!redfruitAccount.hasCloudSession()) {
+            Toast.makeText(this, R.string.comment_digg_need_login, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (seriesId.isBlank() || comment.id.isBlank()) return
+        if (!reviewDiggInFlight.add(comment.id)) return
+        val snapshot = reviewAdapter.find(comment.id) ?: comment
+        lifecycleScope.launch {
+            try {
+                if (like) {
+                    val nextDigged = !snapshot.userDigged
+                    redfruitAccount.diggNovelComment(
+                        commentId = snapshot.id,
+                        bookId = seriesId,
+                        digg = nextDigged,
+                    )
+                    reviewAdapter.patch(snapshot.id) { row ->
+                        val count =
+                            when {
+                                nextDigged && !row.userDigged -> row.diggCount + 1
+                                !nextDigged && row.userDigged -> (row.diggCount - 1).coerceAtLeast(0)
+                                else -> row.diggCount
+                            }
+                        row.copy(
+                            userDigged = nextDigged,
+                            userDisliked = if (nextDigged) false else row.userDisliked,
+                            diggCount = count,
+                        )
+                    }
+                } else {
+                    if (snapshot.userDigged) {
+                        redfruitAccount.diggNovelComment(
+                            commentId = snapshot.id,
+                            bookId = seriesId,
+                            digg = false,
+                        )
+                    }
+                    reviewAdapter.patch(snapshot.id) { row ->
+                        val undigged = row.userDigged
+                        row.copy(
+                            userDigged = false,
+                            userDisliked = !row.userDisliked,
+                            diggCount =
+                                if (undigged) (row.diggCount - 1).coerceAtLeast(0) else row.diggCount,
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                Toast.makeText(this@DetailActivity, R.string.comment_digg_failed, Toast.LENGTH_SHORT)
+                    .show()
+            } finally {
+                reviewDiggInFlight.remove(comment.id)
+            }
         }
     }
 

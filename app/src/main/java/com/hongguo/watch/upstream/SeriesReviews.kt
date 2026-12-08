@@ -145,6 +145,7 @@ class SeriesReviews(
                 val user = common.optJSONObject("user_info")?.optJSONObject("base_info")
                 val digg =
                     row.optJSONObject("stat")?.optLong("digg_count", 0)?.coerceAtLeast(0) ?: 0L
+                val flags = EpisodeComments.parseUserDiggFlags(row, common)
                 items += EpisodeComment(
                     id = id,
                     author = user?.optString("user_name").orEmpty().trim().take(200)
@@ -158,6 +159,8 @@ class SeriesReviews(
                     images = media.images,
                     stickers = media.stickers,
                     diggCount = digg,
+                    userDigged = flags.digged,
+                    userDisliked = flags.disliked,
                 )
                 if (items.size >= PAGE_SIZE) break
             }

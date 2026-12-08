@@ -289,7 +289,13 @@ class EpisodeCommentsTest {
                             row(id = "e1", text = "厉害[笑哭]一顿杀杀杀")
                                 .also { root ->
                                     root.getJSONObject("comment")
-                                        .put("stat", JSONObject().put("digg_count", 27))
+                                        .put(
+                                            "stat",
+                                            JSONObject()
+                                                .put("digg_count", 27)
+                                                .put("user_digged", 1),
+                                        )
+                                        .put("user_dislike", true)
                                 },
                         ),
                 ),
@@ -299,6 +305,8 @@ class EpisodeCommentsTest {
             )
         assertEquals(1, result.items.size)
         assertEquals(27L, result.items[0].diggCount)
+        assertTrue(result.items[0].userDigged)
+        assertTrue(result.items[0].userDisliked)
         // 评论区交给 CommentEmoji 用官方贴图；短码保留，不提前换成 Unicode。
         assertEquals("厉害[笑哭]一顿杀杀杀", result.items[0].content)
     }

@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import coil.transform.CircleCropTransformation
@@ -16,23 +17,30 @@ import com.hongguo.watch.upstream.EpisodeCommentImage
 import com.hongguo.watch.upstream.RelativeCommentTime
 
 /**
- * 分集评论只读列表（靠拢官方排版）：
- * 头像 | 昵称 / 正文(短码→官方贴图) / 贴纸图 / 附图 / 日期 |（登录后）点赞展示。
- * 未登录不展示赞/踩；不展示「回复」；点附图可看原图。
+ * 分集/剧评列表（靠拢官方排版）：
+ * 头像 | 昵称 / 正文(短码→官方贴图) / 贴纸图 / 附图 / 日期。
+ * 赞/踩仅在提供 [onLikeClick]/[onDislikeClick]（真实写入）时展示。
  */
 class EpisodeCommentAdapter(
     private val onImageClick: (EpisodeCommentImage) -> Unit = {},
-    /** 点赞需登录才展示；未登录整块赞/踩隐藏。 */
-    private var showDiggActions: Boolean = false,
+    /** 点赞/取消点赞。为 null 时隐藏赞/踩按钮。 */
+    private val onLikeClick: ((EpisodeComment) -> Unit)? = null,
+    /** 点踩（已赞时会先取消赞）。为 null 且 [onLikeClick] 也为 null 时隐藏按钮。 */
+    private val onDislikeClick: ((EpisodeComment) -> Unit)? = null,
 ) : RecyclerView.Adapter<EpisodeCommentAdapter.Holder>() {
     private val items = mutableListOf<EpisodeComment>()
     private val expanded = mutableSetOf<String>()
     private var nowMs: Long = System.currentTimeMillis()
 
-    fun setShowDiggActions(show: Boolean) {
-        if (showDiggActions == show) return
-        showDiggActions = show
-        if (items.isNotEmpty()) notifyItemRangeChanged(0, items.size)
+    private val diggActionsEnabled: Boolean
+        get() = onLikeClick != null || onDislikeClick != null
+
+    /**
+     * @deprecated 写入未接前不要打开赞/踩按钮；保留空实现以免旧调用编译失败。
+     */
+    @Deprecated("Digg chrome only shows when like/dislike handlers are set", ReplaceWith(""))
+    fun setShowDiggActions(@Suppress("UNUSED_PARAMETER") show: Boolean) {
+        // no-op：登录态不足以展示可点赞外观；需真实 onLikeClick/onDislikeClick
     }
 
     fun submit(comments: List<EpisodeComment>, append: Boolean = false) {
@@ -58,6 +66,16 @@ class EpisodeCommentAdapter(
         expanded.clear()
         notifyDataSetChanged()
     }
+
+    /** 乐观更新赞/踩态。 */
+    fun patch(commentId: String, transform: (EpisodeComment) -> EpisodeComment) {
+        val index = items.indexOfFirst { it.id == commentId }
+        if (index < 0) return
+        items[index] = transform(items[index])
+        notifyItemChanged(index)
+    }
+
+    fun find(commentId: String): EpisodeComment? = items.firstOrNull { it.id == commentId }
 
     /** DEBUG/抓图：返回首条评论的附图或贴纸。 */
     fun firstImageOrSticker(): EpisodeCommentImage? {
@@ -124,7 +142,7 @@ class EpisodeCommentAdapter(
             val day = RelativeCommentTime.formatMonthDay(item.createdEpochSec)
                 .ifBlank { RelativeCommentTime.format(item.createdEpochSec, nowMs) }
             binding.commentMeta.text = day
-            if (showDiggActions) {
+            if (diggActionsEnabled) {
                 binding.commentActions.visibility = View.VISIBLE
                 binding.commentDigg.text =
                     if (item.diggCount > 0) {
@@ -132,8 +150,27 @@ class EpisodeCommentAdapter(
                     } else {
                         binding.root.context.getString(R.string.comment_like)
                     }
+                val active = ContextCompat.getColor(binding.root.context, R.color.accent)
+                val idle = ContextCompat.getColor(binding.root.context, R.color.text_secondary)
+                binding.commentLikeIcon.setColorFilter(if (item.userDigged) active else idle)
+                binding.commentDigg.setTextColor(if (item.userDigged) active else idle)
+                binding.commentDislikeIcon.setColorFilter(if (item.userDisliked) active else idle)
+                val likeHandler = onLikeClick
+                if (likeHandler != null) {
+                    binding.commentLikeHit.setOnClickListener { likeHandler(item) }
+                } else {
+                    binding.commentLikeHit.setOnClickListener(null)
+                }
+                val dislikeHandler = onDislikeClick
+                if (dislikeHandler != null) {
+                    binding.commentDislikeHit.setOnClickListener { dislikeHandler(item) }
+                } else {
+                    binding.commentDislikeHit.setOnClickListener(null)
+                }
             } else {
                 binding.commentActions.visibility = View.GONE
+                binding.commentLikeHit.setOnClickListener(null)
+                binding.commentDislikeHit.setOnClickListener(null)
             }
         }
 

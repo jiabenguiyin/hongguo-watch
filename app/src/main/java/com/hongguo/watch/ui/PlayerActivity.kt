@@ -733,8 +733,8 @@ class PlayerActivity : WatchDisplayActivity() {
 
         commentAdapter = EpisodeCommentAdapter(
             onImageClick = ::openCommentImageViewer,
-            // 点赞写入需登录；未登录不展示赞/踩，避免假交互
-            showDiggActions = redfruitAccount.hasCloudSession(),
+            onLikeClick = { comment -> toggleCommentDigg(comment, like = true) },
+            onDislikeClick = { comment -> toggleCommentDigg(comment, like = false) },
         )
         binding.commentsList.layoutManager = LinearLayoutManager(this)
         binding.commentsList.adapter = commentAdapter
@@ -1605,8 +1605,6 @@ class PlayerActivity : WatchDisplayActivity() {
     /** 打开评论 sheet；不暂停播放；仅此时才拉第一页。离线包入口不展示评论钮。 */
     private fun openCommentsSheet() {
         if (locked || offlineOnly) return
-        // 登录态可能在播放中变化：每次打开时同步赞/踩是否展示
-        commentAdapter.setShowDiggActions(redfruitAccount.hasCloudSession())
         binding.sheetScrim.visibility = View.VISIBLE
         binding.commentsSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
@@ -1651,6 +1649,68 @@ class PlayerActivity : WatchDisplayActivity() {
         commentsLoadedOnce = false
         commentAdapter.clear()
         binding.commentsList.scrollToPosition(0)
+    }
+
+    private val commentDiggInFlight = mutableSetOf<String>()
+
+    private fun toggleCommentDigg(
+        comment: com.hongguo.watch.upstream.EpisodeComment,
+        like: Boolean,
+    ) {
+        if (!redfruitAccount.hasCloudSession()) {
+            Toast.makeText(this, R.string.comment_digg_need_login, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (seriesId.isBlank() || comment.id.isBlank()) return
+        if (!commentDiggInFlight.add(comment.id)) return
+        val snapshot = commentAdapter.find(comment.id) ?: comment
+        lifecycleScope.launch {
+            try {
+                if (like) {
+                    val nextDigged = !snapshot.userDigged
+                    redfruitAccount.diggNovelComment(
+                        commentId = snapshot.id,
+                        bookId = seriesId,
+                        digg = nextDigged,
+                    )
+                    commentAdapter.patch(snapshot.id) { row ->
+                        val count =
+                            when {
+                                nextDigged && !row.userDigged -> row.diggCount + 1
+                                !nextDigged && row.userDigged -> (row.diggCount - 1).coerceAtLeast(0)
+                                else -> row.diggCount
+                            }
+                        row.copy(
+                            userDigged = nextDigged,
+                            userDisliked = if (nextDigged) false else row.userDisliked,
+                            diggCount = count,
+                        )
+                    }
+                } else {
+                    if (snapshot.userDigged) {
+                        redfruitAccount.diggNovelComment(
+                            commentId = snapshot.id,
+                            bookId = seriesId,
+                            digg = false,
+                        )
+                    }
+                    commentAdapter.patch(snapshot.id) { row ->
+                        val undigged = row.userDigged
+                        row.copy(
+                            userDigged = false,
+                            userDisliked = !row.userDisliked,
+                            diggCount =
+                                if (undigged) (row.diggCount - 1).coerceAtLeast(0) else row.diggCount,
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                Toast.makeText(this@PlayerActivity, R.string.comment_digg_failed, Toast.LENGTH_SHORT)
+                    .show()
+            } finally {
+                commentDiggInFlight.remove(comment.id)
+            }
+        }
     }
 
     private fun loadComments(append: Boolean, force: Boolean = false) {

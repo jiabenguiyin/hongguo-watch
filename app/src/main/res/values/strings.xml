@@ -409,8 +409,6 @@
     <string name="cd_comment_sticker">评论表情贴纸</string>
     <string name="comment_image_load_failed">图片加载失败</string>
     <string name="comment_like">点赞</string>
-    <string name="comment_reply">回复</string>
-    <string name="comment_meta_reply">%1$s  回复</string>
     <string name="playing_now">正在播放: %1$s 第%2$d集</string>
     <string name="gesture_playing">播放</string>
     <string name="gesture_paused">暂停</string>

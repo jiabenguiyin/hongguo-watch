@@ -17,8 +17,8 @@ import com.hongguo.watch.upstream.RelativeCommentTime
 
 /**
  * 分集评论只读列表（靠拢官方排版）：
- * 头像 | 昵称 / 正文(短码→Unicode) / 贴纸图 / 附图 / 日期+回复 | 点赞展示。
- * 点赞/回复仅展示，无写入；点附图可看原图。
+ * 头像 | 昵称 / 正文(短码→Unicode) / 贴纸图 / 附图 / 日期 | 点赞展示。
+ * 点赞仅展示，无写入；不展示「回复」；点附图可看原图。
  */
 class EpisodeCommentAdapter(
     private val onImageClick: (EpisodeCommentImage) -> Unit = {},
@@ -112,8 +112,7 @@ class EpisodeCommentAdapter(
             bindImages(item.images)
             val day = RelativeCommentTime.formatMonthDay(item.createdEpochSec)
                 .ifBlank { RelativeCommentTime.format(item.createdEpochSec, nowMs) }
-            binding.commentMeta.text =
-                binding.root.context.getString(R.string.comment_meta_reply, day)
+            binding.commentMeta.text = day
             binding.commentDigg.text =
                 if (item.diggCount > 0) {
                     item.diggCount.toString()

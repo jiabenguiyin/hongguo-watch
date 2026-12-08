@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/splashRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_splash_atmosphere"
+    android:contentDescription="@string/splash_a11y">
+
+    <LinearLayout
+        android:id="@+id/splashBrandGroup"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingHorizontal="@dimen/splash_content_pad_h">
+
+        <com.hongguo.watch.ui.SplashMarkView
+            android:id="@+id/splashMark"
+            android:layout_width="@dimen/splash_mark_max_size"
+            android:layout_height="@dimen/splash_mark_max_size"
+            android:importantForAccessibility="no" />
+
+        <TextView
+            android:id="@+id/splashTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="none"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:text="@string/app_name"
+            android:letterSpacing="0.09"
+            android:textColor="#FFF8F7"
+            android:textSize="@dimen/splash_title_size"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/splashSubtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="none"
+            android:includeFontPadding="false"
+            android:letterSpacing="0.13"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:text="@string/splash_subtitle"
+            android:textColor="@color/splash_subtitle"
+            android:textSize="@dimen/splash_subtitle_size" />
+    </LinearLayout>
+</FrameLayout>

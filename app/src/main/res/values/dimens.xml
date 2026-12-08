@@ -23,4 +23,9 @@
     <dimen name="watch_safe_inset_min">8dp</dimen>
     <!-- 方屏大圆角（CD12 Max 等）默认内收下限 -->
     <dimen name="watch_corner_inset_min">14dp</dimen>
+    <!-- 开屏 v3：圆/方安全边；轨距短边约 5–10% -->
+    <dimen name="splash_content_pad_h">14dp</dimen>
+    <dimen name="splash_mark_max_size">160dp</dimen>
+    <dimen name="splash_title_size">19sp</dimen>
+    <dimen name="splash_subtitle_size">12sp</dimen>
 </resources>

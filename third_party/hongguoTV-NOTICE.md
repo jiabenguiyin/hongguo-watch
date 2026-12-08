@@ -123,7 +123,7 @@ Users are responsible for ensuring their use complies with applicable laws
 and terms of service. The authors disclaim any responsibility for misuse
 of this software.
 
-评论表情图使用 Microsoft Fluent Emoji（MIT），通过 GPL HGTV 参考项目取得；许可全文随 APK assets/comment_emoji/LICENSE.txt 分发。为通用替代表情，非红果官方贴图。
+评论区行内表情图改为从官方红果 APK（`com.phoenix.read`）提取的 `emoji_config.json` 短码表与 `emoji_dr_{id}` 贴图（见 `docs/official-comment-emoji.md` 与 `assets/comment_emoji/NOTICE.txt`）。弹幕 Canvas 仍用 Unicode 字形（体积）；不再以 Fluent / 抖音第三方包为评论表情 SoT。
 
 ## 2026-11-11 单集播放协议修复
 

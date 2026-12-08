@@ -280,7 +280,7 @@ class EpisodeCommentsTest {
     }
 
     @Test
-    fun parsesDiggAndInlineEmojiWithoutRawBrackets() {
+    fun parsesDiggAndKeepsOfficialEmojiShortcodes() {
         val result =
             EpisodeComments.parse(
                 page(
@@ -299,8 +299,8 @@ class EpisodeCommentsTest {
             )
         assertEquals(1, result.items.size)
         assertEquals(27L, result.items[0].diggCount)
-        assertFalse(result.items[0].content.contains("["))
-        assertTrue(result.items[0].content.contains("😂"))
+        // 评论区交给 CommentEmoji 用官方贴图；短码保留，不提前换成 Unicode。
+        assertEquals("厉害[笑哭]一顿杀杀杀", result.items[0].content)
     }
 
     @Test

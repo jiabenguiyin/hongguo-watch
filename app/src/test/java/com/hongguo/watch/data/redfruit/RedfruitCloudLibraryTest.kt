@@ -242,6 +242,28 @@ class RedfruitCloudLibraryTest {
     }
 
     @Test
+    fun agreeVideoCommentPostsNewItemDoActionBody() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(requests)
+
+        cloud.agreeVideoComment(credentials, commentId = "7705366843033535257", agree = true)
+
+        assertEquals(1, requests.size)
+        assertEquals("/novel/commentapi/comment/do_action/v1/", requests[0].url.encodedPath)
+        val body = JSONObject(requests[0].bodyText())
+        assertEquals("7705366843033535257", body.getString("object_id"))
+        assertEquals(2, body.getInt("object_type"))
+        assertEquals(8, body.getInt("action_type"))
+        assertEquals(4, body.getInt("comment_type"))
+        assertEquals(
+            "video_comment",
+            body.getJSONObject("business_param")
+                .getJSONObject("shark_param")
+                .getString("comment_type"),
+        )
+    }
+
+    @Test
     fun agreePlayletCommentTreatsRepeatDiggAsSuccess() = runBlocking {
         val requests = mutableListOf<okhttp3.Request>()
         val cloud = cloud(requests, responseBody = """{"code":103010,"message":"repeat"}""")

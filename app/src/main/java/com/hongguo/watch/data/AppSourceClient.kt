@@ -56,6 +56,11 @@ import java.util.concurrent.ConcurrentHashMap
 class AppSourceClient(
     context: Context,
     private val client: OkHttpClient = defaultClient(),
+    /**
+     * 登录后把账号 Cookie/Token 并入评论列表，才能带回 `user_digged`。
+     * 返回 `cookieHeader` to `token`；游客为 null。
+     */
+    private val commentListAuthProvider: () -> Pair<String, String>? = { null },
 ) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val signer = Signer()
@@ -1170,10 +1175,23 @@ class AppSourceClient(
         if (!DEVICE_ID.matches(deviceId) || !DEVICE_ID.matches(iid)) {
             throw DanmakuIdentityException("设备未登记，无法读取弹幕")
         }
+        val cookies = registerCookies().toMutableMap()
+        val accountAuth = commentListAuthProvider()
+        if (accountAuth != null) {
+            // 账号 sessionid=… 等；覆盖同名设备 cookie，保证列表带回 user_digged。
+            for (part in accountAuth.first.split(';')) {
+                val piece = part.trim()
+                val eq = piece.indexOf('=')
+                if (eq <= 0) continue
+                val name = piece.substring(0, eq).trim()
+                val value = piece.substring(eq + 1).trim()
+                if (name.isNotEmpty() && value.isNotEmpty()) cookies[name] = value
+            }
+        }
         return RegisteredCommentIdentity(
             deviceId = deviceId,
             installId = iid,
-            cookies = registerCookies(),
+            cookies = cookies,
         )
     }
 
@@ -1215,6 +1233,10 @@ class AppSourceClient(
                 "Cookie",
                 identity.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" },
             )
+        }
+        val accountToken = commentListAuthProvider()?.second.orEmpty()
+        if (accountToken.isNotBlank()) {
+            builder.header("X-Tt-Token", accountToken)
         }
         builder.post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
         val text = RequestScope.execute(client.newCall(builder.build())) { response ->

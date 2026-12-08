@@ -43,20 +43,43 @@ class EpisodeCommentAdapter(
         // no-op：登录态不足以展示可点赞外观；需真实 onLikeClick/onDislikeClick
     }
 
-    fun submit(comments: List<EpisodeComment>, append: Boolean = false) {
+    /**
+     * @param diggOverrides 本会话已成功点赞/取消的本地态；刷新列表时覆盖服务端字段，
+     * 避免游客缓存或延迟导致 `user_digged` 丢失。
+     */
+    fun submit(
+        comments: List<EpisodeComment>,
+        append: Boolean = false,
+        diggOverrides: Map<String, Boolean> = emptyMap(),
+    ) {
+        fun applyOverride(row: EpisodeComment): EpisodeComment {
+            val digged = diggOverrides[row.id] ?: return row
+            if (row.userDigged == digged) return row
+            val count =
+                when {
+                    digged && !row.userDigged -> row.diggCount + 1
+                    !digged && row.userDigged -> (row.diggCount - 1).coerceAtLeast(0)
+                    else -> row.diggCount
+                }
+            return row.copy(
+                userDigged = digged,
+                userDisliked = if (digged) false else row.userDisliked,
+                diggCount = count,
+            )
+        }
         if (!append) {
             items.clear()
             expanded.clear()
         }
         if (append) {
             val seen = items.mapTo(HashSet()) { it.id }
-            val fresh = comments.filter { seen.add(it.id) }
+            val fresh = comments.map(::applyOverride).filter { seen.add(it.id) }
             if (fresh.isEmpty()) return
             val start = items.size
             items += fresh
             notifyItemRangeInserted(start, fresh.size)
         } else {
-            items += comments
+            items += comments.map(::applyOverride)
             notifyDataSetChanged()
         }
     }

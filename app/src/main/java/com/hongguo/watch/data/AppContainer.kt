@@ -21,7 +21,12 @@ class AppContainer(context: Context) {
     /** 预算按本机存储动态计算，见 [com.hongguo.watch.data.cache.VideoCacheBudget]。 */
     val videoCache = VideoCacheManager(context = appContext)
     val repository = ContentRepository(
-        appSource = AppSourceClient(appContext),
+        appSource = AppSourceClient(
+            context = appContext,
+            commentListAuthProvider = {
+                redfruitAccount.commentListAuthOrNull()?.let { it.cookieHeader to it.token }
+            },
+        ),
         currentLibrary = {
             if (redfruitAccount.isLoggedIn()) redfruitAccount.library() else accountSync.library()
         },

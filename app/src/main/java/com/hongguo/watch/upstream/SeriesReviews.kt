@@ -46,13 +46,18 @@ class SeriesReviews(
         val series = seriesId.trim()
         require(SERIES_ID.matches(series))
         EpisodeComments.validateCursor(cursor)
-        val key = "$series/${cursor.ifBlank { "_" }}/${fallbackEpisodeId.trim()}"
-        synchronized(cache) {
-            cache[key]
-                ?.takeIf { clock() - it.first < CACHE_TTL_MS }
-                ?.let { return it.second }
-        }
         val identity = identityProvider()
+        val authed = identity.cookies.keys.any { it.equals("sessionid", ignoreCase = true) }
+        val key =
+            "$series/${cursor.ifBlank { "_" }}/${fallbackEpisodeId.trim()}" +
+                if (authed) "/auth" else ""
+        if (!authed) {
+            synchronized(cache) {
+                cache[key]
+                    ?.takeIf { clock() - it.first < CACHE_TTL_MS }
+                    ?.let { return it.second }
+            }
+        }
         val payload = buildPayload(series, cursor)
         val root = transport.post(series, payload, identity)
         var page = parse(root, series, cursor)
@@ -73,9 +78,11 @@ class SeriesReviews(
                 )
             }
         }
-        synchronized(cache) {
-            cache[key] = clock() to page
-            while (cache.size > CACHE_MAX) cache.remove(cache.keys.first())
+        if (!authed) {
+            synchronized(cache) {
+                cache[key] = clock() to page
+                while (cache.size > CACHE_MAX) cache.remove(cache.keys.first())
+            }
         }
         return page
     }

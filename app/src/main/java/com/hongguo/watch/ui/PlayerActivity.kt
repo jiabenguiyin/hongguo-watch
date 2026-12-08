@@ -155,10 +155,12 @@ class PlayerActivity : WatchDisplayActivity() {
     /** 播放器时间 + 电量；锁定时仍显示。 */
     private lateinit var statusHud: PlayerStatusHud
 
-    private val repo get() = (application as HongguoWatchApp).container.repository
-    private val settings get() = (application as HongguoWatchApp).container.settings
-    private val videoCache get() = (application as HongguoWatchApp).container.videoCache
-    private val timeLock get() = (application as HongguoWatchApp).container.timeLock
+    private val appContainer get() = (application as HongguoWatchApp).container
+    private val repo get() = appContainer.repository
+    private val settings get() = appContainer.settings
+    private val videoCache get() = appContainer.videoCache
+    private val timeLock get() = appContainer.timeLock
+    private val redfruitAccount get() = appContainer.redfruitAccount
     /** 当前是否走本地缓存文件（与网络流二选一）。 */
     private var playingFromCache = false
 
@@ -729,7 +731,11 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.episodePicker.layoutManager = GridLayoutManager(this, WatchUi.episodeColumns(this))
         binding.episodePicker.adapter = episodeAdapter
 
-        commentAdapter = EpisodeCommentAdapter(onImageClick = ::openCommentImageViewer)
+        commentAdapter = EpisodeCommentAdapter(
+            onImageClick = ::openCommentImageViewer,
+            // 点赞写入需登录；未登录不展示赞/踩，避免假交互
+            showDiggActions = redfruitAccount.hasCloudSession(),
+        )
         binding.commentsList.layoutManager = LinearLayoutManager(this)
         binding.commentsList.adapter = commentAdapter
         binding.commentsList.addOnScrollListener(
@@ -1596,9 +1602,11 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    /** 打开评论 sheet；不暂停播放；仅此时才拉第一页。 */
+    /** 打开评论 sheet；不暂停播放；仅此时才拉第一页。离线包入口不展示评论钮。 */
     private fun openCommentsSheet() {
         if (locked || offlineOnly) return
+        // 登录态可能在播放中变化：每次打开时同步赞/踩是否展示
+        commentAdapter.setShowDiggActions(redfruitAccount.hasCloudSession())
         binding.sheetScrim.visibility = View.VISIBLE
         binding.commentsSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE

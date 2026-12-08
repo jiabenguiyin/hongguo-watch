@@ -9,7 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * `multi_video_detail` 空包时的 bookapi 兜底解析。
+ * 详情次兜底：bookapi 目录解析（主路径已改为 `video_detail/v1`）。
  *
  * - 元数据：`GET /reading/bookapi/multi-detail/v1/` → `data[0]`
  * - 选集：`GET /reading/bookapi/directory/all_items/v/` → `data.item_data_list`
@@ -20,7 +20,7 @@ object BookapiDirectoryDetailParser {
     private val SERIES_ID = Regex("^[1-9][0-9]{5,29}$")
     private val EPISODE_TITLE_NUMBER = Regex("""第\s*(\d+)\s*集""")
 
-    /** 主路径空包 / 无分集时切 bookapi；网络硬错误不吞。 */
+    /** video_detail / 旧 preload 空包或无分集时切 directory；网络硬错误不吞。 */
     fun shouldUseDirectoryFallback(error: Throwable): Boolean {
         val message = error.message.orEmpty()
         return message == "上游返回空响应" ||

@@ -6,6 +6,12 @@ package com.hongguo.watch.upstream
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** 评论附图：列表用缩略图，点按看原图/大图。 */
+data class EpisodeCommentImage(
+    val thumbUrl: String,
+    val fullUrl: String,
+)
+
 /** 分集普通评论条目（只读浏览；无点赞/回复写入）。 */
 data class EpisodeComment(
     val id: String,
@@ -13,8 +19,14 @@ data class EpisodeComment(
     val content: String,
     /** Unix 秒；0 表示未知。 */
     val createdEpochSec: Long,
-    /** https 头像；v1 可不展示。 */
+    /** https 头像。 */
     val avatarUrl: String = "",
+    /** 用户附图（非表情贴纸）；缩略图 + 点按全屏。 */
+    val images: List<EpisodeCommentImage> = emptyList(),
+    /** 官方 CDN 表情贴纸图（正文仅为 `[表情]` 时由 image_data_list 提供）。 */
+    val stickers: List<EpisodeCommentImage> = emptyList(),
+    /** 点赞数（只展示，不写回）。 */
+    val diggCount: Long = 0,
 )
 
 /** 一页评论（默认 ≤20）。 */
@@ -81,6 +93,28 @@ class EpisodeComments(
         const val PAGE_SIZE = 20
         const val COMMENT_SOURCE = 4
         const val SERVER_CHANNEL = 18
+        const val MAX_IMAGES_PER_COMMENT = 9
+        private val STICKER_ONLY = Regex("""^(?:\[[^\[\]]+\])+$""")
+        private val THUMB_KEYS =
+            listOf(
+                "thumb_url",
+                "dynamic_url",
+                "web_uri",
+                "web_url",
+                "expand_web_url",
+                "url",
+                "origin_url",
+            )
+        private val FULL_KEYS =
+            listOf(
+                "origin_url",
+                "expand_web_url",
+                "web_url",
+                "url",
+                "web_uri",
+                "dynamic_url",
+                "thumb_url",
+            )
 
         fun buildPayload(
             seriesId: String,
@@ -140,16 +174,25 @@ class EpisodeComments(
                 ) { "评论剧集或分集不匹配" }
                 if (common.optInt("status", -1) != 1) continue
                 val id = row.optString("comment_id").take(120)
-                val content = sanitizeText(
-                    common.optJSONObject("content")?.optString("text").orEmpty(),
-                )
-                if (id.isBlank() || content.isBlank() || !seen.add(id)) continue
+                val contentObj = common.optJSONObject("content")
+                val rawText = contentObj?.optString("text").orEmpty()
+                val stickerOnly = isStickerOnlyText(rawText)
+                val media = parseMedia(contentObj, stickerOnly)
+                val content = if (stickerOnly) "" else sanitizeText(rawText)
+                if (id.isBlank() ||
+                    (content.isBlank() && media.images.isEmpty() && media.stickers.isEmpty()) ||
+                    !seen.add(id)
+                ) {
+                    continue
+                }
                 val user = common.optJSONObject("user_info")?.optJSONObject("base_info")
                 val avatar =
                     user?.optString("user_avatar").orEmpty()
                         .take(4_096)
                         .takeIf { it.startsWith("https://") }
                         .orEmpty()
+                val digg =
+                    row.optJSONObject("stat")?.optLong("digg_count", 0)?.coerceAtLeast(0) ?: 0L
                 items += EpisodeComment(
                     id = id,
                     author = user?.optString("user_name").orEmpty().trim().take(200)
@@ -157,6 +200,9 @@ class EpisodeComments(
                     content = content,
                     createdEpochSec = common.optLong("create_timestamp", 0).coerceAtLeast(0),
                     avatarUrl = avatar,
+                    images = media.images,
+                    stickers = media.stickers,
+                    diggCount = digg,
                 )
                 if (items.size >= PAGE_SIZE) break
             }
@@ -170,13 +216,121 @@ class EpisodeComments(
             )
         }
 
+        /**
+         * 保留 `[笑哭]` 短码给评论区 [com.hongguo.watch.ui.CommentEmoji] 渲官方贴图；
+         * 不做 Unicode 替换（弹幕 Canvas 仍走 [DanmakuEmoji.displayText]）。
+         */
         fun sanitizeText(raw: String): String =
-            DanmakuEmoji.displayText(
-                raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " "),
-            )
+            raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " ")
                 .replace(Regex("\\s{2,}"), " ")
                 .trim()
                 .take(MAX_TEXT_LEN)
+
+        fun isStickerOnlyText(rawText: String): Boolean {
+            val compact = rawText.replace(Regex("\\s+"), "")
+            return compact.isNotEmpty() && STICKER_ONLY.matches(compact)
+        }
+
+        /**
+         * 从 `comment.common.content.image_data_list` 取图。
+         * 正文仅为 `[表情]` → 官方 CDN 贴纸；否则为用户附图。
+         */
+        fun parseMedia(
+            content: JSONObject?,
+            stickerOnly: Boolean,
+        ): CommentMedia {
+            if (content == null) return CommentMedia()
+            val objs = imageObjects(content)
+            if (objs.isEmpty()) return CommentMedia()
+            val out = ArrayList<EpisodeCommentImage>(minOf(objs.size, MAX_IMAGES_PER_COMMENT))
+            val seen = mutableSetOf<String>()
+            for (obj in objs) {
+                if (out.size >= MAX_IMAGES_PER_COMMENT) break
+                val thumb = pickHttps(obj, THUMB_KEYS, preferNonHeic = true) ?: continue
+                val full = pickHttps(obj, FULL_KEYS, preferNonHeic = true) ?: thumb
+                val key = "$thumb|$full"
+                if (!seen.add(key)) continue
+                out += EpisodeCommentImage(thumbUrl = thumb, fullUrl = full)
+            }
+            return if (stickerOnly) {
+                CommentMedia(stickers = out)
+            } else {
+                CommentMedia(images = out)
+            }
+        }
+
+        /** @deprecated 用 [parseMedia]；保留给旧测。 */
+        fun parseImages(content: JSONObject?, rawText: String): List<EpisodeCommentImage> =
+            parseMedia(content, isStickerOnlyText(rawText)).images
+
+        data class CommentMedia(
+            val images: List<EpisodeCommentImage> = emptyList(),
+            val stickers: List<EpisodeCommentImage> = emptyList(),
+        )
+
+        private fun imageObjects(content: JSONObject): List<JSONObject> {
+            val list = content.opt("image_data_list") ?: return emptyList()
+            val raw =
+                when (list) {
+                    is JSONArray -> list
+                    is JSONObject -> {
+                        val nested = list.opt("image_data")
+                        when (nested) {
+                            is JSONArray -> nested
+                            else -> {
+                                val values = JSONArray()
+                                for (key in list.keys()) {
+                                    list.optJSONObject(key)?.let { values.put(it) }
+                                }
+                                values
+                            }
+                        }
+                    }
+                    else -> return emptyList()
+                }
+            return (0 until minOf(raw.length(), 24)).mapNotNull { raw.optJSONObject(it) }
+        }
+
+        private fun pickHttps(
+            obj: JSONObject,
+            keys: List<String>,
+            preferNonHeic: Boolean = false,
+        ): String? {
+            var heicFallback: String? = null
+            fun consider(raw: String): String? {
+                if (!raw.startsWith("https://")) return null
+                if (!preferNonHeic || !looksHeic(raw)) return raw
+                if (heicFallback == null) heicFallback = raw
+                return null
+            }
+            for (key in keys) {
+                consider(cleanUrl(obj.optString(key)).take(4_096))?.let { return it }
+                val arr = obj.optJSONArray(key) ?: continue
+                for (i in 0 until minOf(arr.length(), 8)) {
+                    val nested = arr.optJSONObject(i)
+                    val fromNested =
+                        nested?.let {
+                            cleanUrl(
+                                it.optString("url")
+                                    .ifBlank { it.optString("url_list") },
+                            ).take(4_096)
+                        }.orEmpty()
+                    consider(fromNested)?.let { return it }
+                    consider(cleanUrl(arr.optString(i)).take(4_096))?.let { return it }
+                }
+            }
+            val urlList = obj.optJSONArray("url_list")
+            if (urlList != null) {
+                for (i in 0 until minOf(urlList.length(), 8)) {
+                    consider(cleanUrl(urlList.optString(i)).take(4_096))?.let { return it }
+                }
+            }
+            return heicFallback
+        }
+
+        private fun looksHeic(url: String): Boolean =
+            url.contains(".heic", ignoreCase = true) ||
+                url.contains(".heif", ignoreCase = true)
 
         /** 布局量测 / 单测用假数据；不进 APK 密钥，不含真实身份。 */
         fun fakePage(
@@ -187,11 +341,48 @@ class EpisodeComments(
             val offset = page * PAGE_SIZE
             val items = (0 until PAGE_SIZE).map { i ->
                 val n = offset + i + 1
+                val images =
+                    if (n % 5 == 0) {
+                        listOf(
+                            EpisodeCommentImage(
+                                thumbUrl = "https://p3-novel.byteimg.com/comment-thumb-$n.webp",
+                                fullUrl = "https://p3-novel.byteimg.com/comment-full-$n.webp",
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    }
+                val stickers =
+                    if (n % 7 == 0) {
+                        listOf(
+                            EpisodeCommentImage(
+                                thumbUrl = "https://p3-novel.byteimg.com/sticker-$n.webp",
+                                fullUrl = "https://p3-novel.byteimg.com/sticker-$n.webp",
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    }
                 EpisodeComment(
                     id = "fake-$n",
                     author = "观众$n",
-                    content = "这是第 $n 条测试评论，用于手表列表密度与分页滚动量测。",
+                    content =
+                        when {
+                            stickers.isNotEmpty() -> ""
+                            images.isEmpty() ->
+                                "这是第 $n 条测试评论，用于手表列表密度与分页滚动量测。[笑哭]"
+                            else -> "第 $n 条带附图的测试评论。[赞]"
+                        }.let { if (stickers.isNotEmpty()) "" else sanitizeText(it) },
                     createdEpochSec = 1_700_000_000L - n * 3_600L,
+                    avatarUrl =
+                        if (n % 3 == 0) {
+                            "https://p3-novel.byteimg.com/avatar-$n.webp"
+                        } else {
+                            ""
+                        },
+                    images = images,
+                    stickers = stickers,
+                    diggCount = if (n % 4 == 0) n.toLong() else 0L,
                 )
             }
             val hasMore = page < 2
@@ -214,7 +405,7 @@ class EpisodeComments(
     }
 }
 
-/** 相对时间文案（手表列表）；纯函数便于单测。 */
+/** 相对时间 / 官方式日期文案（手表列表）；纯函数便于单测。 */
 object RelativeCommentTime {
     fun format(epochSec: Long, nowMs: Long = System.currentTimeMillis()): String {
         if (epochSec <= 0L) return ""
@@ -229,5 +420,15 @@ object RelativeCommentTime {
                 if (days < 365L) "${days / 30L}个月前" else "${days / 365L}年前"
             }
         }
+    }
+
+    /** 官方评论区常见 `MM-dd`（本地时区）。 */
+    fun formatMonthDay(epochSec: Long): String {
+        if (epochSec <= 0L) return ""
+        val cal = java.util.Calendar.getInstance()
+        cal.timeInMillis = epochSec * 1_000L
+        val m = cal.get(java.util.Calendar.MONTH) + 1
+        val d = cal.get(java.util.Calendar.DAY_OF_MONTH)
+        return "%02d-%02d".format(m, d)
     }
 }

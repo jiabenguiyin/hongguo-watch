@@ -162,7 +162,6 @@ class UpdateMirrorPolicyTest {
         )
         assertEquals(
             listOf(
-                "https://ghproxy.imciel.com/$api",
                 "https://gh-proxy.com/$api",
                 "https://cdn.gh-proxy.com/$api",
                 "https://gh.ddlc.top/$api",
@@ -171,6 +170,7 @@ class UpdateMirrorPolicyTest {
             ),
             urls,
         )
+        assertFalse(urls.any { it.contains("ghproxy.imciel.com") })
         assertFalse(urls.any { it.contains("ghfast.top") })
         assertFalse(urls.any { it.contains("gh.meali.top") })
         assertFalse(urls.any { it.contains("jiashu.1win.eu.org") })
@@ -191,7 +191,7 @@ class UpdateMirrorPolicyTest {
             api,
         )
         assertFalse(urls.any { it.contains(UpdateMirrorPolicy.DEFAULT_MIRROR_KEY) })
-        assertEquals("https://ghproxy.imciel.com/$api", urls.first())
+        assertEquals("https://gh-proxy.com/$api", urls.first())
         assertEquals(api, urls.last())
     }
 
@@ -232,6 +232,7 @@ class UpdateMirrorPolicyTest {
         assertEquals(16, UpdateMirrorPolicy.BUILT_IN_NODES.size)
         assertFalse(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("gh.meali.top"))
         assertFalse(UpdateMirrorPolicy.PROXY_NODE_KEYS.contains("ghproxy.imciel.com"))
+        assertFalse(UpdateMirrorPolicy.API_PROXY_KEYS.contains("ghproxy.imciel.com"))
         for (key in listOf("ghfast.top", "jiashu.1win.eu.org")) {
             assertTrue(UpdateMirrorPolicy.APK_ONLY_MIRROR_KEYS.contains(key))
             assertFalse(UpdateMirrorPolicy.API_PROXY_KEYS.contains(key))

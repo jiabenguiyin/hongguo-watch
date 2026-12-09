@@ -43,12 +43,11 @@
 
 检查版本通过独立的 Releases API 线路。设置中选中的 APK 镜像不会改变检查版本的先后顺序。除了「仅 GitHub 官方」模式，应用按以下顺序尝试。
 
-1. `ghproxy.imciel.com`
-2. `gh-proxy.com`
-3. `cdn.gh-proxy.com`
-4. `gh.ddlc.top`
-5. `gh.monlor.com`
-6. 官方 `api.github.com`
+1. `gh-proxy.com`
+2. `cdn.gh-proxy.com`
+3. `gh.ddlc.top`
+4. `gh.monlor.com`
+5. 官方 `api.github.com`
 
 `ghfast.top` 和 `jiashu.1win.eu.org` 仅用于 APK 下载。
 

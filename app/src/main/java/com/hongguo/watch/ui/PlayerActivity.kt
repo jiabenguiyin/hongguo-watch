@@ -53,6 +53,7 @@ import com.hongguo.watch.data.CoverUrls
 import com.hongguo.watch.data.NoPlayableRenditionException
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.StreamSelection
+import com.hongguo.watch.data.cache.CacheQualityLabel
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.RelatedWork
 import com.hongguo.watch.data.model.SeriesSource
@@ -215,6 +216,11 @@ class PlayerActivity : WatchDisplayActivity() {
      * 起播仍用设备默认 ≤480p；久播卡顿后才可压到 360。
      */
     private var sessionSoftQualityCap: Int? = null
+    /**
+     * 本集知情越级上限（低清不可用时用户确认硬扛；不写 DataStore）。
+     * 切集清除，下一集回用户设置上限。
+     */
+    private var episodeInformedMaxQuality: Int? = null
     private var softLagStepDownDone = false
     private var softPlayStartedAtElapsedMs = 0L
 
@@ -2095,7 +2101,8 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     /**
-     * 上限内无档、仅有更高 rung：知情确认后再抬 cap 重试；取消则保持失败（不静默「兼容」）。
+     * 上限内无档、仅有更高 rung：知情确认后**仅本集**临时抬上限重试（不写设置）；
+     * 取消则保持失败（不静默「兼容」）。
      * @return true 已弹出确认（调用方勿再 toast 终态）。
      */
     private fun offerOverCapInformedPlay(
@@ -2107,16 +2114,17 @@ class PlayerActivity : WatchDisplayActivity() {
         val target = SettingsStore.normalizeQuality(lowestOver)
         if (target <= cap) return false
         PlayerDiagLog.i(
-            "over-cap only: cap=${cap}p lowestOver=${lowestOver}p → offer informed ${target}p",
+            "over-cap only: cap=${cap}p lowestOver=${lowestOver}p → offer episode-only ${target}p",
         )
         val dialog = WatchAlertDialogs.builder(this)
             .setTitle(R.string.quality_above_cap_title)
             .setMessage(getString(R.string.quality_only_over_cap_message, target))
             .setPositiveButton(R.string.quality_above_cap_continue) { _, _ ->
                 PlayerDiagLog.i(
-                    "quality over-cap informed confirm user=${target}p wasCap=${cap}p",
+                    "quality over-cap informed episode-only target=${target}p " +
+                        "settingsCap=${cap}p (no DataStore write)",
                 )
-                commitQuality(target)
+                applyEpisodeInformedQuality(target)
             }
             .setNegativeButton(R.string.quality_above_cap_cancel) { _, _ ->
                 refreshQualityUi()
@@ -2124,6 +2132,35 @@ class PlayerActivity : WatchDisplayActivity() {
             .create()
         WatchAlertDialogs.show(this, dialog)
         return true
+    }
+
+    /** 本集知情硬扛：不改设置上限；切集后 [episodeInformedMaxQuality] 清除。 */
+    private fun applyEpisodeInformedQuality(height: Int) {
+        episodeInformedMaxQuality = SettingsStore.normalizeQuality(height)
+        resetStreamFailoverSession()
+        refreshQualityUi()
+        closeSheets()
+        startPositionMs = activePosition()
+        loadCurrent()
+    }
+
+    /**
+     * 本集知情越级实播标签：高于用户设置上限时加括号备注；
+     * fragile/手表 →「（硬扛）」；手机/车机等高端 →「（临时）」；不用静默「（兼容）」。
+     */
+    private fun labelEpisodeInformedStream(
+        stream: StreamInfo,
+        settingsCap: Int,
+    ): StreamInfo {
+        if (episodeInformedMaxQuality == null) return stream
+        val playing = CacheQualityLabel.heightOrZero(stream.quality)
+        if (playing <= 0 || playing <= settingsCap) return stream
+        val note = CacheQualityLabel.EpisodeNote.forDevice(
+            fragileSoc = WatchDecodePolicy.isFragileSoc(),
+            watchLike = WatchDecodePolicy.isWatchLike(this),
+        )
+        val labeled = CacheQualityLabel.withEpisodeNote(stream.quality, note)
+        return if (labeled == stream.quality) stream else stream.copy(quality = labeled)
     }
 
     private fun refreshSpeedUi() {
@@ -2235,6 +2272,8 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun resetPlaybackRecoveryState() {
         resetDecodePolicyForDevice()
         resetStreamFailoverSession()
+        // 切集：丢弃本集知情越级，下一集回用户设置上限
+        episodeInformedMaxQuality = null
     }
 
     private fun resetStreamFailoverSession() {
@@ -2253,15 +2292,18 @@ class PlayerActivity : WatchDisplayActivity() {
         softPlayStartedAtElapsedMs = 0L
     }
 
-    /** 用户设置 ∩ 设备钳制 ∩ 会话软解降档。preferAvc 选流不变。 */
+    /** 用户设置 ∩ 会话软解降档 ∪ 本集知情越级（不写设置）。 */
     private fun resolveEffectiveMaxQuality(userMax: Int = currentQuality): Int {
         val device = WatchDecodePolicy.effectiveMaxQuality(
             context = this,
             userMaxQuality = userMax,
             softDecode = softDecodePreferred,
         )
-        val session = sessionSoftQualityCap
-        return if (session != null) minOf(device, session) else device
+        return WatchDecodePolicy.playbackMaxQuality(
+            userMaxQuality = device,
+            episodeInformedMax = episodeInformedMaxQuality,
+            sessionSoftCap = sessionSoftQualityCap,
+        )
     }
 
     /** fragileSoc+软解+cap≤480：禁止越级选更高 rung 软解。 */
@@ -2394,7 +2436,8 @@ class PlayerActivity : WatchDisplayActivity() {
                 }
                 ladderEpisodeId = episodeId
                 activeStreamKey = selection.selectedKey
-                val stream = selection.stream
+                // 本集知情硬扛：顶栏须带括号备注（如 1080p（硬扛）），勿裸 1080p
+                val stream = labelEpisodeInformedStream(selection.stream, settingsCap = userMax)
                 selectedStreamForRecovery = stream
                 // avcOnly 会话：拒绝把 HEVC/bytevc1 交给播放器（选流层已硬拦，此处再防）
                 if (forceAvcOnly && CodecLabels.isHevc(stream.codec)) {

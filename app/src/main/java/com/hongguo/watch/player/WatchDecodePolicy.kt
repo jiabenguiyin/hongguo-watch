@@ -122,6 +122,22 @@ object WatchDecodePolicy {
     ): Int = userMaxQuality.coerceIn(240, 1080)
 
     /**
+     * 播放选流有效上限：用户设置为底；会话软解降档可压低；
+     * 本集知情越级（低清不可用）可临时抬高且**不写 DataStore**，切集后失效。
+     */
+    fun playbackMaxQuality(
+        userMaxQuality: Int,
+        episodeInformedMax: Int? = null,
+        sessionSoftCap: Int? = null,
+    ): Int {
+        val user = userMaxQuality.coerceIn(240, 1080)
+        val afterSession =
+            if (sessionSoftCap != null) minOf(user, sessionSoftCap.coerceIn(240, 1080)) else user
+        val informed = episodeInformedMax?.coerceIn(240, 1080) ?: return afterSession
+        return maxOf(afterSession, informed)
+    }
+
+    /**
      * fragile 低内存：用户要点选高于默认 480 时，先弹短确认（继续后才写入设置）。
      * 同档重选 / ≤480 / 非该类机 → 不弹。
      */

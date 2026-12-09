@@ -87,7 +87,6 @@ object UpdateMirrorPolicy {
      * 检查更新使用此池，排除 [APK_ONLY_MIRROR_KEYS]。
      */
     val API_PROXY_KEYS: List<String> = listOf(
-        "ghproxy.imciel.com",
         "gh-proxy.com",
         "cdn.gh-proxy.com",
         "gh.ddlc.top",

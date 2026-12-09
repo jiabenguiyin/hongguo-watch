@@ -149,10 +149,9 @@ class EpisodeCommentAdapter(
             binding.commentBody.visibility = if (hasText) View.VISIBLE else View.GONE
             if (hasText) {
                 binding.commentBody.maxLines = if (open) Int.MAX_VALUE else COLLAPSED_LINES
-                val emojiSize =
-                    (binding.commentBody.textSize * 1.15f).toInt().coerceIn(EMOJI_MIN_PX, EMOJI_MAX_PX)
+                // 贴图边长跟 commentBody 当前字号走（含显示缩放）；分集评论与剧评共用本 Adapter。
                 binding.commentBody.text =
-                    CommentEmoji.spannable(binding.root.context, item.content, emojiSize)
+                    CommentEmoji.spannable(binding.commentBody, item.content)
                 binding.commentBody.setOnClickListener {
                     if (item.id in expanded) expanded.remove(item.id) else expanded.add(item.id)
                     notifyItemChanged(bindingAdapterPosition)
@@ -279,8 +278,6 @@ class EpisodeCommentAdapter(
 
     companion object {
         private const val COLLAPSED_LINES = 5
-        private const val EMOJI_MIN_PX = 14
-        private const val EMOJI_MAX_PX = 28
         private const val THUMB_DP = 56f
         private const val AVATAR_PX = 84
         private const val STICKER_W_PX = 288

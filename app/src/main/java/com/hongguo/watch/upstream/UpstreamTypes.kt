@@ -108,7 +108,7 @@ class StreamLadder(
      * @param avcOnly 硬性只选 AVC/H.264；无 AVC 时返回 null，**绝不**回落 bytevc1/HEVC。
      *   上限内无 AVC 时会降清晰度（或在全阶梯中取最接近上限的 AVC 档）。
      * @param allowAboveCap 上限内无可用档时是否允许越级选更高 rung。
-     *   fragileSoc+软解+cap≤480 必须为 false，避免「低档全 DROP 后默默 1080 软解」。
+     *   自动路径须为 false（用户上限硬顶）；禁止「低档全 DROP 后默默 1080（兼容）」。
      */
     fun select(
         maxQuality: Int,

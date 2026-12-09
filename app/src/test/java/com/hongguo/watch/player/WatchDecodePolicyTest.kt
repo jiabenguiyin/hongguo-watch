@@ -168,7 +168,8 @@ class WatchDecodePolicyTest {
     }
 
     @Test
-    fun softFragileRefusesAboveCapEscalationAt480() {
+    fun autoPathNeverAllowsAboveCapEscalation() {
+        // 用户上限硬顶：硬解 / 非 fragile / 已确认更高 cap 也不得再静默越级
         org.junit.Assert.assertFalse(
             WatchDecodePolicy.allowAboveCapEscalation(
                 softDecode = true,
@@ -177,32 +178,31 @@ class WatchDecodePolicyTest {
             ),
         )
         org.junit.Assert.assertFalse(
-            WatchDecodePolicy.allowAboveCapEscalation(
-                softDecode = true,
-                fragileSoc = true,
-                effectiveMaxQuality = 360,
-            ),
-        )
-        // 硬解 / 非 fragile / 有效上限已高于默认 cap → 仍可略高兼容
-        org.junit.Assert.assertTrue(
             WatchDecodePolicy.allowAboveCapEscalation(
                 softDecode = false,
                 fragileSoc = true,
                 effectiveMaxQuality = 480,
             ),
         )
-        org.junit.Assert.assertTrue(
+        org.junit.Assert.assertFalse(
             WatchDecodePolicy.allowAboveCapEscalation(
                 softDecode = true,
                 fragileSoc = false,
                 effectiveMaxQuality = 480,
             ),
         )
-        org.junit.Assert.assertTrue(
+        org.junit.Assert.assertFalse(
             WatchDecodePolicy.allowAboveCapEscalation(
                 softDecode = true,
                 fragileSoc = true,
                 effectiveMaxQuality = 720,
+            ),
+        )
+        org.junit.Assert.assertFalse(
+            WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = false,
+                fragileSoc = false,
+                effectiveMaxQuality = 1080,
             ),
         )
     }

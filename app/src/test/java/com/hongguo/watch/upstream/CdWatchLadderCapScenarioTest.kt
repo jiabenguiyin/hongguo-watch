@@ -56,10 +56,25 @@ class CdWatchLadderCapScenarioTest {
         assertEquals(1, ladder.renditions.size)
         assertEquals(1080, ladder.renditions.single().quality)
         assertNull(ladder.select(480, preferAvc = true, allowAboveCap = false))
+        // soft / 硬解偏好均不得静默越级（旧洞：soft=false 时仍 allowAboveCap→1080p兼容）
         assertFalse(
             WatchDecodePolicy.allowAboveCapEscalation(
                 softDecode = true,
                 fragileSoc = true,
+                effectiveMaxQuality = WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY,
+            ),
+        )
+        assertFalse(
+            WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = false,
+                fragileSoc = true,
+                effectiveMaxQuality = WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY,
+            ),
+        )
+        assertFalse(
+            WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = true,
+                fragileSoc = false,
                 effectiveMaxQuality = WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY,
             ),
         )

@@ -107,10 +107,17 @@ class StreamLadderTest {
         val ladder = StreamLadder(listOf(r(1080, "bytevc1")))
         assertFalse(ladder.hasPlayableAtOrBelow(480))
         assertNull(ladder.select(480, preferAvc = true, allowAboveCap = false))
-        // 默认仍可「兼容」越级（非 soft fragile）
+        // 机制上 allowAboveCap=true 仍可选更高 rung；自动策略恒传 false，禁止静默「兼容」
         val escalated = ladder.select(480, preferAvc = true, allowAboveCap = true)
         assertNotNull(escalated)
         assertEquals(1080, escalated!!.quality)
+        assertFalse(
+            com.hongguo.watch.player.WatchDecodePolicy.allowAboveCapEscalation(
+                softDecode = false,
+                fragileSoc = true,
+                effectiveMaxQuality = 480,
+            ),
+        )
     }
 
     @Test

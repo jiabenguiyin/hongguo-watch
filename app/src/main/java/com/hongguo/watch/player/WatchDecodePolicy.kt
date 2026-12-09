@@ -99,7 +99,7 @@ object WatchDecodePolicy {
     /**
      * 有效清晰度上限：尊重用户设置（默认仍为 ≤480p）。
      * fragile 低内存机不再静默钳到 480——高于默认档须经 UI 知情确认后再写入设置；
-     * 未确认时设置保持默认，soft+fragile 仍靠 [allowAboveCapEscalation] 禁止静默越级 1080。
+     * 未确认时设置保持默认；自动选流靠 [allowAboveCapEscalation]=false 禁止静默越级。
      * 软解 HEVC 久播卡顿仍由会话内降档（→360）。选流仍 preferAvc。
      */
     @Suppress("UNUSED_PARAMETER")
@@ -147,18 +147,19 @@ object WatchDecodePolicy {
     }
 
     /**
-     * fragileSoc + 软解 + 有效 cap≤480：禁止「低档全 DROP 后只剩更高 rung」越级软解。
-     * 例如 360–720 全是 bytevc2、仅剩 1080 bytevc1 时，不得默默选「1080p（兼容）」硬扛。
-     * 用户知情确认后把上限写到 >480，或硬解 / 非 fragile 时，允许越级。
+     * 自动选流是否允许越过用户有效上限。
+     *
+     * 恒为 false：用户上限是硬顶。低档全 bytevc2 DROP、仅剩 1080 时不得默默选
+     * 「1080p（兼容）」；硬解偏好 / 非 fragile 同样禁止，避免先越级再回落软解。
+     * 需要更高档时：设置或播放器面板经 [needsAboveCapConfirm] 知情写入更高上限，
+     * 或仅有更高档时由 UI 弹窗知情后再抬 cap（见 PlayerActivity）。
      */
+    @Suppress("UNUSED_PARAMETER")
     fun allowAboveCapEscalation(
         softDecode: Boolean,
         fragileSoc: Boolean = isFragileSoc(),
         effectiveMaxQuality: Int,
-    ): Boolean {
-        if (!fragileSoc || !softDecode) return true
-        return effectiveMaxQuality > FRAGILE_DEFAULT_MAX_QUALITY
-    }
+    ): Boolean = false
 
     /** IJK 软解在脆弱 SoC 上减轻解码/缓冲压力（丢帧；不砍默认清晰度）。 */
     fun preferLightIjkSoftLoad(context: Context, softDecode: Boolean): Boolean =

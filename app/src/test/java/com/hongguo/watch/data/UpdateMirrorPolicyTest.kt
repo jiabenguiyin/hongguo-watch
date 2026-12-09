@@ -66,13 +66,14 @@ class UpdateMirrorPolicyTest {
     }
 
     @Test
-    fun autoDownloadCandidatesFollowShanghaiFullPassThenOfficial() {
+    fun autoSelectWithoutRankUsesStaticCatalogThenOfficial() {
         val apk =
             "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/a.apk"
         val urls = UpdateMirrorPolicy.downloadCandidateUrls(
             preference = UpdateMirrorPolicy.Preference(
                 mode = UpdateMirrorPolicy.Mode.AUTO,
                 mirrorBase = UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
+                autoSelect = true,
             ),
             officialApkUrl = apk,
             mainlandChina = true,
@@ -99,6 +100,48 @@ class UpdateMirrorPolicyTest {
         assertEquals(apk, urls.last())
         assertEquals(urls.size, urls.toSet().size)
         assertEquals(UpdateMirrorPolicy.PROXY_NODE_KEYS.size + 1, urls.size)
+    }
+
+    @Test
+    fun autoSelectHonorsRankedKeysFirst() {
+        val apk =
+            "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/a.apk"
+        val urls = UpdateMirrorPolicy.downloadCandidateUrls(
+            preference = UpdateMirrorPolicy.Preference(
+                mode = UpdateMirrorPolicy.Mode.AUTO,
+                mirrorBase = UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
+                autoSelect = true,
+            ),
+            officialApkUrl = apk,
+            mainlandChina = true,
+            rankedKeys = listOf("tvv.tw", "fastgit.cc", "evil.example", "tvv.tw"),
+        )
+        assertEquals("https://tvv.tw/$apk", urls.first())
+        assertEquals("https://fastgit.cc/$apk", urls[1])
+        assertFalse(urls.any { it.contains("evil.example") })
+        assertEquals(apk, urls.last())
+        assertEquals(urls.size, urls.toSet().size)
+        assertEquals(UpdateMirrorPolicy.PROXY_NODE_KEYS.size + 1, urls.size)
+    }
+
+    @Test
+    fun pinnedMirrorStillLeadsCandidates() {
+        val apk =
+            "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/a.apk"
+        val urls = UpdateMirrorPolicy.downloadCandidateUrls(
+            preference = UpdateMirrorPolicy.Preference(
+                mode = UpdateMirrorPolicy.Mode.AUTO,
+                mirrorBase = "https://git.669966.xyz/",
+                autoSelect = false,
+            ),
+            officialApkUrl = apk,
+            mainlandChina = true,
+            rankedKeys = listOf("tvv.tw", "fastgit.cc"),
+        )
+        assertEquals("https://git.669966.xyz/$apk", urls.first())
+        assertEquals("https://tvv.tw/$apk", urls[1])
+        assertEquals("https://fastgit.cc/$apk", urls[2])
+        assertEquals(apk, urls.last())
     }
 
     @Test
@@ -233,7 +276,7 @@ class UpdateMirrorPolicyTest {
     }
 
     @Test
-    fun displayLabelShowsHostForAuto() {
+    fun displayLabelShowsAutoOrPinnedHost() {
         assertEquals(
             "GitHub 官方",
             UpdateMirrorPolicy.displayLabel(
@@ -241,11 +284,33 @@ class UpdateMirrorPolicyTest {
             ),
         )
         assertEquals(
-            "cdn.akaere.online",
+            "自动选优",
             UpdateMirrorPolicy.displayLabel(
                 UpdateMirrorPolicy.Preference(
-                    UpdateMirrorPolicy.Mode.AUTO,
-                    UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
+                    mode = UpdateMirrorPolicy.Mode.AUTO,
+                    mirrorBase = UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
+                    autoSelect = true,
+                ),
+            ),
+        )
+        assertEquals(
+            "自动 · tvv.tw",
+            UpdateMirrorPolicy.displayLabel(
+                preference = UpdateMirrorPolicy.Preference(
+                    mode = UpdateMirrorPolicy.Mode.AUTO,
+                    mirrorBase = UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
+                    autoSelect = true,
+                ),
+                cachedBestKey = "tvv.tw",
+            ),
+        )
+        assertEquals(
+            "gh.monlor.com",
+            UpdateMirrorPolicy.displayLabel(
+                UpdateMirrorPolicy.Preference(
+                    mode = UpdateMirrorPolicy.Mode.AUTO,
+                    mirrorBase = "https://gh.monlor.com/",
+                    autoSelect = false,
                 ),
             ),
         )

@@ -15,6 +15,7 @@ import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
+import com.hongguo.watch.data.UpdateMirrorAutoSelect
 import com.hongguo.watch.data.UpdateMirrorPolicy
 import com.hongguo.watch.databinding.DialogUpdateAvailableBinding
 import com.hongguo.watch.databinding.DialogUpdateProgressBinding
@@ -142,7 +143,30 @@ internal class UpdateDialogs(
             try {
                 val preference = (activity.application as HongguoWatchApp)
                     .container.settings.updateMirrorPreferenceNow()
-                val candidates = UpdateMirrorPolicy.downloadCandidateUrls(preference, url)
+                val needsProbe = preference.mode == UpdateMirrorPolicy.Mode.AUTO &&
+                    preference.autoSelect &&
+                    UpdateMirrorPolicy.isLikelyMainlandChina() &&
+                    UpdateMirrorAutoSelect.cachedSnapshot(activity.applicationContext) == null
+                if (needsProbe && dialog.isShowing) {
+                    views.progressLabel.text = activity.getString(R.string.update_mirror_probing)
+                }
+                val rankedKeys = withContext(Dispatchers.IO) {
+                    resolveRankedMirrorKeys(
+                        preference = preference,
+                        officialApkUrl = url,
+                        expectedSize = result.apkSize,
+                        cancel = cancel,
+                    )
+                }
+                if (cancel.get()) throw InterruptedException("cancelled")
+                if (dialog.isShowing) {
+                    views.progressLabel.text = activity.getString(R.string.update_downloading_body, 0)
+                }
+                val candidates = UpdateMirrorPolicy.downloadCandidateUrls(
+                    preference = preference,
+                    officialApkUrl = url,
+                    rankedKeys = rankedKeys,
+                )
                 val file = withContext(Dispatchers.IO) {
                     UpdateApkInstaller.download(
                         context = activity.applicationContext,
@@ -207,6 +231,31 @@ internal class UpdateDialogs(
     private fun openUrl(url: String) {
         runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure {
             Toast.makeText(activity, R.string.error_generic, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * 大陆自动选优：先读短时缓存，否则对本机测速并排序。
+     * 官方 / 非大陆 / 手动钉选：不强制全量测速（钉选时仍可读缓存作后备顺序）。
+     */
+    private fun resolveRankedMirrorKeys(
+        preference: UpdateMirrorPolicy.Preference,
+        officialApkUrl: String,
+        expectedSize: Long,
+        cancel: AtomicBoolean,
+    ): List<String> {
+        if (preference.mode != UpdateMirrorPolicy.Mode.AUTO) return emptyList()
+        if (!UpdateMirrorPolicy.isLikelyMainlandChina()) return emptyList()
+        val app = activity.applicationContext
+        return if (preference.autoSelect) {
+            UpdateMirrorAutoSelect.resolveRankedKeys(
+                context = app,
+                officialApkUrl = officialApkUrl,
+                expectedSize = expectedSize,
+                cancel = cancel,
+            ).rankedKeys
+        } else {
+            UpdateMirrorAutoSelect.cachedSnapshot(app)?.rankedKeys.orEmpty()
         }
     }
 

@@ -22,6 +22,7 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.DiagUploader
 import com.hongguo.watch.data.PlaybackRoutePreference
 import com.hongguo.watch.data.SettingsStore
+import com.hongguo.watch.data.UpdateMirrorAutoSelect
 import com.hongguo.watch.data.UpdateMirrorPolicy
 import com.hongguo.watch.databinding.ActivitySettingsBinding
 import com.hongguo.watch.player.DanmakuArea
@@ -47,6 +48,7 @@ class SettingsActivity : WatchDisplayActivity() {
     private var currentMetasecExperimental = false
     private var currentMirrorMode = UpdateMirrorPolicy.Mode.AUTO
     private var currentMirrorBase = UpdateMirrorPolicy.DEFAULT_MIRROR_BASE
+    private var currentMirrorAutoSelect = true
     private var currentDanmakuEnabled = true
     private var currentDanmakuArea = DanmakuArea.TOP
     private var currentDanmakuOpacity = 0.85f
@@ -108,6 +110,7 @@ class SettingsActivity : WatchDisplayActivity() {
             currentMetasecExperimental = container.settings.metasecExperimentalNow()
             currentMirrorMode = container.settings.updateMirrorModeNow()
             currentMirrorBase = container.settings.updateMirrorBaseNow()
+            currentMirrorAutoSelect = container.settings.updateMirrorAutoSelectNow()
             currentDanmakuEnabled = container.settings.danmakuEnabledNow()
             currentDanmakuArea = container.settings.danmakuAreaNow()
             currentDanmakuOpacity = container.settings.danmakuOpacityNow()
@@ -508,20 +511,28 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     private fun refreshUpdateMirrorLabel() {
+        val cachedBest = UpdateMirrorAutoSelect.cachedBestKey(applicationContext)
         binding.updateMirrorStatus.text = UpdateMirrorPolicy.displayLabel(
-            UpdateMirrorPolicy.Preference(currentMirrorMode, currentMirrorBase),
+            preference = UpdateMirrorPolicy.Preference(
+                mode = currentMirrorMode,
+                mirrorBase = currentMirrorBase,
+                autoSelect = currentMirrorAutoSelect,
+            ),
+            cachedBestKey = cachedBest,
         )
     }
 
     private fun showUpdateMirrorDialog() {
         val textColor = getColor(R.color.text_primary)
         val secondary = getColor(R.color.text_secondary)
-        fun optionLabel(title: String, url: String): CharSequence = buildSpannedString {
+        fun optionLabel(title: String, detail: String): CharSequence = buildSpannedString {
             color(textColor) { append(title) }
             append('\n')
-            color(secondary) { append(url) }
+            color(secondary) { append(detail) }
         }
-        val selectedBase = UpdateMirrorPolicy.normalizeMirrorBase(currentMirrorBase)
+        val autoDetail = UpdateMirrorAutoSelect.cachedBestKey(applicationContext)
+            ?.let { getString(R.string.update_mirror_auto_cached, it) }
+            ?: getString(R.string.update_mirror_auto_detail)
         val labels = arrayOf(
             optionLabel(
                 getString(R.string.update_mirror_official),
@@ -529,7 +540,7 @@ class SettingsActivity : WatchDisplayActivity() {
             ),
             optionLabel(
                 getString(R.string.update_mirror_auto),
-                selectedBase,
+                autoDetail,
             ),
         )
         val checked = if (currentMirrorMode == UpdateMirrorPolicy.Mode.OFFICIAL) 0 else 1
@@ -538,12 +549,15 @@ class SettingsActivity : WatchDisplayActivity() {
             .setSingleChoiceItems(labels, checked) { chooser, index ->
                 chooser.dismiss()
                 lifecycleScope.launch {
-                    currentMirrorMode = if (index == 0) {
-                        UpdateMirrorPolicy.Mode.OFFICIAL
+                    if (index == 0) {
+                        currentMirrorMode = UpdateMirrorPolicy.Mode.OFFICIAL
+                        container.settings.setUpdateMirrorMode(UpdateMirrorPolicy.Mode.OFFICIAL)
                     } else {
-                        UpdateMirrorPolicy.Mode.AUTO
+                        currentMirrorMode = UpdateMirrorPolicy.Mode.AUTO
+                        currentMirrorAutoSelect = true
+                        container.settings.setUpdateMirrorMode(UpdateMirrorPolicy.Mode.AUTO)
+                        container.settings.setUpdateMirrorAutoSelect(true)
                     }
-                    container.settings.setUpdateMirrorMode(currentMirrorMode)
                     refreshUpdateMirrorLabel()
                 }
             }
@@ -558,14 +572,19 @@ class SettingsActivity : WatchDisplayActivity() {
     private fun showUpdateMirrorNodePicker() {
         val nodes = UpdateMirrorPolicy.BUILT_IN_NODES
         val labels = nodes.map { it.key }
-        val current = UpdateMirrorPolicy.nodeForBase(currentMirrorBase).key
+        val current = if (!currentMirrorAutoSelect) {
+            UpdateMirrorPolicy.nodeForBase(currentMirrorBase).key
+        } else {
+            ""
+        }
         val checked = nodes.indexOfFirst { it.key.equals(current, ignoreCase = true) }
-            .coerceAtLeast(0)
         showChoiceDialog(R.string.update_mirror_pick_title, labels, checked) { index ->
             lifecycleScope.launch {
                 currentMirrorMode = UpdateMirrorPolicy.Mode.AUTO
+                currentMirrorAutoSelect = false
                 currentMirrorBase = nodes[index].base
                 container.settings.setUpdateMirrorMode(UpdateMirrorPolicy.Mode.AUTO)
+                container.settings.setUpdateMirrorAutoSelect(false)
                 container.settings.setUpdateMirrorBase(currentMirrorBase)
                 refreshUpdateMirrorLabel()
             }

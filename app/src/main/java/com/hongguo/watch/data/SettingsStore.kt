@@ -45,8 +45,10 @@ class SettingsStore(private val context: Context) {
     private val libraryLayoutListKey = booleanPreferencesKey("library_layout_classic")
     /** 更新检查 / APK 下载：OFFICIAL 或 AUTO（默认 AUTO）。 */
     private val updateMirrorModeKey = stringPreferencesKey("update_mirror_mode")
-    /** 自动镜像前缀，默认 https://cdn.akaere.online/ */
+    /** 自动镜像前缀，默认 https://cdn.akaere.online/；手动钉选时使用 */
     private val updateMirrorBaseKey = stringPreferencesKey("update_mirror_base")
+    /** true=本机测速选优（默认）；false=使用 update_mirror_base 钉选 */
+    private val updateMirrorAutoSelectKey = booleanPreferencesKey("update_mirror_auto_select")
     private val danmakuEnabledKey = booleanPreferencesKey("danmaku_enabled")
     private val danmakuAreaKey = stringPreferencesKey("danmaku_area")
     private val danmakuOpacityKey = floatPreferencesKey("danmaku_opacity")
@@ -106,6 +108,10 @@ class SettingsStore(private val context: Context) {
     }
     val updateMirrorBase: Flow<String> = context.dataStore.data.map {
         UpdateMirrorPolicy.normalizeMirrorBase(it[updateMirrorBaseKey])
+    }
+    /** 缺省 true：自动镜像走本机测速选优。 */
+    val updateMirrorAutoSelect: Flow<Boolean> = context.dataStore.data.map {
+        it[updateMirrorAutoSelectKey] ?: true
     }
     /** 显示弹幕；关则不拉不绘。默认开。 */
     val danmakuEnabled: Flow<Boolean> = context.dataStore.data.map {
@@ -194,6 +200,10 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setUpdateMirrorAutoSelect(enabled: Boolean) {
+        context.dataStore.edit { it[updateMirrorAutoSelectKey] = enabled }
+    }
+
     suspend fun setDanmakuEnabled(enabled: Boolean) {
         context.dataStore.edit { it[danmakuEnabledKey] = enabled }
     }
@@ -232,10 +242,12 @@ class SettingsStore(private val context: Context) {
     suspend fun metasecExperimentalNow(): Boolean = metasecExperimental.first()
     suspend fun updateMirrorModeNow(): UpdateMirrorPolicy.Mode = updateMirrorMode.first()
     suspend fun updateMirrorBaseNow(): String = updateMirrorBase.first()
+    suspend fun updateMirrorAutoSelectNow(): Boolean = updateMirrorAutoSelect.first()
     suspend fun updateMirrorPreferenceNow(): UpdateMirrorPolicy.Preference =
         UpdateMirrorPolicy.Preference(
             mode = updateMirrorModeNow(),
             mirrorBase = updateMirrorBaseNow(),
+            autoSelect = updateMirrorAutoSelectNow(),
         )
 
     suspend fun danmakuEnabledNow(): Boolean = danmakuEnabled.first()

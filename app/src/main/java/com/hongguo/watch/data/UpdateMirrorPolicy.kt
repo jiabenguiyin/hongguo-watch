@@ -9,7 +9,8 @@ import java.util.TimeZone
  * 「自动镜像」下 **APK 下载** 与 **检查更新 API** 使用两套独立候选池，禁止混用。
  *
  * - APK：保留 2026-11-29 上海复测全过前缀中仍可用的节点 + GitHub 官方兜底；
- *   默认 `cdn.akaere.online`（`ghfast.top` 已失效并移除）。非大陆直连 GitHub。
+ *   默认 **本机测速选优**（`autoSelect=true`）；也可手动钉选节点。
+ *   `ghfast.top` 已失效并移除。非大陆直连 GitHub。
  * - Releases API：独立 [API_PROXY_KEYS]（可含未纳入 APK 名单的节点），绝不使用
  *   `gh.meali.top` / `jiashu.1win.eu.org` / 已废的 `ghfast.top`；最后回落官方
  *   `api.github.com`。
@@ -19,7 +20,7 @@ object UpdateMirrorPolicy {
         /** 直连 GitHub / api.github.com */
         OFFICIAL,
 
-        /** 前缀代理；默认 cdn.akaere.online，可在设置中调整 */
+        /** 前缀代理：默认本机测速自动选优；可钉选手动节点 */
         AUTO,
     }
 
@@ -31,6 +32,8 @@ object UpdateMirrorPolicy {
     data class Preference(
         val mode: Mode,
         val mirrorBase: String,
+        /** true = 下载前测速选最优；false = 使用 [mirrorBase] 钉选节点 */
+        val autoSelect: Boolean = true,
     )
 
     const val GITHUB_HOME = "https://github.com/"
@@ -142,9 +145,21 @@ object UpdateMirrorPolicy {
             ?: DEFAULT_NODE
     }
 
-    fun displayLabel(preference: Preference): String = when (preference.mode) {
+    fun displayLabel(
+        preference: Preference,
+        cachedBestKey: String? = null,
+    ): String = when (preference.mode) {
         Mode.OFFICIAL -> "GitHub 官方"
-        Mode.AUTO -> nodeForBase(preference.mirrorBase).key
+        Mode.AUTO -> {
+            if (preference.autoSelect) {
+                val best = cachedBestKey
+                    ?.trim()
+                    ?.takeIf { key -> PROXY_NODE_KEYS.any { it.equals(key, ignoreCase = true) } }
+                if (best.isNullOrEmpty()) "自动选优" else "自动 · $best"
+            } else {
+                nodeForBase(preference.mirrorBase).key
+            }
+        }
     }
 
     /**
@@ -193,12 +208,14 @@ object UpdateMirrorPolicy {
      * APK 下载候选地址。
      * - 官方模式：仅官方 URL
      * - 非大陆：即使自动镜像也只走官方 GitHub（跳过 CN 镜像）
-     * - 大陆自动镜像：选中节点 → 上海全过梯队其余源 → 官方
+     * - 大陆 + 自动选优：[rankedKeys]（测速结果）→ 未测到的目录节点 → 官方
+     * - 大陆 + 手动钉选：钉选节点 →（可选 ranked 其余）→ 静态梯队其余 → 官方
      */
     fun downloadCandidateUrls(
         preference: Preference,
         officialApkUrl: String,
         mainlandChina: Boolean = isLikelyMainlandChina(),
+        rankedKeys: List<String>? = null,
     ): List<String> {
         val original = officialApkUrl.trim()
         if (original.isEmpty()) return emptyList()
@@ -206,15 +223,48 @@ object UpdateMirrorPolicy {
             return listOf(original)
         }
 
-        val selected = normalizeMirrorBase(preference.mirrorBase)
+        val sanitizedRanked = sanitizeRankedKeys(rankedKeys)
         val out = LinkedHashSet<String>()
-        out += rewrite(original, selected)
-        for (key in DOWNLOAD_FAILOVER_KEYS) {
-            val base = "https://$key/"
-            if (base.equals(selected, ignoreCase = true)) continue
-            out += rewrite(original, base)
+        if (preference.autoSelect) {
+            val order = if (sanitizedRanked.isNotEmpty()) {
+                sanitizedRanked + PROXY_NODE_KEYS.filter { key ->
+                    sanitizedRanked.none { it.equals(key, ignoreCase = true) }
+                }
+            } else {
+                PROXY_NODE_KEYS
+            }
+            for (key in order) {
+                out += rewrite(original, "https://$key/")
+            }
+        } else {
+            val selected = normalizeMirrorBase(preference.mirrorBase)
+            out += rewrite(original, selected)
+            val selectedHost = hostOf(selected)
+            for (key in sanitizedRanked) {
+                if (key.equals(selectedHost, ignoreCase = true)) continue
+                out += rewrite(original, "https://$key/")
+            }
+            for (key in DOWNLOAD_FAILOVER_KEYS) {
+                if (key.equals(selectedHost, ignoreCase = true)) continue
+                if (sanitizedRanked.any { it.equals(key, ignoreCase = true) }) continue
+                out += rewrite(original, "https://$key/")
+            }
         }
         out += original
+        return out.toList()
+    }
+
+    /** 只保留仍在 APK 目录内的测速名次，去重保序。 */
+    fun sanitizeRankedKeys(rankedKeys: List<String>?): List<String> {
+        if (rankedKeys.isNullOrEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (raw in rankedKeys) {
+            val key = raw.trim()
+            if (key.isEmpty()) continue
+            val match = PROXY_NODE_KEYS.firstOrNull { it.equals(key, ignoreCase = true) }
+                ?: continue
+            out += match
+        }
         return out.toList()
     }
 

@@ -15,21 +15,33 @@ import okhttp3.Request
 import okhttp3.Response
 import okio.ByteString
 import okio.ByteString.Companion.decodeHex
+import okio.ByteString.Companion.toByteString
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.InetAddress
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-/** 根据同一公开发行 APK 的小片段，在当前网络上比较更新下载线路。 */
+/** 根据同一公开发行 APK 的限量片段，在当前网络上比较更新下载线路。 */
 object UpdateMirrorSpeedTest {
     const val SAMPLE_BYTES = 128 * 1024
+    const val WIFI_SAMPLE_BYTES = 20_000_000
 
+    private const val METERED_APK_BUDGET_BYTES = 1_250_000
+    private const val MAX_METADATA_REQUESTS = 6
     private const val MAX_METADATA_BYTES = 32L * 1024L
     private const val PARALLEL_REQUESTS = 3
+    private const val DIGEST_BUFFER_BYTES = 8 * 1024
     private val APK_MAGIC = "504b0304".decodeHex()
+
+    enum class Profile(internal val timeoutSeconds: Long) {
+        METERED(5),
+        WIFI(35),
+        QUICK(3),
+    }
 
     enum class Failure { TIMEOUT, UNAVAILABLE, INVALID_RESPONSE }
 
@@ -46,6 +58,7 @@ object UpdateMirrorSpeedTest {
 
     data class Target(val tag: String, val url: String, val name: String, val size: Long)
     private data class Sample(val result: Result, val sha256: ByteString? = null)
+    internal data class ApkSample(val size: Int, val sha256: ByteString)
 
     fun targetFrom(result: UpdateChecker.Result): Target? =
         Target(result.tagName, result.apkUrl.orEmpty(), result.apkName.orEmpty(), result.apkSize)
@@ -54,8 +67,15 @@ object UpdateMirrorSpeedTest {
     suspend fun measure(
         network: Network,
         target: Target? = null,
-        quick: Boolean = false,
+        profile: Profile,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
     ): List<Result> = coroutineScope {
+        val bases = listOf(UpdateMirrorPolicy.GITHUB_HOME) + UpdateMirrorPolicy.BUILT_IN_NODES.map { it.base }
+        val candidates = if (profile == Profile.QUICK) bases.take(PARALLEL_REQUESTS) else bases
+        val total = candidates.size
+        val sampleLimit = sampleLimit(profile, total)
+        onProgress(0, total)
+
         // 固定测速开始时的网络，Wi-Fi 中断后也不会切到未确认的移动流量。
         val http = OkHttpClient.Builder()
             .socketFactory(network.socketFactory)
@@ -66,17 +86,18 @@ object UpdateMirrorSpeedTest {
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
             .connectTimeout(2, TimeUnit.SECONDS)
-            .callTimeout(if (quick) 3L else 5L, TimeUnit.SECONDS)
+            .callTimeout(profile.timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(profile.timeoutSeconds, TimeUnit.SECONDS)
             .build()
         val apk = if (target == null) {
             findProbeApk(http.newBuilder().callTimeout(3, TimeUnit.SECONDS).build())
         } else {
             target.takeIf(::isProbeAsset) ?: throw IOException("No valid release APK metadata")
         }
-        val bases = listOf(UpdateMirrorPolicy.GITHUB_HOME) + UpdateMirrorPolicy.BUILT_IN_NODES.map { it.base }
-        val candidates = if (quick) bases.take(PARALLEL_REQUESTS) else bases
-        val samples = candidates.chunked(PARALLEL_REQUESTS).flatMap { batch ->
-            batch.map { base -> async { measureSource(http, base, apk) } }.awaitAll()
+        val samples = ArrayList<Sample>(total)
+        for (batch in candidates.chunked(PARALLEL_REQUESTS)) {
+            samples += batch.map { base -> async { measureSource(http, base, apk, sampleLimit) } }.awaitAll()
+            onProgress(samples.size, total)
         }
         val officialDigest = samples.first().sha256
         samples.map { sample ->
@@ -88,10 +109,18 @@ object UpdateMirrorSpeedTest {
         }.sortedBy { it.elapsedMs ?: Long.MAX_VALUE }
     }
 
+    internal fun sampleLimit(profile: Profile, candidateCount: Int): Int = when (profile) {
+        Profile.METERED -> minOf(SAMPLE_BYTES, METERED_APK_BUDGET_BYTES / candidateCount)
+        Profile.WIFI -> WIFI_SAMPLE_BYTES
+        Profile.QUICK -> SAMPLE_BYTES
+    }
+
     private suspend fun findProbeApk(http: OkHttpClient): Target = coroutineScope {
         val official = UpdateChecker.latestApiUrl()
         val preference = UpdateMirrorPolicy.Preference(UpdateMirrorPolicy.Mode.AUTO, UpdateMirrorPolicy.DEFAULT_MIRROR_BASE)
-        val urls = (listOf(official) + UpdateMirrorPolicy.apiCandidateUrls(preference, official)).distinct()
+        val urls = (listOf(official) + UpdateMirrorPolicy.apiCandidateUrls(preference, official))
+            .distinct()
+            .take(MAX_METADATA_REQUESTS)
         val preferredAbi = UpdateChecker.preferredAbi()
         val firstBatch = urls.take(PARALLEL_REQUESTS).map { url ->
             async { fetchReleaseApk(http, url, preferredAbi) }
@@ -152,9 +181,10 @@ object UpdateMirrorSpeedTest {
         http: OkHttpClient,
         base: String,
         apk: Target,
+        sampleLimit: Int,
     ): Sample {
         val url = if (base == UpdateMirrorPolicy.GITHUB_HOME) apk.url else UpdateMirrorPolicy.rewrite(apk.url, base)
-        val bytes = minOf(apk.size, SAMPLE_BYTES.toLong())
+        val bytes = minOf(apk.size, sampleLimit.toLong())
         val request = requestBuilder(url, "application/octet-stream")
             .header("Range", "bytes=0-${bytes - 1}")
             .build()
@@ -163,13 +193,13 @@ object UpdateMirrorSpeedTest {
             http.newCall(request).readBoundedResponse { response ->
                 if (!response.isSuccessful) return@readBoundedResponse Sample(Result(base, null, Failure.UNAVAILABLE))
                 var firstByteAt = startedAt
-                val data = readApkSample(response, apk.size) { firstByteAt = it }
+                val data = readApkSample(response, apk.size, sampleLimit) { firstByteAt = it }
                     ?: return@readBoundedResponse Sample(Result(base, null, Failure.INVALID_RESPONSE))
                 val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt).coerceAtLeast(1L)
                 val firstByteMs = TimeUnit.NANOSECONDS.toMillis(firstByteAt - startedAt).coerceAtLeast(1L)
                 Sample(
                     Result(base, elapsedMs, null, firstByteMs = firstByteMs, sampleBytes = data.size),
-                    data.sha256(),
+                    data.sha256,
                 )
             }
         } catch (_: InterruptedIOException) {
@@ -184,10 +214,11 @@ object UpdateMirrorSpeedTest {
     internal fun readApkSample(
         response: Response,
         apkSize: Long,
+        sampleLimit: Int = SAMPLE_BYTES,
         onFirstByte: (atNanos: Long) -> Unit = {},
-    ): ByteString? {
+    ): ApkSample? {
         val body = response.body ?: return null
-        val bytes = minOf(apkSize, SAMPLE_BYTES.toLong())
+        val bytes = minOf(apkSize, sampleLimit.toLong())
         val length = body.contentLength()
         when (response.code) {
             200 -> if (length != apkSize) return null
@@ -205,7 +236,17 @@ object UpdateMirrorSpeedTest {
         val prefix = source.peek().readByteString(APK_MAGIC.size.toLong())
         if (prefix != APK_MAGIC) return null
         onFirstByte(firstByteAt)
-        return source.readByteString(bytes)
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(minOf(bytes, DIGEST_BUFFER_BYTES.toLong()).toInt())
+        var remaining = bytes
+        while (remaining > 0) {
+            val count = source.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+            if (count == -1) throw EOFException("Truncated APK sample")
+            digest.update(buffer, 0, count)
+            remaining -= count
+        }
+        return ApkSample(bytes.toInt(), digest.digest().toByteString())
     }
 
     private fun requestBuilder(url: String, accept: String): Request.Builder = Request.Builder()

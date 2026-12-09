@@ -156,7 +156,9 @@ internal class UpdateDialogs(
                     views.progressBar.isIndeterminate = true
                     views.progressLabel.setText(R.string.update_mirror_test_progress)
                     val measurements = try {
-                        withTimeoutOrNull(3_500) { UpdateMirrorSpeedTest.measure(connection.network, target, quick = true) }
+                        withTimeoutOrNull(3_500) {
+                            UpdateMirrorSpeedTest.measure(connection.network, target, UpdateMirrorSpeedTest.Profile.QUICK)
+                        }
                     } catch (_: IOException) {
                         null
                     }

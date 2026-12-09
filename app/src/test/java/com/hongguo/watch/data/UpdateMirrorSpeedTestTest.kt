@@ -7,10 +7,14 @@ import okhttp3.Response
 import okhttp3.ResponseBody
 import okio.Buffer
 import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import okio.ByteString.Companion.decodeHex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.EOFException
 
@@ -98,10 +102,61 @@ class UpdateMirrorSpeedTestTest {
         assertNull(UpdateMirrorSpeedTest.targetFrom(release.copy(tagName = "v0.6.8")))
     }
 
+    @Test
+    fun budgetKeepsMeteredSamplingBoundedAsNodesAreAdded() {
+        val profile = UpdateMirrorSpeedTest.Profile.METERED
+        assertEquals(128 * 1024, UpdateMirrorSpeedTest.sampleLimit(profile, 9))
+        assertEquals(62_500, UpdateMirrorSpeedTest.sampleLimit(profile, 20))
+        assertEquals(128 * 1024, UpdateMirrorSpeedTest.sampleLimit(UpdateMirrorSpeedTest.Profile.QUICK, 3))
+    }
+
+    @Test
+    fun wifiHashesTwentyMegabytesWithoutReadingTheEntireResponse() {
+        val limit = UpdateMirrorSpeedTest.sampleLimit(UpdateMirrorSpeedTest.Profile.WIFI, 9)
+        assertEquals(20_000_000, limit)
+        val chunk = ByteArray(8 * 1024)
+        val fullSize = limit.toLong() + 2L * chunk.size
+        var delivered = 0L
+        val data = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (delivered >= fullSize) return -1L
+                val count = minOf(byteCount, fullSize - delivered, chunk.size.toLong()).toInt()
+                if (delivered == 0L) {
+                    sink.write("504b0304".decodeHex())
+                    sink.write(chunk, 0, count - 4)
+                } else {
+                    sink.write(chunk, 0, count)
+                }
+                delivered += count
+                return count.toLong()
+            }
+
+            override fun timeout(): Timeout = Timeout.NONE
+            override fun close() = Unit
+        }.buffer()
+        response(200, fullSize, data).use {
+            val sample = UpdateMirrorSpeedTest.readApkSample(it, fullSize, limit)
+            assertEquals(limit, sample?.size)
+            assertEquals("14180eeeb1327485a69e4c9c8adad558b8442fd094f54854e670c66827bb127b", sample?.sha256?.hex())
+            // Okio may prefetch one segment. The rest of the response is never consumed.
+            assertTrue(delivered in limit.toLong()..(limit.toLong() + chunk.size))
+        }
+    }
+
+    @Test
+    fun wifiAcceptsACompleteApkSmallerThanTheCap() {
+        val size = sampleSize
+        val range = "bytes 0-${size - 1}/$size"
+        response(206, size, Buffer().write(apkSample), range).use {
+            val sample = UpdateMirrorSpeedTest.readApkSample(it, size, UpdateMirrorSpeedTest.WIFI_SAMPLE_BYTES)
+            assertEquals(size.toInt(), sample?.size)
+        }
+    }
+
     private fun response(
         code: Int,
         length: Long,
-        data: Buffer,
+        data: BufferedSource,
         range: String? = null,
     ): Response = Response.Builder()
         .request(Request.Builder().url("https://example.com/update.apk").build())

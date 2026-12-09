@@ -8,10 +8,10 @@ import java.util.TimeZone
  *
  * APK 下载与检查更新 API 使用两套独立候选池。
  *
- * - APK：保留 2026-11-29 上海复测全过前缀中仍可用的节点 + GitHub 官方兜底；
+ * - APK：使用已验证的内置下载节点和 GitHub 官方源。
  *   自动模式按地区选择默认线路。手动选择或测速可以指定首选节点。
  * - Releases API：独立 [API_PROXY_KEYS]（可含未纳入 APK 名单的节点），绝不使用
- *   `gh.meali.top` / `jiashu.1win.eu.org` / 已废的 `ghfast.top`；最后回落官方
+ *   `gh.meali.top` / `jiashu.1win.eu.org` / `ghfast.top`，最后回落官方
  *   `api.github.com`。
  */
 object UpdateMirrorPolicy {
@@ -37,8 +37,8 @@ object UpdateMirrorPolicy {
     )
 
     const val GITHUB_HOME = "https://github.com/"
-    const val DEFAULT_MIRROR_KEY = "cdn.akaere.online"
-    const val DEFAULT_MIRROR_BASE = "https://cdn.akaere.online/"
+    const val DEFAULT_MIRROR_KEY = "gh.acmsz.top"
+    const val DEFAULT_MIRROR_BASE = "https://$DEFAULT_MIRROR_KEY/"
 
     val OFFICIAL_NODE = Node("github.com", GITHUB_HOME)
     val DEFAULT_NODE = Node(DEFAULT_MIRROR_KEY, DEFAULT_MIRROR_BASE)
@@ -53,11 +53,16 @@ object UpdateMirrorPolicy {
         "PRC",
     )
 
-    /**
-     * 大陆 APK 镜像目录 = 自动梯队（上海全过源，已剔除失效的 ghfast.top）。
-     * 设置「调整镜像」与故障转移共用此名单；不含任何非全过 / 已废源。
-     */
+    /** APK 下载镜像，按默认回退顺序排列。测速和手动选择共用该目录。 */
     val PROXY_NODE_KEYS: List<String> = listOf(
+        DEFAULT_MIRROR_KEY,
+        "ghfast.top",
+        "jiashu.1win.eu.org",
+        "777.z321.cc.cd",
+        "g.z321.cc.cd",
+        "gh.chjina.com",
+        "g.blfrp.cn",
+        "gh.idayer.com",
         "cdn.akaere.online",
         "gh.monlor.com",
         "fastgit.cc",
@@ -69,8 +74,7 @@ object UpdateMirrorPolicy {
     )
 
     /**
-     * 禁止进入 Releases API 池的节点（历史 APK-only / 已知对 api.github.com 有害）。
-     * 即使已移出 APK 目录，仍作守卫，防止误加回 API 池。
+     * 限制为 APK 下载用途的节点。保留已下线镜像的限制，防止误加入 API 池。
      */
     val APK_ONLY_MIRROR_KEYS: Set<String> = setOf(
         "gh.meali.top",
@@ -79,8 +83,8 @@ object UpdateMirrorPolicy {
     )
 
     /**
-     * 发布 API（api.github.com）独立代理池：与 APK 选中节点 / 上海梯队无关。
-     * 可含未纳入 APK 全过名单的节点；禁止写入 [APK_ONLY_MIRROR_KEYS]。
+     * 发布 API（api.github.com）的独立代理池。
+     * 检查更新使用此池，排除 [APK_ONLY_MIRROR_KEYS]。
      */
     val API_PROXY_KEYS: List<String> = listOf(
         "ghproxy.imciel.com",

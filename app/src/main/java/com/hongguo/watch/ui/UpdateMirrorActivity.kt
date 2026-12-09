@@ -23,6 +23,7 @@ import com.hongguo.watch.databinding.ActivityUpdateMirrorsBinding
 import com.hongguo.watch.databinding.ItemUpdateMirrorBinding
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.util.Date
@@ -36,6 +37,7 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
     private var testJob: Job? = null
     private var speedSort = true
     private var statusMessage: Int? = null
+    private var testProgress: String? = null
 
     private data class Measurement(
         val network: Network,
@@ -128,20 +130,36 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
     }
 
     private fun startSpeedTest(connection: UpdateTestNetwork) {
-        if (!connection.isCurrent) {
+        val current = UpdateTestNetwork.capture(this)
+        if (current == null || current.network != connection.network ||
+            (!connection.metered && current.metered)
+        ) {
             notify(R.string.update_mirror_test_network_changed)
             return
         }
 
+        val profile = if (current.isUnmeteredWifi) {
+            UpdateMirrorSpeedTest.Profile.WIFI
+        } else {
+            UpdateMirrorSpeedTest.Profile.METERED
+        }
         statusMessage = null
         val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val results = UpdateMirrorSpeedTest.measure(connection.network, target)
-                if (!connection.isCurrent) {
+                val results = UpdateMirrorSpeedTest.measure(current.network, target, profile) { completed, total ->
+                    if (!current.isCurrent || (profile == UpdateMirrorSpeedTest.Profile.WIFI && !current.isUnmeteredWifi)) {
+                        statusMessage = R.string.update_mirror_test_network_changed
+                        cancel()
+                    } else {
+                        testProgress = getString(R.string.update_mirror_test_progress_count, completed, total)
+                        binding.mirrorSummary.text = testProgress
+                    }
+                }
+                if (!current.isCurrent) {
                     statusMessage = R.string.update_mirror_test_network_changed
                     return@launch
                 }
-                lastMeasurement = Measurement(connection.network, target, results.associateBy { it.base })
+                lastMeasurement = Measurement(current.network, target, results.associateBy { it.base })
                 val best = results.firstOrNull { it.elapsedMs != null }
                 if (best == null) {
                     statusMessage = R.string.update_mirror_test_no_match
@@ -152,6 +170,7 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
                 statusMessage = R.string.update_mirror_test_unavailable
             } finally {
                 testJob = null
+                testProgress = null
                 render()
             }
         }
@@ -184,8 +203,9 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
     }
 
     private fun render() {
+        val connection = UpdateTestNetwork.capture(this)
         val snapshot = lastMeasurement?.takeIf {
-            it.target == target && UpdateTestNetwork.capture(this)?.network == it.network &&
+            it.target == target && connection?.network == it.network &&
                 SystemClock.elapsedRealtime() - it.uptime <= MEASUREMENT_MAX_AGE_MS
         }
         val current = preference
@@ -212,12 +232,16 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
         binding.mirrorSortSpeed.isSelected = speedSort
         binding.mirrorSortLatency.isSelected = !speedSort
         binding.mirrorSummary.text = when {
-            running -> getText(R.string.update_mirror_test_progress)
+            running -> testProgress ?: getText(R.string.update_mirror_test_progress)
             statusMessage != null -> getText(checkNotNull(statusMessage))
             snapshot != null -> getString(
                 R.string.update_mirror_test_time,
                 DateFormat.getTimeFormat(this).format(Date(snapshot.time)),
             )
+            connection?.isUnmeteredWifi == true -> {
+                val sampleMb = UpdateMirrorSpeedTest.WIFI_SAMPLE_BYTES / 1_000_000
+                getString(R.string.update_mirror_test_wifi_hint, sampleMb, sampleMb * nodes.size)
+            }
             else -> getText(R.string.update_mirror_test_pending)
         }
 
@@ -304,6 +328,15 @@ internal class UpdateTestNetwork private constructor(
     val metered: Boolean,
 ) {
     val isCurrent: Boolean get() = network == connectivity.activeNetwork
+
+    val isUnmeteredWifi: Boolean
+        get() {
+            if (!isCurrent || connectivity.isActiveNetworkMetered) return false
+            val capabilities = connectivity.getNetworkCapabilities(network) ?: return false
+            return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        }
 
     companion object {
         fun capture(context: Context): UpdateTestNetwork? {

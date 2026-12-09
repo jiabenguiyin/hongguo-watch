@@ -481,6 +481,8 @@
     <string name="update_mirror_test_metered_message">单次测速约用 1.5 MB，建议在 Wi-Fi 下测试。</string>
     <string name="update_mirror_test_continue">继续测速</string>
     <string name="update_mirror_test_progress">正在试下载更新包的片段…</string>
+    <string name="update_mirror_test_progress_count">测速中 %1$d/%2$d</string>
+    <string name="update_mirror_test_wifi_hint">Wi-Fi 每条 %1$d MB，合计最多约 %2$d MB</string>
     <string name="update_mirror_test_network_changed">网络已切换，请重新测速。</string>
     <string name="update_mirror_test_offline">当前没有网络，联网后可测速。</string>
     <string name="update_mirror_test_unavailable">暂时无法获取测试用的更新包，请稍后重试。</string>

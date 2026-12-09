@@ -681,10 +681,14 @@ class DetailActivity : WatchDisplayActivity() {
                         )
                         continue
                     }
-                    // 本集知情硬扛：离线列表质量栏标「（硬扛）」，与播放顶栏一致
+                    // 本集知情越级：fragile/手表「硬扛」，高端「临时」；与播放顶栏一致
                     val stream = if (pick.usedMax > settingsCap) {
+                        val note = CacheQualityLabel.EpisodeNote.forDevice(
+                            fragileSoc = WatchDecodePolicy.isFragileSoc(),
+                            watchLike = WatchDecodePolicy.isWatchLike(this@DetailActivity),
+                        )
                         pick.stream.copy(
-                            quality = CacheQualityLabel.withHardCarry(pick.stream.quality),
+                            quality = CacheQualityLabel.withEpisodeNote(pick.stream.quality, note),
                         )
                     } else {
                         pick.stream

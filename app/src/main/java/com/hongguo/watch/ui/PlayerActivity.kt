@@ -2145,8 +2145,8 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     /**
-     * 本集知情越级实播标签：高于用户设置上限时标「（硬扛）」；
-     * 不使用已废弃的静默「（兼容）」。
+     * 本集知情越级实播标签：高于用户设置上限时加括号备注；
+     * fragile/手表 →「（硬扛）」；手机/车机等高端 →「（临时）」；不用静默「（兼容）」。
      */
     private fun labelEpisodeInformedStream(
         stream: StreamInfo,
@@ -2155,7 +2155,11 @@ class PlayerActivity : WatchDisplayActivity() {
         if (episodeInformedMaxQuality == null) return stream
         val playing = CacheQualityLabel.heightOrZero(stream.quality)
         if (playing <= 0 || playing <= settingsCap) return stream
-        val labeled = CacheQualityLabel.withHardCarry(stream.quality)
+        val note = CacheQualityLabel.EpisodeNote.forDevice(
+            fragileSoc = WatchDecodePolicy.isFragileSoc(),
+            watchLike = WatchDecodePolicy.isWatchLike(this),
+        )
+        val labeled = CacheQualityLabel.withEpisodeNote(stream.quality, note)
         return if (labeled == stream.quality) stream else stream.copy(quality = labeled)
     }
 

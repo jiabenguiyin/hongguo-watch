@@ -29,8 +29,9 @@ class DanmakuEmojiTest {
     }
 
     @Test
-    fun sanitizeTextExpandsEmojiInTimedComments() {
+    fun sanitizeTextKeepsShortcodesForTimedComments() {
+        // 官方贴图由 CommentEmoji Canvas 路径渲染；sanitize 只清控制字符/空白
         val cleaned = TimedComments.sanitizeText("好看[笑哭]  ")
-        assertEquals("好看😂", cleaned)
+        assertEquals("好看[笑哭]", cleaned)
     }
 }

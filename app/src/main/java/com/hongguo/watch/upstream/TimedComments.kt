@@ -150,10 +150,12 @@ class TimedComments(
             )
         }
 
+        /**
+         * 保留 `[笑哭]` 短码，交给弹幕 Overlay 的 [com.hongguo.watch.ui.CommentEmoji]
+         * 渲官方贴图；不再提前展开成系统 Unicode（避免默认表情脸）。
+         */
         fun sanitizeText(raw: String): String =
-            DanmakuEmoji.displayText(
-                raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " "),
-            )
+            raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " ")
                 .replace(Regex("\\s{2,}"), " ")
                 .trim()
                 .take(MAX_TEXT_LEN)

@@ -1,7 +1,11 @@
 package com.hongguo.watch.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -13,14 +17,14 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /**
- * 评论/剧评正文表情：把 `[笑哭]` 一类短码渲成官方红果贴图（[assets/comment_emoji]）。
+ * 评论/剧评/弹幕正文表情：把 `[笑哭]` 一类短码渲成官方红果贴图（[assets/comment_emoji]）。
  *
  * 图源与短码表从官方 APK `com.phoenix.read` 提取（`emoji_config.json` +
  * `emoji_dr_{id}` 本地 drawable / Gecko `emoji` channel），不以抖音/Fluent 等第三方包为准。
  *
  * 部分上游正文已是 Unicode（历史弹幕扩展或客户端已替换），对官方短码名对应的字形
- * 再反查贴图，避免评论区仍显示系统 emoji。弹幕 Canvas 仍走 [DanmakuEmoji] Unicode
- *（与 Paint.textSize 同步，无 ImageSpan）。
+ * 再反查贴图，避免仍显示系统 emoji。弹幕 Overlay 无 ImageSpan，改走 [canvasRuns] /
+ * [measureCanvasWidth] / [drawCanvas]，贴图边长同样跟 Paint.textSize 走。
  *
  * ImageSpan 边长必须跟周围 [TextView.getTextSize] 走（含显示字号/无障碍缩放），
  * 勿钉死固定 dp——高密度表盘上固定上限会把表情压成半个字高。
@@ -37,7 +41,21 @@ object CommentEmoji {
     @Volatile
     private var glyphToFile: Map<String, String>? = null
     // lazy：纯字号推导可在 JVM 单测里调用，避免类加载即触碰 android.util.LruCache
-    private val bitmaps by lazy { LruCache<String, android.graphics.Bitmap>(64) }
+    private val bitmaps by lazy { LruCache<String, Bitmap>(64) }
+
+    /** 规划结果：文字段或贴图文件名（缺图时由调用方剥掉）。 */
+    sealed class PlannedRun {
+        data class Text(val value: String) : PlannedRun()
+
+        data class Sticker(val file: String) : PlannedRun()
+    }
+
+    /** Canvas 可绘段：文字或已解码贴图。 */
+    sealed class CanvasRun {
+        data class Text(val value: String) : CanvasRun()
+
+        data class Sticker(val bitmap: Bitmap, val sizePx: Int) : CanvasRun()
+    }
 
     /** 由正文 [TextView] 当前字号推导贴图边长（px）。 */
     fun sizePx(textSizePx: Float): Int =
@@ -91,6 +109,212 @@ object CommentEmoji {
     }
 
     fun mappedCount(context: Context): Int = map(context).size
+
+    /**
+     * 弹幕 Canvas：按官方表拆段。有贴图 → 文件名；无贴图的已知短码 → Unicode；
+     * 未知表情占位剥掉；数字括号保留。已是 Unicode 的官方字形再反查贴图。
+     */
+    fun planRuns(
+        text: String,
+        nameToFile: Map<String, String>,
+        glyphToFile: Map<String, String>,
+    ): List<PlannedRun> {
+        if (text.isEmpty()) return emptyList()
+        val afterTags = planTagRuns(text, nameToFile)
+        if (glyphToFile.isEmpty()) return afterTags
+        return afterTags.flatMap { run ->
+            when (run) {
+                is PlannedRun.Sticker -> listOf(run)
+                is PlannedRun.Text -> splitTextByGlyphs(run.value, glyphToFile)
+            }
+        }
+    }
+
+    /** 加载贴图并生成 Canvas 段；缺资源的贴纸段直接剥掉。 */
+    fun canvasRuns(
+        context: Context,
+        text: String,
+        textSizePx: Float,
+    ): List<CanvasRun> {
+        if (text.isEmpty()) return emptyList()
+        val spanSize = sizePx(textSizePx)
+        val planned = planRuns(text, map(context), glyphMap(context))
+        if (planned.isEmpty()) return emptyList()
+        val out = ArrayList<CanvasRun>(planned.size)
+        val textBuf = StringBuilder()
+        fun flushText() {
+            if (textBuf.isNotEmpty()) {
+                out += CanvasRun.Text(textBuf.toString())
+                textBuf.clear()
+            }
+        }
+        for (run in planned) {
+            when (run) {
+                is PlannedRun.Text -> textBuf.append(run.value)
+                is PlannedRun.Sticker -> {
+                    val bmp = bitmap(context, run.file)
+                    if (bmp != null) {
+                        flushText()
+                        out += CanvasRun.Sticker(bmp, spanSize)
+                    }
+                    // 缺图：剥掉占位，不回落成 [xx]
+                }
+            }
+        }
+        flushText()
+        return out
+    }
+
+    fun measureCanvasWidth(
+        paint: Paint,
+        runs: List<CanvasRun>,
+    ): Float {
+        var width = 0f
+        for (run in runs) {
+            width +=
+                when (run) {
+                    is CanvasRun.Text -> paint.measureText(run.value)
+                    is CanvasRun.Sticker -> run.sizePx.toFloat()
+                }
+        }
+        return width
+    }
+
+    /**
+     * 按基线绘制：文字走描边+填充；贴图底对齐 font descent（近似 ImageSpan.ALIGN_BOTTOM），
+     * 透明度跟 [textPaint] alpha。
+     */
+    fun drawCanvas(
+        canvas: Canvas,
+        x: Float,
+        baselineY: Float,
+        textPaint: Paint,
+        strokePaint: Paint?,
+        runs: List<CanvasRun>,
+        bitmapPaint: Paint,
+    ) {
+        if (runs.isEmpty()) return
+        bitmapPaint.alpha = textPaint.alpha
+        var cursor = x
+        val fm = textPaint.fontMetrics
+        for (run in runs) {
+            when (run) {
+                is CanvasRun.Text -> {
+                    if (run.value.isNotEmpty()) {
+                        strokePaint?.let { canvas.drawText(run.value, cursor, baselineY, it) }
+                        canvas.drawText(run.value, cursor, baselineY, textPaint)
+                        cursor += textPaint.measureText(run.value)
+                    }
+                }
+                is CanvasRun.Sticker -> {
+                    val size = run.sizePx.toFloat()
+                    val bottom = baselineY + fm.descent
+                    val top = bottom - size
+                    canvas.drawBitmap(
+                        run.bitmap,
+                        null,
+                        RectF(cursor, top, cursor + size, bottom),
+                        bitmapPaint,
+                    )
+                    cursor += size
+                }
+            }
+        }
+    }
+
+    private fun planTagRuns(
+        text: String,
+        nameToFile: Map<String, String>,
+    ): List<PlannedRun> {
+        if (text.indexOf('[') < 0 && text.indexOf('【') < 0 && text.indexOf('［') < 0) {
+            return listOf(PlannedRun.Text(text))
+        }
+        val out = ArrayList<PlannedRun>()
+        var last = 0
+        for (match in TAG.findAll(text)) {
+            if (match.range.first > last) {
+                out += PlannedRun.Text(text.substring(last, match.range.first))
+            }
+            val name = match.groupValues.drop(1).firstOrNull { it.isNotEmpty() }.orEmpty()
+            val file =
+                nameToFile[name]
+                    ?: nameToFile[name.lowercase()]
+                    ?: nameToFile[name.uppercase()]
+            when {
+                file != null -> out += PlannedRun.Sticker(file)
+                DanmakuEmoji.keepBracketLiteral(name) -> out += PlannedRun.Text(match.value)
+                else -> {
+                    val glyph = DanmakuEmoji.glyph(name)
+                    if (glyph != null) out += PlannedRun.Text(glyph)
+                    // 未知表情名：剥掉占位
+                }
+            }
+            last = match.range.last + 1
+        }
+        if (last < text.length) {
+            out += PlannedRun.Text(text.substring(last))
+        }
+        return mergeAdjacentText(out)
+    }
+
+    private fun splitTextByGlyphs(
+        text: String,
+        glyphToFile: Map<String, String>,
+    ): List<PlannedRun> {
+        if (text.isEmpty()) return emptyList()
+        if (glyphToFile.isEmpty() || glyphToFile.keys.none { text.contains(it) }) {
+            return listOf(PlannedRun.Text(text))
+        }
+        data class Hit(val start: Int, val end: Int, val file: String)
+
+        val hits = ArrayList<Hit>()
+        for (glyph in glyphToFile.keys.sortedByDescending { it.length }) {
+            val file = glyphToFile[glyph] ?: continue
+            var from = 0
+            while (true) {
+                val idx = text.indexOf(glyph, from)
+                if (idx < 0) break
+                val end = idx + glyph.length
+                val overlaps = hits.any { idx < it.end && end > it.start }
+                if (!overlaps) hits += Hit(idx, end, file)
+                from = end
+            }
+        }
+        if (hits.isEmpty()) return listOf(PlannedRun.Text(text))
+        hits.sortBy { it.start }
+        val out = ArrayList<PlannedRun>()
+        var last = 0
+        for (hit in hits) {
+            if (hit.start > last) out += PlannedRun.Text(text.substring(last, hit.start))
+            out += PlannedRun.Sticker(hit.file)
+            last = hit.end
+        }
+        if (last < text.length) out += PlannedRun.Text(text.substring(last))
+        return out
+    }
+
+    private fun mergeAdjacentText(runs: List<PlannedRun>): List<PlannedRun> {
+        if (runs.size <= 1) return runs
+        val out = ArrayList<PlannedRun>(runs.size)
+        val buf = StringBuilder()
+        fun flush() {
+            if (buf.isNotEmpty()) {
+                out += PlannedRun.Text(buf.toString())
+                buf.clear()
+            }
+        }
+        for (run in runs) {
+            when (run) {
+                is PlannedRun.Text -> buf.append(run.value)
+                is PlannedRun.Sticker -> {
+                    flush()
+                    out += run
+                }
+            }
+        }
+        flush()
+        return out
+    }
 
     private fun applySpan(
         context: Context,
@@ -154,7 +378,7 @@ object CommentEmoji {
     private fun bitmap(
         context: Context,
         file: String,
-    ): android.graphics.Bitmap? {
+    ): Bitmap? {
         bitmaps.get(file)?.let { return it }
         val decoded =
             runCatching {

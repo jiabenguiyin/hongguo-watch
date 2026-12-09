@@ -7,12 +7,15 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.AttributeSet
+import android.util.LruCache
 import android.view.View
+import com.hongguo.watch.ui.CommentEmoji
 import kotlin.math.roundToInt
 
 /**
  * 超轻量 Canvas 弹幕层：不可点击，不抢手势。
  * 仅绘制当前时间窗内可见条目；暂停时冻结（由外部停止 invalidate）。
+ * 表情走 [CommentEmoji] 官方贴图（边长随 textSize）；缺图剥掉 `[xx]`，不裸露占位。
  */
 class DanmakuOverlayView @JvmOverloads constructor(
     context: Context,
@@ -31,6 +34,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         strokeWidth = 2.5f * resources.displayMetrics.density
         strokeJoin = Paint.Join.ROUND
     }
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     private var scheduled: List<ScheduledDanmaku> = emptyList()
     private var clockPositionMs: Long = 0L
@@ -40,6 +44,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var lineHeightPx = 0
     private var opacity = 0.85f
     private var drawing = true
+    private val runCache = LruCache<String, List<CommentEmoji.CanvasRun>>(96)
 
     init {
         isClickable = false
@@ -48,8 +53,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     /**
-     * 弹幕字号与透明度。Unicode 表情（[DanmakuEmoji]）与 CJK 共用同一 Paint.textSize，
-     * 随偏好字号缩放；此处不做 ImageSpan，也勿另钉固定表情边长。
+     * 弹幕字号与透明度。官方贴图边长跟 Paint.textSize（[CommentEmoji.sizePx]）；
+     * 无贴图时的 Unicode 回退与 CJK 共用同一 textSize。
      */
     fun setStyle(textSizePx: Float, opacity: Float) {
         val size = textSizePx.coerceIn(10f, 48f)
@@ -61,6 +66,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         strokePaint.alpha = alpha
         textHeightPx = (size * 1.15f).roundToInt().coerceAtLeast(1)
         lineHeightPx = (size * 1.35f).roundToInt().coerceAtLeast(textHeightPx)
+        runCache.evictAll()
         invalidate()
     }
 
@@ -88,7 +94,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun measureTextWidth(text: String): Float = textPaint.measureText(text)
+    fun measureTextWidth(text: String): Float =
+        CommentEmoji.measureCanvasWidth(textPaint, runsFor(text))
 
     fun textHeightPx(): Int = textHeightPx.coerceAtLeast(1)
 
@@ -113,9 +120,26 @@ class DanmakuOverlayView @JvmOverloads constructor(
             val x = item.xAt(time, w)
             if (x + item.widthPx < 0f || x > w) continue
             val y = region.topPx + item.lane * lineHeightPx() + textHeightPx()
-            canvas.drawText(item.text, x, y.toFloat(), strokePaint)
-            canvas.drawText(item.text, x, y.toFloat(), textPaint)
+            val runs = runsFor(item.text)
+            if (runs.isNotEmpty()) {
+                CommentEmoji.drawCanvas(
+                    canvas = canvas,
+                    x = x,
+                    baselineY = y.toFloat(),
+                    textPaint = textPaint,
+                    strokePaint = strokePaint,
+                    runs = runs,
+                    bitmapPaint = bitmapPaint,
+                )
+            }
             drawn++
         }
+    }
+
+    private fun runsFor(text: String): List<CommentEmoji.CanvasRun> {
+        runCache.get(text)?.let { return it }
+        val runs = CommentEmoji.canvasRuns(context, text, textPaint.textSize)
+        runCache.put(text, runs)
+        return runs
     }
 }

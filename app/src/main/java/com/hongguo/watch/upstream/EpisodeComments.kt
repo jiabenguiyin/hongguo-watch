@@ -230,8 +230,8 @@ class EpisodeComments(
         }
 
         /**
-         * 保留 `[笑哭]` 短码给评论区 [com.hongguo.watch.ui.CommentEmoji] 渲官方贴图；
-         * 不做 Unicode 替换（弹幕 Canvas 仍走 [DanmakuEmoji.displayText]）。
+         * 保留 `[笑哭]` 短码给评论区 / 弹幕 [com.hongguo.watch.ui.CommentEmoji] 渲官方贴图；
+         * 不做 Unicode 替换。
          */
         fun sanitizeText(raw: String): String =
             raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " ")

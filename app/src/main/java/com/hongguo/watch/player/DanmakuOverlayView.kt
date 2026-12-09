@@ -47,6 +47,10 @@ class DanmakuOverlayView @JvmOverloads constructor(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
+    /**
+     * 弹幕字号与透明度。Unicode 表情（[DanmakuEmoji]）与 CJK 共用同一 Paint.textSize，
+     * 随偏好字号缩放；此处不做 ImageSpan，也勿另钉固定表情边长。
+     */
     fun setStyle(textSizePx: Float, opacity: Float) {
         val size = textSizePx.coerceIn(10f, 48f)
         textPaint.textSize = size

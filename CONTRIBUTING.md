@@ -19,6 +19,8 @@
 
 播放器相关 PR 应附首帧、切集、倍速、横竖屏或实际涉及的回归测试；模拟器只能作为补充。参见 [实机测试指南](docs/compatibility.md)。
 
+定时巡检和自建线路配置见[上游接口巡检](docs/upstream-contract.md)。
+
 ## 发布与合规
 
 - 版本号与 versionCode 一起维护；普通文档 PR 不需要增版本号。

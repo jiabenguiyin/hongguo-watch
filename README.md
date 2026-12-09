@@ -91,3 +91,12 @@ cd hongguo-watch
 不提供后台连播或保活；跨季连播仅在同标题、连续季号、唯一可播候选成立时执行，只预取相关季元数据而非视频流。
 
 本仓采用 [GPL-3.0](LICENSE) 许可，第三方组件保留各自许可。来源及归因：[hongguoTV](third_party/hongguoTV-NOTICE.md)、[IJKPlayer](third_party/IJKPLAYER-NOTICE.md)、[其他上游说明](third_party/SIGNING_V5.md)。另参考 [hongguo-drama](https://github.com/jackotom/hongguo-drama) 和 [Media3](https://github.com/androidx/media)。
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=jiabenguiyin%2Fhongguo-watch&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=jiabenguiyin%2Fhongguo-watch&amp;type=date&amp;theme=dark">
+    <img alt="红果终端的 GitHub Star 趋势" src="https://api.star-history.com/chart?repos=jiabenguiyin%2Fhongguo-watch&amp;type=date">
+  </picture>
+</a>

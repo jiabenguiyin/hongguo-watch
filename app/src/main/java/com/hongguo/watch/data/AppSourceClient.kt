@@ -784,7 +784,7 @@ class AppSourceClient(
         playbackProxyBaseUrl: String? = null,
         playbackProxyToken: String? = null,
         metasecExperimental: Boolean = false,
-        allowAboveCap: Boolean = true,
+        allowAboveCap: Boolean = false,
     ): StreamSelection {
         require(SERIES_ID.matches(seriesId.trim())) { "无效剧集 ID" }
         val vid = episodeId.trim()
@@ -892,7 +892,7 @@ class AppSourceClient(
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         routePreference: PlaybackRoutePreference = PlaybackRoutePreference.AUTO,
-        allowAboveCap: Boolean = true,
+        allowAboveCap: Boolean = false,
     ): StreamInfo = fetchStreamSelection(
         seriesId = seriesId,
         episodeId = episodeId,
@@ -910,7 +910,7 @@ class AppSourceClient(
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         excludeKeys: Set<String> = emptySet(),
-        allowAboveCap: Boolean = true,
+        allowAboveCap: Boolean = false,
         offeredQualities: List<Int> = emptyList(),
     ): StreamSelection {
         val capped = maxHeight.coerceIn(240, 1080)
@@ -950,16 +950,17 @@ class AppSourceClient(
             )
         }
 
-        // soft/fragile 禁止越级时绝不贴「兼容」标签，避免 UI 误导
+        // 标签只跟实播清晰度；禁止再贴「（兼容）」——越级只能靠用户知情抬 cap 后落在上限内
         val qualityLabel = if (selected.quality > 0) {
-            val over = selected.quality > capped
-            when {
-                over && !allowAboveCap -> "${selected.quality}p"
-                over -> "${selected.quality}p（兼容）"
-                else -> "${selected.quality}p"
-            }
+            "${selected.quality}p"
         } else {
             "auto"
+        }
+        if (selected.quality > capped) {
+            PlayerDiagLog.w(
+                "stream pick over cap q=${selected.quality}p capped=${capped}p " +
+                    "allowAboveCap=$allowAboveCap (label stays ${selected.quality}p, no 兼容)",
+            )
         }
         val offered = offeredQualities.ifEmpty {
             renditions.map { it.quality }.filter { it > 0 }.distinct().sorted()

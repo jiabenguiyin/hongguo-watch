@@ -2070,10 +2070,14 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun refreshQualityUi() {
-        // 按钮显示真实选流清晰度，避免「设置/钳制 480、实际 1080 软解」的错位
+        // 按钮 + 芯片都跟实播清晰度；设置上限仍由 currentQuality / DataStore 表示
         val playingLabel = activeStreamInfo?.quality?.trim().orEmpty()
             .takeIf { it.isNotEmpty() && it != getString(R.string.cache_ready) }
         binding.qualityButton.text = playingLabel ?: "${currentQuality}p"
+        val playingQuality = playingLabel
+            ?.let { Regex("(\\d{3,4})").find(it)?.value?.toIntOrNull() }
+            ?.let(SettingsStore::normalizeQuality)
+        val selectedChip = playingQuality ?: currentQuality
         // 官方按 definition 有档才展示；无档才隐藏（含当前源 bytevc2 DROP 但仍声明的档）
         val visible = QualitySheetOptions.visibleOptions(
             offeredQualities = ladderOfferedQualities,
@@ -2086,8 +2090,40 @@ class PlayerActivity : WatchDisplayActivity() {
         )
         for ((q, view) in chips) {
             view.visibility = if (q in visible) View.VISIBLE else View.GONE
-            view.isSelected = currentQuality == q
+            view.isSelected = selectedChip == q
         }
+    }
+
+    /**
+     * 上限内无档、仅有更高 rung：知情确认后再抬 cap 重试；取消则保持失败（不静默「兼容」）。
+     * @return true 已弹出确认（调用方勿再 toast 终态）。
+     */
+    private fun offerOverCapInformedPlay(
+        ex: NoPlayableRenditionException,
+        cap: Int,
+    ): Boolean {
+        val overQualities = ex.renditions.asSequence().map { it.quality }.filter { it > cap }
+        val lowestOver = overQualities.minOrNull() ?: return false
+        val target = SettingsStore.normalizeQuality(lowestOver)
+        if (target <= cap) return false
+        PlayerDiagLog.i(
+            "over-cap only: cap=${cap}p lowestOver=${lowestOver}p → offer informed ${target}p",
+        )
+        val dialog = WatchAlertDialogs.builder(this)
+            .setTitle(R.string.quality_above_cap_title)
+            .setMessage(getString(R.string.quality_only_over_cap_message, target))
+            .setPositiveButton(R.string.quality_above_cap_continue) { _, _ ->
+                PlayerDiagLog.i(
+                    "quality over-cap informed confirm user=${target}p wasCap=${cap}p",
+                )
+                commitQuality(target)
+            }
+            .setNegativeButton(R.string.quality_above_cap_cancel) { _, _ ->
+                refreshQualityUi()
+            }
+            .create()
+        WatchAlertDialogs.show(this, dialog)
+        return true
     }
 
     private fun refreshSpeedUi() {
@@ -2418,12 +2454,23 @@ class PlayerActivity : WatchDisplayActivity() {
                         ladderOfferedQualities = e.offeredQualities
                     }
                     ladderEpisodeId = episodeId
+                    // 勿继续展示上一集的越级标签；失败时按钮回落到用户上限
+                    if (selectedStreamForRecovery == null) {
+                        activeStreamInfo = null
+                    }
                     refreshQualityUi()
                 }
-                // 无可用 ≤cap 档（含 soft/fragile 拒绝越级）：解码回退帮不上，直接提示
+                // 无可用 ≤cap 档：禁止静默越级；可知情抬 cap，否则解码回退帮不上
                 val refuseOverCapSelect = e is NoPlayableRenditionException &&
                     !resolveAllowAboveCap()
-                if (!refuseOverCapSelect) {
+                if (refuseOverCapSelect && e is NoPlayableRenditionException) {
+                    val cap = resolveEffectiveMaxQuality()
+                    if (offerOverCapInformedPlay(e, cap)) {
+                        binding.retryButton.visibility = View.VISIBLE
+                        setLoadingIndicator(visible = false, immediate = true)
+                        return@launch
+                    }
+                } else {
                     // Source lookup failures cannot be fixed by changing decoder; only retry a selected
                     // stream or reselect from a verified ladder for this episode.
                     val failedLadder =

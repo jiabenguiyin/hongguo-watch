@@ -4,6 +4,7 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.R
+import com.hongguo.watch.data.cache.CacheQualityLabel
 import com.hongguo.watch.data.cache.VideoCacheEntry
 import com.hongguo.watch.data.cache.VideoCacheManager
 import com.hongguo.watch.data.cache.VideoCacheSeriesGroup
@@ -161,7 +162,7 @@ class OfflineCacheAdapter(
         ) {
             val ctx = binding.root.context
             binding.title.text = ctx.getString(R.string.offline_episode_title, entry.episodeNumber)
-            val quality = entry.quality.ifBlank { "—" }
+            val quality = CacheQualityLabel.sanitize(entry.quality).ifBlank { "—" }
             val size = VideoCacheManager.formatBytes(entry.sizeBytes)
             binding.meta.text = ctx.getString(
                 R.string.offline_episode_meta,

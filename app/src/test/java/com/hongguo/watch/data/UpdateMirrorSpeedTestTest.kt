@@ -111,9 +111,9 @@ class UpdateMirrorSpeedTestTest {
     }
 
     @Test
-    fun wifiHashesTwentyMegabytesWithoutReadingTheEntireResponse() {
+    fun wifiHashesTenMegabytesWithoutReadingTheEntireResponse() {
         val limit = UpdateMirrorSpeedTest.sampleLimit(UpdateMirrorSpeedTest.Profile.WIFI, 9)
-        assertEquals(20_000_000, limit)
+        assertEquals(10_000_000, limit)
         val chunk = ByteArray(8 * 1024)
         val fullSize = limit.toLong() + 2L * chunk.size
         var delivered = 0L
@@ -137,7 +137,7 @@ class UpdateMirrorSpeedTestTest {
         response(200, fullSize, data).use {
             val sample = UpdateMirrorSpeedTest.readApkSample(it, fullSize, limit)
             assertEquals(limit, sample?.size)
-            assertEquals("14180eeeb1327485a69e4c9c8adad558b8442fd094f54854e670c66827bb127b", sample?.sha256?.hex())
+            assertEquals("e89f180439b563132c925dc3e119aeb241439d5e95596a2391465955a28f6371", sample?.sha256?.hex())
             // Okio may prefetch one segment. The rest of the response is never consumed.
             assertTrue(delivered in limit.toLong()..(limit.toLong() + chunk.size))
         }

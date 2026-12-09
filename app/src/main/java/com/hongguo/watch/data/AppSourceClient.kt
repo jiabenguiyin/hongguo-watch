@@ -784,7 +784,7 @@ class AppSourceClient(
         playbackProxyBaseUrl: String? = null,
         playbackProxyToken: String? = null,
         metasecExperimental: Boolean = false,
-        allowAboveCap: Boolean = true,
+        allowAboveCap: Boolean = false,
     ): StreamSelection {
         require(SERIES_ID.matches(seriesId.trim())) { "无效剧集 ID" }
         val vid = episodeId.trim()
@@ -892,7 +892,7 @@ class AppSourceClient(
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         routePreference: PlaybackRoutePreference = PlaybackRoutePreference.AUTO,
-        allowAboveCap: Boolean = true,
+        allowAboveCap: Boolean = false,
     ): StreamInfo = fetchStreamSelection(
         seriesId = seriesId,
         episodeId = episodeId,
@@ -910,7 +910,7 @@ class AppSourceClient(
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         excludeKeys: Set<String> = emptySet(),
-        allowAboveCap: Boolean = true,
+        allowAboveCap: Boolean = false,
         offeredQualities: List<Int> = emptyList(),
     ): StreamSelection {
         val capped = maxHeight.coerceIn(240, 1080)

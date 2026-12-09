@@ -24,18 +24,25 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.data.ContentRepository
 import com.hongguo.watch.data.CoverUrls
+import com.hongguo.watch.data.NoPlayableRenditionException
+import com.hongguo.watch.data.SettingsStore
+import com.hongguo.watch.data.cache.CacheQualityLabel
 import com.hongguo.watch.data.cache.VideoCacheManager
 import com.hongguo.watch.data.cache.VideoCachePriority
 import com.hongguo.watch.data.cache.VideoCacheRequest
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.SeriesSource
+import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.databinding.ActivityDetailBinding
+import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.WatchDecodePolicy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 class DetailActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityDetailBinding
@@ -633,21 +640,18 @@ class DetailActivity : WatchDisplayActivity() {
                 Toast.makeText(this@DetailActivity, R.string.cache_low_storage, Toast.LENGTH_LONG).show()
                 return@launch
             }
-            val userMax = settings.maxQualityNow()
             val softDecode = WatchDecodePolicy.resolveSoftDecode(
                 this@DetailActivity,
                 settings.decodePathNow(),
             )
-            val effectiveMax = WatchDecodePolicy.effectiveMaxQuality(
+            // 下载与播放同规：用户上限硬顶，禁止静默「1080p（兼容）」；仅知情抬 cap
+            var userMax = settings.maxQualityNow()
+            var effectiveMax = WatchDecodePolicy.effectiveMaxQuality(
                 this@DetailActivity,
                 userMax,
                 softDecode = softDecode,
             )
-            val allowAboveCap = WatchDecodePolicy.allowAboveCapEscalation(
-                softDecode = softDecode,
-                fragileSoc = WatchDecodePolicy.isFragileSoc(),
-                effectiveMaxQuality = effectiveMax,
-            )
+            var informedRaised = false
             val queuedIds = ArrayList<String>(pending.size)
             var lastError: String? = null
             for (ep in pending) {
@@ -657,13 +661,41 @@ class DetailActivity : WatchDisplayActivity() {
                         lastError = getString(R.string.cache_low_storage)
                         break
                     }
-                    val stream = repo.stream(
-                        seriesId = seriesId,
+                    val stream = fetchDownloadStream(
                         episodeId = ep.id,
-                        preferAvc = true,
-                        maxHeight = effectiveMax,
-                        allowAboveCap = allowAboveCap,
-                    )
+                        effectiveMax = effectiveMax,
+                        mayRaiseCap = !informedRaised,
+                    ) { raisedTo ->
+                        informedRaised = true
+                        userMax = raisedTo
+                        effectiveMax = WatchDecodePolicy.effectiveMaxQuality(
+                            this@DetailActivity,
+                            userMax,
+                            softDecode = softDecode,
+                        )
+                        PlayerDiagLog.i(
+                            "download over-cap informed confirm user=${raisedTo}p",
+                        )
+                    }
+                    if (stream == null) {
+                        lastError = getString(
+                            R.string.error_no_playable_under_cap,
+                            effectiveMax,
+                        )
+                        continue
+                    }
+                    if (CacheQualityLabel.exceedsCap(stream.quality, effectiveMax)) {
+                        // 防御：选流层不应交出越级档；拒缓存，避免离线列表再出现「兼容」
+                        PlayerDiagLog.w(
+                            "download refuse over-cap cache q=${stream.quality} " +
+                                "cap=${effectiveMax}p",
+                        )
+                        lastError = getString(
+                            R.string.error_no_playable_under_cap,
+                            effectiveMax,
+                        )
+                        continue
+                    }
                     videoCache.enqueue(
                         request = VideoCacheRequest(
                             seriesId = seriesId,
@@ -711,6 +743,71 @@ class DetailActivity : WatchDisplayActivity() {
             ensureDownloadStatusPolling()
         }
     }
+
+    /**
+     * 下载取流：与播放同规，恒 `allowAboveCap=false`。
+     * 仅有更高 rung 时，可选知情抬 cap 后重试一次；取消则跳过该集。
+     */
+    private suspend fun fetchDownloadStream(
+        episodeId: String,
+        effectiveMax: Int,
+        mayRaiseCap: Boolean,
+        onRaised: suspend (Int) -> Unit,
+    ): StreamInfo? {
+        return try {
+            repo.stream(
+                seriesId = seriesId,
+                episodeId = episodeId,
+                preferAvc = true,
+                maxHeight = effectiveMax,
+                allowAboveCap = false,
+            )
+        } catch (err: NoPlayableRenditionException) {
+            val over = err.renditions.asSequence()
+                .map { it.quality }
+                .filter { it > effectiveMax }
+                .minOrNull()
+            if (!mayRaiseCap || over == null) throw err
+            val target = SettingsStore.normalizeQuality(over)
+            if (target <= effectiveMax) throw err
+            if (!confirmDownloadAboveCap(target)) {
+                PlayerDiagLog.i(
+                    "download over-cap cancelled cap=${effectiveMax}p target=${target}p",
+                )
+                return null
+            }
+            container.settings.setMaxQuality(target)
+            onRaised(target)
+            repo.stream(
+                seriesId = seriesId,
+                episodeId = episodeId,
+                preferAvc = true,
+                maxHeight = target,
+                allowAboveCap = false,
+            )
+        }
+    }
+
+    private suspend fun confirmDownloadAboveCap(targetQuality: Int): Boolean =
+        suspendCancellableCoroutine { cont ->
+            val dialog = WatchAlertDialogs.builder(this)
+                .setTitle(R.string.quality_above_cap_title)
+                .setMessage(getString(R.string.quality_only_over_cap_message, targetQuality))
+                .setPositiveButton(R.string.quality_above_cap_continue) { _, _ ->
+                    if (cont.isActive) cont.resume(true)
+                }
+                .setNegativeButton(R.string.quality_above_cap_cancel) { _, _ ->
+                    if (cont.isActive) cont.resume(false)
+                }
+                .setOnCancelListener {
+                    if (cont.isActive) cont.resume(false)
+                }
+                .create()
+            WatchAlertDialogs.show(this, dialog)
+            cont.invokeOnCancellation {
+                runCatching { dialog.dismiss() }
+            }
+        }
 
     private fun bindCover(url: String) {
         val radius = resources.displayMetrics.density * 8f

@@ -147,7 +147,8 @@ class ContentRepository internal constructor(
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         maxHeight: Int? = null,
-        allowAboveCap: Boolean = true,
+        /** 默认 false：下载/播放自动路径不得静默越级；知情抬 cap 后仍在新上限内选。 */
+        allowAboveCap: Boolean = false,
     ): StreamInfo = streamSelection(
         seriesId = seriesId,
         episodeId = episodeId,
@@ -165,7 +166,7 @@ class ContentRepository internal constructor(
         avcOnly: Boolean = false,
         maxHeight: Int? = null,
         excludeKeys: Set<String> = emptySet(),
-        allowAboveCap: Boolean = true,
+        allowAboveCap: Boolean = false,
     ): StreamSelection = withContext(Dispatchers.IO) {
         val quality = maxHeight ?: settings.maxQualityNow()
         val route = settings.playbackRouteNow()
@@ -202,7 +203,7 @@ class ContentRepository internal constructor(
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         excludeKeys: Set<String> = emptySet(),
-        allowAboveCap: Boolean = true,
+        allowAboveCap: Boolean = false,
         offeredQualities: List<Int> = emptyList(),
     ): StreamSelection = appSource.selectFromLadder(
         renditions = renditions,

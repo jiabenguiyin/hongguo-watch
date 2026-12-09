@@ -6,10 +6,10 @@ import java.util.TimeZone
 /**
  * GitHub Releases 检查 / APK 下载镜像策略。
  *
- * 「自动镜像」下 **APK 下载** 与 **检查更新 API** 使用两套独立候选池，禁止混用。
+ * APK 下载与检查更新 API 使用两套独立候选池。
  *
  * - APK：保留 2026-11-29 上海复测全过前缀中仍可用的节点 + GitHub 官方兜底；
- *   默认 `cdn.akaere.online`（`ghfast.top` 已失效并移除）。非大陆直连 GitHub。
+ *   自动模式按地区选择默认线路。手动选择或测速可以指定首选节点。
  * - Releases API：独立 [API_PROXY_KEYS]（可含未纳入 APK 名单的节点），绝不使用
  *   `gh.meali.top` / `jiashu.1win.eu.org` / 已废的 `ghfast.top`；最后回落官方
  *   `api.github.com`。
@@ -19,8 +19,11 @@ object UpdateMirrorPolicy {
         /** 直连 GitHub / api.github.com */
         OFFICIAL,
 
-        /** 前缀代理；默认 cdn.akaere.online，可在设置中调整 */
+        /** 大陆设备优先使用镜像，其他设备直连 GitHub。 */
         AUTO,
+
+        /** 优先使用测速或手动选中的节点，失败时尝试其它线路。 */
+        PREFERRED,
     }
 
     data class Node(
@@ -37,6 +40,7 @@ object UpdateMirrorPolicy {
     const val DEFAULT_MIRROR_KEY = "cdn.akaere.online"
     const val DEFAULT_MIRROR_BASE = "https://cdn.akaere.online/"
 
+    val OFFICIAL_NODE = Node("github.com", GITHUB_HOME)
     val DEFAULT_NODE = Node(DEFAULT_MIRROR_KEY, DEFAULT_MIRROR_BASE)
 
     /** 中国大陆常用时区（不含港台澳）。 */
@@ -63,11 +67,6 @@ object UpdateMirrorPolicy {
         "tvv.tw",
         "gh.my-website.ccwu.cc",
     )
-
-    /**
-     * APK 下载备用前缀：默认首选 [DEFAULT_MIRROR_KEY] 之后的全过源，最后回落 GitHub 官方。
-     */
-    private val DOWNLOAD_FAILOVER_KEYS: List<String> = PROXY_NODE_KEYS.drop(1)
 
     /**
      * 禁止进入 Releases API 池的节点（历史 APK-only / 已知对 api.github.com 有害）。
@@ -115,6 +114,7 @@ object UpdateMirrorPolicy {
 
     fun parseMode(raw: String?): Mode = when (raw?.trim()?.uppercase()) {
         Mode.OFFICIAL.name -> Mode.OFFICIAL
+        Mode.PREFERRED.name -> Mode.PREFERRED
         else -> Mode.AUTO
     }
 
@@ -128,8 +128,9 @@ object UpdateMirrorPolicy {
         }
         val base = withScheme.trimEnd('/') + "/"
         val host = hostOf(base) ?: return DEFAULT_MIRROR_BASE
-        // 仅允许 APK 目录主机；历史 meali / 已废 ghfast 等会回落默认 akaere
-        if (PROXY_NODE_KEYS.none { it.equals(host, ignoreCase = true) }) {
+        // 只保存官方源及内置 APK 镜像。
+        if (host == OFFICIAL_NODE.key) return GITHUB_HOME
+        if (host !in PROXY_NODE_KEYS) {
             return DEFAULT_MIRROR_BASE
         }
         return "https://$host/"
@@ -137,27 +138,32 @@ object UpdateMirrorPolicy {
 
     fun nodeForBase(base: String): Node {
         val normalized = normalizeMirrorBase(base)
-        val host = hostOf(normalized) ?: DEFAULT_MIRROR_KEY
-        return BUILT_IN_NODES.firstOrNull { it.key.equals(host, ignoreCase = true) }
-            ?: DEFAULT_NODE
+        if (normalized == GITHUB_HOME) return OFFICIAL_NODE
+        return BUILT_IN_NODES.firstOrNull { it.base == normalized } ?: DEFAULT_NODE
     }
 
-    fun displayLabel(preference: Preference): String = when (preference.mode) {
-        Mode.OFFICIAL -> "GitHub 官方"
-        Mode.AUTO -> nodeForBase(preference.mirrorBase).key
+    fun displayLabel(preference: Preference): String {
+        val node = selectedDownloadNode(preference)
+        return if (node == OFFICIAL_NODE) "GitHub 官方" else node.key
+    }
+
+    private fun selectedDownloadNode(preference: Preference): Node {
+        if (preference.mode == Mode.OFFICIAL) return OFFICIAL_NODE
+        val node = nodeForBase(preference.mirrorBase)
+        return if (preference.mode == Mode.AUTO && node == OFFICIAL_NODE) DEFAULT_NODE else node
     }
 
     /**
      * 前缀改写：`https://mirror.example/` + `https://github.com/...`
      * 已是某一允许镜像前缀时原样返回，避免双重包装。
-     * 允许主机 = APK 目录 ∪ API 池。
+     * 允许主机 = APK 目录 ∪ API 池，选择 GitHub 时直接使用原地址。
      */
     fun rewrite(url: String, mirrorBase: String): String {
         val original = url.trim()
         if (original.isEmpty()) return original
         if (!isGithubFamilyUrl(original)) return original
         val base = normalizeRewriteBase(mirrorBase).trimEnd('/') + "/"
-        if (original.startsWith(base)) return original
+        if (base == GITHUB_HOME || original.startsWith(base)) return original
         for (key in REWRITE_HOST_KEYS) {
             val prefix = "https://$key/"
             if (original.startsWith(prefix)) return original
@@ -192,8 +198,8 @@ object UpdateMirrorPolicy {
     /**
      * APK 下载候选地址。
      * - 官方模式：仅官方 URL
-     * - 非大陆：即使自动镜像也只走官方 GitHub（跳过 CN 镜像）
-     * - 大陆自动镜像：选中节点 → 上海全过梯队其余源 → 官方
+     * - 非大陆自动模式：仅官方 URL
+     * - 其余：选中节点 → 其它内置镜像 → 尚未尝试的官方 URL
      */
     fun downloadCandidateUrls(
         preference: Preference,
@@ -202,17 +208,15 @@ object UpdateMirrorPolicy {
     ): List<String> {
         val original = officialApkUrl.trim()
         if (original.isEmpty()) return emptyList()
-        if (preference.mode == Mode.OFFICIAL || !mainlandChina) {
+        if (preference.mode == Mode.OFFICIAL || (preference.mode == Mode.AUTO && !mainlandChina)) {
             return listOf(original)
         }
 
-        val selected = normalizeMirrorBase(preference.mirrorBase)
+        val selected = selectedDownloadNode(preference)
         val out = LinkedHashSet<String>()
-        out += rewrite(original, selected)
-        for (key in DOWNLOAD_FAILOVER_KEYS) {
-            val base = "https://$key/"
-            if (base.equals(selected, ignoreCase = true)) continue
-            out += rewrite(original, base)
+        out += rewrite(original, selected.base)
+        for (node in BUILT_IN_NODES) {
+            out += rewrite(original, node.base)
         }
         out += original
         return out.toList()
@@ -238,7 +242,8 @@ object UpdateMirrorPolicy {
             else -> "https://$trimmed"
         }
         val base = withScheme.trimEnd('/') + "/"
-        val host = hostOf(base)?.lowercase() ?: return DEFAULT_MIRROR_BASE
+        val host = hostOf(base) ?: return DEFAULT_MIRROR_BASE
+        if (host == OFFICIAL_NODE.key) return GITHUB_HOME
         if (host !in REWRITE_HOST_KEYS) return DEFAULT_MIRROR_BASE
         return "https://$host/"
     }

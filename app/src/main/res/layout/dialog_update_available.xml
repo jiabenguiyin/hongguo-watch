@@ -80,6 +80,20 @@
             android:textSize="@dimen/watch_meta" />
 
         <Button
+            android:id="@+id/updateMirrorButton"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:paddingHorizontal="@dimen/watch_pad_tight"
+            android:text="@string/update_mirror_pick_short"
+            android:textAllCaps="false"
+            android:textColor="@color/text_secondary"
+            android:textSize="@dimen/watch_meta"
+            android:visibility="gone" />
+
+        <Button
             android:id="@+id/updateTertiaryButton"
             style="@style/Widget.MaterialComponents.Button.TextButton"
             android:layout_width="0dp"
@@ -87,7 +101,7 @@
             android:layout_weight="1"
             android:minWidth="0dp"
             android:paddingHorizontal="@dimen/watch_pad_tight"
-            android:text="@string/update_open_page"
+            android:text="@string/update_release_page_short"
             android:textAllCaps="false"
             android:textColor="@color/text_secondary"
             android:textSize="@dimen/watch_meta" />

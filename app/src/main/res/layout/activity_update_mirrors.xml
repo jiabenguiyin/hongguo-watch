@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/mirrorRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/mirrorToolbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="@dimen/watch_pad_tight">
+
+        <TextView
+            android:id="@+id/mirrorBack"
+            android:layout_width="@dimen/watch_control_h"
+            android:layout_height="@dimen/watch_control_h"
+            android:background="@drawable/bg_control_button"
+            android:contentDescription="@string/settings_back"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/back"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/watch_pad"
+            android:layout_weight="1"
+            android:text="@string/update_mirror_title"
+            android:textColor="@color/accent"
+            android:textSize="@dimen/watch_title"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/mirrorScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbarStyle="insideOverlay">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="@dimen/watch_pad">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/mirrorTest"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/watch_pad_tight"
+                    android:layout_weight="1"
+                    android:minWidth="0dp"
+                    android:minHeight="@dimen/watch_control_h"
+                    android:paddingHorizontal="@dimen/watch_pad"
+                    android:paddingVertical="@dimen/watch_pad_tight"
+                    android:text="@string/update_mirror_speed_test"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_meta"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/accent" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/mirrorMode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_quality_chip"
+                    android:minWidth="@dimen/watch_control_h"
+                    android:minHeight="@dimen/watch_control_h"
+                    android:paddingHorizontal="@dimen/watch_pad"
+                    android:paddingVertical="@dimen/watch_pad_tight"
+                    android:text="@string/update_mirror_mode"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_meta"
+                    app:backgroundTint="@null" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/watch_pad"
+                android:orientation="horizontal">
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/mirrorSortSpeed"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/watch_pad_tight"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_history_filter_chip"
+                    android:minWidth="0dp"
+                    android:minHeight="@dimen/watch_chip_min_h"
+                    android:paddingHorizontal="@dimen/watch_pad_tight"
+                    android:paddingVertical="@dimen/watch_pad_tight"
+                    android:text="@string/update_mirror_sort_speed"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_meta"
+                    app:backgroundTint="@null" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/mirrorSortLatency"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_history_filter_chip"
+                    android:minWidth="0dp"
+                    android:minHeight="@dimen/watch_chip_min_h"
+                    android:paddingHorizontal="@dimen/watch_pad_tight"
+                    android:paddingVertical="@dimen/watch_pad_tight"
+                    android:text="@string/update_mirror_sort_latency"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_meta"
+                    app:backgroundTint="@null" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/mirrorSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/watch_pad"
+                android:layout_marginBottom="@dimen/watch_pad_tight"
+                android:accessibilityLiveRegion="polite"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/watch_meta" />
+
+            <LinearLayout
+                android:id="@+id/mirrorList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

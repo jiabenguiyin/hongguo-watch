@@ -16,6 +16,7 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
+import com.hongguo.watch.data.UpdateMirrorSpeedTest
 import com.hongguo.watch.databinding.DialogUpdateAvailableBinding
 import com.hongguo.watch.databinding.DialogUpdateProgressBinding
 import kotlinx.coroutines.CancellationException
@@ -23,7 +24,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The same update, download and install UI for startup and Settings. */
@@ -96,6 +99,8 @@ internal class UpdateDialogs(
                 dialog.dismiss()
                 if (downloaded) installApk(existing) else startDownload(result)
             }
+            views.updateMirrorButton.visibility = if (downloaded) View.GONE else View.VISIBLE
+            views.updateMirrorButton.setOnClickListener { UpdateMirrorActivity.open(activity, result) }
             views.updateTertiaryButton.visibility = View.VISIBLE
             views.updateTertiaryButton.setOnClickListener {
                 dialog.dismiss()
@@ -142,7 +147,31 @@ internal class UpdateDialogs(
             try {
                 val preference = (activity.application as HongguoWatchApp)
                     .container.settings.updateMirrorPreferenceNow()
-                val candidates = UpdateMirrorPolicy.downloadCandidateUrls(preference, url)
+                val fallback = UpdateMirrorPolicy.downloadCandidateUrls(preference, url)
+                val connection = UpdateTestNetwork.capture(activity)
+                val target = UpdateMirrorSpeedTest.targetFrom(result)
+                val probed = if (preference.mode == UpdateMirrorPolicy.Mode.AUTO &&
+                    connection != null && !connection.metered && target != null
+                ) {
+                    views.progressBar.isIndeterminate = true
+                    views.progressLabel.setText(R.string.update_mirror_test_progress)
+                    val measurements = try {
+                        withTimeoutOrNull(3_500) { UpdateMirrorSpeedTest.measure(connection.network, target, quick = true) }
+                    } catch (_: IOException) {
+                        null
+                    }
+                    if (connection.isCurrent) {
+                        measurements.orEmpty().filter { it.elapsedMs != null }
+                            .map { UpdateMirrorPolicy.rewrite(url, it.base) }
+                    } else {
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+                val candidates = (probed + fallback).distinct()
+                views.progressBar.isIndeterminate = false
+                views.progressLabel.text = activity.getString(R.string.update_downloading_body, 0)
                 val file = withContext(Dispatchers.IO) {
                     UpdateApkInstaller.download(
                         context = activity.applicationContext,

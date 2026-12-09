@@ -12,6 +12,7 @@ class UpdateMirrorPolicyTest {
         assertEquals(UpdateMirrorPolicy.Mode.AUTO, UpdateMirrorPolicy.parseMode(null))
         assertEquals(UpdateMirrorPolicy.Mode.AUTO, UpdateMirrorPolicy.parseMode(""))
         assertEquals(UpdateMirrorPolicy.Mode.OFFICIAL, UpdateMirrorPolicy.parseMode("OFFICIAL"))
+        assertEquals(UpdateMirrorPolicy.Mode.PREFERRED, UpdateMirrorPolicy.parseMode("preferred"))
     }
 
     @Test
@@ -23,6 +24,14 @@ class UpdateMirrorPolicyTest {
         assertEquals(
             "https://gh.monlor.com/",
             UpdateMirrorPolicy.normalizeMirrorBase("gh.monlor.com"),
+        )
+        assertEquals(
+            UpdateMirrorPolicy.GITHUB_HOME,
+            UpdateMirrorPolicy.normalizeMirrorBase("github.com"),
+        )
+        assertEquals(
+            UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
+            UpdateMirrorPolicy.normalizeMirrorBase("https://github.com.example/"),
         )
         assertEquals(
             UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
@@ -55,6 +64,7 @@ class UpdateMirrorPolicyTest {
             "https://gh.monlor.com/$apk",
             UpdateMirrorPolicy.rewrite(apk, "https://gh.monlor.com/"),
         )
+        assertEquals(apk, UpdateMirrorPolicy.rewrite(apk, UpdateMirrorPolicy.GITHUB_HOME))
     }
 
     @Test
@@ -117,6 +127,39 @@ class UpdateMirrorPolicyTest {
     }
 
     @Test
+    fun preferredMirrorWorksOutsideMainlandAndKeepsDefaultFallback() {
+        val apk = "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/a.apk"
+        val selected = "https://fastgit.cc/"
+        val urls = UpdateMirrorPolicy.downloadCandidateUrls(
+            preference = UpdateMirrorPolicy.Preference(UpdateMirrorPolicy.Mode.PREFERRED, selected),
+            officialApkUrl = apk,
+            mainlandChina = false,
+        )
+
+        assertEquals(selected + apk, urls.first())
+        assertEquals(UpdateMirrorPolicy.DEFAULT_MIRROR_BASE + apk, urls[1])
+        assertEquals(apk, urls.last())
+        assertEquals(UpdateMirrorPolicy.PROXY_NODE_KEYS.size + 1, urls.size)
+    }
+
+    @Test
+    fun preferredOfficialStartsDirectAndKeepsMirrorFallbacks() {
+        val apk = "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/a.apk"
+        val preference =
+            UpdateMirrorPolicy.Preference(UpdateMirrorPolicy.Mode.PREFERRED, UpdateMirrorPolicy.GITHUB_HOME)
+        val urls = UpdateMirrorPolicy.downloadCandidateUrls(
+            preference = preference,
+            officialApkUrl = apk,
+            mainlandChina = false,
+        )
+
+        assertEquals(apk, urls.first())
+        assertEquals(UpdateMirrorPolicy.DEFAULT_MIRROR_BASE + apk, urls[1])
+        assertEquals(UpdateMirrorPolicy.PROXY_NODE_KEYS.size + 1, urls.size)
+        assertEquals("GitHub 官方", UpdateMirrorPolicy.displayLabel(preference))
+    }
+
+    @Test
     fun apiPoolIsIndependentFromApkSelectedMirror() {
         val api = "https://api.github.com/repos/jiabenguiyin/hongguo-watch/releases/latest"
         val urls = UpdateMirrorPolicy.apiCandidateUrls(
@@ -151,8 +194,8 @@ class UpdateMirrorPolicyTest {
         val api = "https://api.github.com/repos/jiabenguiyin/hongguo-watch/releases/latest"
         val urls = UpdateMirrorPolicy.apiCandidateUrls(
             UpdateMirrorPolicy.Preference(
-                mode = UpdateMirrorPolicy.Mode.AUTO,
-                mirrorBase = "https://gh.monlor.com/",
+                mode = UpdateMirrorPolicy.Mode.PREFERRED,
+                mirrorBase = UpdateMirrorPolicy.GITHUB_HOME,
             ),
             api,
         )
@@ -164,14 +207,11 @@ class UpdateMirrorPolicyTest {
     @Test
     fun officialModeOnlyUsesGithub() {
         val api = "https://api.github.com/repos/jiabenguiyin/hongguo-watch/releases/latest"
-        val urls = UpdateMirrorPolicy.apiCandidateUrls(
-            UpdateMirrorPolicy.Preference(
-                mode = UpdateMirrorPolicy.Mode.OFFICIAL,
-                mirrorBase = UpdateMirrorPolicy.DEFAULT_MIRROR_BASE,
-            ),
-            api,
-        )
-        assertEquals(listOf(api), urls)
+        val apk = "https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.5.8/a.apk"
+        val preference =
+            UpdateMirrorPolicy.Preference(UpdateMirrorPolicy.Mode.OFFICIAL, UpdateMirrorPolicy.DEFAULT_MIRROR_BASE)
+        assertEquals(listOf(api), UpdateMirrorPolicy.apiCandidateUrls(preference, api))
+        assertEquals(listOf(apk), UpdateMirrorPolicy.downloadCandidateUrls(preference, apk, mainlandChina = true))
     }
 
     @Test

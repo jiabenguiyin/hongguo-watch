@@ -43,9 +43,9 @@ class SettingsStore(private val context: Context) {
      * 偏好键沿用 library_layout_classic，避免已有设置丢失。
      */
     private val libraryLayoutListKey = booleanPreferencesKey("library_layout_classic")
-    /** 更新检查 / APK 下载：OFFICIAL 或 AUTO（默认 AUTO）。 */
+    /** 更新检查与 APK 下载模式（默认 AUTO）。 */
     private val updateMirrorModeKey = stringPreferencesKey("update_mirror_mode")
-    /** 自动镜像前缀，默认 https://cdn.akaere.online/ */
+    /** 选中的官方源或镜像前缀。 */
     private val updateMirrorBaseKey = stringPreferencesKey("update_mirror_base")
     private val danmakuEnabledKey = booleanPreferencesKey("danmaku_enabled")
     private val danmakuAreaKey = stringPreferencesKey("danmaku_area")
@@ -99,13 +99,6 @@ class SettingsStore(private val context: Context) {
     /** Experimental MetaSec native signer; default false. */
     val metasecExperimental: Flow<Boolean> = context.dataStore.data.map {
         it[metasecExperimentalKey] ?: false
-    }
-    /** 更新镜像模式；缺省自动镜像（国内默认可达）。 */
-    val updateMirrorMode: Flow<UpdateMirrorPolicy.Mode> = context.dataStore.data.map {
-        UpdateMirrorPolicy.parseMode(it[updateMirrorModeKey])
-    }
-    val updateMirrorBase: Flow<String> = context.dataStore.data.map {
-        UpdateMirrorPolicy.normalizeMirrorBase(it[updateMirrorBaseKey])
     }
     /** 显示弹幕；关则不拉不绘。默认开。 */
     val danmakuEnabled: Flow<Boolean> = context.dataStore.data.map {
@@ -184,13 +177,10 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[metasecExperimentalKey] = enabled }
     }
 
-    suspend fun setUpdateMirrorMode(mode: UpdateMirrorPolicy.Mode) {
-        context.dataStore.edit { it[updateMirrorModeKey] = mode.name }
-    }
-
-    suspend fun setUpdateMirrorBase(base: String) {
+    suspend fun setUpdateMirrorPreference(preference: UpdateMirrorPolicy.Preference) {
         context.dataStore.edit {
-            it[updateMirrorBaseKey] = UpdateMirrorPolicy.normalizeMirrorBase(base)
+            it[updateMirrorModeKey] = preference.mode.name
+            it[updateMirrorBaseKey] = UpdateMirrorPolicy.normalizeMirrorBase(preference.mirrorBase)
         }
     }
 
@@ -230,13 +220,13 @@ class SettingsStore(private val context: Context) {
     suspend fun playbackProxyUrlNow(): String = playbackProxyUrl.first()
     suspend fun playbackProxyTokenNow(): String = playbackProxyToken.first()
     suspend fun metasecExperimentalNow(): Boolean = metasecExperimental.first()
-    suspend fun updateMirrorModeNow(): UpdateMirrorPolicy.Mode = updateMirrorMode.first()
-    suspend fun updateMirrorBaseNow(): String = updateMirrorBase.first()
-    suspend fun updateMirrorPreferenceNow(): UpdateMirrorPolicy.Preference =
-        UpdateMirrorPolicy.Preference(
-            mode = updateMirrorModeNow(),
-            mirrorBase = updateMirrorBaseNow(),
+    suspend fun updateMirrorPreferenceNow(): UpdateMirrorPolicy.Preference {
+        val preferences = context.dataStore.data.first()
+        return UpdateMirrorPolicy.Preference(
+            mode = UpdateMirrorPolicy.parseMode(preferences[updateMirrorModeKey]),
+            mirrorBase = UpdateMirrorPolicy.normalizeMirrorBase(preferences[updateMirrorBaseKey]),
         )
+    }
 
     suspend fun danmakuEnabledNow(): Boolean = danmakuEnabled.first()
     suspend fun danmakuAreaNow(): DanmakuArea = danmakuArea.first()

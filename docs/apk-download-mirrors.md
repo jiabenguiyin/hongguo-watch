@@ -1,31 +1,47 @@
 # APK 更新下载镜像
 
-国内访问 GitHub Releases 常不稳定。0.5.8 起应用内「检查更新 / 下载安装」支持 **内置镜像源**（设置页）。
+在「设置 → 内置镜像源」或更新提示的「选源」打开镜像页面。测速完成后，应用会选中本次试下载最快的有效线路，也可以点列表手动指定。
 
-## 行为
+## 测速用量
+
+- 手动在未按流量计费的 Wi-Fi 测速时，官方源和每个镜像各读取最多 20 MB 的 APK 片段。17 条线路全部响应时，APK 片段合计最多约 340 MB。
+- 移动流量或按流量计费的网络会先提示确认。整轮 APK 片段合计最多 1.25 MB，另有少量版本查询和连接开销。
+- 默认顺序的下载流程可在非计费网络做短测速。用户在计费网络上点下载时会跳过这一步。
+
+测速只比较当前网络中的同一发行包片段。连接切换或镜像状态变化时，可重新测速。正式下载完成或复用缓存前会核对发布资产大小和可用的 SHA-256，失败会尝试下一线路。
+
+## 下载顺序
 
 | 模式 | 说明 |
 | --- | --- |
-| **自动镜像**（默认） | APK 下载用前缀代理（默认节点 `cdn.akaere.online`）；检查更新走独立 API 代理池 |
-| **GitHub 官方** | 直连 `api.github.com` 与 Release Assets |
+| **默认顺序** | 大陆环境按下表尝试镜像，最后尝试 GitHub 官方。其他地区默认直连 GitHub。下载前短测速通过的线路可优先尝试。 |
+| **测速或手动选源** | 优先使用选中的线路，失败后尝试其余内置镜像及 GitHub 官方。 |
+| **仅 GitHub 官方** | 下载和检查版本均直连 GitHub。 |
 
-**区域：** 自动镜像下，若设备不像中国大陆（系统国家码非 `CN`，且时区也非 `Asia/Shanghai` 等大陆区），**APK 下载跳过 CN 镜像、只走 GitHub 官方**。检查更新 API 仍按其自身备用池，不受此限制。
+以下是 APK 的默认镜像和备用顺序。
 
-大陆自动镜像下 **APK 下载** 使用上海复测全过源中仍可用的前缀（已剔除失效的 `ghfast.top`），按默认梯队，最后回落官方 GitHub：
+1. `gh.acmsz.top`
+2. `ghfast.top`
+3. `jiashu.1win.eu.org`
+4. `777.z321.cc.cd`
+5. `g.z321.cc.cd`
+6. `gh.chjina.com`
+7. `g.blfrp.cn`
+8. `gh.idayer.com`
+9. `cdn.akaere.online`
+10. `gh.monlor.com`
+11. `fastgit.cc`
+12. `github.ikgy.top`
+13. `git.669966.xyz`
+14. `down.mxw.xx.kg`
+15. `tvv.tw`
+16. `gh.my-website.ccwu.cc`
 
-1. 选中节点（默认 `cdn.akaere.online`）
-2. `gh.monlor.com`
-3. `fastgit.cc`
-4. `github.ikgy.top`
-5. `git.669966.xyz`
-6. `down.mxw.xx.kg`
-7. `tvv.tw`
-8. `gh.my-website.ccwu.cc`
-9. GitHub 官方
+镜像节点因网络环境和运营情况而有所波动。列表中的备用节点保留，用于不同网络下的回退。
 
-手动「调整镜像」目录与上表一致，**不含** meali / jiashu / 已废的 ghfast / 任何非 100% 源。下载完成与复用缓存前会核对发布资产 **size**（有 SHA-256 再核）；短包或不匹配则丢弃并试下一源。用户取消下载会立即停止，不再试下一个地址。
+## 检查版本
 
-**发布 API**（检查更新）与 APK 池完全独立：忽略设置里选中的 APK 节点，**绝不使用** `gh.meali.top` / `jiashu.1win.eu.org` / `ghfast.top`。自动模式下依次尝试：
+检查版本通过独立的 Releases API 线路。设置中选中的 APK 镜像不会改变检查版本的先后顺序。除了「仅 GitHub 官方」模式，应用按以下顺序尝试。
 
 1. `ghproxy.imciel.com`
 2. `gh-proxy.com`
@@ -34,19 +50,12 @@
 5. `gh.monlor.com`
 6. 官方 `api.github.com`
 
-## 设置
-
-- **内置镜像源** → 切换「GitHub 官方」或「自动镜像」
-- **调整镜像** → 从可用全过源中选择节点
+`ghfast.top` 和 `jiashu.1win.eu.org` 仅用于 APK 下载。
 
 ## 浏览器手动下载
 
-也可把 Release Assets 链接改写成前缀形式，例如：
+也可以在 Releases 的 APK 地址前加镜像前缀，例如：
 
 ```text
-https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.6.5/hongguo-watch-0.6.5-universal.apk
-→
-https://cdn.akaere.online/https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.6.5/hongguo-watch-0.6.5-universal.apk
+https://gh.acmsz.top/https://github.com/jiabenguiyin/hongguo-watch/releases/download/v0.6.5/hongguo-watch-0.6.5-universal.apk
 ```
-
-请只从本仓库 Releases 或可信前缀代理获取安装包；勿使用来源不明的第三方改包。

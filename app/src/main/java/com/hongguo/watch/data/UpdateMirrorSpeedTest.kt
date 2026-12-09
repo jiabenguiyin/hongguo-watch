@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
 /** 根据同一公开发行 APK 的限量片段，在当前网络上比较更新下载线路。 */
 object UpdateMirrorSpeedTest {
     const val SAMPLE_BYTES = 128 * 1024
-    const val WIFI_SAMPLE_BYTES = 10_000_000
+    const val WIFI_SAMPLE_BYTES = 5_000_000
 
     private const val METERED_APK_BUDGET_BYTES = 1_250_000
     private const val MAX_METADATA_REQUESTS = 6

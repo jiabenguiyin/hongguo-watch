@@ -2024,6 +2024,39 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun applyQuality(height: Int) {
+        val normalized = SettingsStore.normalizeQuality(height)
+        // 同档再点：直接重载，不重复弹窗
+        if (normalized != currentQuality &&
+            WatchDecodePolicy.needsAboveCapConfirm(this, normalized)
+        ) {
+            val dialog = WatchAlertDialogs.builder(this)
+                .setTitle(R.string.quality_above_cap_title)
+                .setMessage(
+                    getString(
+                        R.string.quality_above_cap_message,
+                        WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY,
+                        normalized,
+                    ),
+                )
+                .setPositiveButton(R.string.quality_above_cap_continue) { _, _ ->
+                    PlayerDiagLog.i(
+                        "quality above-cap confirmed user=${normalized}p " +
+                            "defaultCap=${WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY}p",
+                    )
+                    commitQuality(normalized)
+                }
+                .setNegativeButton(R.string.quality_above_cap_cancel) { _, _ ->
+                    refreshQualityUi()
+                }
+                .create()
+            WatchAlertDialogs.show(this, dialog)
+            return
+        }
+        commitQuality(normalized)
+    }
+
+    /** 写入清晰度并重载；fragile 高于默认档须先经 [applyQuality] 知情确认。 */
+    private fun commitQuality(height: Int) {
         lifecycleScope.launch {
             settings.setMaxQuality(height)
             currentQuality = SettingsStore.normalizeQuality(height)

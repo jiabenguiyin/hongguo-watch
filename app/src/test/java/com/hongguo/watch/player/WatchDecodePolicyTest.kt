@@ -91,10 +91,15 @@ class WatchDecodePolicyTest {
     }
 
     @Test
-    fun effectiveMaxQualityCapsFragileLowMemAt480() {
+    fun effectiveMaxQualityRespectsUserAfterConfirm() {
+        // 不再静默钳到 480：知情确认后写入的 720/1080 原样生效
         org.junit.Assert.assertEquals(
-            480,
+            720,
             WatchDecodePolicy.effectiveMaxQuality(720, fragileSoc = true, memClassMb = 192),
+        )
+        org.junit.Assert.assertEquals(
+            1080,
+            WatchDecodePolicy.effectiveMaxQuality(1080, fragileSoc = true, memClassMb = 192),
         )
         org.junit.Assert.assertEquals(
             360,
@@ -108,11 +113,11 @@ class WatchDecodePolicyTest {
 
     @Test
     fun softHevcDoesNotForce360ByDefault() {
-        // 短播 / 起播：fragile 低内存仍 480，不因软解 HEVC 硬压 360
+        // 短播 / 起播：默认设置 480 时有效上限 480；久卡才会话降到 360
         org.junit.Assert.assertEquals(
             480,
             WatchDecodePolicy.effectiveMaxQuality(
-                userMaxQuality = 720,
+                userMaxQuality = 480,
                 fragileSoc = true,
                 memClassMb = 192,
             ),
@@ -120,6 +125,45 @@ class WatchDecodePolicyTest {
         org.junit.Assert.assertEquals(
             360,
             WatchDecodePolicy.SOFT_LAG_STEP_DOWN_QUALITY,
+        )
+    }
+
+    @Test
+    fun needsAboveCapConfirmOnlyFragileLowMemAbove480() {
+        assertTrue(
+            WatchDecodePolicy.needsAboveCapConfirm(
+                requestedQuality = 1080,
+                fragileSoc = true,
+                memClassMb = 192,
+            ),
+        )
+        assertTrue(
+            WatchDecodePolicy.needsAboveCapConfirm(
+                requestedQuality = 720,
+                fragileSoc = true,
+                memClassMb = 192,
+            ),
+        )
+        assertFalse(
+            WatchDecodePolicy.needsAboveCapConfirm(
+                requestedQuality = 480,
+                fragileSoc = true,
+                memClassMb = 192,
+            ),
+        )
+        assertFalse(
+            WatchDecodePolicy.needsAboveCapConfirm(
+                requestedQuality = 1080,
+                fragileSoc = false,
+                memClassMb = 192,
+            ),
+        )
+        assertFalse(
+            WatchDecodePolicy.needsAboveCapConfirm(
+                requestedQuality = 1080,
+                fragileSoc = true,
+                memClassMb = 256,
+            ),
         )
     }
 

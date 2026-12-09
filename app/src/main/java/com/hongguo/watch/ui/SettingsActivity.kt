@@ -28,6 +28,7 @@ import com.hongguo.watch.player.DanmakuArea
 import com.hongguo.watch.player.DecodePath
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.PlayerKernel
+import com.hongguo.watch.player.WatchDecodePolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -374,11 +375,41 @@ class SettingsActivity : WatchDisplayActivity() {
     private fun showQualityDialog() {
         val options = SettingsStore.QUALITY_OPTIONS
         showChoiceDialog(R.string.max_quality, options.map(::qualityLabel), options.indexOf(currentQuality)) { index ->
-            lifecycleScope.launch {
-                currentQuality = options[index]
-                container.settings.setMaxQuality(currentQuality)
-                refreshPlaybackLabels()
+            val chosen = options[index]
+            if (chosen != currentQuality &&
+                WatchDecodePolicy.needsAboveCapConfirm(this, chosen)
+            ) {
+                showWatchDialog(
+                    watchDialogBuilder()
+                        .setTitle(R.string.quality_above_cap_title)
+                        .setMessage(
+                            getString(
+                                R.string.quality_above_cap_message,
+                                WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY,
+                                chosen,
+                            ),
+                        )
+                        .setPositiveButton(R.string.quality_above_cap_continue) { _, _ ->
+                            PlayerDiagLog.i(
+                                "settings quality above-cap confirmed user=${chosen}p " +
+                                    "defaultCap=${WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY}p",
+                            )
+                            commitMaxQuality(chosen)
+                        }
+                        .setNegativeButton(R.string.quality_above_cap_cancel, null)
+                        .create(),
+                )
+            } else {
+                commitMaxQuality(chosen)
             }
+        }
+    }
+
+    private fun commitMaxQuality(height: Int) {
+        lifecycleScope.launch {
+            currentQuality = SettingsStore.normalizeQuality(height)
+            container.settings.setMaxQuality(currentQuality)
+            refreshPlaybackLabels()
         }
     }
 

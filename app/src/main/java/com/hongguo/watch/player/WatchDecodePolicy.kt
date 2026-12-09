@@ -97,9 +97,10 @@ object WatchDecodePolicy {
     }
 
     /**
-     * 脆弱 SoC + 低内存：有效清晰度上限 ≤480p（与 0.5.6 一致）。
-     * 软解 HEVC 久播卡顿改由会话内降档（→360），短播不强制低压。
-     * 其它设备尊重用户设置。选流仍 preferAvc。
+     * 有效清晰度上限：尊重用户设置（默认仍为 ≤480p）。
+     * fragile 低内存机不再静默钳到 480——高于默认档须经 UI 知情确认后再写入设置；
+     * 未确认时设置保持默认，soft+fragile 仍靠 [allowAboveCapEscalation] 禁止静默越级 1080。
+     * 软解 HEVC 久播卡顿仍由会话内降档（→360）。选流仍 preferAvc。
      */
     @Suppress("UNUSED_PARAMETER")
     fun effectiveMaxQuality(
@@ -113,24 +114,42 @@ object WatchDecodePolicy {
             memClassMb = memoryClassMb(context),
         )
 
+    @Suppress("UNUSED_PARAMETER")
     fun effectiveMaxQuality(
         userMaxQuality: Int,
         fragileSoc: Boolean,
         memClassMb: Int,
-    ): Int {
-        val user = userMaxQuality.coerceIn(240, 1080)
-        if (!fragileSoc) return user
-        return if (memClassMb in 1..LOW_MEM_CLASS_MB) {
-            minOf(user, FRAGILE_DEFAULT_MAX_QUALITY)
-        } else {
-            user
-        }
+    ): Int = userMaxQuality.coerceIn(240, 1080)
+
+    /**
+     * fragile 低内存：用户要点选高于默认 480 时，先弹短确认（继续后才写入设置）。
+     * 同档重选 / ≤480 / 非该类机 → 不弹。
+     */
+    fun needsAboveCapConfirm(
+        context: Context,
+        requestedQuality: Int,
+    ): Boolean =
+        needsAboveCapConfirm(
+            requestedQuality = requestedQuality,
+            fragileSoc = isFragileSoc(),
+            memClassMb = memoryClassMb(context),
+        )
+
+    fun needsAboveCapConfirm(
+        requestedQuality: Int,
+        fragileSoc: Boolean,
+        memClassMb: Int,
+    ): Boolean {
+        val quality = requestedQuality.coerceIn(240, 1080)
+        if (quality <= FRAGILE_DEFAULT_MAX_QUALITY) return false
+        if (!fragileSoc) return false
+        return memClassMb in 1..LOW_MEM_CLASS_MB
     }
 
     /**
      * fragileSoc + 软解 + 有效 cap≤480：禁止「低档全 DROP 后只剩更高 rung」越级软解。
      * 例如 360–720 全是 bytevc2、仅剩 1080 bytevc1 时，不得默默选「1080p（兼容）」硬扛。
-     * 其它设备 / 硬解 / 用户有效上限已高于默认 cap 时，仍可略高兼容。
+     * 用户知情确认后把上限写到 >480，或硬解 / 非 fragile 时，允许越级。
      */
     fun allowAboveCapEscalation(
         softDecode: Boolean,

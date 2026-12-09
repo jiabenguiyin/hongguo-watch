@@ -204,13 +204,14 @@ class StreamLadderTest {
     }
 
     @Test
-    fun fragileSocClampsQualityTo480() {
-        val clamped = com.hongguo.watch.player.WatchDecodePolicy.effectiveMaxQuality(
+    fun fragileSocRespectsConfirmedUserMax() {
+        // 静默钳制已取消：fragile 低内存也尊重用户写入的上限
+        val confirmed = com.hongguo.watch.player.WatchDecodePolicy.effectiveMaxQuality(
             userMaxQuality = 720,
             fragileSoc = true,
             memClassMb = 192,
         )
-        assertEquals(480, clamped)
+        assertEquals(720, confirmed)
         val untouched = com.hongguo.watch.player.WatchDecodePolicy.effectiveMaxQuality(
             userMaxQuality = 720,
             fragileSoc = false,
@@ -223,5 +224,12 @@ class StreamLadderTest {
             memClassMb = 256,
         )
         assertEquals(1080, fragilePlentyRam)
+        assertTrue(
+            com.hongguo.watch.player.WatchDecodePolicy.needsAboveCapConfirm(
+                requestedQuality = 1080,
+                fragileSoc = true,
+                memClassMb = 192,
+            ),
+        )
     }
 }

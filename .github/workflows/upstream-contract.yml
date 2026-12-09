@@ -1,0 +1,50 @@
+name: Upstream contract
+
+on:
+  schedule:
+    - cron: "17 0 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/upstream-contract.yml"
+      - "scripts/upstream_contract.py"
+      - "scripts/test_upstream_contract.py"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/upstream-contract.yml"
+      - "scripts/upstream_contract.py"
+      - "scripts/test_upstream_contract.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-contract-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test contract checks without network
+        run: python3 -B -m unittest discover -s scripts -p test_upstream_contract.py
+
+  live:
+    if: github.event_name != 'pull_request'
+    needs: regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check upstream reference and configured routes
+        env:
+          HONGGUO_CONTRACT_TARGETS: ${{ secrets.HONGGUO_CONTRACT_TARGETS }}
+        run: python3 -B scripts/upstream_contract.py

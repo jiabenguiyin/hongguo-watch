@@ -168,6 +168,46 @@ class WatchDecodePolicyTest {
     }
 
     @Test
+    fun playbackMaxQualityEpisodeInformedDoesNotReplaceUserCapSemantics() {
+        // 设置仍 480：本集知情 1080 仅临时抬高；无知情则保持 480
+        org.junit.Assert.assertEquals(
+            480,
+            WatchDecodePolicy.playbackMaxQuality(userMaxQuality = 480),
+        )
+        org.junit.Assert.assertEquals(
+            1080,
+            WatchDecodePolicy.playbackMaxQuality(
+                userMaxQuality = 480,
+                episodeInformedMax = 1080,
+            ),
+        )
+        // 切集后清空知情 → 下一集有 ≤480 时回到设置上限
+        org.junit.Assert.assertEquals(
+            480,
+            WatchDecodePolicy.playbackMaxQuality(
+                userMaxQuality = 480,
+                episodeInformedMax = null,
+            ),
+        )
+        // 会话降档仍可压低；知情越级可再抬回
+        org.junit.Assert.assertEquals(
+            360,
+            WatchDecodePolicy.playbackMaxQuality(
+                userMaxQuality = 480,
+                sessionSoftCap = 360,
+            ),
+        )
+        org.junit.Assert.assertEquals(
+            1080,
+            WatchDecodePolicy.playbackMaxQuality(
+                userMaxQuality = 480,
+                episodeInformedMax = 1080,
+                sessionSoftCap = 360,
+            ),
+        )
+    }
+
+    @Test
     fun autoPathNeverAllowsAboveCapEscalation() {
         // 用户上限硬顶：硬解 / 非 fragile / 已确认更高 cap 也不得再静默越级
         org.junit.Assert.assertFalse(

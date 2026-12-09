@@ -520,7 +520,7 @@
     <string name="quality_1080">1080p</string>
     <string name="quality_above_cap_title">高清晰度</string>
     <string name="quality_above_cap_message">本机默认 ≤%1$dp。选 %2$dp 将软解硬扛，可能卡顿或发热。</string>
-    <string name="quality_only_over_cap_message">本集仅有 %1$dp 可播（低清档编码不支持）。继续将按 %1$dp 硬扛，可能卡顿、发热或音画不同步。</string>
+    <string name="quality_only_over_cap_message">本集仅有 %1$dp 可播（低清档编码不支持）。继续仅本集按 %1$dp 硬扛，不改设置上限；可能卡顿、发热或音画不同步。</string>
     <string name="quality_above_cap_continue">继续</string>
     <string name="quality_above_cap_cancel">取消</string>
     <string name="play_preview_notice">当前为预览流。</string>

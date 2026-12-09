@@ -644,14 +644,12 @@ class DetailActivity : WatchDisplayActivity() {
                 this@DetailActivity,
                 settings.decodePathNow(),
             )
-            // 下载与播放同规：用户上限硬顶，禁止静默「1080p（兼容）」；仅知情抬 cap
-            var userMax = settings.maxQualityNow()
-            var effectiveMax = WatchDecodePolicy.effectiveMaxQuality(
+            // 下载与播放同规：设置上限不变；仅有更高档时本集知情硬扛（不写 DataStore）
+            val settingsCap = WatchDecodePolicy.effectiveMaxQuality(
                 this@DetailActivity,
-                userMax,
+                settings.maxQualityNow(),
                 softDecode = softDecode,
             )
-            var informedRaised = false
             val queuedIds = ArrayList<String>(pending.size)
             var lastError: String? = null
             for (ep in pending) {
@@ -661,41 +659,29 @@ class DetailActivity : WatchDisplayActivity() {
                         lastError = getString(R.string.cache_low_storage)
                         break
                     }
-                    val stream = fetchDownloadStream(
+                    val pick = fetchDownloadStream(
                         episodeId = ep.id,
-                        effectiveMax = effectiveMax,
-                        mayRaiseCap = !informedRaised,
-                    ) { raisedTo ->
-                        informedRaised = true
-                        userMax = raisedTo
-                        effectiveMax = WatchDecodePolicy.effectiveMaxQuality(
-                            this@DetailActivity,
-                            userMax,
-                            softDecode = softDecode,
-                        )
-                        PlayerDiagLog.i(
-                            "download over-cap informed confirm user=${raisedTo}p",
-                        )
-                    }
-                    if (stream == null) {
+                        settingsCap = settingsCap,
+                    )
+                    if (pick == null) {
                         lastError = getString(
                             R.string.error_no_playable_under_cap,
-                            effectiveMax,
+                            settingsCap,
                         )
                         continue
                     }
-                    if (CacheQualityLabel.exceedsCap(stream.quality, effectiveMax)) {
-                        // 防御：选流层不应交出越级档；拒缓存，避免离线列表再出现「兼容」
+                    if (CacheQualityLabel.exceedsCap(pick.stream.quality, pick.usedMax)) {
                         PlayerDiagLog.w(
-                            "download refuse over-cap cache q=${stream.quality} " +
-                                "cap=${effectiveMax}p",
+                            "download refuse over-cap cache q=${pick.stream.quality} " +
+                                "usedMax=${pick.usedMax}p settingsCap=${settingsCap}p",
                         )
                         lastError = getString(
                             R.string.error_no_playable_under_cap,
-                            effectiveMax,
+                            settingsCap,
                         )
                         continue
                     }
+                    val stream = pick.stream
                     videoCache.enqueue(
                         request = VideoCacheRequest(
                             seriesId = seriesId,
@@ -744,46 +730,58 @@ class DetailActivity : WatchDisplayActivity() {
         }
     }
 
+    private data class DownloadStreamPick(
+        val stream: StreamInfo,
+        /** 本集实际用于选流的上限（知情硬扛时可高于设置，且不写 DataStore）。 */
+        val usedMax: Int,
+    )
+
     /**
-     * 下载取流：与播放同规，恒 `allowAboveCap=false`。
-     * 仅有更高 rung 时，可选知情抬 cap 后重试一次；取消则跳过该集。
+     * 下载取流：恒 `allowAboveCap=false`。
+     * 仅有更高 rung 时本集知情硬扛一次（不改设置）；取消则跳过该集。
      */
     private suspend fun fetchDownloadStream(
         episodeId: String,
-        effectiveMax: Int,
-        mayRaiseCap: Boolean,
-        onRaised: suspend (Int) -> Unit,
-    ): StreamInfo? {
+        settingsCap: Int,
+    ): DownloadStreamPick? {
         return try {
-            repo.stream(
-                seriesId = seriesId,
-                episodeId = episodeId,
-                preferAvc = true,
-                maxHeight = effectiveMax,
-                allowAboveCap = false,
+            DownloadStreamPick(
+                stream = repo.stream(
+                    seriesId = seriesId,
+                    episodeId = episodeId,
+                    preferAvc = true,
+                    maxHeight = settingsCap,
+                    allowAboveCap = false,
+                ),
+                usedMax = settingsCap,
             )
         } catch (err: NoPlayableRenditionException) {
             val over = err.renditions.asSequence()
                 .map { it.quality }
-                .filter { it > effectiveMax }
+                .filter { it > settingsCap }
                 .minOrNull()
-            if (!mayRaiseCap || over == null) throw err
+                ?: throw err
             val target = SettingsStore.normalizeQuality(over)
-            if (target <= effectiveMax) throw err
+            if (target <= settingsCap) throw err
             if (!confirmDownloadAboveCap(target)) {
                 PlayerDiagLog.i(
-                    "download over-cap cancelled cap=${effectiveMax}p target=${target}p",
+                    "download over-cap cancelled settingsCap=${settingsCap}p target=${target}p",
                 )
                 return null
             }
-            container.settings.setMaxQuality(target)
-            onRaised(target)
-            repo.stream(
-                seriesId = seriesId,
-                episodeId = episodeId,
-                preferAvc = true,
-                maxHeight = target,
-                allowAboveCap = false,
+            PlayerDiagLog.i(
+                "download over-cap informed episode-only target=${target}p " +
+                    "settingsCap=${settingsCap}p (no DataStore write)",
+            )
+            DownloadStreamPick(
+                stream = repo.stream(
+                    seriesId = seriesId,
+                    episodeId = episodeId,
+                    preferAvc = true,
+                    maxHeight = target,
+                    allowAboveCap = false,
+                ),
+                usedMax = target,
             )
         }
     }

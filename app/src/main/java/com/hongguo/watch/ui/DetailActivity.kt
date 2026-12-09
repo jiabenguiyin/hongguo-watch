@@ -681,7 +681,14 @@ class DetailActivity : WatchDisplayActivity() {
                         )
                         continue
                     }
-                    val stream = pick.stream
+                    // 本集知情硬扛：离线列表质量栏标「（硬扛）」，与播放顶栏一致
+                    val stream = if (pick.usedMax > settingsCap) {
+                        pick.stream.copy(
+                            quality = CacheQualityLabel.withHardCarry(pick.stream.quality),
+                        )
+                    } else {
+                        pick.stream
+                    }
                     videoCache.enqueue(
                         request = VideoCacheRequest(
                             seriesId = seriesId,

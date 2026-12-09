@@ -53,6 +53,7 @@ import com.hongguo.watch.data.CoverUrls
 import com.hongguo.watch.data.NoPlayableRenditionException
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.StreamSelection
+import com.hongguo.watch.data.cache.CacheQualityLabel
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.RelatedWork
 import com.hongguo.watch.data.model.SeriesSource
@@ -2143,6 +2144,21 @@ class PlayerActivity : WatchDisplayActivity() {
         loadCurrent()
     }
 
+    /**
+     * 本集知情越级实播标签：高于用户设置上限时标「（硬扛）」；
+     * 不使用已废弃的静默「（兼容）」。
+     */
+    private fun labelEpisodeInformedStream(
+        stream: StreamInfo,
+        settingsCap: Int,
+    ): StreamInfo {
+        if (episodeInformedMaxQuality == null) return stream
+        val playing = CacheQualityLabel.heightOrZero(stream.quality)
+        if (playing <= 0 || playing <= settingsCap) return stream
+        val labeled = CacheQualityLabel.withHardCarry(stream.quality)
+        return if (labeled == stream.quality) stream else stream.copy(quality = labeled)
+    }
+
     private fun refreshSpeedUi() {
         currentSpeed = SettingsStore.normalizeSpeed(currentSpeed)
         val label = SettingsStore.formatSpeed(currentSpeed)
@@ -2416,7 +2432,8 @@ class PlayerActivity : WatchDisplayActivity() {
                 }
                 ladderEpisodeId = episodeId
                 activeStreamKey = selection.selectedKey
-                val stream = selection.stream
+                // 本集知情硬扛：顶栏须带括号备注（如 1080p（硬扛）），勿裸 1080p
+                val stream = labelEpisodeInformedStream(selection.stream, settingsCap = userMax)
                 selectedStreamForRecovery = stream
                 // avcOnly 会话：拒绝把 HEVC/bytevc1 交给播放器（选流层已硬拦，此处再防）
                 if (forceAvcOnly && CodecLabels.isHevc(stream.codec)) {

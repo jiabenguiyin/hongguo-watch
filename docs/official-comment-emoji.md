@@ -34,5 +34,5 @@ The script:
 ## Wiring
 
 - UI: `CommentEmoji` loads `assets/comment_emoji/map.json` and draws `ImageSpan`s in `EpisodeCommentAdapter`.
-- Shortcodes stay in `EpisodeComments.sanitizeText` (no Unicode expand on the sheet). If a body already contains Unicode that maps from an official shortcode name via `DanmakuEmoji.glyph`, `CommentEmoji` still swaps in the official webp.
-- Danmaku overlay still expands shortcodes to Unicode via `DanmakuEmoji` (size budget).
+- Shortcodes stay in `EpisodeComments.sanitizeText` / `TimedComments.sanitizeText` (no Unicode expand). If a body already contains Unicode that maps from an official shortcode name via `DanmakuEmoji.glyph`, `CommentEmoji` still swaps in the official webp.
+- Danmaku overlay (`DanmakuOverlayView`) reuses the same map via `CommentEmoji.canvasRuns` / `drawCanvas`：贴图边长 = `CommentEmoji.sizePx(textSize)`；缺图剥掉 `[xx]`，无贴图的已知短码回退 Unicode。

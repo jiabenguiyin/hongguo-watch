@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from charlie901208/HGTV DanmakuEmoji (GPL-3.0-only); N3urda/hongguoTV CommentEmoji is the same shortcode family.
-// Watch: expand bracket shortcodes to Unicode for Canvas; no webp sticker pack (size).
+// Watch: shortcodes kept for CommentEmoji official stickers on Canvas; Unicode fallback when no asset.
 package com.hongguo.watch.upstream
 
 /**
  * 上游弹幕表情是方括号短码（`[笑哭]` / `【赞】` / `［狗头］`），不是原生 emoji 字符。
- * 手表 Canvas 用系统 Unicode 字形绘制；未知表情名剥掉占位，纯数字类括号（如 `[3]`）保留。
+ * [displayText]：已知短码 → Unicode（兼容旧路径/单测）；未知表情名剥掉；数字括号保留。
+ * 弹幕 Overlay 优先走 [com.hongguo.watch.ui.CommentEmoji] 官方 webp；无贴图时再 Unicode。
  */
 object DanmakuEmoji {
     private val glyphs = mapOf(
@@ -288,6 +289,6 @@ object DanmakuEmoji {
     }
 
     /** `[3]` / `[1,2]` / `[2024]` 一类正文括号保留。 */
-    private fun keepBracketLiteral(name: String): Boolean =
+    fun keepBracketLiteral(name: String): Boolean =
         name.isNotEmpty() && name.all { it.isDigit() || it == ',' || it == '.' || it == '-' || it == ' ' }
 }

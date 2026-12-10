@@ -400,12 +400,12 @@ class AppSourceClient(
         require(SERIES_ID.matches(id)) { "无效剧集 ID" }
         ensureDevice()
         // 主路径：video_detail/v1（2026-12-07 探针同身份下稳定有分集体；preload 全空）
-        return try {
+        val detail = try {
             fetchDetailFromVideoDetail(id)
         } catch (primary: Exception) {
             if (!BookapiDirectoryDetailParser.shouldUseDirectoryFallback(primary)) throw primary
             PlayerDiagLog.w("video_detail unavailable → bookapi directory (${primary.message})")
-            try {
+            return try {
                 fetchDetailFromBookapiDirectory(id)
             } catch (directory: Exception) {
                 // 末位廉价再试旧 preload；不作为主路径
@@ -421,6 +421,27 @@ class AppSourceClient(
                 }
             }
         }
+        if (!BookapiDirectoryDetailParser.needsFullDirectory(detail)) return detail
+
+        val directory = try {
+            RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(4)) {
+                fetchDetailFromBookapiDirectory(id, knownSeries = detail.series)
+            }
+        } catch (error: Exception) {
+            if (error is java.util.concurrent.CancellationException) throw error
+            PlayerDiagLog.w(
+                "episode directory unavailable seriesId=$id " +
+                    "episodes=${detail.episodes.size} expected=${detail.series.episodeCount}",
+            )
+            return detail
+        }
+        val result = BookapiDirectoryDetailParser.preferFullDirectory(detail, directory)
+        PlayerDiagLog.i(
+            "episode directory check seriesId=$id primary=${detail.episodes.size} " +
+                "first=${detail.episodes.firstOrNull()?.number} " +
+                "directory=${directory.episodes.size} adopted=${result !== detail}",
+        )
+        return result
     }
 
     /**
@@ -506,11 +527,16 @@ class AppSourceClient(
      * bookapi 目录次兜底：multi-detail 元数据 + directory/all_items 选集。
      * live：`item_data_list[].item_id` 可直接取模播放。
      */
-    private fun fetchDetailFromBookapiDirectory(id: String): SeriesDetail {
+    private fun fetchDetailFromBookapiDirectory(id: String, knownSeries: Series? = null): SeriesDetail {
         val cookies = registerCookies()
-        val meta = runCatching { fetchBookapiMultiDetailMeta(id, cookies) }.getOrNull()
+        val meta = if (knownSeries == null) {
+            runCatching { fetchBookapiMultiDetailMeta(id, cookies) }.getOrNull()
+        } else {
+            null
+        }
         var last: Exception? = null
         for (host in FEED_HOSTS) {
+            RequestScope.ensureWithinDeadline()
             try {
                 val values = identityQuery().toMutableMap()
                 values["book_id"] = id
@@ -531,8 +557,8 @@ class AppSourceClient(
                         "目录接口暂不可用（code=$code message=${message.ifBlank { "-" }}）",
                     )
                 }
-                val title = meta?.title ?: "未命名短剧"
-                val cover = meta?.cover.orEmpty()
+                val title = knownSeries?.title ?: meta?.title ?: "未命名短剧"
+                val cover = knownSeries?.cover ?: meta?.cover.orEmpty()
                 val episodes = BookapiDirectoryDetailParser.parseEpisodes(
                     root = root,
                     seriesId = id,
@@ -546,7 +572,11 @@ class AppSourceClient(
                     )
                     throw IllegalStateException("分集列表为空")
                 }
-                return BookapiDirectoryDetailParser.toSeriesDetail(id, meta, episodes)
+                return if (knownSeries == null) {
+                    BookapiDirectoryDetailParser.toSeriesDetail(id, meta, episodes)
+                } else {
+                    SeriesDetail(knownSeries, episodes)
+                }
             } catch (e: Exception) {
                 if (e.message?.startsWith("目录接口暂不可用") != true &&
                     e.message != "分集列表为空"

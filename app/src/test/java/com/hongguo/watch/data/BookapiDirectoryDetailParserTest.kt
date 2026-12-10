@@ -1,8 +1,12 @@
 package com.hongguo.watch.data
 
+import com.hongguo.watch.data.model.Episode
+import com.hongguo.watch.data.model.Series
+import com.hongguo.watch.data.model.SeriesDetail
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -80,7 +84,7 @@ class BookapiDirectoryDetailParserTest {
     @Test
     fun buildsSeriesDetailPreferringMetaTitle() {
         val episodes = listOf(
-            com.hongguo.watch.data.model.Episode(
+            Episode(
                 id = "7702684318870555672",
                 number = 1,
                 title = "第1集",
@@ -118,6 +122,84 @@ class BookapiDirectoryDetailParserTest {
             !BookapiDirectoryDetailParser.shouldUseDirectoryFallback(
                 IllegalStateException("HTTP 403"),
             ),
+        )
+    }
+
+    @Test
+    fun offsetListUsesCompleteDirectoryForTheSameSeries() {
+        val primary = detail(13..154, offset = 130)
+        val directory = detail(1..154).let {
+            it.copy(series = it.series.copy(title = "目录标题", description = "目录简介"))
+        }
+        assertEquals(142, primary.episodes.size)
+        assertEquals(143, primary.episodes.first().number)
+        assertTrue(BookapiDirectoryDetailParser.needsFullDirectory(primary))
+
+        val preferred = BookapiDirectoryDetailParser.preferFullDirectory(primary, directory)
+
+        assertEquals(primary.series.copy(episodeCount = 154), preferred.series)
+        assertEquals(directory.episodes.map { it.id }, preferred.episodes.map { it.id })
+        assertEquals((1..154).toList(), preferred.episodes.map { it.number })
+    }
+
+    @Test
+    fun onlySuspectsListsWithAnOffsetOrFewerEntriesThanDeclared() {
+        assertFalse(BookapiDirectoryDetailParser.needsFullDirectory(detail(1..154)))
+        assertTrue(BookapiDirectoryDetailParser.needsFullDirectory(detail(1..142, episodeCount = 154)))
+        assertTrue(BookapiDirectoryDetailParser.needsFullDirectory(detail(13..154, 0, offset = 130)))
+    }
+
+    @Test
+    fun keepsPrimaryWhenDirectoryIsPartialMismatchedOrNotInPrimaryIdOrder() {
+        val primary = detail(13..154, episodeCount = 154, offset = 130)
+        val directory = detail(1..154)
+        val alternatives = listOf(
+            detail(2..154, episodeCount = 154, offset = -1),
+            directory.copy(series = directory.series.copy(episodeCount = 155)),
+            directory.copy(episodes = listOf(directory.episodes.first().copy(number = 0)) + directory.episodes.drop(1)),
+            directory.copy(episodes = listOf(directory.episodes.first().copy(id = directory.episodes[1].id)) +
+                directory.episodes.drop(1)),
+            directory.copy(series = directory.series.copy(id = "7702682740923042842")),
+            directory.copy(episodes = directory.episodes.map { it.copy(id = "9${it.id}") }),
+            directory.copy(episodes = directory.episodes.mapIndexed { index, episode ->
+                episode.copy(id = directory.episodes[directory.episodes.lastIndex - index].id)
+            }),
+        )
+        alternatives.forEach { candidate ->
+            assertEquals(primary, BookapiDirectoryDetailParser.preferFullDirectory(primary, candidate))
+        }
+    }
+
+    @Test
+    fun rejectsDirectoryWithExplicitDifferentSeriesOrBookId() {
+        for (field in listOf("series_id", "book_id")) {
+            val data = JSONObject()
+                .put(field, "7702682740923042842")
+                .put("item_data_list", JSONArray().put(JSONObject().put("item_id", "7702684318870555672")))
+            val root = JSONObject().put("code", 0).put("data", data)
+
+            val episodes = BookapiDirectoryDetailParser.parseEpisodes(root, seriesId, "标题", "")
+
+            assertTrue(field, episodes.isEmpty())
+        }
+    }
+
+    private fun detail(
+        numbers: IntRange,
+        episodeCount: Int = numbers.count(),
+        offset: Int = 0,
+    ): SeriesDetail {
+        val series = Series(id = seriesId, title = "原剧标题", description = "原剧简介", episodeCount = episodeCount)
+        return SeriesDetail(
+            series = series,
+            episodes = numbers.map { number ->
+                Episode(
+                    id = "77026843188705${number.toString().padStart(4, '0')}",
+                    number = number + offset,
+                    seriesId = series.id,
+                    seriesTitle = series.title,
+                )
+            },
         )
     }
 }

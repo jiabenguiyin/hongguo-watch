@@ -2234,9 +2234,20 @@ class PlayerActivity : WatchDisplayActivity() {
                 cover = cover,
             )
         }
-        episodeAdapter.submit(episodes, episodeIds.getOrNull(episodeIndex))
-        binding.episodesSheetTitle.text =
-            getString(R.string.episodes) + "  ${episodeIndex + 1}/${episodeIds.size}"
+        val currentEpisode = episodes.getOrNull(episodeIndex)
+        episodeAdapter.submit(episodes, currentEpisode?.id)
+        val listPosition = episodeIndex + 1
+        binding.episodesSheetTitle.text = when {
+            currentEpisode == null -> getString(R.string.episodes)
+            currentEpisode.number == listPosition ->
+                getString(R.string.episode_picker_progress, listPosition, episodes.size)
+            else -> getString(
+                R.string.episode_picker_source_progress,
+                currentEpisode.number,
+                listPosition,
+                episodes.size,
+            )
+        }
     }
 
     private fun switchEpisode(index: Int) {

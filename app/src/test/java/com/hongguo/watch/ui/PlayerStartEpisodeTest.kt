@@ -21,6 +21,16 @@ class PlayerStartEpisodeTest {
     }
 
     @Test
+    fun seasonWithContinuousSourceNumbersResumesAtTheMatchingListPosition() {
+        val seasonNumbers = (143..284).toList()
+        val seasonIds = seasonNumbers.map { "episode-$it" }
+
+        assertEquals(InitialEpisode(0, 2_500), selectInitialEpisode(seasonIds, seasonNumbers, null, 143, 2_500))
+        assertEquals(InitialEpisode(1, 2_500), selectInitialEpisode(seasonIds, seasonNumbers, "episode-144", 144, 2_500))
+        assertEquals(InitialEpisode(141, 2_500), selectInitialEpisode(seasonIds, seasonNumbers, null, 284, 2_500))
+    }
+
+    @Test
     fun unavailableEpisodeFallsBackWithoutReusingItsPosition() {
         assertEquals(InitialEpisode(0, 0), selectInitialEpisode(ids, numbers, "old-id", 2, 2_500))
         assertEquals(InitialEpisode(1, 0), selectInitialEpisode(listOf("", "fourth"), listOf(1), null, 1, 2_500))

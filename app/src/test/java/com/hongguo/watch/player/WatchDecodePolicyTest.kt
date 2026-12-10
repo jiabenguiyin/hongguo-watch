@@ -189,7 +189,7 @@ class WatchDecodePolicyTest {
                 episodeInformedMax = null,
             ),
         )
-        // 会话降档仍可压低；知情越级可再抬回
+        // 卡顿后降档是当前硬上限，之前的知情越级不能撤销这次降档。
         org.junit.Assert.assertEquals(
             360,
             WatchDecodePolicy.playbackMaxQuality(
@@ -198,11 +198,18 @@ class WatchDecodePolicyTest {
             ),
         )
         org.junit.Assert.assertEquals(
-            1080,
+            360,
             WatchDecodePolicy.playbackMaxQuality(
                 userMaxQuality = 480,
                 episodeInformedMax = 1080,
                 sessionSoftCap = 360,
+            ),
+        )
+        org.junit.Assert.assertEquals(
+            480,
+            WatchDecodePolicy.playbackMaxQuality(
+                userMaxQuality = 480,
+                sessionSoftCap = 720,
             ),
         )
     }

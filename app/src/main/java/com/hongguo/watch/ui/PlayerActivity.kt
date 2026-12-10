@@ -66,6 +66,7 @@ import com.hongguo.watch.player.DanmakuSession
 import com.hongguo.watch.player.DecodePath
 import com.hongguo.watch.player.IjkPlayerEngine
 import com.hongguo.watch.player.PlaybackPowerController
+import com.hongguo.watch.player.PlaybackQualityConsent
 import com.hongguo.watch.player.PlayerChromeInsets
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.PlayerGestureArbiter
@@ -91,6 +92,7 @@ import com.hongguo.watch.upstream.RemoteVideo
 import com.hongguo.watch.upstream.Rendition
 import com.hongguo.watch.upstream.StreamFailover
 import com.hongguo.watch.upstream.StreamInfo as UpstreamStreamInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -107,6 +109,7 @@ import java.io.InterruptedIOException
 import java.net.SocketException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -221,6 +224,7 @@ class PlayerActivity : WatchDisplayActivity() {
      * 切集清除，下一集回用户设置上限。
      */
     private var episodeInformedMaxQuality: Int? = null
+    private var decodedVideoQuality = 0
     private var softLagStepDownDone = false
     private var softPlayStartedAtElapsedMs = 0L
 
@@ -2067,6 +2071,7 @@ class PlayerActivity : WatchDisplayActivity() {
             settings.setMaxQuality(height)
             currentQuality = SettingsStore.normalizeQuality(height)
             // 用户改清晰度：尊重新上限，清空本集失败档（不永久写入更低档）
+            episodeInformedMaxQuality = null
             resetStreamFailoverSession()
             refreshQualityUi()
             closeSheets()
@@ -2077,12 +2082,24 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun refreshQualityUi() {
         // 按钮 + 芯片都跟实播清晰度；设置上限仍由 currentQuality / DataStore 表示
-        val playingLabel = activeStreamInfo?.quality?.trim().orEmpty()
-            .takeIf { it.isNotEmpty() && it != getString(R.string.cache_ready) }
-        binding.qualityButton.text = playingLabel ?: "${currentQuality}p"
-        val playingQuality = playingLabel
-            ?.let { Regex("(\\d{3,4})").find(it)?.value?.toIntOrNull() }
-            ?.let(SettingsStore::normalizeQuality)
+        val playingLabel = if (decodedVideoQuality > 0) {
+            val label = "${decodedVideoQuality}p"
+            if (!playingFromCache && episodeInformedMaxQuality != null && decodedVideoQuality > currentQuality &&
+                decodedVideoQuality <= PlaybackQualityConsent.MAX_FALLBACK_QUALITY
+            ) {
+                CacheQualityLabel.withEpisodeNote(label, episodeQualityNote())
+            } else {
+                label
+            }
+        } else {
+            activeStreamInfo?.quality?.trim()?.takeIf { it.isNotEmpty() && !playingFromCache }
+        }
+        binding.qualityButton.text = playingLabel ?: if (playingFromCache) {
+            getString(R.string.cache_ready)
+        } else {
+            "${currentQuality}p"
+        }
+        val playingQuality = playingLabel?.let(CacheQualityLabel::heightOrZero)?.takeIf { it > 0 }
         val selectedChip = playingQuality ?: currentQuality
         // 官方按 definition 有档才展示；无档才隐藏（含当前源 bytevc2 DROP 但仍声明的档）
         val visible = QualitySheetOptions.visibleOptions(
@@ -2100,48 +2117,86 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    /**
-     * 上限内无档、仅有更高 rung：知情确认后**仅本集**临时抬上限重试（不写设置）；
-     * 取消则保持失败（不静默「兼容」）。
-     * @return true 已弹出确认（调用方勿再 toast 终态）。
-     */
-    private fun offerOverCapInformedPlay(
-        ex: NoPlayableRenditionException,
-        cap: Int,
-    ): Boolean {
-        val overQualities = ex.renditions.asSequence().map { it.quality }.filter { it > cap }
-        val lowestOver = overQualities.minOrNull() ?: return false
-        val target = SettingsStore.normalizeQuality(lowestOver)
-        if (target <= cap) return false
-        PlayerDiagLog.i(
-            "over-cap only: cap=${cap}p lowestOver=${lowestOver}p → offer episode-only ${target}p",
-        )
-        val dialog = WatchAlertDialogs.builder(this)
-            .setTitle(R.string.quality_above_cap_title)
-            .setMessage(getString(R.string.quality_only_over_cap_message, target))
-            .setPositiveButton(R.string.quality_above_cap_continue) { _, _ ->
-                PlayerDiagLog.i(
-                    "quality over-cap informed episode-only target=${target}p " +
-                        "settingsCap=${cap}p (no DataStore write)",
+    private suspend fun confirmSeriesHighQuality(target: Int): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            pauseActive()
+            setLoadingIndicator(visible = false, immediate = true)
+            binding.retryButton.visibility = View.VISIBLE
+            val dialog = WatchAlertDialogs.builder(this)
+                .setTitle(R.string.quality_above_cap_title)
+                .setMessage(
+                    getString(
+                        R.string.quality_only_over_cap_message,
+                        target,
+                        PlaybackQualityConsent.MAX_FALLBACK_QUALITY,
+                    ),
                 )
-                applyEpisodeInformedQuality(target)
-            }
-            .setNegativeButton(R.string.quality_above_cap_cancel) { _, _ ->
-                refreshQualityUi()
-            }
-            .create()
-        WatchAlertDialogs.show(this, dialog)
-        return true
-    }
+                .setPositiveButton(R.string.quality_series_allow) { _, _ ->
+                    if (continuation.isActive) continuation.resume(true)
+                }
+                .setNegativeButton(R.string.quality_series_decline) { _, _ ->
+                    if (continuation.isActive) continuation.resume(false)
+                }
+                .setOnCancelListener {
+                    if (continuation.isActive) continuation.resume(false)
+                }
+                .create()
+            WatchAlertDialogs.show(this, dialog)
+            continuation.invokeOnCancellation { runCatching { dialog.dismiss() } }
+        }
 
-    /** 本集知情硬扛：不改设置上限；切集后 [episodeInformedMaxQuality] 清除。 */
-    private fun applyEpisodeInformedQuality(height: Int) {
-        episodeInformedMaxQuality = SettingsStore.normalizeQuality(height)
-        resetStreamFailoverSession()
+    private fun episodeQualityNote(): CacheQualityLabel.EpisodeNote =
+        CacheQualityLabel.EpisodeNote.forDevice(
+            fragileSoc = WatchDecodePolicy.isFragileSoc(),
+            watchLike = WatchDecodePolicy.isWatchLike(this),
+        )
+
+    private fun updateDecodedVideoQuality(width: Int, height: Int, token: Int) {
+        val quality = minOf(width, height)
+        if (quality <= 0 || token != playGeneration) return
+        decodedVideoQuality = quality
         refreshQualityUi()
-        closeSheets()
-        startPositionMs = activePosition()
-        loadCurrent()
+
+        val stream = activeStreamInfo ?: return
+        if (playingFromCache || quality <= resolveEffectiveMaxQuality()) return
+        pauseActive()
+        // Defer release until the decoder has returned from its size callback.
+        binding.root.post {
+            if (token != playGeneration || activeStreamInfo !== stream) return@post
+            val allowed = resolveEffectiveMaxQuality()
+            if (quality <= allowed) return@post
+            val key = activeStreamKey ?: StreamFailover.key(stream.quality, stream.codec, stream.url)
+            failedStreamKeys.add(key)
+            val position = activePosition()
+            if (position > 0) startPositionMs = position
+            PlayerDiagLog.w("refuse decoded quality reported=${stream.quality} actual=${quality}p cap=${allowed}p")
+            val canUseAnotherRendition = playerForeground &&
+                playbackFailoverAttempts < StreamFailover.MAX_ATTEMPTS &&
+                ladderEpisodeId == episodeIds.getOrNull(episodeIndex) &&
+                StreamFailover.hasCandidate(
+                    renditions = ladderRenditions,
+                    maxQuality = allowed,
+                    excludeKeys = failedStreamKeys,
+                    avcOnly = forceAvcOnly,
+                    allowAboveCap = false,
+                )
+            releasePlayer(save = false)
+            activeStreamInfo = null
+            syncPlaybackPower()
+            if (canUseAnotherRendition) {
+                playbackFailoverAttempts++
+                loadCurrent()
+            } else {
+                refreshQualityUi()
+                setLoadingIndicator(visible = false, immediate = true)
+                binding.retryButton.visibility = View.VISIBLE
+                Toast.makeText(
+                    this,
+                    getString(R.string.quality_decoded_above_cap, quality, allowed),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
     }
 
     /**
@@ -2155,11 +2210,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (episodeInformedMaxQuality == null) return stream
         val playing = CacheQualityLabel.heightOrZero(stream.quality)
         if (playing <= 0 || playing <= settingsCap) return stream
-        val note = CacheQualityLabel.EpisodeNote.forDevice(
-            fragileSoc = WatchDecodePolicy.isFragileSoc(),
-            watchLike = WatchDecodePolicy.isWatchLike(this),
-        )
-        val labeled = CacheQualityLabel.withEpisodeNote(stream.quality, note)
+        val labeled = CacheQualityLabel.withEpisodeNote(stream.quality, episodeQualityNote())
         return if (labeled == stream.quality) stream else stream.copy(quality = labeled)
     }
 
@@ -2296,6 +2347,7 @@ class PlayerActivity : WatchDisplayActivity() {
         cdnBackupAttempts = 0
         activeStreamKey = null
         activeStreamInfo = null
+        decodedVideoQuality = 0
         stallWatchJob?.cancel()
         stallWatchJob = null
         sessionSoftQualityCap = null
@@ -2340,6 +2392,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (currentEff <= target) return false
         softLagStepDownDone = true
         sessionSoftQualityCap = target
+        episodeInformedMaxQuality = null
         PlayerDiagLog.w(
             "softLag step-down[$reason] → ${target}p after ${played}ms soft " +
                 "(was effective=${currentEff}p)",
@@ -2429,11 +2482,12 @@ class PlayerActivity : WatchDisplayActivity() {
                             "fragileSoc=${WatchDecodePolicy.isFragileSoc()} cap=${effectiveMax}p",
                     )
                 }
-                val selection = selectPlayableStream(
+                val selection = selectPlayableStreamWithConsent(
                     seriesId = requestedSeriesId,
                     episodeId = episodeId,
                     effectiveMax = effectiveMax,
                     allowAboveCap = allowAboveCap,
+                    token = token,
                 )
                 if (token != playGeneration) return@launch
                 if (!playerForeground) return@launch
@@ -2493,7 +2547,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 playStream(stream, startPositionMs)
             } catch (e: Exception) {
                 if (token != playGeneration) return@launch
-                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (e is CancellationException) throw e
                 val sourceFailure = e as? PlaybackSourceException
                 val status = mediaHttpStatus(e)
                 PlayerDiagLog.e(
@@ -2514,17 +2568,8 @@ class PlayerActivity : WatchDisplayActivity() {
                     }
                     refreshQualityUi()
                 }
-                // 无可用 ≤cap 档：禁止静默越级；可知情抬 cap，否则解码回退帮不上
-                val refuseOverCapSelect = e is NoPlayableRenditionException &&
-                    !resolveAllowAboveCap()
-                if (refuseOverCapSelect && e is NoPlayableRenditionException) {
-                    val cap = resolveEffectiveMaxQuality()
-                    if (offerOverCapInformedPlay(e, cap)) {
-                        binding.retryButton.visibility = View.VISIBLE
-                        setLoadingIndicator(visible = false, immediate = true)
-                        return@launch
-                    }
-                } else {
+                // 上限内无可用档时，换解码器无法补回缺失的低清片源。
+                if (e !is NoPlayableRenditionException || resolveAllowAboveCap()) {
                     // Source lookup failures cannot be fixed by changing decoder; only retry a selected
                     // stream or reselect from a verified ladder for this episode.
                     val failedLadder =
@@ -2564,6 +2609,50 @@ class PlayerActivity : WatchDisplayActivity() {
                 binding.retryButton.visibility = View.VISIBLE
                 setLoadingIndicator(visible = false, immediate = true)
             }
+        }
+    }
+
+    private suspend fun selectPlayableStreamWithConsent(
+        seriesId: String,
+        episodeId: String,
+        effectiveMax: Int,
+        allowAboveCap: Boolean,
+        token: Int,
+    ): StreamSelection {
+        try {
+            return selectPlayableStream(seriesId, episodeId, effectiveMax, allowAboveCap)
+        } catch (failure: NoPlayableRenditionException) {
+            if (sessionSoftQualityCap != null || episodeInformedMaxQuality != null) throw failure
+            val target = PlaybackQualityConsent.lowestFallback(
+                renditions = failure.renditions,
+                cap = effectiveMax,
+                avcOnly = forceAvcOnly,
+                excluded = failedStreamKeys,
+            ) ?: throw failure
+            if (!playerForeground || token != playGeneration) throw CancellationException()
+            val consent = settings.playbackQualityConsent
+            val allowed = consent.choice(seriesId) ?: confirmSeriesHighQuality(target).also {
+                if (!playerForeground || token != playGeneration) throw CancellationException()
+                consent.remember(seriesId, it)
+            }
+            if (!allowed) throw failure
+
+            val selection = repo.selectFromLadder(
+                renditions = failure.renditions,
+                maxHeight = target,
+                preferAvc = true,
+                avcOnly = forceAvcOnly,
+                excludeKeys = failedStreamKeys,
+                allowAboveCap = false,
+                offeredQualities = failure.offeredQualities,
+            )
+            val quality = CacheQualityLabel.heightOrZero(selection.stream.quality)
+            if (quality !in 1..target) throw failure
+            episodeInformedMaxQuality = target
+            binding.retryButton.visibility = View.GONE
+            setLoadingIndicator(visible = true, immediate = true)
+            PlayerDiagLog.i("quality fallback cap=${effectiveMax}p target=${target}p actual=${quality}p")
+            return selection
         }
     }
 
@@ -2647,6 +2736,7 @@ class PlayerActivity : WatchDisplayActivity() {
             codec = "",
         )
         releasePlayer(save = false)
+        refreshQualityUi()
         videoFrameRendered = false
         firstFrameWatchJob?.cancel()
         binding.playerNotice.visibility = View.GONE
@@ -2749,6 +2839,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 }
 
                 override fun onVideoSize(width: Int, height: Int, sarNum: Int, sarDen: Int) {
+                    updateDecodedVideoQuality(width, height, token)
                     PlayerDiagLog.i(
                         "video size ${width}x$height sar=$sarNum:$sarDen mode=$resizeMode zoom=${videoTransform.zoom}",
                     )
@@ -2906,7 +2997,8 @@ class PlayerActivity : WatchDisplayActivity() {
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0) {
+                if (player === exo && videoSize.width > 0 && videoSize.height > 0) {
+                    updateDecodedVideoQuality(videoSize.width, videoSize.height, token)
                     applyVideoTransform()
                     PlayerDiagLog.i(
                         "video size ${videoSize.width}x${videoSize.height} " +
@@ -3556,6 +3648,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 nextSeasonWork = null
                 seasonPrepared = false
                 binding.seasonBanner.visibility = View.GONE
+                resetPlaybackRecoveryState()
                 resetDanmakuForEpisode()
                 refreshEpisodePicker()
                 // loadCurrent 会立刻显示起播「加载中…」
@@ -3672,6 +3765,7 @@ class PlayerActivity : WatchDisplayActivity() {
         firstFrameWatchJob?.cancel()
         stallWatchJob?.cancel()
         if (save) saveProgress(force = true)
+        decodedVideoQuality = 0
         binding.playerView.player = null
         val exo = player
         player = null

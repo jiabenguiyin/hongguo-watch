@@ -1,6 +1,7 @@
 package com.hongguo.watch.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -9,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.hongguo.watch.player.DanmakuArea
 import com.hongguo.watch.player.DecodePath
+import com.hongguo.watch.player.PlaybackQualityConsent
 import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.ScreenOffPlaybackPolicy
 import kotlinx.coroutines.flow.Flow
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore by preferencesDataStore("settings")
 
 class SettingsStore(private val context: Context) {
+    internal val playbackQualityConsent = PlaybackQualityConsent()
     private val wifiOnlyKey = booleanPreferencesKey("wifi_only")
     private val maxQualityKey = intPreferencesKey("max_quality")
     private val playbackSpeedKey = floatPreferencesKey("playback_speed")
@@ -137,7 +140,10 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setMaxQuality(height: Int) {
-        context.dataStore.edit { it[maxQualityKey] = normalizeQuality(height) }
+        context.dataStore.edit {
+            it[maxQualityKey] = normalizeQuality(height)
+            playbackQualityConsent.clear()
+        }
     }
 
     suspend fun setPlaybackSpeed(speed: Float) {
@@ -154,27 +160,36 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setPlayerKernel(kernel: PlayerKernel) {
-        context.dataStore.edit { it[playerKernelKey] = kernel.name }
+        setPlaybackSetting(playerKernelKey, kernel.name)
     }
 
     suspend fun setDecodePath(path: DecodePath) {
-        context.dataStore.edit { it[decodePathKey] = path.name }
+        setPlaybackSetting(decodePathKey, path.name)
     }
 
     suspend fun setPlaybackRoute(preference: PlaybackRoutePreference) {
-        context.dataStore.edit { it[playbackRouteKey] = preference.name }
+        setPlaybackSetting(playbackRouteKey, preference.name)
     }
 
     suspend fun setPlaybackProxyUrl(url: String) {
-        context.dataStore.edit { it[playbackProxyUrlKey] = normalizeProxyUrl(url) }
+        setPlaybackSetting(playbackProxyUrlKey, normalizeProxyUrl(url))
     }
 
     suspend fun setPlaybackProxyToken(token: String) {
-        context.dataStore.edit { it[playbackProxyTokenKey] = token.trim() }
+        setPlaybackSetting(playbackProxyTokenKey, token.trim())
     }
 
     suspend fun setMetasecExperimental(enabled: Boolean) {
-        context.dataStore.edit { it[metasecExperimentalKey] = enabled }
+        setPlaybackSetting(metasecExperimentalKey, enabled)
+    }
+
+    private suspend fun <T> setPlaybackSetting(key: Preferences.Key<T>, value: T) {
+        context.dataStore.edit { preferences ->
+            if (preferences[key] != value) {
+                preferences[key] = value
+                playbackQualityConsent.clear()
+            }
+        }
     }
 
     suspend fun setUpdateMirrorPreference(preference: UpdateMirrorPolicy.Preference) {

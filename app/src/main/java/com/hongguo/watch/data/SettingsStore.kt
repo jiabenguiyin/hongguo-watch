@@ -140,7 +140,10 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setMaxQuality(height: Int) {
-        setPlaybackSetting(maxQualityKey, normalizeQuality(height))
+        context.dataStore.edit {
+            it[maxQualityKey] = normalizeQuality(height)
+            playbackQualityConsent.clear()
+        }
     }
 
     suspend fun setPlaybackSpeed(speed: Float) {

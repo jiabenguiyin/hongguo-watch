@@ -24,16 +24,14 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.data.ContentRepository
 import com.hongguo.watch.data.CoverUrls
-import com.hongguo.watch.data.NoPlayableRenditionException
-import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.cache.CacheQualityLabel
+import com.hongguo.watch.data.cache.DownloadStreamSelector
 import com.hongguo.watch.data.cache.VideoCacheManager
 import com.hongguo.watch.data.cache.VideoCachePriority
 import com.hongguo.watch.data.cache.VideoCacheRequest
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.SeriesSource
-import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.databinding.ActivityDetailBinding
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.WatchDecodePolicy
@@ -644,13 +642,26 @@ class DetailActivity : WatchDisplayActivity() {
                 this@DetailActivity,
                 settings.decodePathNow(),
             )
-            // 下载与播放同规：设置上限不变；仅有更高档时本集知情硬扛（不写 DataStore）
             val settingsCap = WatchDecodePolicy.effectiveMaxQuality(
                 this@DetailActivity,
                 settings.maxQualityNow(),
                 softDecode = softDecode,
             )
+            val streamSelector = DownloadStreamSelector(
+                settingsCap = settingsCap,
+                confirmAboveCap = { target -> confirmDownloadAboveCap(target, pending.size > 1) },
+                resolve = { episodeId, cap ->
+                    repo.stream(
+                        seriesId = seriesId,
+                        episodeId = episodeId,
+                        preferAvc = true,
+                        maxHeight = cap,
+                        allowAboveCap = false,
+                    )
+                },
+            )
             val queuedIds = ArrayList<String>(pending.size)
+            var skippedHighQuality = 0
             var lastError: String? = null
             for (ep in pending) {
                 if (!isActive) break
@@ -659,15 +670,9 @@ class DetailActivity : WatchDisplayActivity() {
                         lastError = getString(R.string.cache_low_storage)
                         break
                     }
-                    val pick = fetchDownloadStream(
-                        episodeId = ep.id,
-                        settingsCap = settingsCap,
-                    )
+                    val pick = streamSelector.select(ep.id)
                     if (pick == null) {
-                        lastError = getString(
-                            R.string.error_no_playable_under_cap,
-                            settingsCap,
-                        )
+                        skippedHighQuality++
                         continue
                     }
                     if (CacheQualityLabel.exceedsCap(pick.stream.quality, pick.usedMax)) {
@@ -682,7 +687,7 @@ class DetailActivity : WatchDisplayActivity() {
                         continue
                     }
                     // 本集知情越级：fragile/手表「硬扛」，高端「临时」；与播放顶栏一致
-                    val stream = if (pick.usedMax > settingsCap) {
+                    val stream = if (CacheQualityLabel.exceedsCap(pick.stream.quality, settingsCap)) {
                         val note = CacheQualityLabel.EpisodeNote.forDevice(
                             fragileSoc = WatchDecodePolicy.isFragileSoc(),
                             watchLike = WatchDecodePolicy.isWatchLike(this@DetailActivity),
@@ -715,8 +720,17 @@ class DetailActivity : WatchDisplayActivity() {
                 }
             }
             val queued = queuedIds.size
-            if (queued > 0) {
-                val msg = when (mode) {
+            if (queued > 0 && mode != DownloadEnqueueMode.FULL_SEASON) {
+                downloadChecked.removeAll(queuedIds.toSet())
+            }
+            val message = when {
+                skippedHighQuality > 0 && queued > 0 ->
+                    getString(R.string.download_queued_with_high_quality_skips, queued, skippedHighQuality)
+                skippedHighQuality > 0 && lastError != null ->
+                    getString(R.string.download_high_quality_skipped_with_error, skippedHighQuality, lastError)
+                skippedHighQuality > 0 ->
+                    getString(R.string.download_high_quality_skipped, skippedHighQuality)
+                queued > 0 -> when (mode) {
                     DownloadEnqueueMode.FULL_SEASON ->
                         getString(R.string.download_season_queued, queued)
                     DownloadEnqueueMode.CURRENT_RANGE ->
@@ -724,16 +738,14 @@ class DetailActivity : WatchDisplayActivity() {
                     DownloadEnqueueMode.CHECKED ->
                         getString(R.string.download_queued, queued)
                 }
-                Toast.makeText(this@DetailActivity, msg, Toast.LENGTH_SHORT).show()
-                if (mode != DownloadEnqueueMode.FULL_SEASON) {
-                    downloadChecked.removeAll(queuedIds.toSet())
-                }
+                lastError != null -> getString(R.string.cache_failed, lastError)
+                else -> null
             }
-            if (queued == 0 && lastError != null) {
+            if (message != null) {
                 Toast.makeText(
                     this@DetailActivity,
-                    getString(R.string.cache_failed, lastError),
-                    Toast.LENGTH_LONG,
+                    message,
+                    if (queued == 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
                 ).show()
             }
             submitEpisodes()
@@ -741,71 +753,26 @@ class DetailActivity : WatchDisplayActivity() {
         }
     }
 
-    private data class DownloadStreamPick(
-        val stream: StreamInfo,
-        /** 本集实际用于选流的上限（知情硬扛时可高于设置，且不写 DataStore）。 */
-        val usedMax: Int,
-    )
-
-    /**
-     * 下载取流：恒 `allowAboveCap=false`。
-     * 仅有更高 rung 时本集知情硬扛一次（不改设置）；取消则跳过该集。
-     */
-    private suspend fun fetchDownloadStream(
-        episodeId: String,
-        settingsCap: Int,
-    ): DownloadStreamPick? {
-        return try {
-            DownloadStreamPick(
-                stream = repo.stream(
-                    seriesId = seriesId,
-                    episodeId = episodeId,
-                    preferAvc = true,
-                    maxHeight = settingsCap,
-                    allowAboveCap = false,
-                ),
-                usedMax = settingsCap,
-            )
-        } catch (err: NoPlayableRenditionException) {
-            val over = err.renditions.asSequence()
-                .map { it.quality }
-                .filter { it > settingsCap }
-                .minOrNull()
-                ?: throw err
-            val target = SettingsStore.normalizeQuality(over)
-            if (target <= settingsCap) throw err
-            if (!confirmDownloadAboveCap(target)) {
-                PlayerDiagLog.i(
-                    "download over-cap cancelled settingsCap=${settingsCap}p target=${target}p",
-                )
-                return null
-            }
-            PlayerDiagLog.i(
-                "download over-cap informed episode-only target=${target}p " +
-                    "settingsCap=${settingsCap}p (no DataStore write)",
-            )
-            DownloadStreamPick(
-                stream = repo.stream(
-                    seriesId = seriesId,
-                    episodeId = episodeId,
-                    preferAvc = true,
-                    maxHeight = target,
-                    allowAboveCap = false,
-                ),
-                usedMax = target,
-            )
-        }
-    }
-
-    private suspend fun confirmDownloadAboveCap(targetQuality: Int): Boolean =
+    private suspend fun confirmDownloadAboveCap(targetQuality: Int, multipleEpisodes: Boolean): Boolean =
         suspendCancellableCoroutine { cont ->
+            val message = if (multipleEpisodes) {
+                getString(
+                    R.string.download_high_quality_batch_message,
+                    targetQuality,
+                    DownloadStreamSelector.MAX_FALLBACK_QUALITY,
+                )
+            } else {
+                getString(R.string.download_high_quality_single_message, targetQuality)
+            }
             val dialog = WatchAlertDialogs.builder(this)
-                .setTitle(R.string.quality_above_cap_title)
-                .setMessage(getString(R.string.quality_only_over_cap_message, targetQuality))
-                .setPositiveButton(R.string.quality_above_cap_continue) { _, _ ->
+                .setTitle(R.string.download_high_quality_title)
+                .setMessage(message)
+                .setPositiveButton(
+                    if (multipleEpisodes) R.string.download_high_quality_batch_allow else R.string.download_action,
+                ) { _, _ ->
                     if (cont.isActive) cont.resume(true)
                 }
-                .setNegativeButton(R.string.quality_above_cap_cancel) { _, _ ->
+                .setNegativeButton(R.string.download_high_quality_skip) { _, _ ->
                     if (cont.isActive) cont.resume(false)
                 }
                 .setOnCancelListener {

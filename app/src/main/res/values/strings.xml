@@ -100,6 +100,14 @@
     <string name="download_pick_mode">选择要下载的集</string>
     <string name="download_none_selected">请先选择分集</string>
     <string name="download_queued">已加入下载：%1$d 集</string>
+    <string name="download_queued_with_high_quality_skips">已加入 %1$d 集，跳过仅有高画质的 %2$d 集</string>
+    <string name="download_high_quality_skipped">已跳过仅有高画质的 %1$d 集</string>
+    <string name="download_high_quality_skipped_with_error">跳过 %1$d 集高画质，其余未加入下载：%2$s</string>
+    <string name="download_high_quality_title">下载画质</string>
+    <string name="download_high_quality_single_message">本集最低可用画质为 %1$dp。高画质下载更占空间，手表播放可能卡顿。</string>
+    <string name="download_high_quality_batch_message">本集最低可用画质为 %1$dp。本批其他仅有高画质的分集也会用最低可用档（最高 %2$dp）。高画质下载更占空间。</string>
+    <string name="download_high_quality_batch_allow">本批用高清</string>
+    <string name="download_high_quality_skip">跳过高清</string>
     <string name="download_all_ready">所选分集均已在本地</string>
     <string name="download_season_queued">全季已加入下载：%1$d 集</string>
     <string name="download_range">下本段</string>

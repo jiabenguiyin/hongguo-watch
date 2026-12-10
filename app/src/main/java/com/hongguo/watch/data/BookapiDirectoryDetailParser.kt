@@ -32,6 +32,34 @@ object BookapiDirectoryDetailParser {
             error is org.json.JSONException
     }
 
+    internal fun needsFullDirectory(detail: SeriesDetail): Boolean =
+        detail.episodes.size < detail.series.episodeCount ||
+            (detail.episodes.firstOrNull()?.number ?: 1) > 1
+
+    /** Only replace a partial list with a complete directory containing the same episodes in order. */
+    internal fun preferFullDirectory(primary: SeriesDetail, directory: SeriesDetail): SeriesDetail {
+        val episodes = directory.episodes
+        val expectedCount = maxOf(primary.series.episodeCount, directory.series.episodeCount)
+        if (directory.series.id != primary.series.id ||
+            episodes.size <= primary.episodes.size || episodes.size < expectedCount ||
+            episodes.withIndex().any { (index, episode) -> episode.number != index + 1 }
+        ) {
+            return primary
+        }
+        val primaryIds = primary.episodes.map { it.id }.distinct()
+        val knownIds = primaryIds.toSet()
+        val directoryIds = episodes.map { it.id }
+        if (directoryIds.toSet().size != directoryIds.size ||
+            directoryIds.filter { it in knownIds } != primaryIds
+        ) {
+            return primary
+        }
+        return primary.copy(
+            series = primary.series.copy(episodeCount = episodes.size),
+            episodes = episodes,
+        )
+    }
+
     data class Meta(
         val title: String,
         val cover: String,
@@ -82,6 +110,8 @@ object BookapiDirectoryDetailParser {
         cover: String,
     ): List<Episode> {
         val data = root.optJSONObject("data") ?: return emptyList()
+        val returnedId = data.firstText("series_id_str", "series_id", "book_id_str", "book_id")
+        if (returnedId.isNotBlank() && returnedId != seriesId) return emptyList()
         val list = data.optJSONArray("item_data_list")
             ?: data.optJSONArray("item_list")
             ?: JSONArray()

@@ -412,6 +412,8 @@
     <string name="diag_copy_link">复制链接</string>
     <string name="update_signing_note">若安装提示签名冲突，请先卸载旧版再装。0.4.4 起调试包使用仓库固定签名，之后可直接覆盖升级。</string>
     <string name="episodes">选集</string>
+    <string name="episode_picker_progress">选集 %1$d/%2$d</string>
+    <string name="episode_picker_source_progress">第%1$d集 · 列表 %2$d/%3$d</string>
     <string name="comments">评论</string>
     <string name="comments_empty">暂无评论</string>
     <string name="comments_load_failed">加载失败，点按重试</string>

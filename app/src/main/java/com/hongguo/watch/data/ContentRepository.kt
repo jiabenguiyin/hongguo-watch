@@ -264,8 +264,25 @@ class ContentRepository internal constructor(
 
     suspend fun recentHistory(): List<WatchHistoryEntity> = currentLibrary().history.recent()
 
-    /** 库历史列表/筛选用：全量按 updatedAt 降序（不截断 50）。 */
-    suspend fun allHistory(): List<WatchHistoryEntity> = currentLibrary().history.allForSync()
+    /** 库历史列表/筛选用：全量按 updatedAt 降序（不截断 50）；缺封面的条目用收藏封面兜底。 */
+    suspend fun allHistory(): List<WatchHistoryEntity> {
+        val library = currentLibrary()
+        val rows = library.history.allForSync()
+        if (rows.none { CoverUrls.normalize(it.cover).isBlank() }) return rows
+        val favCovers = library.favorites.list()
+            .mapNotNull { fav ->
+                CoverUrls.normalize(fav.cover).takeIf { it.isNotBlank() }?.let { fav.seriesId to it }
+            }
+            .toMap()
+        if (favCovers.isEmpty()) return rows
+        return rows.map { row ->
+            if (CoverUrls.normalize(row.cover).isBlank()) {
+                favCovers[row.seriesId]?.let { row.copy(cover = it) } ?: row
+            } else {
+                row
+            }
+        }
+    }
 
     suspend fun saveProgress(
         seriesId: String,
@@ -280,12 +297,17 @@ class ContentRepository internal constructor(
         forceCloudSync: Boolean = false,
     ) {
         // 接近片尾记为已看完本集，续播时由调用方决定切下一集；落盘仍保留真实进度。
-        val existing = currentLibrary().history.find(seriesId)
+        val library = currentLibrary()
+        val existing = library.history.find(seriesId)
         val total = episodeCount.coerceAtLeast(0).coerceAtLeast(existing?.episodeCount ?: 0)
+        val resolvedCover = CoverUrls.normalize(cover)
+            .ifBlank { cover }
+            .ifBlank { existing?.cover.orEmpty() }
+            .ifBlank { library.favorites.find(seriesId)?.cover.orEmpty() }
         val record = WatchHistoryEntity(
             seriesId = seriesId,
             seriesTitle = seriesTitle,
-            cover = CoverUrls.normalize(cover).ifBlank { cover },
+            cover = resolvedCover,
             episodeId = episodeId,
             episodeNumber = episodeNumber,
             positionMs = positionMs.coerceAtLeast(0L),
@@ -294,7 +316,7 @@ class ContentRepository internal constructor(
             source = source.name,
             episodeCount = total,
         )
-        currentLibrary().saveProgress(record)
+        library.saveProgress(record)
         onProgressSaved(record, total, forceCloudSync)
     }
 

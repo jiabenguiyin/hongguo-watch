@@ -338,14 +338,18 @@
                     android:id="@+id/playerTitle"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="2dp"
-                    android:layout_marginEnd="2dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:ellipsize="marquee"
                     android:focusable="true"
                     android:focusableInTouchMode="true"
                     android:marqueeRepeatLimit="marquee_forever"
                     android:minWidth="0dp"
+                    android:shadowColor="#CC000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="2"
                     android:singleLine="true"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta"
@@ -368,7 +372,7 @@
                     android:id="@+id/danmakuButton"
                     android:layout_width="32dp"
                     android:layout_height="32dp"
-                    android:layout_marginStart="1dp"
+                    android:layout_marginStart="2dp"
                     android:background="@drawable/bg_control_button"
                     android:clickable="true"
                     android:contentDescription="@string/cd_danmaku_toggle"
@@ -403,7 +407,7 @@
                     android:id="@+id/commentsButton"
                     android:layout_width="32dp"
                     android:layout_height="32dp"
-                    android:layout_marginStart="1dp"
+                    android:layout_marginStart="2dp"
                     android:background="@drawable/bg_control_button"
                     android:contentDescription="@string/cd_comments"
                     android:padding="6dp"
@@ -423,7 +427,7 @@
                     android:id="@+id/moreButton"
                     android:layout_width="32dp"
                     android:layout_height="32dp"
-                    android:layout_marginStart="1dp"
+                    android:layout_marginStart="2dp"
                     android:background="@drawable/bg_control_button"
                     android:contentDescription="@string/cd_more"
                     android:padding="6dp"
@@ -654,7 +658,8 @@
                 android:gravity="center"
                 android:text="@string/quality_sheet_title"
                 android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body" />
+                android:textSize="@dimen/watch_body"
+                android:textStyle="bold" />
 
             <!-- 两行排布（360/480/540 + 720/1080），保证手表小屏触控 ≥44dp -->
             <LinearLayout
@@ -807,7 +812,8 @@
                 android:gravity="center"
                 android:text="@string/aspect_sheet_title"
                 android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body" />
+                android:textSize="@dimen/watch_body"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -884,7 +890,8 @@
                 android:gravity="center"
                 android:text="@string/speed_sheet_title"
                 android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body" />
+                android:textSize="@dimen/watch_body"
+                android:textStyle="bold" />
 
             <!-- 两行排布，保证手表小屏触控 ≥40dp -->
             <LinearLayout

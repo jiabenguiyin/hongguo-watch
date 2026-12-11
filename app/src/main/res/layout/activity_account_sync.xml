@@ -33,7 +33,7 @@
             android:layout_marginStart="@dimen/watch_pad"
             android:layout_weight="1"
             android:text="@string/account_sync_title"
-            android:textColor="@color/accent"
+            android:textColor="@color/text_primary"
             android:textSize="@dimen/watch_title"
             android:textStyle="bold" />
 
@@ -126,7 +126,7 @@
                     android:background="@drawable/bg_top_tab_active"
                     android:clickable="true"
                     android:text="@string/account_sync_start"
-                    android:textColor="@color/bg"
+                    android:textColor="@color/text_primary"
                     android:textStyle="bold" />
 
                 <TextView
@@ -313,7 +313,7 @@
                     android:layout_weight="0"
                     android:background="@drawable/bg_top_tab_active"
                     android:text="@string/redfruit_sync_local"
-                    android:textColor="@color/bg"
+                    android:textColor="@color/text_primary"
                     android:textStyle="bold" />
 
                 <LinearLayout

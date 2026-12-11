@@ -215,6 +215,8 @@ class MainActivity : WatchDisplayActivity() {
         })
         binding.swipeRefresh.setColorSchemeResources(R.color.accent)
         binding.swipeRefresh.setProgressBackgroundColorSchemeResource(R.color.bg_elevated)
+        // 手表小屏适当拉大触发距离，避免列表轻微回拉或斜滑误触发下拉刷新
+        binding.swipeRefresh.setDistanceToTriggerSync(WatchUi.dp(this, 104f))
 
         binding.searchButton.setOnClickListener { runSearch() }
         binding.searchInput.setOnEditorActionListener { _, actionId, _ ->
@@ -243,7 +245,9 @@ class MainActivity : WatchDisplayActivity() {
         binding.navCategory.setOnClickListener { selectHomeNav(HomeNav.CATEGORY) }
         binding.navSearch.setOnClickListener { selectHomeNav(HomeNav.SEARCH) }
         binding.tabHome.setOnClickListener { showHome() }
-        binding.tabLibrary.setOnClickListener { showLibrary() }
+        binding.tabLibrary.setOnClickListener {
+            if (mode != Mode.LIBRARY) showLibrary()
+        }
         binding.tabSettings.setOnClickListener { showMine() }
         binding.segmentFavorites.setOnClickListener {
             showLibrary(segment = LibrarySegmentPolicy.Segment.FAVORITES)
@@ -329,7 +333,7 @@ class MainActivity : WatchDisplayActivity() {
                         val signature = state.favorites.hashCode().toString()
                         if (signature != lastCloudFavoritesSignature) {
                             lastCloudFavoritesSignature = signature
-                            loadFavoritesList(fromSwipe = false)
+                            loadFavoritesList(fromSwipe = false, preserveScroll = true)
                         }
                     }
                 }
@@ -455,7 +459,7 @@ class MainActivity : WatchDisplayActivity() {
             return
         }
         when (mode) {
-            Mode.LIBRARY -> showLibrary()
+            Mode.LIBRARY -> showLibrary(preserveScroll = true)
             Mode.HOME -> refreshHomeLayoutIfNeeded()
             Mode.MINE -> showMine()
         }
@@ -1369,7 +1373,7 @@ class MainActivity : WatchDisplayActivity() {
         binding.categoryScroll.setPadding(endPad, 0, endPad, 0)
         val padH = if (compact) WatchUi.dp(this, 8f) else resources.getDimensionPixelSize(R.dimen.watch_chip_pad_h)
         val padV = if (compact) WatchUi.dp(this, 5f) else resources.getDimensionPixelSize(R.dimen.watch_chip_pad_v)
-        val gap = WatchUi.dp(this, if (compact) 3f else 4f)
+        val gap = WatchUi.dp(this, if (compact) 5f else 6f)
         val textSp = if (compact) 10f else 11f
         val chipMinH = resources.getDimensionPixelSize(R.dimen.watch_chip_min_h)
         categoryChipViews = visibleChipCategories.map { cat ->
@@ -1587,7 +1591,7 @@ class MainActivity : WatchDisplayActivity() {
         val compact = WatchUi.isCompactWatch(this)
         val padH = if (compact) WatchUi.dp(this, 8f) else resources.getDimensionPixelSize(R.dimen.watch_chip_pad_h)
         val padV = if (compact) WatchUi.dp(this, 5f) else resources.getDimensionPixelSize(R.dimen.watch_chip_pad_v)
-        val gap = WatchUi.dp(this, if (compact) 3f else 4f)
+        val gap = WatchUi.dp(this, if (compact) 5f else 6f)
         val textSp = if (compact) 10f else 11f
         val chipMinH = resources.getDimensionPixelSize(R.dimen.watch_chip_min_h)
         chips.forEach { (id, label) ->
@@ -1638,9 +1642,11 @@ class MainActivity : WatchDisplayActivity() {
     private fun showLibrary(
         fromSwipe: Boolean = false,
         segment: LibrarySegmentPolicy.Segment = librarySegment,
+        preserveScroll: Boolean = false,
     ) {
         libraryRowSwipe.closeOpenRow()
         if (mode == Mode.HOME) captureHomeFeedMemory()
+        val switchingSegment = mode != Mode.LIBRARY || segment != librarySegment
         mode = Mode.LIBRARY
         if (segment != LibrarySegmentPolicy.Segment.OFFLINE) {
             offlineAdapter.closeSeries()
@@ -1665,9 +1671,12 @@ class MainActivity : WatchDisplayActivity() {
         highlightLibrarySegment(librarySegment)
         refreshFavoritesFilterRow()
         binding.brandTitle.text = getString(R.string.tab_library)
+        val keepScroll = preserveScroll && !fromSwipe && !switchingSegment
         lifecycleScope.launch {
+            val prevLayoutList = libraryLayoutList
             libraryLayoutList = container.settings.libraryLayoutListNow()
             if (mode != Mode.LIBRARY) return@launch
+            val effectiveKeepScroll = keepScroll && prevLayoutList == libraryLayoutList
             adapter.swipeActionsEnabled = libraryLayoutList && !libraryEditMode
             val poster = LibrarySegmentPolicy.usesPosterGrid(librarySegment, libraryLayoutList)
             when (librarySegment) {
@@ -1676,7 +1685,7 @@ class MainActivity : WatchDisplayActivity() {
                     binding.pageSubtitle.visibility =
                         if (libraryEditMode) View.GONE else View.VISIBLE
                     binding.pageSubtitle.text = getString(R.string.offline_subtitle)
-                    loadOfflineCacheList(fromSwipe)
+                    loadOfflineCacheList(fromSwipe, preserveScroll = effectiveKeepScroll)
                 }
                 LibrarySegmentPolicy.Segment.HISTORY -> {
                     binding.pageSubtitle.visibility =
@@ -1686,7 +1695,7 @@ class MainActivity : WatchDisplayActivity() {
                     binding.historyFilterChipScroll.visibility =
                         if (libraryEditMode) View.GONE else View.VISIBLE
                     useSeriesAdapter(posterGrid = poster)
-                    loadHistoryList(fromSwipe)
+                    loadHistoryList(fromSwipe, preserveScroll = effectiveKeepScroll)
                 }
                 LibrarySegmentPolicy.Segment.FAVORITES -> {
                     binding.historyFilterChipScroll.visibility = View.GONE
@@ -1694,9 +1703,28 @@ class MainActivity : WatchDisplayActivity() {
                         if (libraryLayoutList && !libraryEditMode) View.VISIBLE else View.GONE
                     binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
                     useSeriesAdapter(posterGrid = poster)
-                    loadFavoritesList(fromSwipe)
+                    loadFavoritesList(fromSwipe, preserveScroll = effectiveKeepScroll)
                 }
             }
+        }
+    }
+
+    private fun captureListScrollPosition(): Pair<Int, Int>? {
+        val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return null
+        val pos = lm.findFirstVisibleItemPosition()
+        if (pos == RecyclerView.NO_POSITION) return null
+        val top = lm.findViewByPosition(pos)?.top ?: 0
+        return pos to top
+    }
+
+    private fun restoreListScrollPosition(saved: Pair<Int, Int>?) {
+        if (saved == null) return
+        val (pos, offset) = saved
+        binding.seriesList.post {
+            val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return@post
+            val count = binding.seriesList.adapter?.itemCount ?: 0
+            if (count <= 0) return@post
+            lm.scrollToPositionWithOffset(pos.coerceIn(0, count - 1), offset)
         }
     }
 
@@ -1735,17 +1763,19 @@ class MainActivity : WatchDisplayActivity() {
             adapter.spanSizeFor(position, LIBRARY_POSTER_SPAN)
     }
 
-    private fun loadOfflineCacheList(fromSwipe: Boolean) {
+    private fun loadOfflineCacheList(fromSwipe: Boolean, preserveScroll: Boolean = false) {
+        val keepScroll = preserveScroll && !fromSwipe
+        val savedScroll = if (keepScroll) captureListScrollPosition() else null
         binding.emptyView.visibility = View.GONE
         applyListLoading(
             ListLoadingPolicy.choose(
                 swipeRefreshing = fromSwipe || binding.swipeRefresh.isRefreshing,
-                clearingList = true,
+                clearingList = !keepScroll,
                 hasVisibleContent = offlineAdapter.itemCount > 1 || adapter.itemCount > 0,
             ),
         )
         val token = beginListLoad(clearAdapter = false)
-        if (!offlineAdapter.isDrilledIn()) {
+        if (!keepScroll && !offlineAdapter.isDrilledIn()) {
             binding.seriesList.scrollToPosition(0)
         }
         listJob = lifecycleScope.launch {
@@ -1822,6 +1852,7 @@ class MainActivity : WatchDisplayActivity() {
                     offlineAdapter.selectionMode = canSelectGroups && libraryEditMode
                     offlineAdapter.selectedSeriesIds = librarySelectedIds
                     offlineAdapter.submit(summary, groups)
+                    if (keepScroll) restoreListScrollPosition(savedScroll)
                     // 空态写在列表头内，避免盖住占用进度
                     binding.emptyView.visibility = View.GONE
                 }
@@ -1996,20 +2027,22 @@ class MainActivity : WatchDisplayActivity() {
         return true
     }
 
-    private fun loadHistoryList(fromSwipe: Boolean) {
+    private fun loadHistoryList(fromSwipe: Boolean, preserveScroll: Boolean = false) {
+        val keepScroll = preserveScroll && !fromSwipe && adapter.itemCount > 0
+        val savedScroll = if (keepScroll) captureListScrollPosition() else null
         binding.emptyView.visibility = View.GONE
         applyListLoading(
             ListLoadingPolicy.choose(
                 swipeRefreshing = fromSwipe || binding.swipeRefresh.isRefreshing,
-                clearingList = true,
-                hasVisibleContent = false,
+                clearingList = !keepScroll,
+                hasVisibleContent = keepScroll,
             ),
         )
-        val token = beginListLoad(clearAdapter = true)
+        val token = beginListLoad(clearAdapter = !keepScroll)
         // 列表模式：「续」续播；点封面/标题进详情；长按删除。三列：封面进度条 + 最近在看 + 批量编辑。
         adapter.showResumeHint = libraryLayoutList
         adapter.selectionMode = libraryEditMode
-        binding.seriesList.scrollToPosition(0)
+        if (!keepScroll) binding.seriesList.scrollToPosition(0)
         listJob = lifecycleScope.launch {
             try {
                 val rawHistory = repo.allHistory()
@@ -2041,10 +2074,17 @@ class MainActivity : WatchDisplayActivity() {
                     ) {
                         return@launch
                     }
+                    val unchanged = keepScroll && rows == libraryItemSnapshot
                     libraryPosterSnapshot = emptyList()
                     libraryItemSnapshot = rows
-                    adapter.submit(rows)
-                    binding.seriesList.scrollToPosition(0)
+                    if (!unchanged) {
+                        adapter.submit(rows)
+                        if (keepScroll) {
+                            restoreListScrollPosition(savedScroll)
+                        } else {
+                            binding.seriesList.scrollToPosition(0)
+                        }
+                    }
                     binding.emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
                     binding.emptyView.text = historyEmptyText()
                     refreshLibraryEditChrome()
@@ -2059,6 +2099,7 @@ class MainActivity : WatchDisplayActivity() {
                             recentWatching = item.seriesId == newestId,
                         )
                     }
+                    val unchanged = keepScroll && posters == libraryPosterSnapshot
                     libraryPosterSnapshot = posters
                     // 「编辑」只留 chip 行，避免与标题行重复
                     val header = HomeRow.Header(
@@ -2070,8 +2111,14 @@ class MainActivity : WatchDisplayActivity() {
                     ) {
                         return@launch
                     }
-                    adapter.submit(listOf(header) + posters)
-                    binding.seriesList.scrollToPosition(0)
+                    if (!unchanged) {
+                        adapter.submit(listOf(header) + posters)
+                        if (keepScroll) {
+                            restoreListScrollPosition(savedScroll)
+                        } else {
+                            binding.seriesList.scrollToPosition(0)
+                        }
+                    }
                     binding.emptyView.visibility = if (posters.isEmpty()) View.VISIBLE else View.GONE
                     binding.emptyView.text = historyEmptyText()
                     refreshLibraryEditChrome()
@@ -2197,7 +2244,7 @@ class MainActivity : WatchDisplayActivity() {
                     if (mode == Mode.LIBRARY &&
                         librarySegment == LibrarySegmentPolicy.Segment.HISTORY
                     ) {
-                        loadHistoryList(fromSwipe = false)
+                        loadHistoryList(fromSwipe = false, preserveScroll = true)
                     }
                     Toast.makeText(
                         this@MainActivity,
@@ -2234,7 +2281,7 @@ class MainActivity : WatchDisplayActivity() {
                     if (mode == Mode.LIBRARY &&
                         librarySegment == LibrarySegmentPolicy.Segment.FAVORITES
                     ) {
-                        loadFavoritesList(fromSwipe = false)
+                        loadFavoritesList(fromSwipe = false, preserveScroll = true)
                     }
                     Toast.makeText(
                         this@MainActivity,
@@ -2275,21 +2322,26 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun loadFavoritesList(fromSwipe: Boolean) {
+    private fun loadFavoritesList(fromSwipe: Boolean, preserveScroll: Boolean = false) {
+        val keepScroll = preserveScroll && !fromSwipe && adapter.itemCount > 0
+        val savedScroll = if (keepScroll) captureListScrollPosition() else null
         binding.emptyView.visibility = View.GONE
         applyListLoading(
             ListLoadingPolicy.choose(
                 swipeRefreshing = fromSwipe || binding.swipeRefresh.isRefreshing,
-                clearingList = true,
-                hasVisibleContent = false,
+                clearingList = !keepScroll,
+                hasVisibleContent = keepScroll,
             ),
         )
-        val token = beginListLoad(clearAdapter = true)
+        val token = beginListLoad(clearAdapter = !keepScroll)
         adapter.showResumeHint = false
         adapter.selectionMode = libraryEditMode
-        binding.seriesList.scrollToPosition(0)
+        if (!keepScroll) binding.seriesList.scrollToPosition(0)
         listJob = lifecycleScope.launch {
             try {
+                container.redfruitAccount.status.value.favorites?.let { cloudFavs ->
+                    lastCloudFavoritesSignature = cloudFavs.hashCode().toString()
+                }
                 val favorites = container.redfruitAccount.libraryFavorites()
                     .filter { matchesLibrarySearch(it.seriesTitle) }
                 if (token != listGeneration || mode != Mode.LIBRARY ||
@@ -2314,10 +2366,17 @@ class MainActivity : WatchDisplayActivity() {
                     ) {
                         return@launch
                     }
+                    val unchanged = keepScroll && rows == libraryItemSnapshot
                     libraryPosterSnapshot = emptyList()
                     libraryItemSnapshot = rows
-                    adapter.submit(rows)
-                    binding.seriesList.scrollToPosition(0)
+                    if (!unchanged) {
+                        adapter.submit(rows)
+                        if (keepScroll) {
+                            restoreListScrollPosition(savedScroll)
+                        } else {
+                            binding.seriesList.scrollToPosition(0)
+                        }
+                    }
                     binding.emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
                     binding.emptyView.text = libraryEmptyText(R.string.empty_favorites)
                     refreshLibraryEditChrome()
@@ -2331,6 +2390,7 @@ class MainActivity : WatchDisplayActivity() {
                             selected = fav.seriesId in librarySelectedIds,
                         )
                     }
+                    val unchanged = keepScroll && posters == libraryPosterSnapshot
                     libraryPosterSnapshot = posters
                     // 「编辑」只留 chip 行，避免与标题行重复（对齐历史）
                     val header = HomeRow.Header(
@@ -2342,8 +2402,14 @@ class MainActivity : WatchDisplayActivity() {
                     ) {
                         return@launch
                     }
-                    adapter.submit(listOf(header) + posters)
-                    binding.seriesList.scrollToPosition(0)
+                    if (!unchanged) {
+                        adapter.submit(listOf(header) + posters)
+                        if (keepScroll) {
+                            restoreListScrollPosition(savedScroll)
+                        } else {
+                            binding.seriesList.scrollToPosition(0)
+                        }
+                    }
                     binding.emptyView.visibility = if (posters.isEmpty()) View.VISIBLE else View.GONE
                     binding.emptyView.text = libraryEmptyText(R.string.empty_favorites)
                     refreshLibraryEditChrome()
@@ -2560,7 +2626,7 @@ class MainActivity : WatchDisplayActivity() {
                     binding.pageSubtitle.visibility =
                         if (libraryLayoutList) View.VISIBLE else View.GONE
                     binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
-                    loadFavoritesList(fromSwipe = false)
+                    loadFavoritesList(fromSwipe = false, preserveScroll = true)
                 }
                 LibrarySegmentPolicy.Segment.HISTORY -> {
                     binding.historyFilterChipScroll.visibility = View.VISIBLE
@@ -2568,11 +2634,11 @@ class MainActivity : WatchDisplayActivity() {
                     binding.pageSubtitle.visibility =
                         if (libraryLayoutList) View.VISIBLE else View.GONE
                     binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
-                    loadHistoryList(fromSwipe = false)
+                    loadHistoryList(fromSwipe = false, preserveScroll = true)
                 }
                 LibrarySegmentPolicy.Segment.OFFLINE -> {
                     binding.pageSubtitle.visibility = View.VISIBLE
-                    loadOfflineCacheList(fromSwipe = false)
+                    loadOfflineCacheList(fromSwipe = false, preserveScroll = true)
                 }
             }
         }

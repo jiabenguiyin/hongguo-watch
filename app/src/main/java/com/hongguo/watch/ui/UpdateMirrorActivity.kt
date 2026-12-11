@@ -38,6 +38,7 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
     private var speedSort = true
     private var statusMessage: Int? = null
     private var testProgress: String? = null
+    private val liveResults = LinkedHashMap<String, UpdateMirrorSpeedTest.Result>()
 
     private data class Measurement(
         val network: Network,
@@ -144,17 +145,27 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
             UpdateMirrorSpeedTest.Profile.METERED
         }
         statusMessage = null
+        liveResults.clear()
         val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val results = UpdateMirrorSpeedTest.measure(current.network, target, profile) { completed, total ->
-                    if (!current.isCurrent || (profile == UpdateMirrorSpeedTest.Profile.WIFI && !current.isUnmeteredWifi)) {
-                        statusMessage = R.string.update_mirror_test_network_changed
-                        cancel()
-                    } else {
-                        testProgress = getString(R.string.update_mirror_test_progress_count, completed, total)
-                        binding.mirrorSummary.text = testProgress
-                    }
-                }
+                val results = UpdateMirrorSpeedTest.measure(
+                    network = current.network,
+                    target = target,
+                    profile = profile,
+                    onProgress = { completed, total ->
+                        if (!current.isCurrent || (profile == UpdateMirrorSpeedTest.Profile.WIFI && !current.isUnmeteredWifi)) {
+                            statusMessage = R.string.update_mirror_test_network_changed
+                            cancel()
+                        } else {
+                            testProgress = getString(R.string.update_mirror_test_progress_count, completed, total)
+                            binding.mirrorSummary.text = testProgress
+                        }
+                    },
+                    onResult = { nodeResult ->
+                        liveResults[nodeResult.base] = nodeResult
+                        render()
+                    },
+                )
                 if (!current.isCurrent) {
                     statusMessage = R.string.update_mirror_test_network_changed
                     return@launch
@@ -171,6 +182,7 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
             } finally {
                 testJob = null
                 testProgress = null
+                liveResults.clear()
                 render()
             }
         }
@@ -245,7 +257,7 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
             else -> getText(R.string.update_mirror_test_pending)
         }
 
-        val results = snapshot?.results.orEmpty()
+        val results = if (running) liveResults else snapshot?.results.orEmpty()
         val sorted = nodes.sortedBy { node ->
             val measurement = results[node.base]
             if (speedSort) measurement?.elapsedMs ?: Long.MAX_VALUE

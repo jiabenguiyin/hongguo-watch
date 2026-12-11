@@ -35,7 +35,7 @@
             android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:text="@string/time_lock_title"
-            android:textColor="@color/accent"
+            android:textColor="@color/text_primary"
             android:textSize="@dimen/watch_title"
             android:textStyle="bold" />
 
@@ -65,21 +65,27 @@
 
             <LinearLayout style="@style/Widget.HongguoWatch.SettingsGroup">
 
-                <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
 
-                    <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
-                        android:src="@drawable/ic_lock" />
+                    <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
 
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/timeLockSwitch"
-                        style="@style/Widget.HongguoWatch.SettingsSwitch"
-                        android:text="@string/time_lock_label" />
+                        <ImageView
+                            style="@style/Widget.HongguoWatch.SettingsIcon"
+                            android:src="@drawable/ic_lock" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/timeLockSwitch"
+                            style="@style/Widget.HongguoWatch.SettingsSwitch"
+                            android:text="@string/time_lock_label" />
+                    </LinearLayout>
+
+                    <TextView
+                        style="@style/Widget.HongguoWatch.SettingsHint"
+                        android:text="@string/time_lock_hint" />
                 </LinearLayout>
-
-                <TextView
-                    style="@style/Widget.HongguoWatch.SettingsHint"
-                    android:text="@string/time_lock_hint" />
 
                 <LinearLayout
                     android:id="@+id/dailyLimitButton"
@@ -121,7 +127,7 @@
 
                     <TextView
                         style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:layout_marginStart="40dp"
+                        android:layout_marginStart="26dp"
                         android:text="@string/time_lock_rest_interval" />
 
                     <TextView
@@ -150,7 +156,7 @@
 
                     <TextView
                         style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:layout_marginStart="40dp"
+                        android:layout_marginStart="26dp"
                         android:text="@string/time_lock_sleep_time" />
 
                     <TextView

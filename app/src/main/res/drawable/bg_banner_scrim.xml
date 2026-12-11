@@ -3,6 +3,8 @@
     android:shape="rectangle">
     <gradient
         android:angle="270"
-        android:endColor="@color/banner_scrim_end"
-        android:startColor="@color/banner_scrim_start" />
+        android:centerColor="#59000000"
+        android:centerY="0.52"
+        android:endColor="#EB000000"
+        android:startColor="#00000000" />
 </shape>

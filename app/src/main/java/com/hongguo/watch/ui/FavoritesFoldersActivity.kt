@@ -83,6 +83,7 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         binding.folderList.adapter = folderAdapter
         binding.backButton.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         binding.swipeRefresh.setColorSchemeResources(R.color.accent)
+        binding.swipeRefresh.setDistanceToTriggerSync(WatchUi.dp(this, 104f))
         binding.swipeRefresh.setOnRefreshListener { reload(fromSwipe = true) }
         binding.createButton.setOnClickListener { onCreateClicked() }
         binding.emptyAction.setOnClickListener { onEmptyAction() }

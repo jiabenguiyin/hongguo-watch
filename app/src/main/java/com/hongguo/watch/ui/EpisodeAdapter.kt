@@ -89,12 +89,6 @@ class EpisodeAdapter(
             binding.episodeNumber.text = episode.number.toString()
             binding.episodeNumber.isSelected = playing
             when {
-                checked -> {
-                    binding.episodeNumber.setBackgroundResource(R.drawable.bg_episode_download_selected)
-                    binding.episodeNumber.setTextColor(
-                        ContextCompat.getColor(binding.root.context, R.color.text_primary),
-                    )
-                }
                 playing -> {
                     binding.episodeNumber.setBackgroundResource(R.drawable.bg_episode_cell)
                     binding.episodeNumber.setTextColor(
@@ -103,6 +97,12 @@ class EpisodeAdapter(
                 }
                 cache == EpisodeCacheUi.READY -> {
                     binding.episodeNumber.setBackgroundResource(R.drawable.bg_episode_cached)
+                    binding.episodeNumber.setTextColor(
+                        ContextCompat.getColor(binding.root.context, R.color.text_primary),
+                    )
+                }
+                checked || cache == EpisodeCacheUi.CACHING -> {
+                    binding.episodeNumber.setBackgroundResource(R.drawable.bg_episode_download_selected)
                     binding.episodeNumber.setTextColor(
                         ContextCompat.getColor(binding.root.context, R.color.text_primary),
                     )

@@ -11,8 +11,8 @@
 [![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84)](#设备要求)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
-红果终端（hongguo-watch）是一款面向安卓手表与小屏 Android 设备的非官方红果短剧手表客户端，支持圆屏、方屏手表追剧、离线下载、弹幕、分集评论与账号历史续播。  
-Lightweight short-drama player for Android watches and small-screen devices.
+红果终端（hongguo-watch）是一款面向安卓手表与小屏 Android 设备的开源非官方**红果短剧手表版**客户端，支持圆屏 / 方屏手表看红果短剧与漫剧、**ByteVC2 低清（≤720p）流畅播放**、5 档清晰度切换、离线下载、弹幕评论与红果账号云端续播。<br>
+Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Android watches & small-screen devices, featuring ByteVC2 (≤720p) playback, 5 quality tiers, offline cache, danmaku, and cloud sync.
 
 **[项目官网](https://jiabenguiyin.github.io/hongguo-watch/)** · **[红果终端 APK 下载（最新版）](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)** · [安装指南](docs/install.md) · [更新记录](https://github.com/jiabenguiyin/hongguo-watch/releases) · [问题反馈](https://github.com/jiabenguiyin/hongguo-watch/issues/new/choose)
 
@@ -20,19 +20,25 @@ Lightweight short-drama player for Android watches and small-screen devices.
 
 ---
 
+## 实机界面预览
+
+| 首页推荐 | 详情与选集 | 全屏播放与弹幕 | 手表设置 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/images/preview-home.png" alt="红果短剧手表版首页推荐" width="180" /> | <img src="docs/images/preview-detail.png" alt="红果短剧手表版详情选集" width="180" /> | <img src="docs/images/preview-player.png" alt="红果短剧手表版播放与弹幕" width="180" /> | <img src="docs/images/preview-settings.png" alt="红果短剧手表版设置页" width="180" /> |
+
 ## 手表看红果短剧：功能亮点
 
 | 小屏追剧 | 播放体验 |
 | --- | --- |
-| 推荐 Banner 轮播、榜单、分类、搜索 | Media3 / IJK + FFmpeg 双内核 |
-| 分集选择、长剧分段选集、自动下一集 | 软解 / 硬解选择、双击播停 |
-| 库（收藏 / 观看历史）、断点续播 | 适应/铺满/拉伸、双指缩放与放大后拖动、横竖屏、防误触锁定 |
+| 推荐 Banner 轮播、榜单、分类、搜索 | Media3 / IJK + FFmpeg 双内核，**ARM64 支持 ByteVC2 低清（≤720p）软解** |
+| 分集选择、长剧分段选集、自动下一集 | **360p / 480p / 540p / 720p / 1080p 五档清晰度**、软解/硬解选择、双击播停 |
+| 库（收藏 / 观看历史）、断点续播、单行左滑删除 | 适应/铺满/拉伸、双指缩放与放大后拖动、横竖屏、防误触锁定 |
 | 条件满足时自动接续下一季 | 0.75–2 倍速、长按临时 2x、进度 / 亮度 / 音量手势 |
-| 圆屏与大圆角方屏适配 | 应用内检查更新、诊断反馈 |
+| 圆屏与大圆角方屏适配 | 应用内检查更新、**17 节点内置镜像并发测速选优**、诊断反馈 |
 | 「我的」红果账号：扫码 / 手机号登录 | 查看云端观看历史与收藏，支持续播和打开详情 |
-| 库页面管理收藏、历史与离线下载 | 详情页多选分集 / 全季下载，离线内容管理 |
-| 显示设置：界面缩放、字体大小及安全边距 | 首页、库、我的统一圆角底栏 |
-| 云端收藏夹管理、离线分集管理 | 只读时间轴弹幕、分集评论、每日使用时长限制 |
+| 库页面管理收藏、历史与离线下载 | 详情页多选分集 / 分段 / 全季下载，单集下完实时绿框反馈 |
+| 显示设置：界面缩放、字体大小及安全边距 | 首页、库、我的统一圆角胶囊底栏 |
+| 云端收藏夹管理、离线分集管理 | 只读时间轴弹幕（含表情贴图）、分集评论、每日使用时长限制 |
 
 ## 红果账号与本机记录
 
@@ -51,7 +57,7 @@ Lightweight short-drama player for Android watches and small-screen devices.
 - Android 7.0（API 24）或以上，支持 ARM32 / ARM64。
 - 面向可以侧载 APK 的安卓手表及小屏设备；非独立 Wear OS 专用应用。
 - 自动内核：手表 / 脆弱 SoC 优先 IJK + FFmpeg，其他设备默认 Media3。
-- 默认清晰度请求上限 480p；支持手动选择 720p / 1080p。低内存脆弱设备可能限制有效请求上限，实际画质取决于片源。
+- 默认清晰度上限 480p；播放器与设置均支持 **360p / 480p / 540p / 720p / 1080p** 全部 5 档手动选择；ARM64 手表原生支持低清档（≤720p）ByteVC2 软解播放与离线下载，减少发烫卡顿。
 - 不保证全部机型、封闭式手表系统或视频编码均可兼容。极低内存设备可能启动闪退；Android 4 等旧系统不在本仓正式版本支持范围内。
 
 ## 常见问题与交流

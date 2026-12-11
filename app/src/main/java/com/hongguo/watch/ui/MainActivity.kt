@@ -1,14 +1,10 @@
 package com.hongguo.watch.ui
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.util.TypedValue
-import android.view.GestureDetector
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
@@ -43,7 +39,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 class MainActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityMainBinding
@@ -51,6 +46,7 @@ class MainActivity : WatchDisplayActivity() {
     private lateinit var toolbarClock: WatchToolbarClock
     private lateinit var adapter: SeriesListAdapter
     private lateinit var offlineAdapter: OfflineCacheAdapter
+    private lateinit var libraryRowSwipe: SwipeRevealTouchListener
     private var mode = Mode.HOME
     private var librarySegment = LibrarySegmentPolicy.Segment.FAVORITES
     private var homeNav = HomeNav.RECOMMEND
@@ -95,7 +91,6 @@ class MainActivity : WatchDisplayActivity() {
     /** 搜索发现品类芯片：全部 / 短剧 / 漫剧 / 爱情 / 古装。 */
     private var searchChipId: String = SEARCH_CHIP_ALL
     private var hotBatchOffset: Int = 0
-    private lateinit var librarySegmentGesture: GestureDetector
     /** 首页+库布局：true=列表模式；false=三列模式（默认）。键 library_layout_classic。 */
     private var libraryLayoutList = false
 
@@ -105,6 +100,7 @@ class MainActivity : WatchDisplayActivity() {
     private var libraryEditMode = false
     private val librarySelectedIds = linkedSetOf<String>()
     private var libraryPosterSnapshot: List<HomeRow.Poster> = emptyList()
+    private var libraryItemSnapshot: List<HomeRow.Item> = emptyList()
     /** 库内搜索（顶栏时钟左侧放大镜）。 */
     private var librarySearchOpen = false
     private var librarySearchQuery = ""
@@ -144,9 +140,13 @@ class MainActivity : WatchDisplayActivity() {
             onItemLongClick = { series ->
                 when {
                     mode == Mode.LIBRARY &&
-                        librarySegment == LibrarySegmentPolicy.Segment.HISTORY &&
+                        librarySegmentSupportsBatchEdit() &&
                         libraryLayoutList -> {
-                        confirmDeleteHistoryItem(series)
+                        if (libraryEditMode) {
+                            toggleLibrarySelection(series.id)
+                        } else {
+                            enterLibraryEditMode(preselect = series.id)
+                        }
                         true
                     }
                     mode == Mode.LIBRARY &&
@@ -159,6 +159,7 @@ class MainActivity : WatchDisplayActivity() {
                     else -> false
                 }
             },
+            onItemSwipeDelete = { series -> handleLibrarySwipeDelete(series) },
             onSelectionToggle = { series -> toggleLibrarySelection(series.id) },
             onLoadingFooterClick = { retryFeedLoadMore() },
         ) { series ->
@@ -178,19 +179,40 @@ class MainActivity : WatchDisplayActivity() {
             onDeleteEpisode = { confirmDeleteOfflineEntry(it) },
             onDeleteSeries = { confirmDeleteOfflineSeries(it) },
             onClearAll = { confirmClearOfflineCache() },
+            onLongPressSeries = { group ->
+                if (mode != Mode.LIBRARY ||
+                    librarySegment != LibrarySegmentPolicy.Segment.OFFLINE ||
+                    !libraryLayoutList
+                ) {
+                    false
+                } else {
+                    if (libraryEditMode) {
+                        toggleLibrarySelection(group.seriesId)
+                    } else {
+                        enterLibraryEditMode(preselect = group.seriesId)
+                    }
+                    true
+                }
+            },
+            onLongPressEpisode = { entry ->
+                confirmDeleteOfflineEntry(entry)
+                true
+            },
+            onSelectionToggleSeries = { group -> toggleLibrarySelection(group.seriesId) },
         )
         binding.seriesList.layoutManager = LinearLayoutManager(this)
         binding.seriesList.adapter = adapter
         binding.seriesList.itemAnimator = null
+        libraryRowSwipe = SwipeRevealTouchListener(binding.seriesList)
+        binding.seriesList.addOnItemTouchListener(libraryRowSwipe)
         binding.seriesList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dy != 0) libraryRowSwipe.closeOpenRow(animate = false)
                 if (dy <= 0) return
                 // 禁止在 scroll callback 里直接 notify（RecyclerView IllegalState）
                 recyclerView.post { maybeLoadMoreFeed() }
             }
         })
-        setupLibrarySegmentSwipe()
-
         binding.swipeRefresh.setColorSchemeResources(R.color.accent)
         binding.swipeRefresh.setProgressBackgroundColorSchemeResource(R.color.bg_elevated)
 
@@ -550,9 +572,11 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun showHome(forceReload: Boolean = false, fromSwipe: Boolean = false) {
+        libraryRowSwipe.closeOpenRow()
         val switchingToHome = mode != Mode.HOME
         mode = Mode.HOME
         exitLibraryEditMode(reload = false)
+        adapter.swipeActionsEnabled = false
         binding.librarySearchToggle.visibility = View.GONE
         binding.librarySearchRow.visibility = View.GONE
         binding.historyFilterChipScroll.visibility = View.GONE
@@ -754,9 +778,11 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun showMine() {
+        libraryRowSwipe.closeOpenRow()
         if (mode == Mode.HOME) captureHomeFeedMemory()
         mode = Mode.MINE
         exitLibraryEditMode(reload = false)
+        adapter.swipeActionsEnabled = false
         beginListLoad(clearAdapter = false)
         highlightBottomTabs(mine = true)
         hideKeyboard()
@@ -1613,6 +1639,7 @@ class MainActivity : WatchDisplayActivity() {
         fromSwipe: Boolean = false,
         segment: LibrarySegmentPolicy.Segment = librarySegment,
     ) {
+        libraryRowSwipe.closeOpenRow()
         if (mode == Mode.HOME) captureHomeFeedMemory()
         mode = Mode.LIBRARY
         if (segment != LibrarySegmentPolicy.Segment.OFFLINE) {
@@ -1641,6 +1668,7 @@ class MainActivity : WatchDisplayActivity() {
         lifecycleScope.launch {
             libraryLayoutList = container.settings.libraryLayoutListNow()
             if (mode != Mode.LIBRARY) return@launch
+            adapter.swipeActionsEnabled = libraryLayoutList && !libraryEditMode
             val poster = LibrarySegmentPolicy.usesPosterGrid(librarySegment, libraryLayoutList)
             when (librarySegment) {
                 LibrarySegmentPolicy.Segment.OFFLINE -> {
@@ -1651,7 +1679,9 @@ class MainActivity : WatchDisplayActivity() {
                     loadOfflineCacheList(fromSwipe)
                 }
                 LibrarySegmentPolicy.Segment.HISTORY -> {
-                    binding.pageSubtitle.visibility = View.GONE
+                    binding.pageSubtitle.visibility =
+                        if (libraryLayoutList && !libraryEditMode) View.VISIBLE else View.GONE
+                    binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
                     refreshHistoryFilterChips()
                     binding.historyFilterChipScroll.visibility =
                         if (libraryEditMode) View.GONE else View.VISIBLE
@@ -1660,7 +1690,9 @@ class MainActivity : WatchDisplayActivity() {
                 }
                 LibrarySegmentPolicy.Segment.FAVORITES -> {
                     binding.historyFilterChipScroll.visibility = View.GONE
-                    binding.pageSubtitle.visibility = View.GONE
+                    binding.pageSubtitle.visibility =
+                        if (libraryLayoutList && !libraryEditMode) View.VISIBLE else View.GONE
+                    binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
                     useSeriesAdapter(posterGrid = poster)
                     loadFavoritesList(fromSwipe)
                 }
@@ -1732,6 +1764,8 @@ class MainActivity : WatchDisplayActivity() {
                 if (usePoster) {
                     // 三列：与历史/收藏同一套勾选批量编辑（封面勾选，底栏删除，不盖红「删除」字）
                     adapter.selectionMode = libraryEditMode
+                    offlineAdapter.selectionMode = false
+                    libraryItemSnapshot = emptyList()
                     val coverById = buildMap {
                         repo.favorites().forEach { put(it.seriesId, it.cover) }
                         repo.recentHistory().forEach {
@@ -1778,9 +1812,15 @@ class MainActivity : WatchDisplayActivity() {
                     binding.emptyView.text = libraryEmptyText(R.string.offline_empty)
                     refreshLibraryEditChrome()
                 } else {
-                    if (libraryEditMode) exitLibraryEditMode(reload = false)
+                    val canSelectGroups = libraryLayoutList && !drilled
+                    if (libraryEditMode && !canSelectGroups) {
+                        exitLibraryEditMode(reload = false)
+                    }
                     libraryPosterSnapshot = emptyList()
+                    libraryItemSnapshot = emptyList()
                     useOfflineAdapter()
+                    offlineAdapter.selectionMode = canSelectGroups && libraryEditMode
+                    offlineAdapter.selectedSeriesIds = librarySelectedIds
                     offlineAdapter.submit(summary, groups)
                     // 空态写在列表头内，避免盖住占用进度
                     binding.emptyView.visibility = View.GONE
@@ -1968,7 +2008,7 @@ class MainActivity : WatchDisplayActivity() {
         val token = beginListLoad(clearAdapter = true)
         // 列表模式：「续」续播；点封面/标题进详情；长按删除。三列：封面进度条 + 最近在看 + 批量编辑。
         adapter.showResumeHint = libraryLayoutList
-        adapter.selectionMode = libraryEditMode && !libraryLayoutList
+        adapter.selectionMode = libraryEditMode
         binding.seriesList.scrollToPosition(0)
         listJob = lifecycleScope.launch {
             try {
@@ -1992,7 +2032,9 @@ class MainActivity : WatchDisplayActivity() {
                 }
                 if (libraryLayoutList) {
                     val rows = history.map { item ->
-                        historyClassicRow(item, totalById[item.seriesId])
+                        historyClassicRow(item, totalById[item.seriesId]).copy(
+                            selected = item.seriesId in librarySelectedIds,
+                        )
                     }
                     if (token != listGeneration || mode != Mode.LIBRARY ||
                         librarySegment != LibrarySegmentPolicy.Segment.HISTORY
@@ -2000,11 +2042,14 @@ class MainActivity : WatchDisplayActivity() {
                         return@launch
                     }
                     libraryPosterSnapshot = emptyList()
+                    libraryItemSnapshot = rows
                     adapter.submit(rows)
                     binding.seriesList.scrollToPosition(0)
                     binding.emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
                     binding.emptyView.text = historyEmptyText()
+                    refreshLibraryEditChrome()
                 } else {
+                    libraryItemSnapshot = emptyList()
                     val newestId = history.firstOrNull()?.seriesId
                     val posters = history.map { item ->
                         historyPosterRow(
@@ -2166,6 +2211,43 @@ class MainActivity : WatchDisplayActivity() {
         showWatchDialog(dialog)
     }
 
+    private fun handleLibrarySwipeDelete(series: Series) {
+        if (mode != Mode.LIBRARY || !libraryLayoutList || libraryEditMode) return
+        when (librarySegment) {
+            LibrarySegmentPolicy.Segment.FAVORITES -> confirmRemoveFavoriteItem(series)
+            LibrarySegmentPolicy.Segment.HISTORY -> confirmDeleteHistoryItem(series)
+            LibrarySegmentPolicy.Segment.OFFLINE -> {
+                offlineGroupsSnapshot.firstOrNull { it.seriesId == series.id }
+                    ?.let(::confirmDeleteOfflineSeries)
+            }
+        }
+    }
+
+    private fun confirmRemoveFavoriteItem(series: Series) {
+        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
+            .setTitle(R.string.favorite_remove_confirm_title)
+            .setMessage(getString(R.string.favorite_remove_confirm_body, series.title))
+            .setPositiveButton(R.string.favorite_remove_action) { _, _ ->
+                lifecycleScope.launch {
+                    repo.removeFavorite(series.id)
+                    container.chaseUpdates.clear(series.id)
+                    if (mode == Mode.LIBRARY &&
+                        librarySegment == LibrarySegmentPolicy.Segment.FAVORITES
+                    ) {
+                        loadFavoritesList(fromSwipe = false)
+                    }
+                    Toast.makeText(
+                        this@MainActivity,
+                        R.string.favorite_removed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            .setNegativeButton(R.string.update_cancel, null)
+            .create()
+        showWatchDialog(dialog)
+    }
+
     /** 历史行 ♡：一键收藏/取消，不打断续播入口。总集数走详情接口，不用进度集号。 */
     private fun toggleHistoryFavorite(series: Series, @Suppress("UNUSED_PARAMETER") currentlyFavorited: Boolean) {
         if (mode != Mode.LIBRARY || librarySegment != LibrarySegmentPolicy.Segment.HISTORY) return
@@ -2204,7 +2286,7 @@ class MainActivity : WatchDisplayActivity() {
         )
         val token = beginListLoad(clearAdapter = true)
         adapter.showResumeHint = false
-        adapter.selectionMode = libraryEditMode && !libraryLayoutList
+        adapter.selectionMode = libraryEditMode
         binding.seriesList.scrollToPosition(0)
         listJob = lifecycleScope.launch {
             try {
@@ -2223,7 +2305,9 @@ class MainActivity : WatchDisplayActivity() {
                 val chaseIds = emptySet<String>()
                 if (libraryLayoutList) {
                     val rows = favorites.map { fav ->
-                        favoriteClassicRow(fav, historyMap[fav.seriesId])
+                        favoriteClassicRow(fav, historyMap[fav.seriesId]).copy(
+                            selected = fav.seriesId in librarySelectedIds,
+                        )
                     }
                     if (token != listGeneration || mode != Mode.LIBRARY ||
                         librarySegment != LibrarySegmentPolicy.Segment.FAVORITES
@@ -2231,11 +2315,14 @@ class MainActivity : WatchDisplayActivity() {
                         return@launch
                     }
                     libraryPosterSnapshot = emptyList()
+                    libraryItemSnapshot = rows
                     adapter.submit(rows)
                     binding.seriesList.scrollToPosition(0)
                     binding.emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
                     binding.emptyView.text = libraryEmptyText(R.string.empty_favorites)
+                    refreshLibraryEditChrome()
                 } else {
+                    libraryItemSnapshot = emptyList()
                     val posters = favorites.map { fav ->
                         favoritePosterRow(
                             fav = fav,
@@ -2425,7 +2512,6 @@ class MainActivity : WatchDisplayActivity() {
             librarySegment == LibrarySegmentPolicy.Segment.OFFLINE
 
     private fun enterLibraryEditMode(preselect: String? = null) {
-        if (libraryLayoutList) return
         if (!librarySegmentSupportsBatchEdit()) return
         // 离线钻入分集时是列表，不进三列勾选态
         if (librarySegment == LibrarySegmentPolicy.Segment.OFFLINE &&
@@ -2436,15 +2522,22 @@ class MainActivity : WatchDisplayActivity() {
         libraryEditMode = true
         librarySelectedIds.clear()
         if (!preselect.isNullOrBlank()) librarySelectedIds += preselect
-        adapter.selectionMode = true
+        adapter.selectionMode = !libraryLayoutList ||
+            librarySegment != LibrarySegmentPolicy.Segment.OFFLINE
+        adapter.swipeActionsEnabled = false
+        offlineAdapter.selectionMode =
+            libraryLayoutList &&
+                librarySegment == LibrarySegmentPolicy.Segment.OFFLINE &&
+                !offlineAdapter.isDrilledIn()
+        offlineAdapter.selectedSeriesIds = librarySelectedIds
         when (librarySegment) {
             LibrarySegmentPolicy.Segment.HISTORY ->
                 binding.historyFilterChipScroll.visibility = View.GONE
             LibrarySegmentPolicy.Segment.FAVORITES ->
                 binding.favoritesFilterRow.visibility = View.GONE
-            LibrarySegmentPolicy.Segment.OFFLINE ->
-                binding.pageSubtitle.visibility = View.GONE
+            LibrarySegmentPolicy.Segment.OFFLINE -> Unit
         }
+        binding.pageSubtitle.visibility = View.GONE
         refreshLibraryEditChrome()
         submitLibrarySelectionRows()
     }
@@ -2455,17 +2548,26 @@ class MainActivity : WatchDisplayActivity() {
         libraryEditMode = false
         librarySelectedIds.clear()
         adapter.selectionMode = false
+        offlineAdapter.selectionMode = false
+        offlineAdapter.selectedSeriesIds = emptySet()
+        adapter.swipeActionsEnabled = mode == Mode.LIBRARY && libraryLayoutList
         binding.libraryEditBar.visibility = View.GONE
         binding.libraryDeleteBar.visibility = View.GONE
         if (wasEditing && reload && mode == Mode.LIBRARY) {
             when (segment) {
                 LibrarySegmentPolicy.Segment.FAVORITES -> {
                     refreshFavoritesFilterRow()
+                    binding.pageSubtitle.visibility =
+                        if (libraryLayoutList) View.VISIBLE else View.GONE
+                    binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
                     loadFavoritesList(fromSwipe = false)
                 }
                 LibrarySegmentPolicy.Segment.HISTORY -> {
                     binding.historyFilterChipScroll.visibility = View.VISIBLE
                     refreshHistoryFilterChips()
+                    binding.pageSubtitle.visibility =
+                        if (libraryLayoutList) View.VISIBLE else View.GONE
+                    binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
                     loadHistoryList(fromSwipe = false)
                 }
                 LibrarySegmentPolicy.Segment.OFFLINE -> {
@@ -2477,7 +2579,7 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun refreshLibraryEditChrome() {
-        if (!libraryEditMode || libraryLayoutList || !librarySegmentSupportsBatchEdit()) {
+        if (!libraryEditMode || !librarySegmentSupportsBatchEdit()) {
             binding.libraryEditBar.visibility = View.GONE
             binding.libraryDeleteBar.visibility = View.GONE
             return
@@ -2486,7 +2588,7 @@ class MainActivity : WatchDisplayActivity() {
         binding.libraryDeleteBar.visibility = View.VISIBLE
         val n = librarySelectedIds.size
         binding.librarySelectedCount.text = getString(R.string.library_selected_count, n)
-        val allIds = libraryPosterSnapshot.map { it.series.id }.toSet()
+        val allIds = selectableLibraryIds()
         val allSelected = allIds.isNotEmpty() && librarySelectedIds.containsAll(allIds)
         binding.librarySelectAll.text = getString(
             if (allSelected) R.string.library_deselect_all else R.string.library_select_all,
@@ -2505,7 +2607,7 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun toggleSelectAllLibrary() {
         if (!libraryEditMode) return
-        val allIds = libraryPosterSnapshot.map { it.series.id }
+        val allIds = selectableLibraryIds().toList()
         if (librarySelectedIds.containsAll(allIds) && allIds.isNotEmpty()) {
             librarySelectedIds.clear()
         } else {
@@ -2516,7 +2618,25 @@ class MainActivity : WatchDisplayActivity() {
         refreshLibraryEditChrome()
     }
 
+    private fun selectableLibraryIds(): Set<String> = when {
+        libraryLayoutList && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE ->
+            offlineGroupsSnapshot.map { it.seriesId }.toSet()
+        libraryLayoutList -> libraryItemSnapshot.map { it.series.id }.toSet()
+        else -> libraryPosterSnapshot.map { it.series.id }.toSet()
+    }
+
     private fun submitLibrarySelectionRows() {
+        if (libraryLayoutList && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+            offlineAdapter.selectedSeriesIds = librarySelectedIds
+            return
+        }
+        if (libraryLayoutList) {
+            libraryItemSnapshot = libraryItemSnapshot.map { row ->
+                row.copy(selected = row.series.id in librarySelectedIds)
+            }
+            adapter.submit(libraryItemSnapshot)
+            return
+        }
         if (libraryPosterSnapshot.isEmpty()) return
         val posters = libraryPosterSnapshot.map { row ->
             row.copy(selected = row.series.id in librarySelectedIds)
@@ -2584,80 +2704,6 @@ class MainActivity : WatchDisplayActivity() {
             .setNegativeButton(R.string.update_cancel, null)
             .create()
         showWatchDialog(dialog)
-    }
-
-    /**
-     * 库页横滑只切换收藏/历史/离线；到边停住，绝不切底栏首页/我的。
-     * 水平认领后 requestDisallowIntercept，避免被 SwipeRefresh / 父级跟手带走。
-     */
-    @SuppressLint("ClickableViewAccessibility")
-    private fun setupLibrarySegmentSwipe() {
-        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
-        var downX = 0f
-        var downY = 0f
-        var claimedHorizontal = false
-        librarySegmentGesture = GestureDetector(
-            this,
-            object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(e: MotionEvent): Boolean = mode == Mode.LIBRARY
-
-                override fun onFling(
-                    e1: MotionEvent?,
-                    e2: MotionEvent,
-                    velocityX: Float,
-                    velocityY: Float,
-                ): Boolean {
-                    if (mode != Mode.LIBRARY) return false
-                    val target = LibrarySegmentPolicy.targetAfterFling(
-                        current = librarySegment,
-                        velocityX = velocityX,
-                        velocityY = velocityY,
-                    ) ?: return false
-                    showLibrary(segment = target)
-                    return true
-                }
-            },
-        )
-        val isolateLibraryTouch = View.OnTouchListener { v, event ->
-            if (mode != Mode.LIBRARY) {
-                claimedHorizontal = false
-                return@OnTouchListener false
-            }
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    claimedHorizontal = false
-                    // 先占住父级，随后按轴向确认是否水平
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (!claimedHorizontal) {
-                        val dx = event.x - downX
-                        val dy = event.y - downY
-                        if (LibrarySegmentPolicy.shouldClaimHorizontal(dx, dy, touchSlop)) {
-                            claimedHorizontal = true
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                        } else if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {
-                            // 竖直滚动交给列表 / SwipeRefresh
-                            v.parent?.requestDisallowInterceptTouchEvent(false)
-                        }
-                    } else {
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.parent?.requestDisallowInterceptTouchEvent(false)
-                    claimedHorizontal = false
-                }
-            }
-            librarySegmentGesture.onTouchEvent(event)
-            // 不吞事件：列表仍可点按/竖滑；水平已通过 disallow 与 fling 策略隔离
-            false
-        }
-        binding.seriesList.setOnTouchListener(isolateLibraryTouch)
-        binding.swipeRefresh.setOnTouchListener(isolateLibraryTouch)
-        binding.librarySegmentRow.setOnTouchListener(isolateLibraryTouch)
     }
 
     private fun openSeries(series: Series) {

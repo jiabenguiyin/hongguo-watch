@@ -1,6 +1,7 @@
 package com.hongguo.watch.ui
 
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.R
@@ -22,10 +23,28 @@ class OfflineCacheAdapter(
     private val onDeleteEpisode: (VideoCacheEntry) -> Unit,
     private val onDeleteSeries: (VideoCacheSeriesGroup) -> Unit,
     private val onClearAll: () -> Unit,
+    private val onLongPressSeries: (VideoCacheSeriesGroup) -> Boolean = { false },
+    private val onLongPressEpisode: (VideoCacheEntry) -> Boolean = { false },
+    private val onSelectionToggleSeries: (VideoCacheSeriesGroup) -> Unit = {},
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private var summary: VideoCacheSpaceSummary = VideoCacheSpaceSummary(0, 0, 0, 0)
     private var groups: List<VideoCacheSeriesGroup> = emptyList()
     private var drillIn: VideoCacheSeriesGroup? = null
+    var selectionMode: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                notifyDataSetChanged()
+            }
+        }
+    var selectedSeriesIds: Set<String> = emptySet()
+        set(value) {
+            val next = value.toSet()
+            if (field != next) {
+                field = next
+                notifyDataSetChanged()
+            }
+        }
 
     fun submit(summary: VideoCacheSpaceSummary, groups: List<VideoCacheSeriesGroup>) {
         this.summary = summary
@@ -74,13 +93,27 @@ class OfflineCacheAdapter(
                 summary = summary,
                 seriesCount = groups.size,
                 drillIn = drillIn,
+                selectionMode = selectionMode,
                 onClearAll = onClearAll,
                 onBackToSeries = onBackToSeries,
             )
-            is SeriesHolder -> holder.bind(groups[position - 1], onOpenSeries, onDeleteSeries)
+            is SeriesHolder -> holder.bind(
+                group = groups[position - 1],
+                selectionMode = selectionMode,
+                selected = groups[position - 1].seriesId in selectedSeriesIds,
+                onOpen = onOpenSeries,
+                onDelete = onDeleteSeries,
+                onLongPress = onLongPressSeries,
+                onSelectionToggle = onSelectionToggleSeries,
+            )
             is EpisodeHolder -> {
                 val open = drillIn ?: return
-                holder.bind(open.episodes[position - 1], onPlay, onDeleteEpisode)
+                holder.bind(
+                    entry = open.episodes[position - 1],
+                    onPlay = onPlay,
+                    onDelete = onDeleteEpisode,
+                    onLongPress = onLongPressEpisode,
+                )
             }
         }
     }
@@ -92,6 +125,7 @@ class OfflineCacheAdapter(
             summary: VideoCacheSpaceSummary,
             seriesCount: Int,
             drillIn: VideoCacheSeriesGroup?,
+            selectionMode: Boolean,
             onClearAll: () -> Unit,
             onBackToSeries: () -> Unit,
         ) {
@@ -103,6 +137,7 @@ class OfflineCacheAdapter(
             )
             binding.usageBar.progress = summary.usedPercentOfBudget
             binding.freeLabel.text = ctx.getString(R.string.offline_free_space, summary.freeLabel)
+            binding.clearAllButton.visibility = android.view.View.VISIBLE
             if (drillIn != null) {
                 binding.countLabel.text = ctx.getString(
                     R.string.offline_series_episode_count,
@@ -126,6 +161,8 @@ class OfflineCacheAdapter(
                 binding.clearAllButton.setOnClickListener { onClearAll() }
                 binding.emptyHint.visibility =
                     if (summary.entryCount == 0) android.view.View.VISIBLE else android.view.View.GONE
+                binding.clearAllButton.visibility =
+                    if (selectionMode) android.view.View.GONE else android.view.View.VISIBLE
             }
         }
     }
@@ -135,8 +172,12 @@ class OfflineCacheAdapter(
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(
             group: VideoCacheSeriesGroup,
+            selectionMode: Boolean,
+            selected: Boolean,
             onOpen: (VideoCacheSeriesGroup) -> Unit,
             onDelete: (VideoCacheSeriesGroup) -> Unit,
+            onLongPress: (VideoCacheSeriesGroup) -> Boolean,
+            onSelectionToggle: (VideoCacheSeriesGroup) -> Unit,
         ) {
             val ctx = binding.root.context
             binding.title.text = group.seriesTitle
@@ -146,9 +187,29 @@ class OfflineCacheAdapter(
                 group.sizeLabel,
             )
             binding.playHint.text = ctx.getString(R.string.open_hint)
-            binding.root.setOnClickListener { onOpen(group) }
-            binding.playHint.setOnClickListener { onOpen(group) }
-            binding.deleteButton.setOnClickListener { onDelete(group) }
+            binding.selectionCheck.visibility = if (selectionMode) View.VISIBLE else View.GONE
+            binding.selectionCheck.isSelected = selected
+            binding.selectionCheck.setImageResource(
+                if (selected) R.drawable.ic_check_white else 0,
+            )
+            binding.playHint.visibility = if (selectionMode) View.GONE else View.VISIBLE
+            binding.root.bindSwipeAction(
+                label = R.string.offline_series_swipe_delete,
+                onDelete = if (selectionMode) null else ({ onDelete(group) }),
+            )
+            binding.root.setOnClickListener {
+                if (binding.root.dismissAction()) return@setOnClickListener
+                if (selectionMode) onSelectionToggle(group) else onOpen(group)
+            }
+            binding.root.setOnLongClickListener {
+                binding.root.dismissAction()
+                if (selectionMode) {
+                    onSelectionToggle(group)
+                    true
+                } else {
+                    onLongPress(group)
+                }
+            }
         }
     }
 
@@ -159,6 +220,7 @@ class OfflineCacheAdapter(
             entry: VideoCacheEntry,
             onPlay: (VideoCacheEntry) -> Unit,
             onDelete: (VideoCacheEntry) -> Unit,
+            onLongPress: (VideoCacheEntry) -> Boolean,
         ) {
             val ctx = binding.root.context
             binding.title.text = ctx.getString(R.string.offline_episode_title, entry.episodeNumber)
@@ -170,9 +232,17 @@ class OfflineCacheAdapter(
                 quality,
             )
             binding.playHint.text = ctx.getString(R.string.resume_hint)
-            binding.root.setOnClickListener { onPlay(entry) }
-            binding.playHint.setOnClickListener { onPlay(entry) }
-            binding.deleteButton.setOnClickListener { onDelete(entry) }
+            binding.selectionCheck.visibility = View.GONE
+            binding.playHint.visibility = View.VISIBLE
+            binding.root.bindSwipeAction(R.string.offline_episode_swipe_delete) { onDelete(entry) }
+            binding.root.setOnClickListener {
+                if (!binding.root.dismissAction()) onPlay(entry)
+            }
+            binding.root.setOnLongClickListener {
+                binding.root.dismissAction()
+                onLongPress(entry)
+            }
+            binding.playHint.setOnClickListener { binding.root.performClick() }
         }
     }
 

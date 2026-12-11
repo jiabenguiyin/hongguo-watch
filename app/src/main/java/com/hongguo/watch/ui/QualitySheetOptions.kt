@@ -17,12 +17,20 @@ object QualitySheetOptions {
         offeredQualities: Collection<Int>,
         playableQualities: Collection<Int> = emptyList(),
     ): List<Int> {
-        val known = offeredQualities.asSequence().filter { it > 0 }.toSet()
-            .ifEmpty { playableQualities.asSequence().filter { it > 0 }.toSet() }
+        val known = offeredQualities.asSequence()
+            .filter { it > 0 }
+            .map { SettingsStore.canonicalDecodedQuality(it) }
+            .toSet()
+            .ifEmpty {
+                playableQualities.asSequence()
+                    .filter { it > 0 }
+                    .map { SettingsStore.canonicalDecodedQuality(it) }
+                    .toSet()
+            }
         if (known.isEmpty()) return SettingsStore.QUALITY_OPTIONS
         val exact = SettingsStore.QUALITY_OPTIONS.filter { it in known }
         if (exact.isNotEmpty()) return exact
-        // 仅有 360/540 等非面板档：归到最近可选上限，避免面板全空
+        // 仅有非面板档（如 240p）：归到最近可选上限，避免面板全空
         return known.map { SettingsStore.normalizeQuality(it) }.toSortedSet().toList()
     }
 }

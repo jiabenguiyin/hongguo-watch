@@ -262,7 +262,7 @@ class SettingsStore(private val context: Context) {
         const val ROUND_ADAPT_ON = 1
         const val ROUND_ADAPT_OFF = 2
 
-        val QUALITY_OPTIONS = listOf(480, 720, 1080)
+        val QUALITY_OPTIONS = listOf(360, 480, 540, 720, 1080)
         val SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
         val DANMAKU_OPACITY_OPTIONS = listOf(0.60f, 0.85f, 1.0f)
         val DANMAKU_TEXT_SCALE_OPTIONS = listOf(0.70f, 0.85f, 1.0f)
@@ -276,7 +276,23 @@ class SettingsStore(private val context: Context) {
         fun normalizeQuality(height: Int): Int = when {
             height >= 1080 -> 1080
             height >= 720 -> 720
+            height >= 540 -> 540
+            height >= 480 -> 480
+            height > 0 -> 360
             else -> 480
+        }
+
+        /**
+         * 将解码器实测短边归并到标准画质档位：上游 540p 档的实际编码尺寸常为 576x1026，
+         * 避免被误判成超过 540p 上限或显示异常。
+         */
+        fun canonicalDecodedQuality(shortSide: Int): Int = when (shortSide) {
+            in 340..400 -> 360
+            in 460..512 -> 480
+            in 520..600 -> 540
+            in 700..750 -> 720
+            in 1050..1120 -> 1080
+            else -> shortSide
         }
 
         fun normalizeSpeed(speed: Float): Float {

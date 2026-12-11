@@ -90,9 +90,15 @@ class StreamLadder(
     }
 
     companion object {
-        /** 同池内：清晰度优先，其次 AVC 优于 HEVC/其它。 */
+        /** 同池内：清晰度优先，其次 AVC、已启用的 ByteVC2，再到其它编码。 */
         private val byQualityThenAvc =
-            compareBy<Rendition> { it.quality }.thenBy { if (it.isAvc) 1 else 0 }
+            compareBy<Rendition> { it.quality }.thenBy {
+                when {
+                    it.isAvc -> 2
+                    CodecLabels.isByteVc2(it.codec) -> 1
+                    else -> 0
+                }
+            }
 
         fun preferredQualityBand(preferMaxQuality: Int): IntRange = when {
             preferMaxQuality >= 1080 -> 1080..1080
@@ -123,7 +129,17 @@ class StreamLadder(
             return pickAvc(pool, maxQuality, allowAboveCap)
         }
         if (preferAvc) {
-            pickAvc(pool, maxQuality, allowAboveCap)?.let { return it }
+            val avc = pickAvc(pool, maxQuality, allowAboveCap)
+            // A tested, exact-target ByteVC2 rung beats a lower AVC rung. Keep AVC when
+            // it exists at the same target; this opens watch 480p without preferring BVC2 broadly.
+            val exactByteVc2 = pool.asSequence()
+                .filter { CodecLabels.isByteVc2(it.codec) }
+                .filter { it.quality in preferredQualityBand(maxQuality) }
+                .maxWithOrNull(byQualityThenAvc)
+            if (exactByteVc2 != null && (avc == null || avc.quality < exactByteVc2.quality)) {
+                return exactByteVc2
+            }
+            avc?.let { return it }
         }
         return pick(pool, maxQuality, allowAboveCap)
     }

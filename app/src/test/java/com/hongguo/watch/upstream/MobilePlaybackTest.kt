@@ -905,6 +905,74 @@ class MobilePlaybackTest {
         return """{"code":0,"data":$data}"""
     }
 
+    private fun inCapAvcModel(videoTab: Boolean = false): String {
+        val list =
+            """[{"video_meta":{"codec_type":"h264","definition":"480p","vwidth":480,"vheight":854},"main_url":"https://example.org/480-avc"}]"""
+        val entries = """{"123":{"video_model":{"video_list":$list}}}"""
+        val data = if (videoTab) """{"video_model_data":$entries}""" else entries
+        return """{"code":0,"data":$data}"""
+    }
+
+    @Test
+    fun preferAvcContinuesPastExactHevcToLaterRoute() {
+        val ladder = MobilePlayback.ladder(
+            "123",
+            device,
+            http(
+                listOf(
+                    inCapHevcModel(typed = true),
+                    inCapAvcModel(videoTab = true),
+                ),
+            ),
+            passthroughSigner,
+            1000,
+            preferMaxQuality = 480,
+            preferAvc = true,
+        )
+
+        assertEquals("https://example.org/480-avc", ladder.renditions.single().url)
+    }
+
+    @Test
+    fun avcOnlyContinuesPastHevcOnlyRouteToLaterRoute() {
+        val ladder = MobilePlayback.ladder(
+            "123",
+            device,
+            http(
+                listOf(
+                    inCapHevcModel(typed = true),
+                    inCapAvcModel(videoTab = true),
+                ),
+            ),
+            passthroughSigner,
+            1000,
+            preferMaxQuality = 480,
+            avcOnly = true,
+        )
+
+        assertEquals("https://example.org/480-avc", ladder.renditions.single().url)
+    }
+
+    @Test
+    fun excludedExactRenditionDoesNotStopRouteSearch() {
+        val ladder = MobilePlayback.ladder(
+            "123",
+            device,
+            http(
+                listOf(
+                    inCapAvcModel().replace("https://example.org/480-avc", "https://example.org/failed-480"),
+                    inCapAvcModel(videoTab = true),
+                ),
+            ),
+            passthroughSigner,
+            1000,
+            preferMaxQuality = 480,
+            excludeKeys = setOf("480|h264|https://example.org/failed-480"),
+        )
+
+        assertEquals("https://example.org/480-avc", ladder.renditions.single().url)
+    }
+
     @Test
     fun preferMaxQualitySkipsOverCapOnlySourceForNextRoute() {
         val outcomes = mutableListOf<String>()
@@ -921,6 +989,7 @@ class MobilePlaybackTest {
             passthroughSigner,
             1000,
             preferMaxQuality = 480,
+            preferAvc = false,
             onAttempt = { outcomes += "${it.route}:${it.outcome}" },
         )
         assertTrue(ladder.hasPreferredPlayable(480))
@@ -961,6 +1030,7 @@ class MobilePlaybackTest {
             passthroughSigner,
             1000,
             preferMaxQuality = 480,
+            preferAvc = false,
             onAttempt = { outcomes += "${it.route}:${it.outcome}" },
         )
         assertEquals(480, ladder.renditions.single().quality)

@@ -815,6 +815,7 @@ class AppSourceClient(
         playbackProxyToken: String? = null,
         metasecExperimental: Boolean = false,
         allowAboveCap: Boolean = false,
+        allowByteVc2: Boolean = false,
     ): StreamSelection {
         require(SERIES_ID.matches(seriesId.trim())) { "无效剧集 ID" }
         val vid = episodeId.trim()
@@ -841,7 +842,11 @@ class AppSourceClient(
                 vid,
                 routePreference,
                 preferMaxQuality = capped,
+                preferAvc = preferAvc,
+                avcOnly = avcOnly,
+                excludeKeys = excludeKeys,
                 metasecExperimental = metasecExperimental,
+                allowByteVc2 = allowByteVc2,
             )
         }
         val parse = ladder.parseResult().let {
@@ -1030,7 +1035,11 @@ class AppSourceClient(
         vid: String,
         preference: PlaybackRoutePreference,
         preferMaxQuality: Int = 0,
+        preferAvc: Boolean = true,
+        avcOnly: Boolean = false,
+        excludeKeys: Set<String> = emptySet(),
         metasecExperimental: Boolean = false,
+        allowByteVc2: Boolean = false,
     ): StreamLadder {
         ensureDevice()
         MetaSecPlayback.setExperimentalEnabled(metasecExperimental)
@@ -1057,6 +1066,10 @@ class AppSourceClient(
                 preference,
                 registerCookies = registerCookies(),
                 preferMaxQuality = preferMaxQuality,
+                preferAvc = preferAvc,
+                avcOnly = avcOnly,
+                excludeKeys = excludeKeys,
+                allowByteVc2 = allowByteVc2,
                 onAttempt = { attempt ->
                     PlayerDiagLog.i(
                         "playback attempt round=$round preference=${preference.name} route=${attempt.route} " +
@@ -1065,10 +1078,12 @@ class AppSourceClient(
                             (attempt.modelIssue?.let { " modelIssue=${it.name}" } ?: ""),
                     )
                 },
-            ) { route ->
-                val label = if (preference == PlaybackRoutePreference.AUTO && route != "primary-b") "fallback" else "route"
-                PlayerDiagLog.i("playback model $label=$route preference=${preference.name}")
-            }
+                onRoute = { route ->
+                    val label =
+                        if (preference == PlaybackRoutePreference.AUTO && route != "primary-b") "fallback" else "route"
+                    PlayerDiagLog.i("playback model $label=$route preference=${preference.name}")
+                },
+            )
         return try {
             requestLadder(1)
         } catch (empty: EmptyPlaybackResponseException) {

@@ -33,6 +33,7 @@ import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.databinding.ActivityDetailBinding
+import com.hongguo.watch.player.ByteVc2Native
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.WatchDecodePolicy
 import kotlinx.coroutines.Job
@@ -657,6 +658,7 @@ class DetailActivity : WatchDisplayActivity() {
                         preferAvc = true,
                         maxHeight = cap,
                         allowAboveCap = false,
+                        allowByteVc2 = ByteVc2Native.isSupported(),
                     )
                 },
             )

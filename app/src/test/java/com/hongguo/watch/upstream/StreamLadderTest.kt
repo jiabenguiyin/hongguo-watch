@@ -40,6 +40,30 @@ class StreamLadderTest {
     }
 
     @Test
+    fun testedByteVc2AtRequestedQualityBeatsLowerAvcButNotSameQualityAvc() {
+        val lowerAvc = Rendition(360, "h264", 360, 640, "avc-360", null)
+        val byteVc2_480 = Rendition(480, "bytevc2", 480, 854, "bvc2-480", null)
+        val byteVc2_720 = Rendition(720, "bytevc2", 720, 1282, "bvc2-720", null)
+        assertEquals(
+            "bvc2-480",
+            StreamLadder(listOf(lowerAvc, byteVc2_480, byteVc2_720)).select(480, preferAvc = true)?.url,
+        )
+        assertEquals(
+            "bvc2-720",
+            StreamLadder(listOf(lowerAvc, byteVc2_480, byteVc2_720)).select(720, preferAvc = true)?.url,
+        )
+        val sameQualityAvc = Rendition(480, "h264", 480, 854, "avc-480", null)
+        assertEquals(
+            "avc-480",
+            StreamLadder(listOf(sameQualityAvc, byteVc2_480)).select(480, preferAvc = true)?.url,
+        )
+        assertEquals(
+            "avc-360",
+            StreamLadder(listOf(lowerAvc, byteVc2_480)).select(480, preferAvc = true, avcOnly = true)?.url,
+        )
+    }
+
+    @Test
     fun avcOnlyReturnsNullWhenMissing() {
         val ladder = StreamLadder(listOf(r(480, "bytevc1"), r(720, "h265")))
         assertNull(ladder.select(720, avcOnly = true))

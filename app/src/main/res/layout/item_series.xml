@@ -1,112 +1,133 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.hongguo.watch.ui.SwipeRevealRow xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:background="@drawable/bg_row"
-    android:gravity="center_vertical"
-    android:minHeight="56dp"
-    android:orientation="horizontal"
-    android:paddingHorizontal="2dp"
-    android:paddingVertical="5dp">
+    android:layout_height="wrap_content">
 
-    <TextView
-        android:id="@+id/rankBadge"
-        android:layout_width="@dimen/watch_rank_w"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:includeFontPadding="false"
-        android:textColor="@color/text_secondary"
-        android:textSize="13sp"
-        android:textStyle="bold"
-        android:visibility="gone" />
-
-    <FrameLayout
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="2dp">
-
-        <ImageView
-            android:id="@+id/cover"
-            android:layout_width="@dimen/watch_cover_w"
-            android:layout_height="@dimen/watch_cover_h"
-            android:background="@drawable/bg_cover"
-            android:contentDescription="@null"
-            android:scaleType="centerCrop" />
-    </FrameLayout>
+    <include layout="@layout/library_swipe_delete_action" />
 
     <LinearLayout
-        android:layout_width="0dp"
+        android:id="@+id/rowContent"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
+        android:background="@drawable/bg_swipe_row"
+        android:duplicateParentState="true"
+        android:gravity="center_vertical"
+        android:minHeight="56dp"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="2dp"
+        android:paddingVertical="5dp">
+
+        <ImageView
+            android:id="@+id/selectionCheck"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_marginHorizontal="3dp"
+            android:background="@drawable/bg_poster_check"
+            android:contentDescription="@null"
+            android:padding="3dp"
+            android:src="@drawable/ic_check_white"
+            android:visibility="gone" />
 
         <TextView
-            android:id="@+id/title"
-            android:layout_width="match_parent"
+            android:id="@+id/rankBadge"
+            android:layout_width="@dimen/watch_rank_w"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_body"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/meta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:ellipsize="end"
-            android:maxLines="1"
+            android:gravity="center"
+            android:includeFontPadding="false"
             android:textColor="@color/text_secondary"
-            android:textSize="@dimen/watch_meta" />
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
-        <ProgressBar
-            android:id="@+id/watchProgress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="3dp"
-            android:layout_marginTop="4dp"
-            android:max="100"
-            android:progressDrawable="@drawable/mini_progress"
+        <FrameLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="2dp">
+
+            <ImageView
+                android:id="@+id/cover"
+                android:layout_width="@dimen/watch_cover_w"
+                android:layout_height="@dimen/watch_cover_h"
+                android:background="@drawable/bg_cover"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/watch_body"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/watch_meta" />
+
+            <ProgressBar
+                android:id="@+id/watchProgress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="3dp"
+                android:layout_marginTop="4dp"
+                android:max="100"
+                android:progressDrawable="@drawable/mini_progress"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/favoriteButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="2dp"
+            android:background="@drawable/bg_control_button"
+            android:contentDescription="@string/cd_favorite"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_favorite_border"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/playButton"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_play_circle"
+            android:contentDescription="@string/cd_play"
+            android:padding="9dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_play"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/actionHint"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_control_button"
+            android:gravity="center"
+            android:minWidth="36dp"
+            android:paddingHorizontal="8dp"
+            android:text="@string/open_hint"
+            android:textColor="@color/text_secondary"
+            android:textSize="@dimen/watch_meta"
             android:visibility="gone" />
     </LinearLayout>
-
-    <ImageButton
-        android:id="@+id/favoriteButton"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:layout_marginStart="2dp"
-        android:background="@drawable/bg_control_button"
-        android:contentDescription="@string/cd_favorite"
-        android:padding="8dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_favorite_border"
-        android:visibility="gone" />
-
-    <ImageButton
-        android:id="@+id/playButton"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_marginStart="4dp"
-        android:background="@drawable/bg_play_circle"
-        android:contentDescription="@string/cd_play"
-        android:padding="9dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_play"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/actionHint"
-        android:layout_width="wrap_content"
-        android:layout_height="32dp"
-        android:layout_marginStart="4dp"
-        android:background="@drawable/bg_control_button"
-        android:gravity="center"
-        android:minWidth="36dp"
-        android:paddingHorizontal="8dp"
-        android:text="@string/open_hint"
-        android:textColor="@color/text_secondary"
-        android:textSize="@dimen/watch_meta"
-        android:visibility="gone" />
-</LinearLayout>
+</com.hongguo.watch.ui.SwipeRevealRow>

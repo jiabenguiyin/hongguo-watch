@@ -90,7 +90,11 @@ internal object PlaybackModels {
     fun renditions(model: JSONObject): List<Rendition> = parseLadder(model).accepted
 
     /** 解析 video_list，同时产出完整候选诊断（含被滤掉的档）。 */
-    fun parseLadder(model: JSONObject, requireOfficialMedia: Boolean = false): LadderParseResult {
+    fun parseLadder(
+        model: JSONObject,
+        requireOfficialMedia: Boolean = false,
+        allowByteVc2: Boolean = false,
+    ): LadderParseResult {
         val list = model.opt("video_list")
         val entries = when (list) {
             is JSONObject -> list.keys().asSequence().mapNotNull { key ->
@@ -105,7 +109,7 @@ internal object PlaybackModels {
         val accepted = ArrayList<Rendition>(entries.size)
         val diag = ArrayList<LadderEntryDiag>(entries.size)
         entries.forEachIndexed { index, (name, entry) ->
-            val parsed = parseEntry(model, name, entry, index, requireOfficialMedia)
+            val parsed = parseEntry(model, name, entry, index, requireOfficialMedia, allowByteVc2)
             diag += parsed.diag
             parsed.rendition?.let { accepted += it }
         }
@@ -123,32 +127,41 @@ internal object PlaybackModels {
         entry: JSONObject,
         index: Int,
         requireOfficialMedia: Boolean,
+        allowByteVc2: Boolean,
     ): ParsedEntry {
         val codecType = entry.str("codec_type")
         val gearDesKey = entry.str("gear_des_key")
         val meta = entry.optJSONObject("video_meta")
         val videoMetaCodec = meta?.str("codec_type").orEmpty()
         val videoMetaSummary = summarizeMeta(meta)
-        val width = entry.optInt("vwidth", meta?.optInt("vwidth", 0) ?: 0).takeIf { it > 0 }
-        val height = entry.optInt("vheight", meta?.optInt("vheight", 0) ?: 0).takeIf { it > 0 }
+        val width = sequenceOf(
+            entry.optInt("vwidth", 0),
+            entry.optInt("width", 0),
+            meta?.optInt("vwidth", 0) ?: 0,
+            meta?.optInt("width", 0) ?: 0,
+        ).firstOrNull { it > 0 }
+        val height = sequenceOf(
+            entry.optInt("vheight", 0),
+            entry.optInt("height", 0),
+            meta?.optInt("vheight", 0) ?: 0,
+            meta?.optInt("height", 0) ?: 0,
+        ).firstOrNull { it > 0 }
         val dimensions = if (width != null && height != null) {
             minOf(width, height).toString()
         } else {
             ""
         }
-        val quality = qualityNumber(
-            entry.str("quality_desc").ifEmpty {
-                meta?.str("definition").orEmpty()
-            }.ifEmpty {
-                dimensions.ifEmpty {
-                    entry.str("height").ifEmpty {
-                        entry.str("vheight").ifEmpty {
-                            entry.str("quality").ifEmpty { name }
-                        }
-                    }
-                }
-            },
-        )
+        val quality = sequenceOf(
+            entry.str("quality_desc"),
+            meta?.str("definition").orEmpty(),
+            entry.str("definition"),
+            meta?.str("quality").orEmpty(),
+            entry.str("quality"),
+            dimensions,
+            entry.str("height"),
+            entry.str("vheight"),
+            name,
+        ).map(::qualityNumber).firstOrNull { it > 0 } ?: 0
         val labelHint = listOf(codecType, videoMetaCodec, gearDesKey)
             .firstOrNull { it.isNotBlank() }
             .orEmpty()
@@ -157,6 +170,9 @@ internal object PlaybackModels {
             CodecLabels.isAvc(labelHint) -> CodecLabels.normalize(labelHint).ifBlank { "h264" }
                 .let { if (it == "avc") "h264" else it }
             CodecLabels.isHevc(labelHint) -> CodecLabels.normalize(labelHint).ifBlank { "bytevc1" }
+            CodecLabels.isByteVc2(labelHint) -> CodecLabels.normalize(labelHint)
+                .takeIf { it == "bvc2" || it == "bytevc2" }
+                ?: "bytevc2"
             else -> labelHint
         }
         val isAvc = CodecLabels.isAvc(label)
@@ -186,9 +202,8 @@ internal object PlaybackModels {
             val codecBlob = listOf(codecType, gearDesKey, videoMetaCodec)
                 .joinToString(" ")
                 .lowercase()
-            if (codecBlob.contains("bytevc2") ||
-                Regex("(^|[^a-z0-9])bvc2([^a-z0-9]|$)").containsMatchIn(codecBlob)
-            ) {
+            val isByteVc2 = CodecLabels.isByteVc2(codecBlob)
+            if (isByteVc2 && (!allowByteVc2 || quality !in 1..720)) {
                 return drop("unsupported_bytevc2")
             }
             val seed = model.str("key_seed").takeIf { it.isNotEmpty() }?.let(::decode64)

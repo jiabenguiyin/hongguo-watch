@@ -124,6 +124,8 @@ sealed class HomeRow {
         val progressPercent: Int? = null,
         val watchedEpisode: Int? = null,
         val totalEpisodes: Int? = null,
+        val selected: Boolean = false,
+        val metaLabel: String? = null,
     ) : HomeRow()
 
     data class SearchHotWord(
@@ -168,6 +170,8 @@ class SeriesListAdapter(
     private val onResumeClick: ((Series) -> Unit)? = null,
     /** 历史长按删除等。 */
     private val onItemLongClick: ((Series) -> Boolean)? = null,
+    /** 库列表左滑后点击删除操作。 */
+    private val onItemSwipeDelete: ((Series) -> Unit)? = null,
     private val onSelectionToggle: ((Series) -> Unit)? = null,
     /** 续页失败页脚点击重试。 */
     private val onLoadingFooterClick: (() -> Unit)? = null,
@@ -191,6 +195,13 @@ class SeriesListAdapter(
                 notifyDataSetChanged()
             }
         }
+    var swipeActionsEnabled: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                notifyDataSetChanged()
+            }
+        }
 
     fun submit(rows: List<HomeRow>) {
         val keepFooter = loadingFooterVisible
@@ -202,6 +213,8 @@ class SeriesListAdapter(
 
     /** 切 Tab 保留用：拷贝当前行（不含续页 footer）。 */
     fun snapshotRows(): List<HomeRow> = rows.filterNot { it is HomeRow.LoadingFooter }
+
+    fun itemAt(position: Int): HomeRow? = rows.getOrNull(position)
 
     /** 不含 LoadingFooter 的内容行数（预取距离用）。 */
     fun contentItemCount(): Int = rows.count { it !is HomeRow.LoadingFooter }
@@ -664,6 +677,7 @@ class SeriesListAdapter(
             val ranked = rankValue != null
             val progressMeta = progressMetaLine(binding.root.context, row)
             val meta = when {
+                !row.metaLabel.isNullOrBlank() -> row.metaLabel
                 progressMeta != null -> progressMeta
                 showResumeHint && series.description.isNotBlank() -> series.description
                 ranked && series.episodeCount > 0 && !heat.isNullOrBlank() ->
@@ -692,7 +706,7 @@ class SeriesListAdapter(
             )
 
             val favorited = row.favorited
-            if (favorited != null && onFavoriteClick != null) {
+            if (!selectionMode && favorited != null && onFavoriteClick != null) {
                 binding.favoriteButton.visibility = View.VISIBLE
                 binding.favoriteButton.setImageResource(
                     if (favorited) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
@@ -706,6 +720,11 @@ class SeriesListAdapter(
             }
 
             when {
+                selectionMode -> {
+                    binding.playButton.visibility = View.GONE
+                    binding.actionHint.visibility = View.GONE
+                    binding.actionHint.setOnClickListener(null)
+                }
                 ranked -> {
                     binding.playButton.visibility = View.GONE
                     binding.actionHint.visibility = View.GONE
@@ -727,9 +746,34 @@ class SeriesListAdapter(
                     binding.playButton.setOnClickListener { onClick(series) }
                 }
             }
-            binding.root.setOnClickListener { onClick(series) }
+
+            binding.selectionCheck.visibility = if (selectionMode) View.VISIBLE else View.GONE
+            binding.selectionCheck.isSelected = row.selected
+            binding.selectionCheck.setImageResource(
+                if (row.selected) R.drawable.ic_check_white else 0,
+            )
+            binding.root.bindSwipeAction(
+                label = if (showResumeHint) R.string.history_swipe_delete else R.string.favorite_remove_action,
+                onDelete = onItemSwipeDelete?.takeIf { swipeActionsEnabled && !selectionMode }?.let { delete ->
+                    { delete(series) }
+                },
+            )
+            binding.root.setOnClickListener {
+                if (binding.root.dismissAction()) return@setOnClickListener
+                if (selectionMode) {
+                    onSelectionToggle?.invoke(series)
+                } else {
+                    onClick(series)
+                }
+            }
             binding.root.setOnLongClickListener {
-                onItemLongClick?.invoke(series) == true
+                binding.root.dismissAction()
+                if (selectionMode) {
+                    onSelectionToggle?.invoke(series)
+                    true
+                } else {
+                    onItemLongClick?.invoke(series) == true
+                }
             }
         }
     }

@@ -4,8 +4,13 @@ import android.net.Network
 import com.hongguo.watch.BuildConfig
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dns
@@ -28,18 +33,19 @@ import java.util.concurrent.TimeUnit
 /** 根据同一公开发行 APK 的限量片段，在当前网络上比较更新下载线路。 */
 object UpdateMirrorSpeedTest {
     const val SAMPLE_BYTES = 128 * 1024
-    const val WIFI_SAMPLE_BYTES = 5_000_000
+    const val WIFI_SAMPLE_BYTES = 1_000_000
 
     private const val METERED_APK_BUDGET_BYTES = 1_250_000
     private const val MAX_METADATA_REQUESTS = 6
     private const val MAX_METADATA_BYTES = 32L * 1024L
-    private const val PARALLEL_REQUESTS = 3
+    private const val PARALLEL_REQUESTS = 4
+    private const val MAX_READ_IDLE_SECONDS = 4L
     private const val DIGEST_BUFFER_BYTES = 8 * 1024
     private val APK_MAGIC = "504b0304".decodeHex()
 
     enum class Profile(internal val timeoutSeconds: Long) {
         METERED(5),
-        WIFI(35),
+        WIFI(10),
         QUICK(3),
     }
 
@@ -69,6 +75,7 @@ object UpdateMirrorSpeedTest {
         target: Target? = null,
         profile: Profile,
         onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
+        onResult: (Result) -> Unit = {},
     ): List<Result> = coroutineScope {
         val bases = listOf(UpdateMirrorPolicy.GITHUB_HOME) + UpdateMirrorPolicy.BUILT_IN_NODES.map { it.base }
         val candidates = if (profile == Profile.QUICK) bases.take(PARALLEL_REQUESTS) else bases
@@ -77,6 +84,7 @@ object UpdateMirrorSpeedTest {
         onProgress(0, total)
 
         // 固定测速开始时的网络，Wi-Fi 中断后也不会切到未确认的移动流量。
+        val readTimeoutSeconds = minOf(profile.timeoutSeconds, MAX_READ_IDLE_SECONDS)
         val http = OkHttpClient.Builder()
             .socketFactory(network.socketFactory)
             .dns(object : Dns {
@@ -87,18 +95,27 @@ object UpdateMirrorSpeedTest {
             .retryOnConnectionFailure(false)
             .connectTimeout(2, TimeUnit.SECONDS)
             .callTimeout(profile.timeoutSeconds, TimeUnit.SECONDS)
-            .readTimeout(profile.timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
             .build()
         val apk = if (target == null) {
-            findProbeApk(http.newBuilder().callTimeout(3, TimeUnit.SECONDS).build())
+            findProbeApk(http.newBuilder().callTimeout(4, TimeUnit.SECONDS).build())
         } else {
             target.takeIf(::isProbeAsset) ?: throw IOException("No valid release APK metadata")
         }
-        val samples = ArrayList<Sample>(total)
-        for (batch in candidates.chunked(PARALLEL_REQUESTS)) {
-            samples += batch.map { base -> async { measureSource(http, base, apk, sampleLimit) } }.awaitAll()
-            onProgress(samples.size, total)
-        }
+        // 滑动窗口并发：单个卡死节点不会阻塞整批，每测完一条立刻刷新进度与单条结果。
+        val semaphore = Semaphore(PARALLEL_REQUESTS)
+        val completed = AtomicInteger(0)
+        val samples = candidates.map { base ->
+            async {
+                val sample = semaphore.withPermit {
+                    measureSource(http, base, apk, sampleLimit)
+                }
+                val done = completed.incrementAndGet()
+                onProgress(done, total)
+                onResult(sample.result)
+                sample
+            }
+        }.awaitAll()
         val officialDigest = samples.first().sha256
         samples.map { sample ->
             if (officialDigest != null && sample.sha256 != null && sample.sha256 != officialDigest) {
@@ -118,27 +135,34 @@ object UpdateMirrorSpeedTest {
     private suspend fun findProbeApk(http: OkHttpClient): Target = coroutineScope {
         val official = UpdateChecker.latestApiUrl()
         val preference = UpdateMirrorPolicy.Preference(UpdateMirrorPolicy.Mode.AUTO, UpdateMirrorPolicy.DEFAULT_MIRROR_BASE)
-        val urls = (listOf(official) + UpdateMirrorPolicy.apiCandidateUrls(preference, official))
-            .distinct()
-            .take(MAX_METADATA_REQUESTS)
+        val ordered = if (UpdateMirrorPolicy.isLikelyMainlandChina()) {
+            UpdateMirrorPolicy.apiCandidateUrls(preference, official) + official
+        } else {
+            listOf(official) + UpdateMirrorPolicy.apiCandidateUrls(preference, official)
+        }
+        val urls = ordered.distinct().take(MAX_METADATA_REQUESTS)
         val preferredAbi = UpdateChecker.preferredAbi()
-        val firstBatch = urls.take(PARALLEL_REQUESTS).map { url ->
-            async { fetchReleaseApk(http, url, preferredAbi) }
-        }
-        val direct = firstBatch.first().await()
-        if (direct != null) {
-            firstBatch.drop(1).forEach { it.cancel() }
-            return@coroutineScope direct
-        }
-
-        val results = firstBatch.drop(1).awaitAll() + urls.drop(PARALLEL_REQUESTS)
-            .chunked(PARALLEL_REQUESTS).flatMap { batch ->
-                batch.map { url -> async { fetchReleaseApk(http, url, preferredAbi) } }.awaitAll()
+        // 并发竞速：任意镜像或官方率先返回有效 APK 元数据即立刻开始测速，避免死等直连超时。
+        val channel = Channel<Target?>(urls.size)
+        val jobs = urls.map { url ->
+            launch {
+                val found = fetchReleaseApk(http, url, preferredAbi)
+                channel.trySend(found)
             }
-        val newest = results.filterNotNull().reduceOrNull { current, next ->
-            if (UpdateChecker.isNewer(next.tag, current.tag, 0)) next else current
         }
-        newest ?: throw IOException("No valid release APK metadata")
+        try {
+            repeat(urls.size) {
+                val candidate = channel.receive()
+                if (candidate != null) {
+                    jobs.forEach { it.cancel() }
+                    return@coroutineScope candidate
+                }
+            }
+        } finally {
+            jobs.forEach { it.cancel() }
+            channel.close()
+        }
+        throw IOException("No valid release APK metadata")
     }
 
     private suspend fun fetchReleaseApk(http: OkHttpClient, url: String, preferredAbi: String): Target? {

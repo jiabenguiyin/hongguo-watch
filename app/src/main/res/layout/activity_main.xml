@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/mainRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -66,7 +67,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:background="@drawable/bg_panel"
+        android:background="@drawable/bg_tab_bar"
         android:orientation="horizontal"
         android:padding="2dp"
         android:visibility="gone">
@@ -111,7 +112,7 @@
         android:id="@+id/favoritesFilterRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="6dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingBottom="2dp"
@@ -136,7 +137,7 @@
             android:id="@+id/favoritesFilterFolders"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="6dp"
             android:background="@drawable/bg_history_filter_chip"
             android:gravity="center"
             android:includeFontPadding="false"
@@ -151,7 +152,7 @@
             android:id="@+id/favoritesFilterEdit"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="6dp"
             android:background="@drawable/bg_history_filter_chip"
             android:gravity="center"
             android:includeFontPadding="false"
@@ -240,7 +241,7 @@
                 android:id="@+id/historyChipEp10"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="6dp"
                 android:background="@drawable/bg_history_filter_chip"
                 android:gravity="center"
                 android:includeFontPadding="false"
@@ -255,7 +256,7 @@
                 android:id="@+id/historyChipFilter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="6dp"
                 android:background="@drawable/bg_history_filter_chip"
                 android:gravity="center"
                 android:includeFontPadding="false"
@@ -270,7 +271,7 @@
                 android:id="@+id/historyChipEdit"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="6dp"
                 android:background="@drawable/bg_history_filter_chip"
                 android:gravity="center"
                 android:includeFontPadding="false"
@@ -380,30 +381,34 @@
             android:imeOptions="actionSearch"
             android:importantForAutofill="no"
             android:inputType="text"
-            android:paddingHorizontal="10dp"
+            android:paddingHorizontal="14dp"
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_secondary"
             android:textSize="@dimen/watch_body" />
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/searchButton"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="6dp"
-            android:backgroundTint="@color/accent"
+            android:background="@drawable/bg_play_now"
+            android:gravity="center"
             android:minWidth="56dp"
             android:minHeight="0dp"
-            android:paddingHorizontal="12dp"
+            android:paddingHorizontal="14dp"
             android:text="@string/search"
+            android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_body" />
+            android:textSize="@dimen/watch_body"
+            android:textStyle="bold"
+            app:backgroundTint="@null" />
     </LinearLayout>
 
     <HorizontalScrollView
         android:id="@+id/categoryScroll"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="6dp"
         android:clipToPadding="false"
         android:overScrollMode="never"
         android:scrollbars="none"
@@ -422,9 +427,12 @@
         android:id="@+id/pageSubtitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="2dp"
+        android:alpha="0.72"
+        android:paddingHorizontal="2dp"
         android:textColor="@color/text_secondary"
-        android:textSize="@dimen/watch_meta"
+        android:textSize="10sp"
         android:visibility="gone" />
 
     <!-- 收藏批量编辑条：全选 | 已选 N | 完成 -->
@@ -490,6 +498,16 @@
                 android:paddingBottom="6dp" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
+        <!-- 底部柔和渐变羽化，避免列表滚到悬浮底栏上方时生硬截断；置于 deleteBar 与 mineContent 下方 -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="18dp"
+            android:layout_gravity="bottom"
+            android:background="@drawable/bg_bottom_fade"
+            android:clickable="false"
+            android:focusable="false"
+            android:importantForAccessibility="no" />
+
         <TextView
             android:id="@+id/emptyView"
             android:layout_width="match_parent"
@@ -550,15 +568,15 @@
                     android:focusable="true"
                     android:foreground="?attr/selectableItemBackground"
                     android:gravity="center_vertical"
-                    android:minHeight="@dimen/watch_control_h"
+                    android:minHeight="52dp"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="4dp">
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="10dp">
 
                     <ImageView
                         android:id="@+id/mineAccountAvatar"
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
                         android:contentDescription="@null"
                         android:scaleType="centerCrop"
                         android:src="@drawable/ic_brand_mark" />
@@ -566,7 +584,7 @@
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
+                        android:layout_marginStart="10dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
 
@@ -585,6 +603,7 @@
                             android:id="@+id/mineAccountHint"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="@string/mine_account_cloud_hint"
@@ -606,27 +625,28 @@
                     android:id="@+id/mineSettingsButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/watch_pad_tight"
+                    android:layout_marginTop="8dp"
                     android:background="@drawable/bg_setting_block"
                     android:clickable="true"
                     android:focusable="true"
                     android:foreground="?attr/selectableItemBackground"
                     android:gravity="center_vertical"
-                    android:minHeight="@dimen/watch_control_h"
+                    android:minHeight="52dp"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="4dp">
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="10dp">
 
                     <ImageView
                         android:layout_width="24dp"
                         android:layout_height="24dp"
+                        android:layout_marginHorizontal="2dp"
                         android:contentDescription="@null"
-                        android:src="@drawable/ic_settings_kernel" />
+                        android:src="@drawable/ic_settings_gear" />
 
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
+                        android:layout_marginStart="10dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
 
@@ -641,6 +661,7 @@
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
                             android:ellipsize="end"
                             android:maxLines="1"
                             android:text="@string/mine_settings_summary"
@@ -665,6 +686,7 @@
         android:id="@+id/tabBar"
         android:layout_width="match_parent"
         android:layout_height="@dimen/watch_tab_h"
+        android:layout_marginTop="2dp"
         android:background="@drawable/bg_tab_bar"
         android:gravity="center"
         android:orientation="horizontal"

@@ -15,7 +15,10 @@
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:background">@drawable/bg_setting_block</item>
+        <item name="android:divider">@drawable/bg_settings_divider</item>
+        <item name="android:dividerPadding">12dp</item>
         <item name="android:orientation">vertical</item>
+        <item name="android:showDividers">middle</item>
     </style>
 
     <style name="Widget.HongguoWatch.SettingsRow" parent="">
@@ -24,7 +27,7 @@
         <item name="android:minHeight">@dimen/watch_control_h</item>
         <item name="android:gravity">center_vertical</item>
         <item name="android:orientation">horizontal</item>
-        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:paddingHorizontal">10dp</item>
     </style>
 
     <style name="Widget.HongguoWatch.SettingsAction" parent="Widget.HongguoWatch.SettingsRow">
@@ -87,8 +90,8 @@
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
         <item name="android:gravity">center_vertical</item>
-        <item name="android:paddingStart">34dp</item>
-        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingStart">36dp</item>
+        <item name="android:paddingEnd">10dp</item>
         <item name="android:textColor">@color/text_primary</item>
         <item name="android:textSize">@dimen/watch_body</item>
     </style>
@@ -96,9 +99,9 @@
     <style name="Widget.HongguoWatch.SettingsHint" parent="">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:paddingStart">34dp</item>
-        <item name="android:paddingEnd">8dp</item>
-        <item name="android:paddingBottom">6dp</item>
+        <item name="android:paddingStart">36dp</item>
+        <item name="android:paddingEnd">10dp</item>
+        <item name="android:paddingBottom">8dp</item>
         <item name="android:textColor">@color/text_secondary</item>
         <item name="android:textSize">@dimen/watch_meta</item>
     </style>

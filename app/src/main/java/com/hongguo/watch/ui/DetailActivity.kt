@@ -711,6 +711,9 @@ class DetailActivity : WatchDisplayActivity() {
                         priority = VideoCachePriority.CURRENT,
                     )
                     queuedIds += ep.id
+                    if (mode != DownloadEnqueueMode.FULL_SEASON) {
+                        downloadChecked.remove(ep.id)
+                    }
                     submitEpisodes()
                 } catch (err: Exception) {
                     if (err is kotlinx.coroutines.CancellationException) throw err

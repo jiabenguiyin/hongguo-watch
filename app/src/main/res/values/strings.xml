@@ -57,6 +57,10 @@
     <string name="library_delete_confirm_title">删除选中收藏？</string>
     <string name="library_delete_confirm_body">将移除 %1$d 部收藏，可稍后再加回。</string>
     <string name="library_deleted_count">已删除 %1$d 部</string>
+    <string name="history_swipe_delete">删除观看记录</string>
+    <string name="offline_series_swipe_delete">删除整部缓存</string>
+    <string name="offline_episode_swipe_delete">删除本集缓存</string>
+    <string name="library_list_gesture_hint">长按多选 · 左滑显示删除</string>
     <string name="library_layout_list">列表模式</string>
     <string name="library_layout_list_summary">关=首页与库三列海报（默认）；开=首页与库列表</string>
     <string name="chase_subtitle_local">本地集数游标（官方追更不可用）</string>
@@ -135,7 +139,7 @@
     <string name="playing_from_cache">本地缓存播放</string>
     <string name="segment_offline">离线</string>
     <string name="offline_title">离线缓存</string>
-    <string name="offline_subtitle">按剧分组 · 点进看分集 · 长按批量删除</string>
+    <string name="offline_subtitle">按剧分组 · 点进看分集 · 长按多选 · 左滑删除</string>
     <string name="offline_series_subtitle">%1$s · 按集顺序</string>
     <string name="offline_free_space">设备剩余约 %1$s</string>
     <string name="offline_entry_count">已缓存 %1$d 集</string>
@@ -208,7 +212,7 @@
     <string name="favorites_folder_save_failed">收藏夹操作失败</string>
     <string name="favorites_folder_retry">重试</string>
     <string name="empty_search_result">没有搜到相关短剧</string>
-    <string name="history_subtitle">点封面进详情 · 点续续播 · 长按删除</string>
+    <string name="history_subtitle">点封面进详情 · 点续播 · 长按多选 · 左滑删除</string>
     <string name="history_delete">删除</string>
     <string name="history_deleted">已删除该条历史</string>
     <string name="history_delete_confirm_title">删除这条历史？</string>
@@ -446,6 +450,9 @@
     <string name="next_season_banner">本季结束后将播放：%1$s</string>
     <string name="favorite_added">已收藏</string>
     <string name="favorite_removed">已取消收藏</string>
+    <string name="favorite_remove_confirm_title">取消收藏？</string>
+    <string name="favorite_remove_confirm_body">将从收藏移除「%1$s」，观看历史和离线缓存不会删除。</string>
+    <string name="favorite_remove_action">取消收藏</string>
     <string name="tap_controls_hint">点按显示/隐藏控件</string>
     <string name="continue_watch">续播</string>
     <string name="clear_history">清除历史</string>

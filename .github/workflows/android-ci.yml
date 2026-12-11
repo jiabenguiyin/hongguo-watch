@@ -39,8 +39,21 @@ jobs:
             test -x "$sdkmanager"
             "$sdkmanager" --sdk_root="$sdk_root" 'platforms;android-34' 'build-tools;34.0.0'
           fi
+          ndk_version="23.1.7779620"
+          if [[ ! -f "$sdk_root/ndk/$ndk_version/source.properties" ]]; then
+            sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+            if [[ ! -x "$sdkmanager" ]]; then
+              sdkmanager="$(find -L "$sdk_root/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)"
+            fi
+            test -x "$sdkmanager"
+            "$sdkmanager" --sdk_root="$sdk_root" "ndk;$ndk_version"
+          fi
           test -f "$sdk_root/platforms/android-34/android.jar"
           test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -f "$sdk_root/ndk/$ndk_version/source.properties"
+          echo "ANDROID_NDK_HOME=$sdk_root/ndk/$ndk_version" >> "$GITHUB_ENV"
+      - name: Build ByteVC2 arm64 decoder
+        run: bash ./scripts/build-bytevc2-android.sh
       - name: Unit tests and debug APKs
         run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Package named APKs

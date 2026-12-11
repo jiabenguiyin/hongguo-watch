@@ -31,12 +31,15 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -60,6 +63,9 @@ import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.databinding.ActivityPlayerBinding
 import com.hongguo.watch.player.DanmakuArea
+import com.hongguo.watch.player.ByteVc2Native
+import com.hongguo.watch.player.ByteVc2RenderersFactory
+import com.hongguo.watch.player.Bvc2ExtractorsFactory
 import com.hongguo.watch.player.DanmakuClock
 import com.hongguo.watch.player.DanmakuLayout
 import com.hongguo.watch.player.DanmakuSession
@@ -769,7 +775,9 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.commentImageFull.setOnClickListener { closeCommentImageViewer() }
 
         binding.sheetScrim.setOnClickListener { closeSheets() }
+        binding.quality360.setOnClickListener { applyQuality(360) }
         binding.quality480.setOnClickListener { applyQuality(480) }
+        binding.quality540.setOnClickListener { applyQuality(540) }
         binding.quality720.setOnClickListener { applyQuality(720) }
         binding.quality1080.setOnClickListener { applyQuality(1080) }
         binding.speed075.setOnClickListener { applySpeed(0.75f) }
@@ -2070,8 +2078,9 @@ class PlayerActivity : WatchDisplayActivity() {
         lifecycleScope.launch {
             settings.setMaxQuality(height)
             currentQuality = SettingsStore.normalizeQuality(height)
-            // 用户改清晰度：尊重新上限，清空本集失败档（不永久写入更低档）
+            // 用户改清晰度：尊重新上限，清空本集失败档（不永久写入更低档）并恢复设备默认内核
             episodeInformedMaxQuality = null
+            resetDecodePolicyForDevice()
             resetStreamFailoverSession()
             refreshQualityUi()
             closeSheets()
@@ -2107,7 +2116,9 @@ class PlayerActivity : WatchDisplayActivity() {
             playableQualities = ladderRenditions.map { it.quality },
         )
         val chips = listOf(
+            360 to binding.quality360,
             480 to binding.quality480,
+            540 to binding.quality540,
             720 to binding.quality720,
             1080 to binding.quality1080,
         )
@@ -2115,6 +2126,10 @@ class PlayerActivity : WatchDisplayActivity() {
             view.visibility = if (q in visible) View.VISIBLE else View.GONE
             view.isSelected = selectedChip == q
         }
+        val row1Visible = visible.any { it == 360 || it == 480 || it == 540 }
+        val row2Visible = visible.any { it == 720 || it == 1080 }
+        binding.qualityRow1.visibility = if (row1Visible) View.VISIBLE else View.GONE
+        binding.qualityRow2.visibility = if (row2Visible) View.VISIBLE else View.GONE
     }
 
     private suspend fun confirmSeriesHighQuality(target: Int): Boolean =
@@ -2152,8 +2167,9 @@ class PlayerActivity : WatchDisplayActivity() {
         )
 
     private fun updateDecodedVideoQuality(width: Int, height: Int, token: Int) {
-        val quality = minOf(width, height)
-        if (quality <= 0 || token != playGeneration) return
+        val rawShortSide = minOf(width, height)
+        if (rawShortSide <= 0 || token != playGeneration) return
+        val quality = SettingsStore.canonicalDecodedQuality(rawShortSide)
         decodedVideoQuality = quality
         refreshQualityUi()
 
@@ -2439,9 +2455,10 @@ class PlayerActivity : WatchDisplayActivity() {
             }.getOrNull()
             if (cachedFile != null) {
                 if (token != playGeneration) return@launch
-                PlayerDiagLog.i("play from cache")
+                val cachedEntry = videoCache.findReady(requestedSeriesId, episodeId)
+                PlayerDiagLog.i("play from cache codec=${cachedEntry?.codec.orEmpty().ifBlank { "?" }}")
                 setPlayingFromCache(true)
-                playCachedFile(cachedFile, startPositionMs, token)
+                playCachedFile(cachedFile, cachedEntry?.codec.orEmpty(), startPositionMs, token)
                 return@launch
             }
 
@@ -2513,8 +2530,10 @@ class PlayerActivity : WatchDisplayActivity() {
                         "本机仅支持 AVC，当前源为 ${stream.codec.ifBlank { "HEVC" }}",
                     )
                 }
-                // 下一档为 HEVC 时优先 IJK 软解（手表更安全）
-                if (
+                // ByteVC2 uses the measured native Media3 renderer; do not hand it to IJK.
+                if (CodecLabels.isByteVc2(stream.codec)) {
+                    activeKernel = PlayerKernel.MEDIA3
+                } else if (
                     CodecLabels.isHevc(stream.codec) &&
                     IjkPlayerEngine.isAbiSupported() &&
                     playbackFailoverAttempts > 0
@@ -2695,6 +2714,7 @@ class PlayerActivity : WatchDisplayActivity() {
             maxHeight = effectiveMax,
             excludeKeys = failedStreamKeys,
             allowAboveCap = allowAboveCap,
+            allowByteVc2 = ByteVc2Native.isSupported(),
         )
     }
 
@@ -2726,14 +2746,18 @@ class PlayerActivity : WatchDisplayActivity() {
 
     /** 本地解密文件：IJK / Media3 均走 file URI，不再经过 RemoteVideo。 */
     @OptIn(UnstableApi::class)
-    private suspend fun playCachedFile(file: File, positionMs: Long, token: Int) {
+    private suspend fun playCachedFile(file: File, cachedCodec: String, positionMs: Long, token: Int) {
         if (!playerForeground || token != playGeneration) return
+        val isByteVc2 = CodecLabels.isByteVc2(cachedCodec)
+        if (isByteVc2) {
+            activeKernel = PlayerKernel.MEDIA3
+        }
         val local = StreamInfo(
             url = file.toURI().toString(),
             quality = getString(R.string.cache_ready),
             isPreview = false,
             decryptionKey = null,
-            codec = "",
+            codec = cachedCodec,
         )
         releasePlayer(save = false)
         refreshQualityUi()
@@ -2741,7 +2765,7 @@ class PlayerActivity : WatchDisplayActivity() {
         firstFrameWatchJob?.cancel()
         binding.playerNotice.visibility = View.GONE
         PlayerDiagLog.markPlayStart(
-            codec = "cache",
+            codec = cachedCodec.ifBlank { "cache" },
             quality = local.quality,
             mode = "kernel=$activeKernel soft=$softDecodePreferred local=1",
         )
@@ -2875,9 +2899,25 @@ class PlayerActivity : WatchDisplayActivity() {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(1_500, 8_000, 1_000, 1_500)
             .build()
-        val renderersFactory = WatchDecodePolicy.renderersFactory(this, videoCodecMode)
+        val renderersFactory = if (CodecLabels.isByteVc2(stream.codec)) {
+            ByteVc2RenderersFactory(this, videoCodecMode)
+        } else {
+            WatchDecodePolicy.renderersFactory(this, videoCodecMode)
+        }
+        val isByteVc2 = CodecLabels.isByteVc2(stream.codec)
+        val extractorsFactory = if (isByteVc2) {
+            Bvc2ExtractorsFactory()
+        } else {
+            DefaultExtractorsFactory()
+        }
 
         val localFile = stream.url.startsWith("file:", ignoreCase = true)
+        if (isByteVc2) {
+            PlayerDiagLog.i(
+                "ByteVC2 Media3 source setup key=${stream.decryptionKey != null} " +
+                    "backup=${stream.isCdnBackup} local=$localFile extractor=${extractorsFactory.javaClass.simpleName}",
+            )
+        }
         val exo = if (stream.decryptionKey != null || stream.isCdnBackup) {
             val remote = prepareRemoteVideo(stream)
             if (!playerForeground || token != playGeneration) {
@@ -2886,14 +2926,28 @@ class PlayerActivity : WatchDisplayActivity() {
             }
             remoteVideo = remote
             ExoPlayer.Builder(this, renderersFactory)
-                .setMediaSourceFactory(ProgressiveMediaSource.Factory { VideoDataSource(remote) })
+                .setMediaSourceFactory(
+                    ProgressiveMediaSource.Factory(
+                        { VideoDataSource(remote) },
+                        extractorsFactory,
+                    ),
+                )
                 .setLoadControl(loadControl)
                 .build()
         } else if (localFile) {
             // 本地缓存：DefaultDataSource 可读 file://，勿走仅 HTTP 的 DataSource
             if (!playerForeground || token != playGeneration) return
             ExoPlayer.Builder(this, renderersFactory)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(this))
+                .setMediaSourceFactory(
+                    if (isByteVc2) {
+                        ProgressiveMediaSource.Factory(
+                            DefaultDataSource.Factory(this),
+                            extractorsFactory,
+                        )
+                    } else {
+                        DefaultMediaSourceFactory(this)
+                    },
+                )
                 .setLoadControl(loadControl)
                 .build()
         } else {
@@ -2909,7 +2963,16 @@ class PlayerActivity : WatchDisplayActivity() {
                     },
                 )
             ExoPlayer.Builder(this, renderersFactory)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
+                .setMediaSourceFactory(
+                    if (isByteVc2) {
+                        ProgressiveMediaSource.Factory(
+                            DefaultDataSource.Factory(this, factory),
+                            extractorsFactory,
+                        )
+                    } else {
+                        DefaultMediaSourceFactory(factory)
+                    },
+                )
                 .setLoadControl(loadControl)
                 .build()
         }
@@ -2941,6 +3004,19 @@ class PlayerActivity : WatchDisplayActivity() {
         })
 
         exo.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                if (player !== exo || !isByteVc2) return
+                val descriptions = tracks.groups.joinToString("; ") { group ->
+                    (0 until group.length).joinToString(",") { index ->
+                        val format = group.getTrackFormat(index)
+                        "${format.sampleMimeType ?: "?"}/${format.codecs ?: "-"} " +
+                            "${format.width}x${format.height} " +
+                            "supported=${group.isTrackSupported(index)} selected=${group.isTrackSelected(index)}"
+                    }
+                }
+                PlayerDiagLog.i("ByteVC2 Media3 tracks $descriptions")
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (player !== exo) return
                 updatePlayPause()
@@ -3274,6 +3350,7 @@ class PlayerActivity : WatchDisplayActivity() {
         positionMs: Long,
         reason: String,
     ): Boolean {
+        if (CodecLabels.isByteVc2(stream.codec)) return false
         if (playbackFailoverAttempts >= StreamFailover.MAX_ATTEMPTS) return false
         val nextStage = blackScreenRecoveryStage + 1
         if (nextStage > 2) return false

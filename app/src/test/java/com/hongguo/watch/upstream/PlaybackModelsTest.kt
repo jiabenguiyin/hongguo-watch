@@ -87,6 +87,22 @@ class PlaybackModelsTest {
     }
 
     @Test
+    fun byteVc2IsAcceptedOnlyWhenExplicitlyEnabledAndAtWatchSafeQuality() {
+        val model = JSONObject(
+            """{"video_list":[
+                {"quality_desc":"480p","codec_type":"bvc2","main_url":"https://v1.qznovelvod.com/480"},
+                {"quality_desc":"540p","codec_type":"bytevc2","main_url":"https://v1.qznovelvod.com/540"},
+                {"quality_desc":"720p","codec_type":"bytevc2","main_url":"https://v1.qznovelvod.com/720"},
+                {"quality_desc":"1080p","codec_type":"bytevc2","main_url":"https://v1.qznovelvod.com/1080"}
+            ]}""",
+        )
+        assertTrue(PlaybackModels.parseLadder(model).accepted.isEmpty())
+        val enabled = PlaybackModels.parseLadder(model, allowByteVc2 = true).accepted
+        assertEquals(listOf(480, 540, 720), enabled.map { it.quality })
+        assertEquals(listOf("bvc2", "bytevc2", "bytevc2"), enabled.map { it.codec })
+    }
+
+    @Test
     fun resolvesEncodedHttpsMirrorsWithoutAcceptingInsecureBackupAddresses() {
         val encoded = Base64.getEncoder().encodeToString("https://v1.qznovelvod.com/cdn".toByteArray())
         val parsed = PlaybackModels.renditions(
@@ -96,6 +112,25 @@ class PlaybackModelsTest {
             ),
         )
         assertEquals(listOf("https://v1.qznovelvod.com/cdn"), parsed.single().backupUrls)
+    }
+
+    @Test
+    fun fallsBackFromUnknownQualityLabelsToDefinitionAndPortraitDimensions() {
+        val parsed = PlaybackModels.renditions(
+            JSONObject(
+                """{"video_list":[
+                    {"quality_desc":"sd","video_meta":{"codec_type":"h264","definition":"480p"},
+                        "main_url":"https://v1.qznovelvod.com/by-definition"},
+                    {"quality_desc":"standard","codec_type":"h264","vwidth":480,"vheight":854,
+                        "main_url":"https://v1.qznovelvod.com/by-dimensions"},
+                    {"quality_desc":"unknown","definition":"360P","codec_type":"h264",
+                        "main_url":"https://v1.qznovelvod.com/by-top-level-definition"}
+                ]}""",
+            ),
+        )
+
+        assertEquals(listOf(480, 480, 360), parsed.map { it.quality })
+        assertEquals(480, StreamLadder(parsed).select(480)?.quality)
     }
 
     @Test

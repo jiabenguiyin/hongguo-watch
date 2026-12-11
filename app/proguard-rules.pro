@@ -29,3 +29,5 @@
 # Media3 / Coil reflection-safe keep for player UI
 -dontwarn androidx.media3.**
 -keepclassmembers class * implements androidx.media3.common.Player$Listener { *; }
+# JNI methods are resolved by the native BVC2 bridge by their class and method names.
+-keep class com.hongguo.watch.player.ByteVc2Native { *; }

@@ -87,8 +87,7 @@ class CdWatchLadderCapScenarioTest {
             offeredQualities = offered,
             playableQualities = listOf(1080),
         )
-        assertEquals(listOf(480, 720, 1080), visible)
-        assertEquals(SettingsStore.QUALITY_OPTIONS, visible)
+        assertEquals(listOf(360, 480, 720, 1080), visible)
     }
 
     @Test
@@ -104,7 +103,7 @@ class CdWatchLadderCapScenarioTest {
         // 实播标签与选流一致（无「1080p（兼容）」）
         assertEquals("480p", "${pick.quality}p")
         assertEquals(
-            listOf(480, 720, 1080),
+            listOf(360, 480, 720, 1080),
             QualitySheetOptions.visibleOptions(merged.offeredQualities()),
         )
     }
@@ -127,7 +126,7 @@ class CdWatchLadderCapScenarioTest {
         )
         assertEquals(listOf(360, 480, 720, 1080), ex.offeredQualities)
         assertEquals(
-            listOf(480, 720, 1080),
+            listOf(360, 480, 720, 1080),
             QualitySheetOptions.visibleOptions(ex.offeredQualities),
         )
     }

@@ -6,6 +6,7 @@ import java.util.Locale
 object CodecLabels {
     private val AVC = setOf("h264", "avc", "avc1", "avc3")
     private val HEVC = setOf("h265", "hevc", "hev1", "hvc1", "bytevc1", "bvc1")
+    private val BYTEVC2 = setOf("bytevc2", "bvc2")
 
     fun normalize(raw: String): String =
         raw.trim().lowercase(Locale.US).substringBefore('.').substringBefore(',')
@@ -20,5 +21,10 @@ object CodecLabels {
         val n = normalize(raw)
         if (n in HEVC) return true
         return HEVC.any { it in n }
+    }
+
+    fun isByteVc2(raw: String): Boolean {
+        val n = normalize(raw)
+        return n in BYTEVC2 || BYTEVC2.any { it in n }
     }
 }

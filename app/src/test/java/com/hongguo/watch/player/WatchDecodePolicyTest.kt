@@ -253,4 +253,26 @@ class WatchDecodePolicyTest {
             ),
         )
     }
+
+    @Test
+    fun danmakuFrameIntervalAdaptsToHardwareTier() {
+        // 展讯/低内存表：30fps(32ms) 防小 GPU 满载掉帧
+        org.junit.Assert.assertEquals(
+            32_000_000L,
+            WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = true, memClassMb = 256),
+        )
+        org.junit.Assert.assertEquals(
+            32_000_000L,
+            WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = false, memClassMb = 192),
+        )
+        // 高配手表 / 手机 / 平板：满血 VSync 60fps(0ns)
+        org.junit.Assert.assertEquals(
+            0L,
+            WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = false, memClassMb = 256),
+        )
+        org.junit.Assert.assertEquals(
+            0L,
+            WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = false, memClassMb = 0),
+        )
+    }
 }

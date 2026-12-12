@@ -24,8 +24,6 @@ class IjkPlayerEngine(
     private val listener: Listener,
     /** 脆弱 SoC 软解：更强丢帧 + 更小缓冲，降低久播发热/PPT。 */
     private val lightSoftLoad: Boolean = false,
-    /** TextureView 收到新视频帧回调（主线程），用于弹幕同帧锁步合成，避免独立刷新触发双倍 GPU 合成。 */
-    private val onVideoFrameUpdated: (() -> Unit)? = null,
 ) {
     interface Listener {
         fun onPrepared()
@@ -199,6 +197,13 @@ class IjkPlayerEngine(
     }
 
     private fun bindSurface(ijk: IjkMediaPlayer) {
+        val st = textureView.surfaceTexture
+        if (st != null) {
+            surface = Surface(st)
+            ijk.setSurface(surface)
+            applyAspect()
+            return
+        }
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, w: Int, h: Int) {
                 if (released.get()) return
@@ -217,15 +222,7 @@ class IjkPlayerEngine(
                 return true
             }
 
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-                if (!released.get()) onVideoFrameUpdated?.invoke()
-            }
-        }
-        val st = textureView.surfaceTexture
-        if (st != null) {
-            surface = Surface(st)
-            ijk.setSurface(surface)
-            applyAspect()
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
         }
     }
 

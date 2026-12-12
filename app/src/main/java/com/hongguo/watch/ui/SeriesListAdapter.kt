@@ -806,7 +806,7 @@ class SeriesListAdapter(
             val total = row.totalEpisodes
             val percent = row.progressPercent
             return when {
-                watched != null && total != null && total > 0 && percent != null ->
+                watched != null && total != null && total > 0 && watched <= total && percent != null ->
                     context.getString(R.string.progress_watched, watched, total, percent)
                 watched != null && percent != null ->
                     context.getString(R.string.progress_meta, watched, percent)

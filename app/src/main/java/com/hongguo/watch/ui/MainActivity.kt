@@ -2409,7 +2409,7 @@ class MainActivity : WatchDisplayActivity() {
                     val posters = favorites.map { fav ->
                         favoritePosterRow(
                             fav = fav,
-                            watchedEpisode = historyMap[fav.seriesId]?.episodeNumber,
+                            history = historyMap[fav.seriesId],
                             chaseIds = chaseIds,
                             selected = fav.seriesId in librarySelectedIds,
                         )
@@ -2448,12 +2448,13 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun favoritePosterRow(
         fav: FavoriteEntity,
-        watchedEpisode: Int?,
+        history: WatchHistoryEntity?,
         chaseIds: Set<String>,
         selected: Boolean = false,
     ): HomeRow.Poster {
+        val total = maxOf(fav.episodeCount, history?.episodeCount ?: 0)
         val localUpdate = ChaseUpdatePolicy.hasUpdate(
-            currentEpisodeCount = fav.episodeCount,
+            currentEpisodeCount = total,
             lastSerialCount = container.chaseUpdates.lastSerialCount(fav.seriesId),
             seeded = container.chaseUpdates.hasSeed(fav.seriesId),
         )
@@ -2463,42 +2464,39 @@ class MainActivity : WatchDisplayActivity() {
                 title = fav.seriesTitle,
                 cover = com.hongguo.watch.data.CoverUrls.normalize(fav.cover),
                 description = "",
-                episodeCount = fav.episodeCount,
+                episodeCount = total,
                 source = runCatching { SeriesSource.valueOf(fav.source) }
                     .getOrDefault(SeriesSource.APP),
             ),
-            watchedEpisode = watchedEpisode,
-            totalEpisodes = fav.episodeCount.takeIf { it > 0 },
+            watchedEpisode = history?.episodeNumber?.takeIf { it > 0 },
+            totalEpisodes = total.takeIf { it > 0 },
             hasUpdate = fav.seriesId in chaseIds || localUpdate,
             selected = selected,
         )
     }
 
-    /** 列表模式：横向列表 + 进度条。 */
+    /** 收藏列表模式：点击进详情，不展示历史进度条与百分比，保持简洁集数副标（对齐三列收藏卡）。 */
     private fun favoriteClassicRow(
         fav: FavoriteEntity,
         history: WatchHistoryEntity?,
     ): HomeRow.Item {
-        val percent = when {
-            history != null && history.durationMs > 0 ->
-                ((history.positionMs * 100) / history.durationMs).toInt().coerceIn(0, 100)
-            history != null && fav.episodeCount > 0 ->
-                ((history.episodeNumber * 100) / fav.episodeCount).coerceIn(0, 100)
-            else -> null
-        }
+        val total = maxOf(fav.episodeCount, history?.episodeCount ?: 0)
+        val watched = history?.episodeNumber?.takeIf { it > 0 }
+        val meta = ChaseUpdatePolicy.progressLabel(watched, total)
         return HomeRow.Item(
             series = Series(
                 id = fav.seriesId,
                 title = fav.seriesTitle,
                 cover = com.hongguo.watch.data.CoverUrls.normalize(fav.cover),
                 description = "",
-                episodeCount = fav.episodeCount,
+                episodeCount = total,
                 source = runCatching { SeriesSource.valueOf(fav.source) }
                     .getOrDefault(SeriesSource.APP),
             ),
-            progressPercent = percent,
-            watchedEpisode = history?.episodeNumber,
-            totalEpisodes = fav.episodeCount.takeIf { it > 0 },
+            progressPercent = null,
+            watchedEpisode = null,
+            totalEpisodes = total.takeIf { it > 0 },
+            metaLabel = meta.ifBlank { null },
         )
     }
 

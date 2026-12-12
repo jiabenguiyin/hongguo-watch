@@ -10,7 +10,15 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
-from app import AnalyticsStore, RateLimiter, TZ_SHANGHAI, make_handler, parse_heartbeat_payload
+from app import (
+    AnalyticsStore,
+    AuthManager,
+    RateLimiter,
+    TZ_SHANGHAI,
+    make_handler,
+    parse_heartbeat_payload,
+    sanitize_next_url,
+)
 
 
 class AnalyticsTest(unittest.TestCase):
@@ -146,6 +154,91 @@ class AnalyticsTest(unittest.TestCase):
     def test_rejects_malformed_payload(self) -> None:
         with self.assertRaises(ValueError):
             parse_heartbeat_payload(b'{"install_id":"bad","version":"0.7.1"}')
+
+    def test_persistent_cookie_login_and_auth_verify(self) -> None:
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(NoRedirect)
+        auth_mgr = AuthManager(admin_user="ai-reader", admin_password="strong-password")
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            make_handler(self.store, "ai-reader", "strong-password", RateLimiter(), auth_manager=auth_mgr),
+        )
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            # Open-redirect guard
+            self.assertEqual(sanitize_next_url("https://evil.example/"), "/analytics/")
+            self.assertEqual(sanitize_next_url("//evil.example/"), "/analytics/")
+            self.assertEqual(sanitize_next_url("/auth/login"), "/analytics/")
+            self.assertEqual(sanitize_next_url("/analytics/?days=7"), "/analytics/?days=7")
+
+            # Unauthenticated /auth/verify -> 401
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                opener.open(f"http://127.0.0.1:{port}/auth/verify")
+            self.assertEqual(ctx.exception.code, 401)
+
+            # POST /auth/login with remember=1 -> 302 + persistent HttpOnly Secure cookie
+            form = b"username=ai-reader&password=strong-password&remember=1&next=%2Fanalytics%2F"
+            login_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/auth/login",
+                data=form,
+                headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "X-Forwarded-Proto": "https",
+                },
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                opener.open(login_req)
+            self.assertEqual(ctx.exception.code, 302)
+            self.assertEqual(ctx.exception.headers["Location"], "/analytics/")
+            set_cookie = ctx.exception.headers["Set-Cookie"]
+            self.assertIn("hg_admin_session=", set_cookie)
+            self.assertIn("HttpOnly", set_cookie)
+            self.assertIn("Secure", set_cookie)
+            self.assertIn("Max-Age=2592000", set_cookie)
+            cookie_pair = set_cookie.split(";", 1)[0]
+
+            # Subsequent /auth/verify with Cookie -> 200
+            verify_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/auth/verify",
+                headers={"Cookie": cookie_pair},
+            )
+            with opener.open(verify_req) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers["X-Auth-User"], "ai-reader")
+
+            # Re-visiting /auth/login while logged in -> 302 auto-redirect
+            auto_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/auth/login?next=%2F",
+                headers={"Cookie": cookie_pair},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                opener.open(auto_req)
+            self.assertEqual(ctx.exception.code, 302)
+            self.assertEqual(ctx.exception.headers["Location"], "/")
+
+            # Basic Auth still works on /auth/verify
+            basic = base64.b64encode(b"ai-reader:strong-password").decode("ascii")
+            basic_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/auth/verify",
+                headers={"Authorization": f"Basic {basic}"},
+            )
+            with opener.open(basic_req) as resp:
+                self.assertEqual(resp.status, 200)
+
+            # Logout clears cookie
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                opener.open(f"http://127.0.0.1:{port}/auth/logout")
+            self.assertEqual(ctx.exception.code, 302)
+            self.assertIn("Max-Age=0", ctx.exception.headers["Set-Cookie"])
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

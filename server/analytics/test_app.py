@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import base64
 import datetime as dt
+import html
 import json
 import os
 import tempfile
+import re
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from urllib.parse import parse_qs, urlsplit
 from http.server import ThreadingHTTPServer
 
 from app import (
@@ -19,9 +22,28 @@ from app import (
     parse_heartbeat_payload,
     sanitize_next_url,
 )
+from diagnostics_ui import page
 
 
 class AnalyticsTest(unittest.TestCase):
+    def test_diagnostics_links_preserve_filters_and_escape_report_data(self) -> None:
+        dangerous = 'x"><img src=x onerror=alert(1)>'
+        params = {"days": ["30"], "event": [dangerous], "q": ["重试 & 失败"],
+                  "install_id": ["test-123"], "severity": ["error"], "limit": ["20"]}
+        report = {
+            "range": {"from": "2026-12-01", "to": "2026-12-30"},
+            "summary": {"events": 1, "errors": 1, "warnings": 0, "devices": 1,
+                        "scanned": 10, "malformed": 0, "truncated": True},
+            "devices": [], "top_events": [(dangerous, 1)], "top_errors": [(dangerous, 1)],
+            "logs": [{"name": dangerous, "severity": "error", "received_at": "", "install_id": "test-123"}],
+        }
+        rendered = page(params, report)
+        api = re.search(r'href="(/api/report\?[^"]+)"', rendered).group(1)
+        self.assertEqual(parse_qs(urlsplit(html.unescape(api)).query), params)
+        self.assertNotIn("<img", rendered)
+        self.assertNotIn("<script", rendered)
+        self.assertIn("结果不完整", rendered)
+
     def setUp(self) -> None:
         self.tmpdir = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self.tmpdir.name, "analytics.sqlite3")
@@ -51,6 +73,71 @@ class AnalyticsTest(unittest.TestCase):
         self.assertEqual(s["total_installs"], 3)
         self.assertEqual(s["new_today"], 1)  # Device B only; A first seen yesterday
         self.assertEqual(len(s["daily_series"]), 14)
+
+    def test_online_samples_use_local_time_and_distinguish_silence_from_missing_data(self) -> None:
+        # Sunday evening -> Monday morning in UTC+8, still Sunday in UTC.
+        midnight = dt.datetime(2026, 12, 14, tzinfo=TZ_SHANGHAI).timestamp()
+        for second in (midnight - 365, midnight - 320):
+            self.store.record_heartbeat("watch-01", "0.7.1", 68, "rect", 28, "arm64-v8a", now_ts=second)
+        self.store.sample_online(midnight - 300)
+        self.store.sample_online(midnight)
+        self.store.record_heartbeat("watch-02", "0.7.1", 68, "rect", 28, "arm64-v8a", now_ts=midnight + 10)
+        self.store.sample_online(midnight + 20)  # Restart within the sampled slot.
+        self.store.sample_online(midnight + 300)
+        self.store.sample_online(midnight + 7200)
+        a = self.store.stats(days=2, online_minutes=60, now_ts=midnight + 7200)["activity"]
+        self.assertEqual(a["sample_count"], 4)
+        self.assertEqual(a["weekdays"][6][23], 1)
+        self.assertEqual(a["weekdays"][0][:3], [0.5, None, 0])
+        self.assertEqual(a["today"][:3], [0.5, None, 0])
+        self.assertEqual(a["by_hour_samples"][:3], [2, 0, 1])
+        self.assertIsNone(a["quiet_hour"])
+        self.assertIsNone(a["peak_hour"])
+        today = self.store.stats(days=1, now_ts=midnight + 7200)["activity"]
+        self.assertEqual(today["sample_count"], 3)
+        self.assertIsNone(today["hourly"][23])
+        self.store.sample_online(midnight + 90 * 86400)
+        self.assertEqual(self.store.stats(days=2, now_ts=midnight)["activity"]["sample_count"], 0)
+
+    def test_update_window_uses_only_complete_days(self) -> None:
+        start = int(dt.datetime(2026, 12, 10, tzinfo=TZ_SHANGHAI).timestamp())
+        # Day 0 lacks just one sample, day 4 is ongoing. Both days would distort the result.
+        rows = []
+        for day in range(5):
+            for slot in range(288):
+                if day == 0 and slot == 287:
+                    continue
+                hour = slot // 12
+                online = {4: day, 20: 100 + day}.get(hour, 50)
+                if day in (0, 4) and hour == 4:
+                    online = 1000
+                rows.append((start + day * 86400 + slot * 300, online))
+        with self.store._conn:
+            self.store._conn.executemany("INSERT INTO online_samples (slot, online) VALUES (?, ?)", rows)
+        now = start + 4 * 86400 + 5 * 3600
+        insufficient = self.store.stats(days=3, now_ts=now)["activity"]
+        self.assertEqual(insufficient["complete_days"], 2)
+        self.assertIsNone(insufficient["quiet_hour"])
+        a = self.store.stats(days=5, now_ts=now)["activity"]
+        self.assertEqual(a["complete_days"], 3)
+        self.assertEqual(a["hourly"][4], 401.2)
+        self.assertEqual(a["quiet_hour"], 4)
+        self.assertEqual(a["quiet_average"], 2.0)
+        self.assertEqual(a["peak_hour"], 20)
+        self.assertEqual(a["peak_average"], 102.0)
+        self.assertIsNone(a["today"][6])
+
+    def test_no_arbitrary_recommendation_when_all_hours_identical(self) -> None:
+        start = int(dt.datetime(2026, 12, 10, tzinfo=TZ_SHANGHAI).timestamp())
+        with self.store._conn:
+            self.store._conn.executemany(
+                "INSERT INTO online_samples (slot, online) VALUES (?, 0)",
+                ((start + i * 300,) for i in range(3 * 288)),
+            )
+        a = self.store.stats(days=7, now_ts=start + 3 * 86400)["activity"]
+        self.assertEqual(a["complete_days"], 3)
+        self.assertIsNone(a["quiet_hour"])
+        self.assertIsNone(a["peak_hour"])
 
     def test_http_heartbeat_and_basic_auth_dashboard(self) -> None:
         server = ThreadingHTTPServer(
@@ -143,7 +230,10 @@ class AnalyticsTest(unittest.TestCase):
         migrated = AnalyticsStore(legacy_path)
         try:
             migrated.record_heartbeat("new-dev-2", "0.7.2", 69, "rect", 28, "arm64-v8a", model="CD_Watch_A")
+            self.assertEqual(migrated.stats()["activity"]["sample_count"], 0)
+            migrated.sample_online()
             s = migrated.stats()
+            self.assertEqual(s["activity"]["sample_count"], 1)
             by_model = {m["model"]: m for m in s["models"]}
             self.assertIn("CD_Watch_A", by_model)
             self.assertEqual(by_model["CD_Watch_A"]["devices"], 1)
@@ -240,6 +330,28 @@ class AnalyticsTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_dashboard_renders_heatmap_recommendation_and_filter_links(self) -> None:
+        from dashboard_ui import render_dashboard_html
+
+        start = int(dt.datetime(2026, 12, 10, tzinfo=TZ_SHANGHAI).timestamp())
+        rows = []
+        for day in range(4):
+            for slot in range(288):
+                hour = slot // 12
+                online = {3: 1, 21: 18}.get(hour, 6)
+                rows.append((start + day * 86400 + slot * 300, online))
+        with self.store._conn:
+            self.store._conn.executemany("INSERT INTO online_samples (slot, online) VALUES (?, ?)", rows)
+        stats = self.store.stats(days=7, online_minutes=15, now_ts=start + 4 * 86400 + 3600)
+        rendered = render_dashboard_html(stats, show_auth_nav=True)
+        self.assertIn('id="activity-heatmap"', rendered)
+        self.assertIn("推荐低峰更新时段（已达标）", rendered)
+        self.assertIn("03:00–04:00", rendered)
+        self.assertIn("21:00–22:00", rendered)
+        self.assertIn("/analytics/api/stats?days=7&amp;online_minutes=15", rendered)
+        self.assertIn('href="/"', rendered)
+        self.assertIn('href="/auth/logout"', rendered)
 
 
 if __name__ == "__main__":

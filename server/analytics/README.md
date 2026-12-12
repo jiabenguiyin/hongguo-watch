@@ -3,8 +3,8 @@
 纯 Python 3 标准库 + SQLite（零第三方依赖），默认监听本机 `127.0.0.1:18770`，通过 Nginx 复用现有端口：
 
 - 客户端心跳写入：`POST http://<你的服务器>:18766/terminal/heartbeat`（与诊断上传共用 18766，不影响 `/terminal/upload/diagnostics`）
-- 实时统计面板（HTTPS + 30 天持久化 Cookie 自动登录 / 兼容 Basic Auth）：`https://<你的服务器>:18768/analytics/`（每 30 秒自动刷新）
-- 只读 JSON 接口（HTTPS + Cookie 或 Basic Auth）：`GET https://<你的服务器>:18768/analytics/api/stats?days=30&online_minutes=5`
+- 实时统计面板（HTTPS + 30 天持久化 Cookie 自动登录 / 兼容 Basic Auth）：`https://<你的服务器>:18768/analytics/`（支持近 7/14/30/90 天筛选、5 分钟后台自动采样与「星期 × 小时」群体在线热力图、满 3 个完整自然日后自动推荐低峰更新时段）
+- 只读 JSON 接口（HTTPS + Cookie 或 Basic Auth）：`GET https://<你的服务器>:18768/analytics/api/stats?days=30&online_minutes=5`（含 `activity` 时段统计）
 - 登录与退出入口：`/auth/login`（支持 30 天免密保持登录，覆盖 `/` 与 `/analytics/`）与 `/auth/logout`
 
 ## 采集范围（严格匿名）

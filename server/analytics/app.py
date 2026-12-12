@@ -14,7 +14,6 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
-import html
 import json
 import os
 import re
@@ -29,6 +28,11 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+
+if __package__:
+    from .dashboard_ui import login_page, render_dashboard_html
+else:
+    from dashboard_ui import login_page, render_dashboard_html
 
 TZ_SHANGHAI = dt.timezone(dt.timedelta(hours=8))
 INSTALL_ID_RE = re.compile(r"^[A-Za-z0-9._-]{6,80}$")
@@ -82,6 +86,8 @@ class RateLimiter:
 
 
 class AnalyticsStore:
+    SAMPLE_SECONDS = 5 * 60
+
     def __init__(self, db_path: str) -> None:
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         self._db_path = db_path
@@ -119,6 +125,11 @@ class AnalyticsStore:
                     PRIMARY KEY (day, install_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_daily_active_day ON daily_active(day);
+
+                CREATE TABLE IF NOT EXISTS online_samples (
+                    slot INTEGER PRIMARY KEY,
+                    online INTEGER NOT NULL
+                );
                 """
             )
             cols = {row[1] for row in self._conn.execute("PRAGMA table_info(devices)").fetchall()}
@@ -128,6 +139,81 @@ class AnalyticsStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def sample_online(self, now_ts: float | None = None) -> None:
+        """Only store the aggregate. Restarts must not replace samples or backfill outages."""
+        with self._lock, self._conn:
+            ts = int(time.time() if now_ts is None else now_ts)
+            slot = ts - ts % self.SAMPLE_SECONDS
+            self._conn.execute(
+                """INSERT OR IGNORE INTO online_samples (slot, online)
+                   SELECT ?, COUNT(*) FROM devices WHERE last_seen BETWEEN ? AND ?""",
+                (slot, ts - self.SAMPLE_SECONDS, ts),
+            )
+            self._conn.execute("DELETE FROM online_samples WHERE slot <= ?", (slot - 90 * 86400,))
+
+    def run_sampler(self, stop: threading.Event) -> None:
+        # Wait a full heartbeat window after startup; a cold start isn't evidence of zero users.
+        first = time.time() + self.SAMPLE_SECONDS
+        deadline = first + (-first % self.SAMPLE_SECONDS)
+        while not stop.wait(max(0.0, deadline - time.time())):
+            try:
+                self.sample_online()
+            except sqlite3.Error as exc:
+                print(f"在线采样失败，跳过本次: {exc}", flush=True)
+            now = time.time()
+            deadline = now - now % self.SAMPLE_SECONDS + self.SAMPLE_SECONDS
+
+    @classmethod
+    def _activity(cls, rows: list[tuple[int, int, int]], days: int, start: dt.datetime) -> dict[str, Any]:
+        # Each row holds (hour offset from local midnight, sum of concurrent counts, sample count).
+        totals = [0] * 24
+        samples = [0] * 24
+        weekday_totals = [[0] * 24 for _ in range(7)]
+        weekday_samples = [[0] * 24 for _ in range(7)]
+        today = [None] * 24
+        full_hours: dict[int, list[int]] = {}
+        for offset, total, count in rows:
+            day, hour = divmod(offset, 24)
+            weekday = (start.weekday() + day) % 7
+            totals[hour] += total
+            samples[hour] += count
+            weekday_totals[weekday][hour] += total
+            weekday_samples[weekday][hour] += count
+            if day == days - 1:
+                today[hour] = round(total / count, 2)
+            elif count == 3600 // cls.SAMPLE_SECONDS:
+                full_hours.setdefault(day, []).append(total)
+
+        # Compare identical, fully observed days at every hour, never today's partial traffic.
+        complete = [hours for hours in full_hours.values() if len(hours) == 24]
+        quiet = peak = quiet_average = peak_average = None
+        if len(complete) >= 3:
+            counts = [sum(hour) for hour in zip(*complete)]
+            if min(counts) != max(counts):
+                quiet = counts.index(min(counts))
+                peak = counts.index(max(counts))
+                divisor = len(complete) * (3600 // cls.SAMPLE_SECONDS)
+                quiet_average = round(counts[quiet] / divisor, 2)
+                peak_average = round(counts[peak] / divisor, 2)
+
+        def means(values: list[int], sizes: list[int]) -> list[float | None]:
+            return [round(v / n, 2) if n else None for v, n in zip(values, sizes)]
+
+        return {
+            "interval_minutes": cls.SAMPLE_SECONDS // 60,
+            "days": days,
+            "complete_days": len(complete),
+            "sample_count": sum(samples),
+            "by_hour_samples": samples,
+            "hourly": means(totals, samples),
+            "weekdays": [means(v, n) for v, n in zip(weekday_totals, weekday_samples)],
+            "today": today,
+            "quiet_hour": quiet,
+            "quiet_average": quiet_average,
+            "peak_hour": peak,
+            "peak_average": peak_average,
+        }
 
     def record_heartbeat(
         self,
@@ -186,7 +272,9 @@ class AnalyticsStore:
         month_prefix = now_dt.strftime("%Y-%m")
         day_7_ago = (now_dt - dt.timedelta(days=6)).strftime("%Y-%m-%d")
         day_30_ago = (now_dt - dt.timedelta(days=29)).strftime("%Y-%m-%d")
-        series_start = (now_dt - dt.timedelta(days=days - 1)).strftime("%Y-%m-%d")
+        first_day = now_dt.replace(hour=0, minute=0, second=0) - dt.timedelta(days=days - 1)
+        series_start = first_day.strftime("%Y-%m-%d")
+        start_ts = int(first_day.timestamp())
         online_cutoff = ts - online_minutes * 60
 
         with self._lock:
@@ -194,6 +282,12 @@ class AnalyticsStore:
             online_now = cur.execute(
                 "SELECT COUNT(*) FROM devices WHERE last_seen >= ?", (online_cutoff,)
             ).fetchone()[0]
+            hourly = cur.execute(
+                """SELECT (slot - ?) / 3600 AS hour_offset, SUM(online), COUNT(*)
+                   FROM online_samples WHERE slot BETWEEN ? AND ?
+                   GROUP BY hour_offset ORDER BY hour_offset""",
+                (start_ts, start_ts, ts),
+            ).fetchall()
             total_installs = cur.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
             new_today = cur.execute(
                 "SELECT COUNT(*) FROM devices WHERE first_day = ?", (today,)
@@ -291,6 +385,7 @@ class AnalyticsStore:
             "timezone": "UTC+8",
             "online_window_minutes": online_minutes,
             "online_now": online_now,
+            "activity": self._activity(hourly, days, first_day),
             "dau_today": dau_today,
             "dau_yesterday": dau_yesterday,
             "wau_7d": wau_7d,
@@ -511,214 +606,7 @@ class AuthManager:
 
 
 def render_login_html(next_url: str, error_message: str = "") -> str:
-    safe_next = html.escape(sanitize_next_url(next_url))
-    error_html = (
-        f'<div class="err">{html.escape(error_message)}</div>'
-        if error_message
-        else ""
-    )
-    return f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>红果终端 · 后台登录</title>
-<style>
-  :root {{ color-scheme: dark; --bg:#000000; --card:#141414; --input:#1c1c1e; --border:#2a2a2a; --text:#ffffff; --muted:#9a9a9a; --accent:#ff3b5c; }}
-  * {{ box-sizing:border-box; }}
-  body {{ margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; background:var(--bg); color:var(--text); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif; }}
-  .box {{ width:100%; max-width:380px; background:var(--card); border:1px solid var(--border); border-radius:18px; padding:26px 24px 24px; }}
-  h1 {{ margin:0 0 6px; font-size:20px; }}
-  .sub {{ color:var(--muted); font-size:13px; margin:0 0 20px; }}
-  label.field {{ display:block; margin-bottom:14px; }}
-  label.field span {{ display:block; font-size:12px; color:var(--muted); margin-bottom:6px; }}
-  input[type="text"], input[type="password"] {{ width:100%; height:44px; padding:0 14px; border-radius:12px; border:1px solid var(--border); background:var(--input); color:var(--text); font-size:15px; outline:none; }}
-  input[type="text"]:focus, input[type="password"]:focus {{ border-color:var(--accent); }}
-  .remember {{ display:flex; align-items:center; gap:8px; margin:4px 0 18px; font-size:13px; color:#d4d4d4; cursor:pointer; user-select:none; }}
-  .remember input {{ width:16px; height:16px; accent-color:var(--accent); cursor:pointer; }}
-  button {{ width:100%; height:44px; border:0; border-radius:12px; background:var(--accent); color:#ffffff; font-size:15px; font-weight:600; cursor:pointer; }}
-  button:hover {{ filter:brightness(1.06); }}
-  .err {{ margin-bottom:14px; padding:10px 12px; border-radius:10px; background:rgba(255,59,92,0.14); border:1px solid rgba(255,59,92,0.45); color:#ff8fa3; font-size:13px; }}
-  .tip {{ margin-top:14px; color:var(--muted); font-size:12px; text-align:center; }}
-</style>
-</head>
-<body>
-<form class="box" method="post" action="/auth/login">
-  <h1>红果终端 · 后台登录</h1>
-  <p class="sub">登录一次即可自动保持登录，覆盖 AI 诊断后台与在线统计面板</p>
-  {error_html}
-  <input type="hidden" name="next" value="{safe_next}" />
-  <label class="field">
-    <span>账号</span>
-    <input type="text" name="username" autocomplete="username" required autofocus />
-  </label>
-  <label class="field">
-    <span>密码</span>
-    <input type="password" name="password" autocomplete="current-password" required />
-  </label>
-  <label class="remember">
-    <input type="checkbox" name="remember" value="1" checked />
-    <span>保持登录 30 天（下次打开自动登录）</span>
-  </label>
-  <button type="submit">登录</button>
-  <div class="tip">API 调用仍兼容原有 HTTP Basic Auth</div>
-</form>
-</body>
-</html>
-"""
-
-
-def render_dashboard_html(stats: dict[str, Any], show_auth_nav: bool = False) -> str:
-    series = stats["daily_series"]
-    max_dau = max((p["dau"] for p in series), default=0)
-    chart_w, chart_h = 720, 180
-    pad_l, pad_r, pad_t, pad_b = 36, 14, 16, 26
-    plot_w = chart_w - pad_l - pad_r
-    plot_h = chart_h - pad_t - pad_b
-    n = max(1, len(series))
-    bar_w = max(4.0, (plot_w / n) * 0.62)
-
-    bars_svg = []
-    line_pts = []
-    labels_svg = []
-    y_max = max(1, max_dau)
-    for idx, point in enumerate(series):
-        cx = pad_l + (idx + 0.5) * (plot_w / n)
-        h = (point["dau"] / y_max) * plot_h
-        y = pad_t + plot_h - h
-        bars_svg.append(
-            f'<rect x="{cx - bar_w / 2:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{max(1.5, h):.1f}" '
-            f'rx="2" fill="rgba(255,59,92,0.35)"><title>{html.escape(point["day"])}: DAU {point["dau"]} / 新增 {point["new_devices"]}</title></rect>'
-        )
-        line_pts.append(f"{cx:.1f},{y:.1f}")
-        if idx in (0, n // 2, n - 1):
-            labels_svg.append(
-                f'<text x="{cx:.1f}" y="{chart_h - 6}" fill="#9a9a9a" font-size="11" text-anchor="middle">{html.escape(point["day"][5:])}</text>'
-            )
-
-    polyline = f'<polyline fill="none" stroke="#ff3b5c" stroke-width="2.2" points="{" ".join(line_pts)}" />' if line_pts else ""
-
-    def render_bars(items: list[dict[str, Any]], label_key: str, label_map: dict[str, str] | None = None) -> str:
-        total = max(1, sum(int(i["devices"]) for i in items))
-        rows = []
-        for item in items:
-            raw_label = str(item[label_key])
-            label = (label_map or {}).get(raw_label, raw_label)
-            count = int(item["devices"])
-            pct = (count * 100.0) / total
-            rows.append(
-                f'<div class="bar-row">'
-                f'<div class="bar-head"><span>{html.escape(label)}</span><span>{count} ({pct:.1f}%)</span></div>'
-                f'<div class="bar-track"><div class="bar-fill" style="width:{pct:.1f}%"></div></div>'
-                f'</div>'
-            )
-        return "".join(rows) or '<div class="muted">暂无数据</div>'
-
-    versions_html = render_bars(stats["versions"], "version")
-    shapes_html = render_bars(
-        stats["shapes"], "shape", {"round": "圆屏手表", "rect": "方屏手表", "unknown": "未知"}
-    )
-    sdks_html = render_bars(
-        [{"label": f"API {s['sdk']}", "devices": s["devices"]} for s in stats["sdks"]],
-        "label",
-    )
-
-    def render_models(items: list[dict[str, Any]]) -> str:
-        total = max(1, sum(int(i["devices"]) for i in items))
-        rows = []
-        for item in items:
-            label = html.escape(str(item["model"]))
-            count = int(item["devices"])
-            online = int(item.get("online", 0))
-            pct = (count * 100.0) / total
-            badge = f' <span class="online-badge">在线 {online}</span>' if online > 0 else ""
-            fill_cls = "bar-fill bar-fill-muted" if item.get("unknown") else "bar-fill"
-            rows.append(
-                f'<div class="bar-row">'
-                f'<div class="bar-head"><span>{label}{badge}</span><span>{count} ({pct:.1f}%)</span></div>'
-                f'<div class="bar-track"><div class="{fill_cls}" style="width:{pct:.1f}%"></div></div>'
-                f'</div>'
-            )
-        return "".join(rows) or '<div class="muted">暂无数据</div>'
-
-    models_html = render_models(stats.get("models", []))
-
-    return f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<meta http-equiv="refresh" content="30" />
-<title>红果终端 · 活跃统计面板</title>
-<style>
-  :root {{ color-scheme: dark; --bg:#000000; --card:#141414; --border:#2a2a2a; --text:#ffffff; --muted:#9a9a9a; --accent:#ff3b5c; --green:#34c759; }}
-  * {{ box-sizing:border-box; }}
-  body {{ margin:0; padding:24px; background:var(--bg); color:var(--text); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif; }}
-  .wrap {{ max-width:960px; margin:0 auto; }}
-  .top {{ display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; margin-bottom:20px; }}
-  h1 {{ margin:0; font-size:20px; }}
-  .muted {{ color:var(--muted); font-size:12px; }}
-  .grid {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:18px; }}
-  .card {{ background:var(--card); border:1px solid var(--border); border-radius:14px; padding:14px 16px; }}
-  .kpi-label {{ color:var(--muted); font-size:12px; margin-bottom:6px; }}
-  .kpi-val {{ font-size:28px; font-weight:700; letter-spacing:-0.5px; }}
-  .online-dot {{ display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--green); margin-right:6px; vertical-align:middle; }}
-  .section {{ background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; margin-bottom:16px; }}
-  .section h2 {{ margin:0 0 12px; font-size:15px; }}
-  .cols {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:14px; }}
-  .bar-row {{ margin-bottom:10px; }}
-  .bar-head {{ display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }}
-  .bar-track {{ height:7px; border-radius:99px; background:#1c1c1e; overflow:hidden; }}
-  .bar-fill {{ height:100%; border-radius:99px; background:var(--accent); }}
-  .bar-fill-muted {{ background:#4a4a4e; }}
-  .online-badge {{ display:inline-block; margin-left:6px; padding:1px 6px; border-radius:99px; font-size:11px; color:var(--green); background:rgba(52,199,89,0.16); border:1px solid rgba(52,199,89,0.35); vertical-align:middle; }}
-  .nav-links {{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }}
-  .nav-pill {{ color:#d4d4d4; text-decoration:none; font-size:12px; padding:4px 10px; border-radius:99px; border:1px solid var(--border); background:#1c1c1e; }}
-  .nav-pill:hover {{ border-color:var(--accent); color:#ffffff; }}
-  svg {{ width:100%; height:auto; display:block; }}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="top">
-    <h1>红果终端 · 在线人数与日活 / 月活面板</h1>
-    <div class="nav-links">
-      <div class="muted">每 30 秒自动刷新 · UTC+8 · 更新于 {html.escape(stats["generated_at"][:19].replace("T", " "))}</div>
-      {('<a class="nav-pill" href="/">AI 诊断后台</a><a class="nav-pill" href="/auth/logout">退出登录</a>' if show_auth_nav else '')}
-    </div>
-  </div>
-  <div class="grid">
-    <div class="card"><div class="kpi-label"><span class="online-dot"></span>当前在线（{stats["online_window_minutes"]} 分钟）</div><div class="kpi-val">{stats["online_now"]}</div></div>
-    <div class="card"><div class="kpi-label">今日日活（DAU）</div><div class="kpi-val">{stats["dau_today"]}</div><div class="muted">昨日 {stats["dau_yesterday"]} · 今日新增 {stats["new_today"]}</div></div>
-    <div class="card"><div class="kpi-label">近 7 日活跃（WAU）</div><div class="kpi-val">{stats["wau_7d"]}</div></div>
-    <div class="card"><div class="kpi-label">本月月活（MAU）</div><div class="kpi-val">{stats["mau_month"]}</div><div class="muted">近 30 日 {stats["mau_30d"]}</div></div>
-    <div class="card"><div class="kpi-label">累计独立设备</div><div class="kpi-val">{stats["total_installs"]}</div></div>
-  </div>
-  <div class="section">
-    <h2>近 {len(series)} 天日活趋势（DAU）</h2>
-    <svg viewBox="0 0 {chart_w} {chart_h}">
-      <line x1="{pad_l}" y1="{pad_t}" x2="{chart_w - pad_r}" y2="{pad_t}" stroke="#2a2a2a" stroke-dasharray="3 3" />
-      <line x1="{pad_l}" y1="{pad_t + plot_h}" x2="{chart_w - pad_r}" y2="{pad_t + plot_h}" stroke="#2a2a2a" />
-      <text x="{pad_l - 6}" y="{pad_t + 4}" fill="#9a9a9a" font-size="11" text-anchor="end">{max_dau}</text>
-      <text x="{pad_l - 6}" y="{pad_t + plot_h + 4}" fill="#9a9a9a" font-size="11" text-anchor="end">0</text>
-      {"".join(bars_svg)}
-      {polyline}
-      {"".join(labels_svg)}
-    </svg>
-  </div>
-  <div class="section">
-    <h2>设备型号分布（Top 20）</h2>
-    {models_html}
-  </div>
-  <div class="cols">
-    <div class="section"><h2>版本分布</h2>{versions_html}</div>
-    <div class="section"><h2>圆屏 / 方屏占比</h2>{shapes_html}</div>
-    <div class="section"><h2>Android SDK 分布</h2>{sdks_html}</div>
-  </div>
-</div>
-</body>
-</html>
-"""
+    return login_page(sanitize_next_url(next_url), error_message)
 
 
 def make_handler(
@@ -952,11 +840,16 @@ def main() -> None:
         ),
     )
     print(f"HongguoWatch Analytics listening on http://{args.listen}:{args.port} (db={args.database})")
+    stop = threading.Event()
+    sampler = threading.Thread(target=store.run_sampler, args=(stop,), name="online-sampler", daemon=True)
+    sampler.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
+        sampler.join()
         server.server_close()
         store.close()
 

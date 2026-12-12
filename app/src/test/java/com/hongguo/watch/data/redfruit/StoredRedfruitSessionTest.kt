@@ -61,4 +61,21 @@ class StoredRedfruitSessionTest {
         assertEquals(session, restored)
         assertEquals(3 to 2, restored.initialMergeCounts)
     }
+
+    @Test
+    fun persistsDismissedHistoryMarksAndClearWatermark() {
+        val session = StoredRedfruitSession(
+            credentials = RedfruitCredentials("sessionid=example", "example-token"),
+            profile = RedfruitCloudProfile("business-123", "示例用户", "456"),
+            autoSyncEnabled = true,
+            dismissedHistory = mapOf(
+                "123456" to DismissedHistoryMark(episodeNumber = 18, updatedAt = 1_700_000_000_000L),
+            ),
+            historyClearedAtMs = 1_700_000_005_000L,
+        )
+
+        val restored = StoredRedfruitSession.read(JSONObject(session.toJson().toString()))
+
+        assertEquals(session, restored)
+    }
 }

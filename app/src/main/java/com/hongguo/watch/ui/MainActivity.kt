@@ -2257,9 +2257,14 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun confirmDeleteHistoryItem(series: Series) {
+        val bodyRes = if (container.redfruitAccount.isLoggedIn()) {
+            R.string.history_delete_confirm_body_logged_in
+        } else {
+            R.string.history_delete_confirm_body
+        }
         val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
             .setTitle(R.string.history_delete_confirm_title)
-            .setMessage(getString(R.string.history_delete_confirm_body, series.title))
+            .setMessage(getString(bodyRes, series.title))
             .setPositiveButton(R.string.history_delete) { _, _ ->
                 lifecycleScope.launch {
                     withContext(Dispatchers.IO) { repo.deleteHistory(series.id) }
@@ -2752,7 +2757,11 @@ class MainActivity : WatchDisplayActivity() {
             else -> R.string.library_delete_confirm_title
         }
         val bodyRes = when (segment) {
-            LibrarySegmentPolicy.Segment.HISTORY -> R.string.history_batch_delete_confirm_body
+            LibrarySegmentPolicy.Segment.HISTORY -> if (container.redfruitAccount.isLoggedIn()) {
+                R.string.history_batch_delete_confirm_body_logged_in
+            } else {
+                R.string.history_batch_delete_confirm_body
+            }
             LibrarySegmentPolicy.Segment.OFFLINE -> R.string.offline_batch_delete_confirm_body
             else -> R.string.library_delete_confirm_body
         }

@@ -266,23 +266,54 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/accountName"
+                <LinearLayout
+                    android:id="@+id/accountProfileCard"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:fontFamily="sans-serif-medium"
-                    android:maxLines="1"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_title" />
+                    android:background="@drawable/bg_setting_block"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="@dimen/watch_pad"
+                    android:paddingVertical="10dp">
 
-                <TextView
-                    android:id="@+id/cloudOverviewStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:accessibilityLiveRegion="polite"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="@dimen/watch_meta" />
+                    <ImageView
+                        android:id="@+id/accountAvatar"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerCrop"
+                        android:src="@drawable/ic_brand_mark" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/accountName"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:maxLines="1"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_body"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/cloudOverviewStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:accessibilityLiveRegion="polite"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="@dimen/watch_meta" />
+                    </LinearLayout>
+                </LinearLayout>
 
                 <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/autoSyncSwitch"
@@ -303,7 +334,8 @@
                     android:accessibilityLiveRegion="polite"
                     android:layout_marginTop="@dimen/watch_pad_tight"
                     android:textColor="@color/text_secondary"
-                    android:textSize="@dimen/watch_meta" />
+                    android:textSize="@dimen/watch_meta"
+                    android:visibility="gone" />
 
                 <TextView
                     android:id="@+id/syncLocalButton"
@@ -314,7 +346,8 @@
                     android:background="@drawable/bg_top_tab_active"
                     android:text="@string/redfruit_sync_local"
                     android:textColor="@color/text_primary"
-                    android:textStyle="bold" />
+                    android:textStyle="bold"
+                    android:visibility="gone" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -356,7 +389,7 @@
                         android:id="@+id/syncButton"
                         style="@style/Widget.HongguoWatch.AccountAction"
                         android:layout_marginEnd="4dp"
-                        android:text="@string/redfruit_cloud_refresh" />
+                        android:text="@string/account_sync_sync_now" />
 
                     <TextView
                         android:id="@+id/signOutButton"
@@ -369,6 +402,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/watch_pad"
+                    android:lineSpacingExtra="2dp"
                     android:text="@string/redfruit_cloud_scope"
                     android:textColor="@color/text_secondary"
                     android:textSize="@dimen/watch_meta" />

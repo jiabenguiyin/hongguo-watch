@@ -6,7 +6,6 @@ import androidx.core.view.isVisible
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
 import com.hongguo.watch.R
 import com.hongguo.watch.databinding.ItemSeriesBinding
 
@@ -26,6 +25,7 @@ internal data class RedfruitCloudRow(
 
 internal class RedfruitCloudAdapter(
     private val onClick: (RedfruitCloudRow) -> Unit,
+    private val onOpenDetail: (RedfruitCloudRow) -> Unit = onClick,
 ) : ListAdapter<RedfruitCloudRow, RedfruitCloudAdapter.Holder>(Diff) {
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
         Holder(ItemSeriesBinding.inflate(LayoutInflater.from(parent.context), parent, false))
@@ -38,11 +38,15 @@ internal class RedfruitCloudAdapter(
         private val binding: ItemSeriesBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(row: RedfruitCloudRow) {
-            binding.cover.load(row.cover) {
-                crossfade(false)
-                placeholder(R.drawable.bg_cover)
-                error(R.drawable.bg_cover)
-            }
+            val res = binding.root.resources
+            val coverW = res.getDimensionPixelSize(R.dimen.watch_cover_w).coerceAtLeast(1)
+            val coverH = res.getDimensionPixelSize(R.dimen.watch_cover_h).coerceAtLeast(1)
+            binding.cover.loadCoverFast(
+                url = row.cover,
+                width = coverW,
+                height = coverH,
+                radiusDp = 6f,
+            )
             binding.title.text = row.title
             binding.meta.text = row.meta
             binding.rankBadge.isVisible = false
@@ -52,10 +56,12 @@ internal class RedfruitCloudAdapter(
             binding.actionHint.setText(
                 if (row.canResume) R.string.redfruit_cloud_action_resume else R.string.redfruit_cloud_action_open,
             )
-            binding.watchProgress.isVisible = row.progressPercent != null
-            if (row.progressPercent != null) {
-                binding.watchProgress.progress = row.progressPercent.coerceIn(0, 100)
+            val pct = row.progressPercent?.takeIf { it > 0 }
+            binding.watchProgress.isVisible = pct != null
+            if (pct != null) {
+                binding.watchProgress.progress = pct.coerceIn(1, 100)
             }
+            binding.cover.setOnClickListener { onOpenDetail(row) }
             binding.root.setOnClickListener { onClick(row) }
         }
     }

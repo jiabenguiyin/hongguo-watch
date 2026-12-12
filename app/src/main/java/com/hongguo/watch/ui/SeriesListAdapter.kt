@@ -36,7 +36,7 @@ import kotlin.math.abs
 private const val COVER_RETRY_MAX = 2
 private const val COVER_RETRY_DELAY_MS = 400L
 
-private fun ImageView.loadCoverFast(
+internal fun ImageView.loadCoverFast(
     url: String?,
     width: Int,
     height: Int,

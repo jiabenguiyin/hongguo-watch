@@ -31,7 +31,7 @@ class AccountSyncActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityAccountSyncBinding
     private val container get() = (application as HongguoWatchApp).container
     private val account get() = container.redfruitAccount
-    private val cloudAdapter by lazy { RedfruitCloudAdapter(::openCloudRow) }
+    private val cloudAdapter by lazy { RedfruitCloudAdapter(::openCloudRow, ::openCloudDetail) }
     private var cloudMode: CloudMode? = null
     private var visibleLoginMode: RedfruitLoginMode? = null
     private var shownQr: ByteArray? = null
@@ -74,7 +74,13 @@ class AccountSyncActivity : WatchDisplayActivity() {
         binding.cloudFavoritesButton.setOnClickListener { showCloud(CloudMode.FAVORITES) }
         binding.cloudHistoryTab.setOnClickListener { showCloud(CloudMode.HISTORY) }
         binding.cloudFavoritesTab.setOnClickListener { showCloud(CloudMode.FAVORITES) }
-        binding.syncButton.setOnClickListener { account.refresh() }
+        binding.syncButton.setOnClickListener {
+            if (account.status.value.autoSyncEnabled) {
+                account.syncLocalNow()
+            } else {
+                account.refresh()
+            }
+        }
         binding.cloudRefreshButton.setOnClickListener { account.refresh() }
         binding.syncLocalButton.setOnClickListener { confirmLocalSync() }
         binding.autoSyncSwitch.setOnCheckedChangeListener { _, checked ->
@@ -202,49 +208,51 @@ class AccountSyncActivity : WatchDisplayActivity() {
     }
 
     private fun renderDashboard(state: RedfruitAccountState) {
-        binding.accountName.text = getString(R.string.account_sync_signed_in, state.accountName.orEmpty())
+        binding.accountAvatar.bindAccountAvatar(state.accountAvatarUrl)
+        binding.accountName.text = state.accountName.orEmpty().ifBlank { getString(R.string.account_sync_title) }
         val failed = state.historyFailed || state.favoritesFailed
-        binding.cloudOverviewStatus.setText(
-            when {
-                state.historyLoading || state.favoritesLoading -> R.string.redfruit_cloud_refreshing
-                state.historyFailed && state.favoritesFailed -> R.string.redfruit_cloud_failed
-                failed -> R.string.redfruit_cloud_partial
-                state.history != null && state.favorites != null -> R.string.redfruit_cloud_ready
-                else -> R.string.redfruit_cloud_pending
-            },
-        )
+        val syncBusy = state.writeSyncStatus == RedfruitWriteSyncStatus.RUNNING
+        binding.cloudOverviewStatus.text = when {
+            state.historyLoading || state.favoritesLoading -> getString(R.string.redfruit_cloud_refreshing)
+            syncBusy -> getString(R.string.redfruit_sync_running)
+            state.historyFailed && state.favoritesFailed -> getString(R.string.redfruit_cloud_failed)
+            failed -> getString(R.string.redfruit_cloud_partial)
+            state.writeSyncStatus == RedfruitWriteSyncStatus.FAILED -> getString(R.string.redfruit_sync_failed)
+            state.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS &&
+                (state.uploadedHistoryCount > 0 || state.uploadedFavoriteCount > 0) -> getString(
+                R.string.redfruit_sync_success_counts,
+                state.uploadedHistoryCount,
+                state.uploadedFavoriteCount,
+            )
+            state.autoSyncEnabled && state.history != null && state.favorites != null -> getString(R.string.redfruit_sync_success)
+            state.history != null && state.favorites != null -> getString(R.string.redfruit_cloud_ready)
+            else -> getString(R.string.redfruit_cloud_pending)
+        }
         binding.cloudHistoryButton.text = cloudLabel(R.string.redfruit_cloud_history, state.history)
         binding.cloudFavoritesButton.text = cloudLabel(R.string.redfruit_cloud_favorites, state.favorites)
         if (binding.autoSyncSwitch.isChecked != state.autoSyncEnabled) {
             binding.autoSyncSwitch.isChecked = state.autoSyncEnabled
         }
-        val syncBusy = state.writeSyncStatus == RedfruitWriteSyncStatus.RUNNING
         binding.autoSyncSwitch.isEnabled = !state.busy && !syncBusy
+        binding.syncLocalButton.isVisible = !state.autoSyncEnabled
         binding.syncLocalButton.isEnabled = !state.busy && !syncBusy
         binding.syncLocalButton.alpha = if (state.busy || syncBusy) 0.55f else 1f
-        if (state.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS &&
-            (state.uploadedHistoryCount > 0 || state.uploadedFavoriteCount > 0)
-        ) {
-            binding.writeSyncStatus.text = getString(
-                R.string.redfruit_sync_success_counts,
-                state.uploadedHistoryCount,
-                state.uploadedFavoriteCount,
-            )
-        } else {
-            binding.writeSyncStatus.setText(
-                when (state.writeSyncStatus) {
-                    RedfruitWriteSyncStatus.DISABLED -> R.string.redfruit_sync_disabled
-                    RedfruitWriteSyncStatus.IDLE -> if (state.autoSyncEnabled) {
-                        R.string.redfruit_sync_enabled
-                    } else {
-                        R.string.redfruit_sync_disabled
-                    }
-                    RedfruitWriteSyncStatus.RUNNING -> R.string.redfruit_sync_running
-                    RedfruitWriteSyncStatus.SUCCESS -> R.string.redfruit_sync_success
-                    RedfruitWriteSyncStatus.FAILED -> R.string.redfruit_sync_failed
-                },
-            )
+        // 自动同步开启时，常规核对状态已收进顶部头卡；仅在关闭自动同步或失败时单独提示
+        val secondaryWriteStatus = when {
+            !state.autoSyncEnabled -> getString(R.string.redfruit_sync_disabled)
+            else -> null
         }
+        binding.writeSyncStatus.isVisible = secondaryWriteStatus != null
+        if (secondaryWriteStatus != null) {
+            binding.writeSyncStatus.text = secondaryWriteStatus
+        }
+        binding.syncButton.setText(
+            if (state.autoSyncEnabled) R.string.account_sync_sync_now else R.string.redfruit_cloud_refresh,
+        )
+        binding.syncButton.setBackgroundResource(
+            if (state.autoSyncEnabled) R.drawable.bg_top_tab_active else R.drawable.bg_setting_block,
+        )
+        binding.syncButton.paint.isFakeBoldText = state.autoSyncEnabled
         binding.syncButton.isEnabled = !state.busy && !syncBusy
         binding.syncButton.alpha = if (state.busy || syncBusy) 0.55f else 1f
         binding.signOutButton.isEnabled = !state.busy && !syncBusy
@@ -256,7 +264,11 @@ class AccountSyncActivity : WatchDisplayActivity() {
             recent?.let { item -> android.view.View.OnClickListener { openCloudRow(historyRow(item)) } },
         )
         if (recent != null) {
-            binding.cloudResumeButton.text = getString(R.string.redfruit_cloud_continue_title, recent.seriesTitle)
+            binding.cloudResumeButton.text = if (recent.episodeNumber > 0) {
+                getString(R.string.redfruit_cloud_continue_episode, recent.episodeNumber, recent.seriesTitle)
+            } else {
+                getString(R.string.redfruit_cloud_continue_title, recent.seriesTitle)
+            }
         }
         if (!state.needsInitialMergeChoice) {
             initialMergePromptShown = false
@@ -388,18 +400,27 @@ class AccountSyncActivity : WatchDisplayActivity() {
         else getString(R.string.redfruit_cloud_tab_count, getString(label), list.size)
 
     private fun historyRow(row: WatchHistoryEntity): RedfruitCloudRow {
-        val progress = if (row.durationMs > 0) {
-            ((row.positionMs.coerceIn(0, row.durationMs) * 100) / row.durationMs).toInt()
-        } else {
-            null
+        val total = if (row.episodeCount > 0) maxOf(row.episodeCount, row.episodeNumber) else 0
+        val meta = when {
+            row.episodeNumber > 0 && total > 0 ->
+                getString(R.string.redfruit_cloud_episode_progress, row.episodeNumber, total)
+            row.episodeNumber > 0 ->
+                getString(R.string.redfruit_cloud_episode, row.episodeNumber)
+            else ->
+                getString(R.string.redfruit_cloud_history)
         }
-        val episode = if (row.episodeNumber > 0) getString(R.string.redfruit_cloud_episode, row.episodeNumber)
-            else getString(R.string.redfruit_cloud_history)
+        val progress = when {
+            row.episodeNumber > 0 && total > 0 ->
+                ((row.episodeNumber * 100) / total).coerceIn(1, 100)
+            row.durationMs > 0 && row.positionMs > 0 ->
+                ((row.positionMs.coerceIn(0, row.durationMs) * 100) / row.durationMs).toInt().takeIf { it > 0 }
+            else -> null
+        }
         return RedfruitCloudRow(
             seriesId = row.seriesId,
             title = row.seriesTitle,
             cover = row.cover,
-            meta = episode,
+            meta = meta,
             source = row.source,
             episodeId = row.episodeId,
             episodeNumber = row.episodeNumber,
@@ -412,9 +433,24 @@ class AccountSyncActivity : WatchDisplayActivity() {
         seriesId = row.seriesId,
         title = row.seriesTitle,
         cover = row.cover,
-        meta = if (row.episodeCount > 0) "${row.episodeCount}集" else "云端收藏",
+        meta = if (row.episodeCount > 0) {
+            getString(R.string.favorite_progress_total, row.episodeCount)
+        } else {
+            getString(R.string.redfruit_cloud_favorites)
+        },
         source = row.source,
     )
+
+    private fun openCloudDetail(row: RedfruitCloudRow) {
+        startActivity(
+            Intent(this, DetailActivity::class.java).apply {
+                putExtra(DetailActivity.EXTRA_SERIES_ID, row.seriesId)
+                putExtra(DetailActivity.EXTRA_SERIES_TITLE, row.title)
+                putExtra(DetailActivity.EXTRA_COVER, row.cover)
+                putExtra(DetailActivity.EXTRA_SOURCE, row.source)
+            },
+        )
+    }
 
     private fun openCloudRow(row: RedfruitCloudRow) {
         val intent = if (row.canResume) {

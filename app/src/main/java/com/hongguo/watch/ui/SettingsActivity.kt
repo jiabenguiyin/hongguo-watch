@@ -180,7 +180,7 @@ class SettingsActivity : WatchDisplayActivity() {
         binding.uploadDiagButton.setOnClickListener { confirmUploadDiagnostics() }
 
         binding.clearHistoryButton.setOnClickListener {
-            val dialog = watchDialogBuilder()
+            val builder = watchDialogBuilder()
                 .setTitle(R.string.settings_clear_watch_history_confirm)
                 .setNegativeButton(R.string.update_cancel, null)
                 .setPositiveButton(R.string.clear_history) { _, _ ->
@@ -189,8 +189,10 @@ class SettingsActivity : WatchDisplayActivity() {
                         Toast.makeText(this@SettingsActivity, R.string.history_cleared, Toast.LENGTH_SHORT).show()
                     }
                 }
-                .create()
-            showWatchDialog(dialog)
+            if (container.redfruitAccount.isLoggedIn()) {
+                builder.setMessage(R.string.settings_clear_watch_history_logged_in_message)
+            }
+            showWatchDialog(builder.create())
         }
         binding.clearCacheButton.setOnClickListener {
             imageLoader.memoryCache?.clear()

@@ -230,8 +230,10 @@
     <string name="history_deleted">已删除该条历史</string>
     <string name="history_delete_confirm_title">删除这条历史？</string>
     <string name="history_delete_confirm_body">将从观看历史移除「%1$s」</string>
+    <string name="history_delete_confirm_body_logged_in">仅从手表移除「%1$s」，不影响手机红果云端记录。</string>
     <string name="history_batch_delete_confirm_title">删除选中历史？</string>
     <string name="history_batch_delete_confirm_body">将移除 %1$d 条观看历史。</string>
+    <string name="history_batch_delete_confirm_body_logged_in">仅从手表移除 %1$d 条历史，不影响手机红果云端记录。</string>
     <string name="history_recent_watching">最近在看</string>
     <string name="history_filter">筛选</string>
     <string name="history_filter_close">关闭筛选</string>

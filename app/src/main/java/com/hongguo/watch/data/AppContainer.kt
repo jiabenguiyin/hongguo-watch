@@ -33,5 +33,7 @@ class AppContainer(context: Context) {
         settings = settings,
         onProgressSaved = redfruitAccount::recordProgress,
         onFavoriteChanged = redfruitAccount::recordFavoriteChange,
+        onHistoryDeleted = redfruitAccount::recordHistoryDeleted,
+        onHistoryCleared = redfruitAccount::recordHistoryCleared,
     )
 }

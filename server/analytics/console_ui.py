@@ -37,25 +37,25 @@ def icon(name: str) -> str:
 
 CSS = """
 :root {
-  color-scheme: light;
-  --bg: #f4f6fa;
-  --paper: #ffffff;
-  --soft: #f3f6fb;
-  --ink: #141b29;
-  --muted: #5e6c84;
-  --line: #e2e8f0;
-  --accent: #e11d48;
-  --accent-soft: #fff1f2;
-  --blue: #2563eb;
-  --blue-soft: #eff6ff;
-  --green: #16a34a;
-  --green-soft: #f0fdf4;
-  --purple: #7c3aed;
-  --purple-soft: #f5f3ff;
-  --amber: #d97706;
-  --amber-soft: #fffbeb;
-  --red: #dc2626;
-  --red-soft: #fef2f2;
+  color-scheme: dark;
+  --bg: #000000;
+  --paper: #141414;
+  --soft: #1c1c1e;
+  --ink: #ffffff;
+  --muted: #9a9a9a;
+  --line: #2a2a2a;
+  --accent: #ff3b5c;
+  --accent-soft: rgba(255, 59, 92, 0.16);
+  --blue: #60a5fa;
+  --blue-soft: rgba(96, 165, 250, 0.16);
+  --green: #34c759;
+  --green-soft: rgba(52, 199, 89, 0.16);
+  --purple: #a78bfa;
+  --purple-soft: rgba(167, 139, 250, 0.16);
+  --amber: #f59e0b;
+  --amber-soft: rgba(245, 158, 11, 0.16);
+  --red: #ff453a;
+  --red-soft: rgba(255, 69, 58, 0.16);
 }
 * { box-sizing: border-box; }
 body {
@@ -70,9 +70,9 @@ body {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(0, 0, 0, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
 }
 .topbar-inner {
@@ -215,13 +215,13 @@ body {
   cursor: pointer;
   white-space: nowrap;
 }
-.btn:hover { background: var(--soft); border-color: #cbd5e1; }
+.btn:hover { background: #26262a; border-color: #3a3a40; }
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #ffffff;
 }
-.btn.primary:hover { filter: brightness(0.95); }
+.btn.primary:hover { filter: brightness(1.08); }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
 th, td { padding: 10px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }

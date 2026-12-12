@@ -45,11 +45,11 @@ DASHBOARD_CSS = BASE_CSS + """
   font-size: 12px;
   font-weight: 600;
 }
-.an .chip:hover { color: var(--ink); border-color: #cbd5e1; }
+.an .chip:hover { color: var(--ink); border-color: #3a3a40; }
 .an .chip.active {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent);
+  color: #ff8fa3;
 }
 .an .row-title {
   display: flex;
@@ -74,16 +74,16 @@ DASHBOARD_CSS = BASE_CSS + """
   background: var(--soft);
 }
 .an .rec-box.ready {
-  background: var(--green-soft);
-  border-color: #bbf7d0;
+  background: rgba(52, 199, 89, 0.12);
+  border-color: rgba(52, 199, 89, 0.35);
 }
 .an .rec-box.pending {
-  background: var(--amber-soft);
-  border-color: #fde68a;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
 }
 .an .rec-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
-.an .rec-box.ready .rec-label { color: #15803d; }
-.an .rec-box.pending .rec-label { color: #b45309; }
+.an .rec-box.ready .rec-label { color: #4ade80; }
+.an .rec-box.pending .rec-label { color: #fbbf24; }
 .an .rec-val { font-size: 17px; font-weight: 700; color: var(--ink); }
 .an .rec-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
 .an .hm-wrap { overflow-x: auto; padding-bottom: 4px; }
@@ -127,15 +127,15 @@ DASHBOARD_CSS = BASE_CSS + """
   z-index: 2;
 }
 .an .hm-cell.missing {
-  background: #f8fafc;
-  border: 1px dashed #cbd5e1;
-  color: #94a3b8;
+  background: #0d0d0f;
+  border: 1px dashed #2c2c32;
+  color: #52525b;
   font-weight: 500;
 }
 .an .hm-cell.zero {
-  background: #ecfdf5;
-  border-color: #bbf7d0;
-  color: #15803d;
+  background: rgba(52, 199, 89, 0.14);
+  border-color: rgba(52, 199, 89, 0.32);
+  color: #4ade80;
 }
 .an .hm-sep {
   grid-column: 1 / -1;
@@ -183,7 +183,7 @@ DASHBOARD_CSS = BASE_CSS + """
 }
 .an .bar-track { height: 7px; border-radius: 99px; background: var(--soft); overflow: hidden; }
 .an .bar-fill { height: 100%; border-radius: 99px; background: var(--accent); }
-.an .bar-fill-muted { background: #94a3b8; }
+.an .bar-fill-muted { background: #4a4a50; }
 .an .online-badge {
   display: inline-block;
   margin-left: 6px;
@@ -191,8 +191,9 @@ DASHBOARD_CSS = BASE_CSS + """
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  color: #15803d;
-  background: #dcfce7;
+  color: #34c759;
+  background: rgba(52, 199, 89, 0.16);
+  border: 1px solid rgba(52, 199, 89, 0.35);
   vertical-align: middle;
 }
 .an svg.chart { width: 100%; height: auto; display: block; }
@@ -213,15 +214,15 @@ def _fmt_num(val: float) -> str:
 
 def _heat_cell_style(val: float, max_val: float) -> str:
     if max_val <= 0:
-        return "background:#fee2e2;color:#991b1b;"
+        return "background:rgba(255,59,92,0.28);color:#ffffff;"
     ratio = min(1.0, val / max_val)
     if ratio < 0.28:
-        return "background:#ffe4e6;color:#9f1239;"
+        return "background:rgba(255,59,92,0.22);color:#fda4af;"
     if ratio < 0.55:
-        return "background:#fda4af;color:#881337;"
+        return "background:rgba(255,59,92,0.46);color:#ffffff;"
     if ratio < 0.80:
-        return "background:#fb7185;color:#ffffff;"
-    return "background:#e11d48;color:#ffffff;"
+        return "background:rgba(255,59,92,0.72);color:#ffffff;"
+    return "background:#ff3b5c;color:#ffffff;"
 
 
 def _render_activity_section(activity: dict[str, Any]) -> str:
@@ -337,12 +338,12 @@ def _render_activity_section(activity: dict[str, Any]) -> str:
         '<div class="hm-foot">'
         '<div class="hm-detail" id="hmDetail">点击任意时段格子查看平均在线人数（支持桌面点击与手机轻触）</div>'
         '<div class="hm-legend">'
-        '<span class="lg" style="background:#f8fafc;border:1px dashed #cbd5e1;"></span><span>缺采样</span>'
-        '<span class="lg" style="background:#ecfdf5;border:1px solid #bbf7d0;"></span><span>0 台</span>'
-        '<span class="lg" style="background:#ffe4e6;"></span>'
-        '<span class="lg" style="background:#fda4af;"></span>'
-        '<span class="lg" style="background:#fb7185;"></span>'
-        '<span class="lg" style="background:#e11d48;"></span><span>高峰</span>'
+        '<span class="lg" style="background:#0d0d0f;border:1px dashed #2c2c32;"></span><span>缺采样</span>'
+        '<span class="lg" style="background:rgba(52,199,89,0.16);border:1px solid rgba(52,199,89,0.35);"></span><span>0 台</span>'
+        '<span class="lg" style="background:rgba(255,59,92,0.22);"></span>'
+        '<span class="lg" style="background:rgba(255,59,92,0.46);"></span>'
+        '<span class="lg" style="background:rgba(255,59,92,0.72);"></span>'
+        '<span class="lg" style="background:#ff3b5c;"></span><span>高峰</span>'
         "</div>"
         "</div>"
         "<script>"
@@ -383,16 +384,16 @@ def render_dashboard_html(stats: dict[str, Any], show_auth_nav: bool = False) ->
         y = pad_t + plot_h - h
         bars_svg.append(
             f'<rect x="{cx - bar_w / 2:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{max(1.5, h):.1f}" '
-            f'rx="2" fill="rgba(225,29,72,0.25)"><title>{esc(point["day"])}: DAU {point["dau"]} / 新增 {point["new_devices"]}</title></rect>'
+            f'rx="2" fill="rgba(255,59,92,0.35)"><title>{esc(point["day"])}: DAU {point["dau"]} / 新增 {point["new_devices"]}</title></rect>'
         )
         line_pts.append(f"{cx:.1f},{y:.1f}")
         if idx in (0, n // 2, n - 1):
             labels_svg.append(
-                f'<text x="{cx:.1f}" y="{chart_h - 6}" fill="#5e6c84" font-size="11" text-anchor="middle">{esc(point["day"][5:])}</text>'
+                f'<text x="{cx:.1f}" y="{chart_h - 6}" fill="#9a9a9a" font-size="11" text-anchor="middle">{esc(point["day"][5:])}</text>'
             )
 
     polyline = (
-        f'<polyline fill="none" stroke="#e11d48" stroke-width="2.2" points="{" ".join(line_pts)}" />'
+        f'<polyline fill="none" stroke="#ff3b5c" stroke-width="2.2" points="{" ".join(line_pts)}" />'
         if line_pts
         else ""
     )
@@ -493,10 +494,10 @@ def render_dashboard_html(stats: dict[str, Any], show_auth_nav: bool = False) ->
           <small>区间峰值 {max_dau} 台</small>
         </div>
         <svg class="chart" viewBox="0 0 {chart_w} {chart_h}">
-          <line x1="{pad_l}" y1="{pad_t}" x2="{chart_w - pad_r}" y2="{pad_t}" stroke="#e2e8f0" stroke-dasharray="3 3" />
-          <line x1="{pad_l}" y1="{pad_t + plot_h}" x2="{chart_w - pad_r}" y2="{pad_t + plot_h}" stroke="#cbd5e1" />
-          <text x="{pad_l - 6}" y="{pad_t + 4}" fill="#5e6c84" font-size="11" text-anchor="end">{max_dau}</text>
-          <text x="{pad_l - 6}" y="{pad_t + plot_h + 4}" fill="#5e6c84" font-size="11" text-anchor="end">0</text>
+          <line x1="{pad_l}" y1="{pad_t}" x2="{chart_w - pad_r}" y2="{pad_t}" stroke="#2a2a2a" stroke-dasharray="3 3" />
+          <line x1="{pad_l}" y1="{pad_t + plot_h}" x2="{chart_w - pad_r}" y2="{pad_t + plot_h}" stroke="#2a2a2a" />
+          <text x="{pad_l - 6}" y="{pad_t + 4}" fill="#9a9a9a" font-size="11" text-anchor="end">{max_dau}</text>
+          <text x="{pad_l - 6}" y="{pad_t + plot_h + 4}" fill="#9a9a9a" font-size="11" text-anchor="end">0</text>
           {"".join(bars_svg)}
           {polyline}
           {"".join(labels_svg)}
@@ -532,21 +533,21 @@ def login_page(next_url: str, error_message: str = "") -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>红果终端 · 后台登录</title>
 <style>
-  :root {{ color-scheme: light; --bg:#f4f6fa; --card:#ffffff; --input:#f8fafc; --border:#e2e8f0; --text:#141b29; --muted:#5e6c84; --accent:#e11d48; }}
+  :root {{ color-scheme: dark; --bg:#000000; --card:#141414; --input:#1c1c1e; --border:#2a2a2a; --text:#ffffff; --muted:#9a9a9a; --accent:#ff3b5c; }}
   * {{ box-sizing:border-box; }}
   body {{ margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; background:var(--bg); color:var(--text); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif; }}
-  .box {{ width:100%; max-width:390px; background:var(--card); border:1px solid var(--border); border-radius:18px; padding:28px 24px 24px; box-shadow:0 10px 30px rgba(15,23,42,0.06); }}
+  .box {{ width:100%; max-width:390px; background:var(--card); border:1px solid var(--border); border-radius:18px; padding:28px 24px 24px; }}
   h1 {{ margin:0 0 6px; font-size:20px; }}
   .sub {{ color:var(--muted); font-size:13px; margin:0 0 20px; }}
   label.field {{ display:block; margin-bottom:14px; }}
   label.field span {{ display:block; font-size:12px; font-weight:600; color:var(--muted); margin-bottom:6px; }}
   input[type="text"], input[type="password"] {{ width:100%; height:44px; padding:0 14px; border-radius:10px; border:1px solid var(--border); background:var(--input); color:var(--text); font-size:15px; outline:none; }}
-  input[type="text"]:focus, input[type="password"]:focus {{ border-color:var(--accent); background:#ffffff; }}
-  .remember {{ display:flex; align-items:center; gap:8px; margin:4px 0 18px; font-size:13px; color:var(--text); cursor:pointer; user-select:none; }}
+  input[type="text"]:focus, input[type="password"]:focus {{ border-color:var(--accent); }}
+  .remember {{ display:flex; align-items:center; gap:8px; margin:4px 0 18px; font-size:13px; color:#d4d4d4; cursor:pointer; user-select:none; }}
   .remember input {{ width:16px; height:16px; accent-color:var(--accent); cursor:pointer; }}
   button {{ width:100%; height:44px; border:0; border-radius:10px; background:var(--accent); color:#ffffff; font-size:15px; font-weight:600; cursor:pointer; }}
-  button:hover {{ filter:brightness(0.95); }}
-  .err {{ margin-bottom:14px; padding:10px 12px; border-radius:10px; background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; font-size:13px; }}
+  button:hover {{ filter:brightness(1.06); }}
+  .err {{ margin-bottom:14px; padding:10px 12px; border-radius:10px; background:rgba(255,59,92,0.14); border:1px solid rgba(255,59,92,0.45); color:#ff8fa3; font-size:13px; }}
   .tip {{ margin-top:14px; color:var(--muted); font-size:12px; text-align:center; }}
 </style>
 </head>

@@ -26,7 +26,7 @@ CSS = BASE_CSS + """
 .dx .query { display:grid; grid-template-columns:1fr 1fr 1.65fr 1.55fr 1.5fr .8fr auto; align-items:end; gap:12px }
 .dx label { font-size:12px; color:var(--muted); font-weight:500; min-width:0 }
 .dx input,.dx select { display:block; width:100%; min-width:0; font:inherit; font-size:14px; color:var(--ink);
-   background:var(--paper); border:1px solid var(--line); border-radius:9px; padding:0 9px; margin-top:6px; height:40px }
+   background:var(--soft); border:1px solid var(--line); border-radius:9px; padding:0 9px; margin-top:6px; height:40px }
 .dx input:focus,.dx select:focus { outline:2px solid var(--accent); outline-offset:1px }
 .dx .query .actions { display:flex; gap:8px; flex-wrap:nowrap }
 .dx .query .btn { height:40px; white-space:nowrap }
@@ -40,7 +40,7 @@ CSS = BASE_CSS + """
 .dx .api code { color:var(--muted) }
 .dx .api p { margin:10px 0 0 }
 .dx .api pre { background:var(--soft); color:var(--ink); user-select:all; margin:12px 0 0 }
-.dx .notice { display:flex; align-items:center; gap:9px; border-radius:10px; background:#fff5dc; padding:12px 16px; color:#895300 }
+.dx .notice { display:flex; align-items:center; gap:9px; border-radius:10px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.35); padding:12px 16px; color:#fcd34d }
 .dx .notice svg { flex:none }
 .dx .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px }
 .dx .rank { display:grid; grid-template-columns:22px minmax(0,1fr) auto; align-items:center; gap:11px; min-height:40px; padding:6px 0 }
@@ -64,7 +64,7 @@ CSS = BASE_CSS + """
 .dx .device-list th:last-child { width:18% }
 .dx .device-list td { overflow-wrap:anywhere; white-space:normal }
 .dx .device-list .num { text-align:right }
-.dx .device-list .bad { color:#c5334c; font-weight:600 }
+.dx .device-list .bad { color:#ff6b81; font-weight:600 }
 .dx .device-list small { display:block; font-size:12px; color:var(--muted); margin-top:2px }
 .dx .records { max-height:650px; overflow:auto }
 .dx .log { border-top:1px solid var(--line) }
@@ -74,11 +74,11 @@ CSS = BASE_CSS + """
 .dx .log summary time,.dx .log summary .id { color:var(--muted) }
 .dx .log summary b { font-weight:600 }
 .dx .pill { font-size:12px; padding:3px 8px; border-radius:7px; text-align:center; font-weight:600; line-height:1.5 }
-.dx .error { background:#ffedf0; color:#b32e4a }
-.dx .warn { background:#fff2d5; color:#8a5804 }
-.dx .info { background:#eaf2ff; color:#2c58b2 }
-.dx pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 12px; padding:14px 16px; color:#e2e8f8;
-  background:#1b2234; border-radius:10px; font:12px/1.6 ui-monospace,Consolas,monospace; max-height:400px; overflow:auto }
+.dx .error { background:rgba(255,59,92,0.16); color:#ff8fa3 }
+.dx .warn { background:rgba(245,158,11,0.16); color:#fcd34d }
+.dx .info { background:rgba(96,165,250,0.16); color:#93c5fd }
+.dx pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 12px; padding:14px 16px; color:#e4e4e7;
+  background:#0c0c0e; border:1px solid var(--line); border-radius:10px; font:12px/1.6 ui-monospace,Consolas,monospace; max-height:400px; overflow:auto }
 @media(max-width:1110px){
   .dx .query { grid-template-columns:repeat(4,minmax(0,1fr)) }
   .dx .query .actions { grid-column:span 2; justify-content:flex-end }

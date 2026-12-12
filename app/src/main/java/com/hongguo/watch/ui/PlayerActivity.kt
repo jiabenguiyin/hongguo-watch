@@ -134,15 +134,17 @@ class PlayerActivity : WatchDisplayActivity() {
     private var progressJob: Job? = null
     private var danmakuChoreographerActive = false
     private var lastDanmakuFrameNanos = 0L
+    private val danmakuMinIntervalNs: Long by lazy {
+        if (WatchUi.isCompactWatch(this)) {
+            38_000_000L // Media3 路径手表 ~25fps 节拍，贴合 25fps 片源帧率，避免双倍 GPU 合成
+        } else {
+            16_000_000L
+        }
+    }
     private val danmakuFrameCallback = object : android.view.Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!danmakuChoreographerActive || isFinishing || isDestroyed) return
-            val minIntervalNs = if (WatchUi.isCompactWatch(this@PlayerActivity)) {
-                32_000_000L // 手表 ~30fps（每 2 次 VSync 一帧），高于 25fps 视频且将 UI 合成负载砍半
-            } else {
-                16_000_000L
-            }
-            if (lastDanmakuFrameNanos == 0L || frameTimeNanos - lastDanmakuFrameNanos >= minIntervalNs) {
+            if (lastDanmakuFrameNanos == 0L || frameTimeNanos - lastDanmakuFrameNanos >= danmakuMinIntervalNs) {
                 lastDanmakuFrameNanos = frameTimeNanos
                 tickDanmakuFrame()
             }
@@ -3043,6 +3045,12 @@ class PlayerActivity : WatchDisplayActivity() {
             textureView = binding.ijkTexture,
             softDecode = softDecodePreferred,
             lightSoftLoad = WatchDecodePolicy.preferLightIjkSoftLoad(this, softDecodePreferred),
+            onVideoFrameUpdated = {
+                // 与 IJK TextureView 新帧同帧更新弹幕，避免独立 Choreographer 错峰导致双倍全屏合成
+                if (activeKernel == PlayerKernel.IJK && danmakuActive()) {
+                    tickDanmakuFrame(fromVideoFrame = true)
+                }
+            },
             listener = object : IjkPlayerEngine.Listener {
                 override fun onPrepared() {
                     if (token != playGeneration) return
@@ -3785,7 +3793,8 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun startDanmakuDrawLoop() {
-        if (!danmakuActive()) {
+        // IJK 路径由 TextureView.onSurfaceTextureUpdated 锁步驱动，不额外挂 Choreographer 错峰抢 VSync
+        if (!danmakuActive() || (activeKernel == PlayerKernel.IJK && ijkEngine != null)) {
             stopDanmakuDrawLoop()
             return
         }
@@ -3863,14 +3872,14 @@ class PlayerActivity : WatchDisplayActivity() {
         applyDanmakuPreferences()
     }
 
-    private fun tickDanmakuFrame() {
+    private fun tickDanmakuFrame(fromVideoFrame: Boolean = false) {
         if (!::binding.isInitialized) return
         if (!danmakuActive()) {
             danmakuClock.reconcile(activePosition(), false, currentSpeed)
             stopDanmakuDrawLoop()
             return
         }
-        val playing = isActivelyPlaying()
+        val playing = fromVideoFrame || isActivelyPlaying()
         danmakuClock.reconcile(activePosition(), playing, currentSpeed)
         val clock = danmakuClock.current()
         binding.danmakuOverlay.setClockPosition(clock)

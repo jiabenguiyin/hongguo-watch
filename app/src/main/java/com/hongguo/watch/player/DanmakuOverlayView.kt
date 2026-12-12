@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 
 /**
  * 超轻量 Canvas 弹幕层：不可点击，不抢手势。
- * 仅绘制当前时间窗内可见条目；暂停时冻结（由外部停止 invalidate）。
+ * 仅绘制当前时间窗内可见条目；无在屏条目时零 invalidate()；绘图路径零内存分配。
  * 表情走 [CommentEmoji] 官方贴图（边长随 textSize）；缺图剥掉 `[xx]`，不裸露占位。
  */
 class DanmakuOverlayView @JvmOverloads constructor(
@@ -65,6 +65,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
      */
     fun setStyle(textSizePx: Float, opacity: Float) {
         val size = textSizePx.coerceIn(10f, 48f)
+        val sizeChanged = textPaint.textSize != size
         textPaint.textSize = size
         strokePaint.textSize = size
         this.opacity = opacity.coerceIn(0.3f, 1f)
@@ -73,7 +74,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
         strokePaint.alpha = alpha
         textHeightPx = (size * 1.15f).roundToInt().coerceAtLeast(1)
         lineHeightPx = (size * 1.35f).roundToInt().coerceAtLeast(textHeightPx)
-        runCache.evictAll()
+        if (sizeChanged) {
+            runCache.evictAll()
+        }
         invalidate()
     }
 
@@ -126,26 +129,6 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (hasVisible || hadVisibleLastFrame) {
             invalidate()
         }
-    }
-
-    private fun rebuildRenderList() {
-        renderList = if (suppressedLateKeys.isEmpty()) {
-            scheduled
-        } else {
-            scheduled.filter { itemKey(it) !in suppressedLateKeys }
-        }
-    }
-
-    private fun hasVisibleItemsAt(time: Long): Boolean {
-        if (renderList.isEmpty()) return false
-        val startIndex = DanmakuLayout.firstStartingAfter(renderList, time - 30_000L)
-            .coerceIn(0, renderList.size)
-        for (i in startIndex until renderList.size) {
-            val item = renderList[i]
-            if (item.startMs > time) break
-            if (item.endMs > time && item.lane in 0 until laneCount) return true
-        }
-        return false
     }
 
     fun setDrawingEnabled(enabled: Boolean) {
@@ -217,6 +200,26 @@ class DanmakuOverlayView @JvmOverloads constructor(
             drawn++
         }
         hadVisibleLastFrame = drawn > 0
+    }
+
+    private fun rebuildRenderList() {
+        renderList = if (suppressedLateKeys.isEmpty()) {
+            scheduled
+        } else {
+            scheduled.filter { itemKey(it) !in suppressedLateKeys }
+        }
+    }
+
+    private fun hasVisibleItemsAt(time: Long): Boolean {
+        if (renderList.isEmpty()) return false
+        val startIndex = DanmakuLayout.firstStartingAfter(renderList, time - 30_000L)
+            .coerceIn(0, renderList.size)
+        for (i in startIndex until renderList.size) {
+            val item = renderList[i]
+            if (item.startMs > time) break
+            if (item.endMs > time && item.lane in 0 until laneCount) return true
+        }
+        return false
     }
 
     private fun runsFor(text: String): List<CommentEmoji.CanvasRun> {

@@ -73,7 +73,7 @@ class SettingsStore(private val context: Context) {
     val maxQuality: Flow<Int> = context.dataStore.data.map {
         normalizeQuality(it[maxQualityKey] ?: 480)
     }
-    /** 默认 1.0x；可选 0.75 / 1.0 / 1.25 / 1.5 / 2.0。 */
+    /** 默认 1.0x；可选 0.75 / 1.0 / 1.25 / 1.5 / 2.0 / 3.0。 */
     val playbackSpeed: Flow<Float> = context.dataStore.data.map {
         normalizeSpeed(it[playbackSpeedKey] ?: 1.0f)
     }
@@ -263,7 +263,7 @@ class SettingsStore(private val context: Context) {
         const val ROUND_ADAPT_OFF = 2
 
         val QUALITY_OPTIONS = listOf(360, 480, 540, 720, 1080)
-        val SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        val SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
         val DANMAKU_OPACITY_OPTIONS = listOf(0.60f, 0.85f, 1.0f)
         val DANMAKU_TEXT_SCALE_OPTIONS = listOf(0.70f, 0.85f, 1.0f)
         val DANMAKU_SPEED_OPTIONS = listOf("slow", "normal", "fast")

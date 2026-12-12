@@ -78,6 +78,7 @@ import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.PlayerGestureArbiter
 import com.hongguo.watch.player.PlayerGestureZones
 import com.hongguo.watch.player.PlayerKernel
+import com.hongguo.watch.player.PlayerSeekTracker
 import com.hongguo.watch.player.PlayerStatusHud
 import com.hongguo.watch.player.PlayerRoundControlsFit
 import com.hongguo.watch.player.PlayerTopChromeFit
@@ -165,6 +166,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var loadingProlonged = false
     private var remoteVideo: RemoteVideo? = null
     private var userSeeking = false
+    private val seekTracker = PlayerSeekTracker()
     private var controlsVisible = true
     private var locked = false
     /** 最近一次 PlayerChromeInsets 算出的安全边（只喂命中目标，不垫整栏）。 */
@@ -578,8 +580,11 @@ class PlayerActivity : WatchDisplayActivity() {
         touchDownTime = null
         tapCancelled = false
         pinchSpan = 0f
+        userSeeking = false
+        seekTracker.clear()
         clearSwipeFeedback()
         hideGestureHint()
+        updateSeekUi()
 
         // 孤儿 scrim：看得见顶栏但点谁都进 scrim，表现为「顶栏控件死了」
         ensureSheetScrimConsistent()
@@ -677,7 +682,10 @@ class PlayerActivity : WatchDisplayActivity() {
                 applyRoundPlayerChrome()
                 if (::binding.isInitialized) {
                     updateDanmakuRegion()
-                    rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty())
+                    rebuildDanmakuSchedule(
+                        danmakuSession?.currentItems().orEmpty(),
+                        suppressLatePopIn = false,
+                    )
                 }
             },
         )
@@ -769,6 +777,9 @@ class PlayerActivity : WatchDisplayActivity() {
                 if (!fromUser) return
                 val duration = activeDuration().takeIf { it > 0 } ?: return
                 binding.timeCurrent.text = formatTime(duration * progress / 1000)
+                if (binding.miniProgress.progress != progress) {
+                    binding.miniProgress.progress = progress
+                }
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
@@ -777,10 +788,13 @@ class PlayerActivity : WatchDisplayActivity() {
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                val bar = seekBar ?: return
                 val duration = activeDuration().takeIf { it > 0 } ?: 0L
-                if (duration > 0) seekActive(duration * bar.progress / 1000)
                 userSeeking = false
+                if (seekBar != null && duration > 0) {
+                    seekActive(duration * seekBar.progress / 1000)
+                } else {
+                    updateSeekUi()
+                }
                 saveProgress(force = true)
                 scheduleHideControls()
             }
@@ -836,6 +850,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speed125.setOnClickListener { applySpeed(1.25f) }
         binding.speed150.setOnClickListener { applySpeed(1.5f) }
         binding.speed200.setOnClickListener { applySpeed(2.0f) }
+        binding.speed300.setOnClickListener { applySpeed(3.0f) }
         binding.aspectFit.setOnClickListener { applyResizeMode(VideoResizeMode.FIT) }
         binding.aspectFill.setOnClickListener { applyResizeMode(VideoResizeMode.FILL) }
         binding.aspectStretch.setOnClickListener { applyResizeMode(VideoResizeMode.STRETCH) }
@@ -1518,10 +1533,15 @@ class PlayerActivity : WatchDisplayActivity() {
         gestureMode = GestureMode.NONE
         touchDownTime = null
         pinchSpan = 0f
-        clearSwipeFeedback()
         if (commitSeek && target != null) {
+            // 先清手势态再提交 seek，避免 clearSwipeFeedback() 用旧播放位置把进度条拉回
+            scrubTarget = null
+            binding.brightnessMeter.visibility = View.GONE
+            binding.volumeMeter.visibility = View.GONE
             seekActive(target)
             saveProgress(force = true)
+        } else {
+            clearSwipeFeedback()
         }
         if (controlsVisible) scheduleHideControls()
     }
@@ -1649,6 +1669,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun showControls(autoHide: Boolean) {
         if (locked) return
         controlsVisible = true
+        updateSeekUi()
         binding.controlsOverlay.visibility = View.VISIBLE
         binding.miniProgress.visibility = View.GONE
         binding.seasonBanner.visibility = if (nextSeasonWork != null) View.VISIBLE else View.GONE
@@ -1661,12 +1682,12 @@ class PlayerActivity : WatchDisplayActivity() {
         ensureSheetScrimConsistent()
         if (binding.sheetScrim.visibility == View.VISIBLE) return
         controlsVisible = false
+        updateSeekUi()
         binding.controlsOverlay.visibility = View.GONE
         binding.seasonBanner.visibility = View.GONE
         binding.miniProgress.visibility = if (locked) View.GONE else View.VISIBLE
         // 不单独 GONE 状态条：随 overlay 隐藏即可；避免再显时条仍 GONE。
         hideControlsJob?.cancel()
-        updateSeekUi()
     }
 
     private fun scheduleHideControls() {
@@ -2570,17 +2591,18 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speed125.isSelected = currentSpeed == 1.25f
         binding.speed150.isSelected = currentSpeed == 1.5f
         binding.speed200.isSelected = currentSpeed == 2.0f
+        binding.speed300.isSelected = currentSpeed == 3.0f
     }
 
     private fun applySpeed(speed: Float) {
+        endSpeedBoost()
+        currentSpeed = SettingsStore.normalizeSpeed(speed)
+        refreshSpeedUi()
+        setActiveSpeed(currentSpeed)
+        closeSheets()
+        scheduleHideControls()
         lifecycleScope.launch {
-            endSpeedBoost()
-            settings.setPlaybackSpeed(speed)
-            currentSpeed = SettingsStore.normalizeSpeed(speed)
-            refreshSpeedUi()
-            setActiveSpeed(currentSpeed)
-            closeSheets()
-            scheduleHideControls()
+            settings.setPlaybackSpeed(currentSpeed)
         }
     }
 
@@ -2652,6 +2674,7 @@ class PlayerActivity : WatchDisplayActivity() {
         saveProgress(force = true)
         // The previous engine can still finish while the next URL is being fetched.
         releasePlayer(save = false)
+        resetSeekUi()
         syncPlaybackPower()
         seasonGeneration++
         seasonJob?.cancel()
@@ -3177,7 +3200,11 @@ class PlayerActivity : WatchDisplayActivity() {
                         if (softDecodePreferred) "ijk-ffmpeg-soft" else "ijk-mediacodec",
                     )
                     setLoadingIndicator(visible = false, immediate = true)
+                    if (positionMs > 0L) {
+                        seekTracker.onSeekRequested(positionMs, activeDuration(), SystemClock.elapsedRealtime())
+                    }
                     updatePlayPause()
+                    updateSeekUi()
                     syncPlaybackPower()
                     if (!locked) scheduleHideControls()
                     scheduleFirstFrameWatch(token, stream)
@@ -3209,6 +3236,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     if (episodeIndex < episodeIds.lastIndex) {
                         switchEpisode(episodeIndex + 1)
                     } else {
+                        markSeekCompleted()
                         finishSeasonOrStop()
                     }
                 }
@@ -3406,6 +3434,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 }
                 if (playbackState == Player.STATE_READY && !locked) scheduleHideControls()
                 if (playbackState == Player.STATE_READY) {
+                    updateSeekUi()
                     scheduleFirstFrameWatch(token, stream)
                 }
                 if (playbackState == Player.STATE_ENDED) {
@@ -3413,6 +3442,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     if (episodeIndex < episodeIds.lastIndex) {
                         switchEpisode(episodeIndex + 1)
                     } else {
+                        markSeekCompleted()
                         finishSeasonOrStop()
                     }
                 }
@@ -3837,16 +3867,26 @@ class PlayerActivity : WatchDisplayActivity() {
         )
     }
 
+    private fun effectivePlaybackSpeed(): Float =
+        if (gestureMode == GestureMode.BOOST) LONG_PRESS_BOOST_SPEED else currentSpeed
+
+    private fun effectivePositionMs(durationMs: Long = activeDuration()): Long =
+        seekTracker.resolvePosition(activePosition(), durationMs, SystemClock.elapsedRealtime())
+
     private fun seekActive(positionMs: Long) {
-        ijkEngine?.seekTo(positionMs)
-        player?.seekTo(positionMs)
-        danmakuClock.reconcile(positionMs.coerceAtLeast(0L), isActivelyPlaying(), currentSpeed)
+        val duration = activeDuration().takeIf { it > 0L } ?: 0L
+        val target = seekTracker.onSeekRequested(positionMs, duration, SystemClock.elapsedRealtime())
+        ijkEngine?.seekTo(target)
+        player?.seekTo(target)
+        applySeekWidgets(position = target, duration = duration, buffered = target)
+        danmakuClock.reconcile(target, isActivelyPlaying(), effectivePlaybackSpeed())
         binding.danmakuOverlay.setClockPosition(danmakuClock.current())
     }
 
     private fun setActiveSpeed(speed: Float) {
         ijkEngine?.setSpeed(speed)
         player?.setPlaybackSpeed(speed)
+        danmakuClock.reconcile(effectivePositionMs(), isActivelyPlaying(), speed)
     }
 
     private fun startProgressLoop() {
@@ -3858,21 +3898,21 @@ class PlayerActivity : WatchDisplayActivity() {
                 maybePrepareSeason()
                 ensureDanmakuEpisodeBound()
                 if (danmakuActive()) {
-                    danmakuSession?.tick(activePosition().coerceAtLeast(0L))
+                    danmakuSession?.tick(effectivePositionMs())
                     if (!danmakuChoreographerActive && isActivelyPlaying()) {
                         startDanmakuDrawLoop()
                     }
                 } else if (danmakuChoreographerActive) {
                     stopDanmakuDrawLoop()
                 }
-                delay(500)
+                delay(PROGRESS_TICK_MS)
                 ticks++
-                // ~8s 写一次历史（500ms×16）；暂停/退出另有 force 落盘
-                if (ticks % 16 == 0 && isActive) saveProgress(force = false)
+                // ~8s 写一次历史（200ms×40）；暂停/退出另有 force 落盘
+                if (ticks % 40 == 0 && isActive) saveProgress(force = false)
                 // 时间锁：播放中累计观看时长；超额后整应用锁死至 PIN
                 if (isActivelyPlaying()) {
-                    timeLock.addUsage(500L)
-                    if (ticks % 4 == 0 && timeLock.isBlocked()) {
+                    timeLock.addUsage(PROGRESS_TICK_MS)
+                    if (ticks % 10 == 0 && timeLock.isBlocked()) {
                         pauseActive()
                         updatePlayPause()
                         saveProgress(force = true)
@@ -3906,7 +3946,10 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         binding.danmakuOverlay.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left == oldRight - oldLeft && bottom - top == oldBottom - oldTop) return@addOnLayoutChangeListener
-            rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty())
+            rebuildDanmakuSchedule(
+                danmakuSession?.currentItems().orEmpty(),
+                suppressLatePopIn = false,
+            )
         }
         applyDanmakuPreferences()
     }
@@ -3947,8 +3990,11 @@ class PlayerActivity : WatchDisplayActivity() {
         danmakuSession?.setEnabled(active)
         if (active) {
             ensureDanmakuEpisodeBound()
-            danmakuSession?.tick(activePosition().coerceAtLeast(0L))
-            rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty())
+            danmakuSession?.tick(effectivePositionMs())
+            rebuildDanmakuSchedule(
+                danmakuSession?.currentItems().orEmpty(),
+                suppressLatePopIn = false,
+            )
             if (isActivelyPlaying()) startDanmakuDrawLoop()
         } else {
             stopDanmakuDrawLoop()
@@ -3992,13 +4038,15 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun tickDanmakuFrame() {
         if (!::binding.isInitialized) return
+        val speed = effectivePlaybackSpeed()
+        val position = effectivePositionMs()
         if (!danmakuActive()) {
-            danmakuClock.reconcile(activePosition(), false, currentSpeed)
+            danmakuClock.reconcile(position, false, speed)
             stopDanmakuDrawLoop()
             return
         }
         val playing = isActivelyPlaying()
-        danmakuClock.reconcile(activePosition(), playing, currentSpeed)
+        danmakuClock.reconcile(position, playing, speed)
         val clock = danmakuClock.current()
         binding.danmakuOverlay.setClockPosition(clock)
         if (!playing) {
@@ -4007,7 +4055,10 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun rebuildDanmakuSchedule(items: List<DanmakuItem>) {
+    private fun rebuildDanmakuSchedule(
+        items: List<DanmakuItem>,
+        suppressLatePopIn: Boolean = true,
+    ) {
         if (!danmakuActive()) {
             binding.danmakuOverlay.setScheduled(emptyList())
             return
@@ -4053,7 +4104,7 @@ class PlayerActivity : WatchDisplayActivity() {
             withContext(Dispatchers.Main) {
                 if (revision != danmakuScheduledRevision) return@withContext
                 overlay.setRegion(region, lanes)
-                overlay.setScheduled(scheduled)
+                overlay.setScheduled(scheduled, suppressLatePopIn = suppressLatePopIn)
             }
         }
     }
@@ -4129,6 +4180,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 binding.seasonBanner.visibility = View.GONE
                 resetPlaybackRecoveryState()
                 resetDanmakuForEpisode()
+                resetSeekUi()
                 refreshEpisodePicker()
                 // loadCurrent 会立刻显示起播「加载中…」
                 loadCurrent()
@@ -4147,33 +4199,48 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun updateSeekUi() {
-        if (!hasActiveEngine()) return
+        if (!::binding.isInitialized || !hasActiveEngine()) return
         if (userSeeking || scrubTarget != null) return
-        val duration = activeDuration().takeIf { it > 0 } ?: 0L
-        val position = activePosition()
-        if (duration > 0) {
-            val progress = ((position * 1000) / duration).toInt().coerceIn(0, 1000)
-            val buffered = player?.bufferedPosition?.coerceAtLeast(0L) ?: position
-            val secondary = ((buffered * 1000) / duration).toInt().coerceIn(0, 1000)
-            if (controlsVisible) {
-                if (binding.seekBar.progress != progress) binding.seekBar.progress = progress
-                if (binding.seekBar.secondaryProgress != secondary) {
-                    binding.seekBar.secondaryProgress = secondary
-                }
-                val totalText = formatTime(duration)
-                if (binding.timeTotal.text != totalText) binding.timeTotal.text = totalText
-            } else {
-                if (binding.miniProgress.progress != progress) binding.miniProgress.progress = progress
-                if (binding.miniProgress.secondaryProgress != secondary) {
-                    binding.miniProgress.secondaryProgress = secondary
-                }
-            }
-        }
-        if (controlsVisible) {
-            val curText = formatTime(position)
-            if (binding.timeCurrent.text != curText) binding.timeCurrent.text = curText
+        val duration = activeDuration().takeIf { it > 0L } ?: 0L
+        val position = effectivePositionMs(duration)
+        val buffered = player?.bufferedPosition?.coerceAtLeast(0L) ?: position
+        applySeekWidgets(position = position, duration = duration, buffered = buffered)
+        if (controlsVisible && ijkEngine != null) {
             // IJK 无 isPlaying 回调：进度循环顺带校正播放键，避免偶发不同步
-            if (ijkEngine != null) updatePlayPause()
+            updatePlayPause()
+        }
+    }
+
+    private fun resetSeekUi() {
+        if (!::binding.isInitialized) return
+        applySeekWidgets(position = 0L, duration = 0L, buffered = 0L)
+    }
+
+    private fun markSeekCompleted() {
+        if (!::binding.isInitialized) return
+        val duration = activeDuration().takeIf { it > 0L } ?: return
+        applySeekWidgets(position = duration, duration = duration, buffered = duration)
+    }
+
+    private fun applySeekWidgets(
+        position: Long,
+        duration: Long,
+        buffered: Long,
+    ) {
+        val progress = PlayerSeekTracker.progressPermille(position, duration)
+        val secondary = PlayerSeekTracker.progressPermille(maxOf(buffered, position), duration)
+        // 无论控件栏是否可见都同步主进度条与底部细条，避免隐藏期间冻结在旧位置，自动切集或唤出 UI 时闪旧进度
+        if (binding.seekBar.progress != progress) binding.seekBar.progress = progress
+        if (binding.seekBar.secondaryProgress != secondary) {
+            binding.seekBar.secondaryProgress = secondary
+        }
+        val totalText = formatTime(duration)
+        if (binding.timeTotal.text != totalText) binding.timeTotal.text = totalText
+        val curText = formatTime(position)
+        if (binding.timeCurrent.text != curText) binding.timeCurrent.text = curText
+        if (binding.miniProgress.progress != progress) binding.miniProgress.progress = progress
+        if (binding.miniProgress.secondaryProgress != secondary) {
+            binding.miniProgress.secondaryProgress = secondary
         }
     }
 
@@ -4214,8 +4281,8 @@ class PlayerActivity : WatchDisplayActivity() {
         val now = System.currentTimeMillis()
         if (!force && now - lastHistoryWriteMs < 5_000L) return
         lastHistoryWriteMs = now
-        val position = activePosition()
         val duration = activeDuration()
+        val position = effectivePositionMs(duration)
         val write: suspend () -> Unit = {
             repo.saveProgress(
                 seriesId = seriesId,
@@ -4250,6 +4317,9 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun releasePlayer(save: Boolean = true) {
         cancelGesture()
+        userSeeking = false
+        scrubTarget = null
+        seekTracker.clear()
         progressJob?.cancel()
         stopDanmakuDrawLoop()
         firstFrameWatchJob?.cancel()
@@ -4284,6 +4354,10 @@ class PlayerActivity : WatchDisplayActivity() {
             syncPlaybackPower()
         }
         syncPlaybackPower()
+        if (hasActiveEngine()) {
+            if (progressJob?.isActive != true) startProgressLoop()
+            updateSeekUi()
+        }
     }
 
     override fun onPause() {
@@ -4349,6 +4423,8 @@ class PlayerActivity : WatchDisplayActivity() {
         private const val UNLOCK_CHIP_AUTO_HIDE_MS = 3_200L
         /** 长按临时加速倍率（松手恢复用户倍速）。 */
         private const val LONG_PRESS_BOOST_SPEED = 2.0f
+        /** 进度条刷新周期（ms）：5Hz 保持顺滑且几乎零开销。 */
+        private const val PROGRESS_TICK_MS = 200L
         private const val STATE_LANDSCAPE = "landscape_preferred"
 
         const val EXTRA_SERIES_ID = "series_id"

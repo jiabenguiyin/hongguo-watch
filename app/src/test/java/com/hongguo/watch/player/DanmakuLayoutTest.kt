@@ -55,4 +55,32 @@ class DanmakuLayoutTest {
         assertEquals(3, DanmakuArea.TOP.maxLanes(roundScreen = false))
         assertEquals(0, DanmakuArea.OFF.maxLanes(false))
     }
+
+    @Test
+    fun playbackSpeedScalesVisualScrollDistanceProportionally() {
+        val item = ScheduledDanmaku(
+            text = "测试弹幕",
+            startMs = 0L,
+            lane = 0,
+            endMs = 7_500L,
+            count = 1,
+            widthPx = 100f,
+        )
+        val viewport = 400
+        fun distanceAfterOneSecond(speed: Float): Float {
+            var now = 0L
+            val clock = DanmakuClock(realtime = { now })
+            clock.reconcile(0L, isPlaying = true, speed = speed)
+            val startX = item.xAt(clock.current(), viewport)
+            now += 1_000L
+            val endX = item.xAt(clock.current(), viewport)
+            return startX - endX
+        }
+        val d100 = distanceAfterOneSecond(1.0f)
+        assertEquals(d100 * 0.75f, distanceAfterOneSecond(0.75f), 0.5f)
+        assertEquals(d100 * 1.25f, distanceAfterOneSecond(1.25f), 0.5f)
+        assertEquals(d100 * 1.50f, distanceAfterOneSecond(1.50f), 0.5f)
+        assertEquals(d100 * 2.00f, distanceAfterOneSecond(2.00f), 0.5f)
+        assertEquals(d100 * 3.00f, distanceAfterOneSecond(3.00f), 0.5f)
+    }
 }

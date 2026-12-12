@@ -88,7 +88,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setScheduled(items: List<ScheduledDanmaku>) {
+    fun setScheduled(items: List<ScheduledDanmaku>, suppressLatePopIn: Boolean = true) {
         if (items.isEmpty()) {
             scheduled = emptyList()
             renderList = emptyList()
@@ -99,16 +99,18 @@ class DanmakuOverlayView @JvmOverloads constructor(
             }
             return
         }
-        val prevKeys = HashSet<String>(scheduled.size * 2)
-        for (item in scheduled) {
-            prevKeys.add(itemKey(item))
-        }
-        val lateCutoff = clockPositionMs - LATE_POP_IN_GRACE_MS
-        if (lateCutoff > 0L) {
-            for (item in items) {
-                val key = itemKey(item)
-                if (item.startMs < lateCutoff && key !in prevKeys) {
-                    suppressedLateKeys.add(key)
+        if (suppressLatePopIn) {
+            val prevKeys = HashSet<String>(scheduled.size * 2)
+            for (item in scheduled) {
+                prevKeys.add(itemKey(item))
+            }
+            val lateCutoff = clockPositionMs - LATE_POP_IN_GRACE_MS
+            if (lateCutoff > 0L) {
+                for (item in items) {
+                    val key = itemKey(item)
+                    if (item.startMs < lateCutoff && key !in prevKeys) {
+                        suppressedLateKeys.add(key)
+                    }
                 }
             }
         }
@@ -173,7 +175,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val time = clockPositionMs
         var drawn = 0
         // 从可能仍在屏上的条目扫起：start 不晚于 now，且 end 晚于 now
-        val startIndex = DanmakuLayout.firstStartingAfter(renderList, time - 30_000L)
+        val startIndex = DanmakuLayout.firstStartingAfter(renderList, time - LOOKBACK_WINDOW_MS)
             .coerceIn(0, renderList.size)
         for (i in startIndex until renderList.size) {
             if (drawn >= DanmakuLayout.MAX_ON_SCREEN) break
@@ -212,7 +214,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     private fun hasVisibleItemsAt(time: Long): Boolean {
         if (renderList.isEmpty()) return false
-        val startIndex = DanmakuLayout.firstStartingAfter(renderList, time - 30_000L)
+        val startIndex = DanmakuLayout.firstStartingAfter(renderList, time - LOOKBACK_WINDOW_MS)
             .coerceIn(0, renderList.size)
         for (i in startIndex until renderList.size) {
             val item = renderList[i]
@@ -235,5 +237,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         /** 超过此宽限才到达的新批次弹幕不半路凭空刷出（ms）。 */
         private const val LATE_POP_IN_GRACE_MS = 1_200L
         private const val SEEK_BACK_RESET_MS = 1_500L
+        /** 兼容慢速弹幕叠加高倍速（如 10s × 2x = 20s，留足裕量至 45s）。 */
+        private const val LOOKBACK_WINDOW_MS = 45_000L
     }
 }

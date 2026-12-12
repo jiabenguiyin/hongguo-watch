@@ -38,4 +38,28 @@ class DanmakuClockTest {
         now += 500L
         assertEquals(1_000L, clock.current())
     }
+
+    @Test
+    fun speedSwitchMidPlaybackDoesNotJumpClock() {
+        var now = 10_000L
+        val clock = DanmakuClock(hardSeekThresholdMs = 800L, realtime = { now })
+        // 1.0x 播放 600ms：位置 600ms（仍在硬校正阈值内）
+        clock.reconcile(0L, isPlaying = true, speed = 1f)
+        now += 600L
+        assertEquals(600L, clock.current())
+
+        // 切到 2.0x：不得把之前 600ms 乘以 2 导致瞬间跳到 1200ms
+        clock.reconcile(600L, isPlaying = true, speed = 2f)
+        assertEquals(600L, clock.current())
+
+        // 之后按 2.0x 推进 400ms 现实时间 → +800ms 视频时间 = 1400ms
+        now += 400L
+        assertEquals(1_400L, clock.current())
+
+        // 再切回 0.75x：不得瞬间回跳
+        clock.reconcile(1_400L, isPlaying = true, speed = 0.75f)
+        assertEquals(1_400L, clock.current())
+        now += 400L
+        assertEquals(1_700L, clock.current())
+    }
 }

@@ -78,6 +78,7 @@ class MainActivity : WatchDisplayActivity() {
     /** 切 Tab / 底栏离开首页时保留，返回直接 restore，避免整页重刷。 */
     private val homeFeedMemory = mutableMapOf<String, HomeFeedMemory>()
     private var lastCloudFavoritesSignature: String? = null
+    private var lastCloudHistorySignature: String? = null
     /**
      * 列表内容世代：切 Tab / 搜索 / 分类时递增。
      * 防止首页 feed 异步结果污染库（收藏/历史）adapter。
@@ -330,10 +331,20 @@ class MainActivity : WatchDisplayActivity() {
                         state.favorites != null &&
                         librarySegment == LibrarySegmentPolicy.Segment.FAVORITES
                     ) {
-                        val signature = state.favorites.hashCode().toString()
+                        val signature = "${state.librarySyncedRevision}:${state.favorites.hashCode()}"
                         if (signature != lastCloudFavoritesSignature) {
                             lastCloudFavoritesSignature = signature
                             loadFavoritesList(fromSwipe = false, preserveScroll = true)
+                        }
+                    } else if (mode == Mode.LIBRARY &&
+                        !state.historyLoading &&
+                        state.history != null &&
+                        librarySegment == LibrarySegmentPolicy.Segment.HISTORY
+                    ) {
+                        val signature = "${state.librarySyncedRevision}:${state.history.hashCode()}"
+                        if (signature != lastCloudHistorySignature) {
+                            lastCloudHistorySignature = signature
+                            loadHistoryList(fromSwipe = false, preserveScroll = true)
                         }
                     }
                 }
@@ -1658,6 +1669,12 @@ class MainActivity : WatchDisplayActivity() {
         if (segment != LibrarySegmentPolicy.Segment.FAVORITES) {
             lastCloudFavoritesSignature = null
         }
+        if (segment != LibrarySegmentPolicy.Segment.HISTORY) {
+            lastCloudHistorySignature = null
+        }
+        if (fromSwipe && segment != LibrarySegmentPolicy.Segment.OFFLINE) {
+            container.redfruitAccount.refresh()
+        }
         highlightBottomTabs(library = true)
         hideKeyboard()
         binding.mineContent.visibility = View.GONE
@@ -2045,6 +2062,11 @@ class MainActivity : WatchDisplayActivity() {
         if (!keepScroll) binding.seriesList.scrollToPosition(0)
         listJob = lifecycleScope.launch {
             try {
+                container.redfruitAccount.status.value.let { state ->
+                    state.history?.let { cloudHist ->
+                        lastCloudHistorySignature = "${state.librarySyncedRevision}:${cloudHist.hashCode()}"
+                    }
+                }
                 val rawHistory = repo.allHistory()
                     .filter { matchesLibrarySearch(it.seriesTitle) }
                 // 「是否看完」依赖总集数：历史行自带 episodeCount，缺则收藏回退，再缺则拉详情。
@@ -2339,8 +2361,10 @@ class MainActivity : WatchDisplayActivity() {
         if (!keepScroll) binding.seriesList.scrollToPosition(0)
         listJob = lifecycleScope.launch {
             try {
-                container.redfruitAccount.status.value.favorites?.let { cloudFavs ->
-                    lastCloudFavoritesSignature = cloudFavs.hashCode().toString()
+                container.redfruitAccount.status.value.let { state ->
+                    state.favorites?.let { cloudFavs ->
+                        lastCloudFavoritesSignature = "${state.librarySyncedRevision}:${cloudFavs.hashCode()}"
+                    }
                 }
                 val favorites = container.redfruitAccount.libraryFavorites()
                     .filter { matchesLibrarySearch(it.seriesTitle) }

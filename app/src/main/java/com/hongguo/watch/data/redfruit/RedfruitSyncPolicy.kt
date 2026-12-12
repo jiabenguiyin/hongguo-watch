@@ -41,9 +41,23 @@ internal object RedfruitSyncPolicy {
         local: List<WatchHistoryEntity>,
         remote: List<WatchHistoryEntity>,
         replaceLocal: Boolean = false,
-    ): List<WatchHistoryEntity> = latestBySeries(
-        if (replaceLocal) remote else local + remote,
-    )
+        preserveLocalIds: Set<String> = emptySet(),
+    ): List<WatchHistoryEntity> {
+        val localBySeries = local.associateBy { it.seriesId }
+        val candidates = if (replaceLocal) {
+            remote + local.filter { it.seriesId in preserveLocalIds }
+        } else {
+            local + remote
+        }
+        return latestBySeries(candidates).map { row ->
+            val fallbackCover = localBySeries[row.seriesId]?.cover.orEmpty()
+            if (row.cover.isBlank() && fallbackCover.isNotBlank()) {
+                row.copy(cover = fallbackCover)
+            } else {
+                row
+            }
+        }
+    }
 
     fun latestBySeries(rows: List<WatchHistoryEntity>): List<WatchHistoryEntity> =
         rows
@@ -87,11 +101,18 @@ internal object RedfruitSyncPolicy {
     fun progressToUpload(
         local: List<WatchHistoryEntity>,
         remote: List<WatchHistoryEntity>,
+        includeLocalOnly: Boolean = true,
+        pendingIds: Set<String> = emptySet(),
     ): List<WatchHistoryEntity> {
         val remoteBySeries = latestBySeries(remote).associateBy { it.seriesId }
         return local
             .filter { row ->
-                remoteBySeries[row.seriesId]?.let { compareProgress(row, it) > 0 } ?: true
+                val remoteRow = remoteBySeries[row.seriesId]
+                if (remoteRow != null) {
+                    compareProgress(row, remoteRow) > 0
+                } else {
+                    includeLocalOnly || row.seriesId in pendingIds
+                }
             }
             .sortedBy { it.updatedAt }
     }
@@ -99,9 +120,13 @@ internal object RedfruitSyncPolicy {
     fun favoritesToAdd(
         local: List<FavoriteEntity>,
         remote: List<FavoriteEntity>,
+        includeLocalOnly: Boolean = true,
+        pendingAddIds: Set<String> = emptySet(),
     ): List<FavoriteEntity> {
         val remoteIds = remote.mapTo(mutableSetOf()) { it.seriesId }
-        return local.filter { it.seriesId !in remoteIds }
+        return local.filter { fav ->
+            fav.seriesId !in remoteIds && (includeLocalOnly || fav.seriesId in pendingAddIds)
+        }
     }
 
     fun confirmsAtLeastAsNew(

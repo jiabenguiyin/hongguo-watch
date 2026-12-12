@@ -144,6 +144,75 @@ class RedfruitSyncPolicyTest {
         assertFalse(RedfruitSyncPolicy.confirmsAtLeastAsNew(local, null))
     }
 
+    @Test
+    fun cloudHistoryRefreshRemovesCloudDeletedItemsButPreservesPendingWatchProgressAndCovers() {
+        val local = listOf(
+            history("deleted-on-phone", updatedAt = 500, episodeNumber = 12),
+            history("pending-watch", updatedAt = 600, episodeNumber = 3),
+            history("shared", updatedAt = 400, episodeNumber = 10).copy(cover = "https://img/local.jpg"),
+        )
+        val remote = listOf(
+            history("shared", updatedAt = 450, episodeNumber = 11).copy(cover = ""),
+            history("cloud-only", updatedAt = 700, episodeNumber = 5),
+        )
+
+        val merged = RedfruitSyncPolicy.mergedHistory(
+            local = local,
+            remote = remote,
+            replaceLocal = true,
+            preserveLocalIds = setOf("pending-watch"),
+        )
+        assertEquals(
+            setOf("pending-watch", "shared", "cloud-only"),
+            merged.map { it.seriesId }.toSet(),
+        )
+        assertEquals(
+            "https://img/local.jpg",
+            merged.first { it.seriesId == "shared" }.cover,
+        )
+    }
+
+    @Test
+    fun routineSyncDoesNotReuploadCloudDeletedHistoryOrFavorites() {
+        val localHistory = listOf(
+            history("deleted-on-phone", updatedAt = 500, episodeNumber = 12),
+            history("pending-watch", updatedAt = 600, episodeNumber = 3),
+            history("further-on-watch", updatedAt = 700, episodeNumber = 20),
+            history("behind-on-watch", updatedAt = 800, episodeNumber = 5),
+        )
+        val remoteHistory = listOf(
+            history("further-on-watch", updatedAt = 650, episodeNumber = 18),
+            history("behind-on-watch", updatedAt = 600, episodeNumber = 10),
+        )
+
+        assertEquals(
+            listOf("pending-watch", "further-on-watch"),
+            RedfruitSyncPolicy.progressToUpload(
+                local = localHistory,
+                remote = remoteHistory,
+                includeLocalOnly = false,
+                pendingIds = setOf("pending-watch"),
+            ).map { it.seriesId },
+        )
+
+        val localFavorites = listOf(
+            favorite("deleted-on-phone"),
+            favorite("pending-add"),
+            favorite("shared"),
+        )
+        val remoteFavorites = listOf(favorite("shared"))
+
+        assertEquals(
+            listOf("pending-add"),
+            RedfruitSyncPolicy.favoritesToAdd(
+                local = localFavorites,
+                remote = remoteFavorites,
+                includeLocalOnly = false,
+                pendingAddIds = setOf("pending-add"),
+            ).map { it.seriesId },
+        )
+    }
+
     private fun history(
         seriesId: String,
         updatedAt: Long,

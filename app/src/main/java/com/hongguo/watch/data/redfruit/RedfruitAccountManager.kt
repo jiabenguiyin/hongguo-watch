@@ -60,6 +60,8 @@ internal data class RedfruitAccountState(
     val writeSyncStatus: RedfruitWriteSyncStatus = RedfruitWriteSyncStatus.DISABLED,
     val uploadedHistoryCount: Int = 0,
     val uploadedFavoriteCount: Int = 0,
+    /** 云端历史/收藏真正落盘到本机数据库后递增，确保 UI 刷新在删除/合并提交之后。 */
+    val librarySyncedRevision: Long = 0L,
 )
 
 internal class RedfruitAccountManager(
@@ -551,6 +553,7 @@ internal class RedfruitAccountManager(
                         writeSyncStatus = RedfruitWriteSyncStatus.SUCCESS,
                         history = remoteHistory,
                         favorites = remoteFavorites,
+                        librarySyncedRevision = it.librarySyncedRevision + 1,
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -783,9 +786,14 @@ internal class RedfruitAccountManager(
                 activeLibrary().mergeOfficialCloud(
                     remoteHistory = current.history.orEmpty(),
                     remoteFavorites = current.favorites.orEmpty().filter { pendingFavorites[it.seriesId] != false },
+                    replaceLocalHistory = !needsInitialChoice,
+                    preserveHistoryIds = pendingProgress.keys,
                     replaceLocalFavorites = !needsInitialChoice,
                     preserveFavoriteIds = pendingFavorites.filterValues { it }.keys,
                 )
+                mutableStatus.update {
+                    it.copy(librarySyncedRevision = it.librarySyncedRevision + 1)
+                }
             }
             if (!status.value.historyFailed &&
                 !status.value.favoritesFailed &&
@@ -833,11 +841,22 @@ internal class RedfruitAccountManager(
             .filter { it.source == "APP" && it.seriesId.isNumericId() && it.episodeId.isNumericId() }
         val localFavorites = local.favorites
             .filter { it.source == "APP" && it.seriesId.isNumericId() }
+        val uploadLocalOnly = initialMergeInFlight
         val remoteHistory = cloud.history(credentials)
-        val progressToUpload = RedfruitSyncPolicy.progressToUpload(localHistory, remoteHistory)
+        val progressToUpload = RedfruitSyncPolicy.progressToUpload(
+            local = localHistory,
+            remote = remoteHistory,
+            includeLocalOnly = uploadLocalOnly,
+            pendingIds = pendingProgress.keys,
+        )
         val shelfOwner = resolveShelfOwner(credentials, owner)
         val remoteFavorites = cloud.favorites(credentials, shelfOwner)
-        val favoritesToAdd = RedfruitSyncPolicy.favoritesToAdd(localFavorites, remoteFavorites)
+        val favoritesToAdd = RedfruitSyncPolicy.favoritesToAdd(
+            local = localFavorites,
+            remote = remoteFavorites,
+            includeLocalOnly = uploadLocalOnly,
+            pendingAddIds = pendingFavorites.filterValues { it }.keys,
+        )
 
         for (row in progressToUpload) {
             val total = maxOf(
@@ -872,9 +891,14 @@ internal class RedfruitAccountManager(
         activeLibrary().mergeOfficialCloud(
             remoteHistory = confirmedHistory,
             remoteFavorites = confirmedFavorites.filter { pendingFavorites[it.seriesId] != false },
+            replaceLocalHistory = true,
+            preserveHistoryIds = pendingProgress.keys,
             replaceLocalFavorites = true,
             preserveFavoriteIds = pendingFavorites.filterValues { it }.keys,
         )
+        mutableStatus.update {
+            it.copy(librarySyncedRevision = it.librarySyncedRevision + 1)
+        }
         lastCloudRefreshAt = System.currentTimeMillis()
         if (unconfirmedHistory.isNotEmpty() || unconfirmedFavorites.isNotEmpty()) {
             throw RedfruitCloudException("红果云端尚未确认全部本机记录，请稍后重试")
@@ -960,6 +984,8 @@ internal class RedfruitAccountManager(
             activeLibrary().mergeOfficialCloud(
                 remoteHistory = confirmedProgress,
                 remoteFavorites = confirmedFavoriteRows,
+                replaceLocalHistory = progressBatch.isNotEmpty(),
+                preserveHistoryIds = pendingProgress.keys,
                 replaceLocalFavorites = favoriteBatch.isNotEmpty(),
                 preserveFavoriteIds = pendingFavorites.filterValues { it }.keys,
             )
@@ -969,8 +995,23 @@ internal class RedfruitAccountManager(
                     uploadedFavoriteCount = it.uploadedFavoriteCount + favoriteBatch.size,
                 )
             }
+            if (confirmedProgress.isNotEmpty() || progressBatch.isNotEmpty()) {
+                mutableStatus.update {
+                    it.copy(
+                        history = confirmedProgress,
+                        historyFailed = false,
+                        librarySyncedRevision = it.librarySyncedRevision + 1,
+                    )
+                }
+            }
             if (confirmedFavoriteRows.isNotEmpty() || favoriteBatch.isNotEmpty()) {
-                mutableStatus.update { it.copy(favorites = confirmedFavoriteRows, favoritesFailed = false) }
+                mutableStatus.update {
+                    it.copy(
+                        favorites = confirmedFavoriteRows,
+                        favoritesFailed = false,
+                        librarySyncedRevision = it.librarySyncedRevision + 1,
+                    )
+                }
             }
         }
     }

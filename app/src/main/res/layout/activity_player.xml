@@ -521,6 +521,10 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:shadowColor="#CC000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="2"
                     android:text="0:00"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta" />
@@ -530,6 +534,10 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:gravity="end"
+                    android:shadowColor="#CC000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="2"
                     android:text="0:00"
                     android:textColor="@color/text_secondary"
                     android:textSize="@dimen/watch_meta" />

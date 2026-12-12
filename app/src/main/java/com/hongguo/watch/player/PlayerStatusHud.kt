@@ -6,12 +6,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.PorterDuff
-import android.graphics.drawable.ClipDrawable
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.LayerDrawable
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.os.BatteryManager
-import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
@@ -21,6 +22,8 @@ import androidx.lifecycle.LifecycleOwner
 import com.hongguo.watch.R
 import com.hongguo.watch.ui.WatchStatusFormat
 import com.hongguo.watch.ui.WatchToolbarClock
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * 播放器手表状态条：当前时间 + 电量%（充电时着色）。
@@ -35,10 +38,8 @@ class PlayerStatusHud(
     private val batteryText: TextView,
 ) : DefaultLifecycleObserver {
     private val clock = WatchToolbarClock(activity, timeView)
-    private val batteryFill = ClipDrawable(
-        ColorDrawable(ContextCompat.getColor(activity, R.color.text_primary)),
-        Gravity.START,
-        ClipDrawable.HORIZONTAL,
+    private val batteryDrawable = BatteryIconDrawable(
+        initialColor = ContextCompat.getColor(activity, R.color.text_primary),
     )
     private var batteryRegistered = false
     private var lastPercent = -1
@@ -52,23 +53,8 @@ class PlayerStatusHud(
     }
 
     init {
-        batteryIcon.setImageDrawable(
-            LayerDrawable(
-                arrayOf(
-                    ContextCompat.getDrawable(activity, R.drawable.ic_battery)!!,
-                    batteryFill,
-                ),
-            ).apply {
-                val density = activity.resources.displayMetrics.density
-                setLayerInset(
-                    1,
-                    (density * 2.2f).toInt(),
-                    (density * 2.8f).toInt(),
-                    (density * 4.4f).toInt(),
-                    (density * 2.8f).toInt(),
-                )
-            },
-        )
+        batteryIcon.clearColorFilter()
+        batteryIcon.setImageDrawable(batteryDrawable)
         (activity as LifecycleOwner).lifecycle.addObserver(this)
         refreshBatterySticky()
     }
@@ -149,7 +135,6 @@ class PlayerStatusHud(
         if (percent == lastPercent && charging == lastCharging) return
         lastPercent = percent
         lastCharging = charging
-        batteryFill.level = WatchStatusFormat.batteryDrawableLevel(percent)
         batteryText.text = WatchStatusFormat.formatBatteryPercent(percent)
         val colorRes = when {
             charging -> R.color.rating_good
@@ -158,12 +143,123 @@ class PlayerStatusHud(
         }
         val color = ContextCompat.getColor(activity, colorRes)
         batteryText.setTextColor(color)
-        batteryIcon.setColorFilter(color, PorterDuff.Mode.SRC_IN)
+        batteryDrawable.update(percent = percent, color = color)
+        batteryIcon.invalidate()
         batteryIcon.contentDescription = if (charging) {
             activity.getString(R.string.cd_battery_charging, percent)
         } else {
             activity.getString(R.string.cd_battery, percent)
         }
         batteryText.contentDescription = batteryIcon.contentDescription
+    }
+}
+
+/**
+ * 自绘电池图标：外框 + 正极凸起 + 按实时电量比例裁切的内部填充。
+ * 不使用 LayerDrawable+ClipDrawable+ImageView.setColorFilter，避免 API 28 上
+ * ImageView.applyColorMod() 触发 LayerDrawable.mutate() 克隆子 Drawable 导致电量条冻结。
+ */
+internal class BatteryIconDrawable(
+    initialColor: Int,
+) : Drawable() {
+    private var percent: Int = 0
+    private var tintColor: Int = initialColor
+
+    private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = initialColor
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = initialColor
+    }
+    private val bodyRect = RectF()
+    private val capRect = RectF()
+    private val fillRect = RectF()
+
+    fun update(percent: Int, color: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        if (clamped == this.percent && color == this.tintColor) return
+        this.percent = clamped
+        this.tintColor = color
+        outlinePaint.color = color
+        fillPaint.color = color
+        invalidateSelf()
+    }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        val w = b.width().toFloat()
+        val h = b.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        val unit = min(w / 16f, h / 10f)
+        val stroke = max(1f, unit * 1.1f)
+        outlinePaint.strokeWidth = stroke
+
+        val bodyOuterRight = b.left + w * BODY_WIDTH_RATIO
+        bodyRect.set(
+            b.left + stroke / 2f,
+            b.top + stroke / 2f,
+            bodyOuterRight - stroke / 2f,
+            b.bottom - stroke / 2f,
+        )
+        val bodyRadius = max(1f, unit * 1.4f)
+        canvas.drawRoundRect(bodyRect, bodyRadius, bodyRadius, outlinePaint)
+
+        capRect.set(
+            b.left + w * CAP_LEFT_RATIO,
+            b.top + h * CAP_VERTICAL_INSET_RATIO,
+            b.right.toFloat(),
+            b.bottom - h * CAP_VERTICAL_INSET_RATIO,
+        )
+        val capRadius = max(0.8f, unit * 0.6f)
+        canvas.drawRoundRect(capRect, capRadius, capRadius, fillPaint)
+
+        val gap = max(1f, stroke * 0.85f)
+        val innerLeft = b.left + stroke + gap
+        val innerTop = b.top + stroke + gap
+        val innerRight = bodyOuterRight - stroke - gap
+        val innerBottom = b.bottom - stroke - gap
+        val innerWidth = (innerRight - innerLeft).coerceAtLeast(0f)
+        val fillWidth = fillWidthPx(percent, innerWidth)
+        if (fillWidth > 0f && innerBottom > innerTop) {
+            fillRect.set(innerLeft, innerTop, innerLeft + fillWidth, innerBottom)
+            val fillRadius = max(0.5f, unit * 0.45f)
+            canvas.drawRoundRect(fillRect, fillRadius, fillRadius, fillPaint)
+        }
+    }
+
+    override fun mutate(): Drawable = this
+
+    override fun setAlpha(alpha: Int) {
+        outlinePaint.alpha = alpha
+        fillPaint.alpha = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        outlinePaint.colorFilter = colorFilter
+        fillPaint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+    companion object {
+        private const val BODY_WIDTH_RATIO = 0.84f
+        private const val CAP_LEFT_RATIO = 0.89f
+        private const val CAP_VERTICAL_INSET_RATIO = 0.27f
+        private const val MIN_VISIBLE_FILL_PX = 1.5f
+
+        /** 按 [WatchStatusFormat.batteryDrawableLevel] 算内部填充宽度；1..100% 保证低电仍有可见细条。 */
+        internal fun fillWidthPx(percent: Int, innerWidthPx: Float): Float {
+            if (innerWidthPx <= 0f) return 0f
+            val level = WatchStatusFormat.batteryDrawableLevel(percent)
+            if (level <= 0) return 0f
+            val scaled = innerWidthPx * (level / 10_000f)
+            return min(innerWidthPx, max(MIN_VISIBLE_FILL_PX, scaled))
+        }
     }
 }

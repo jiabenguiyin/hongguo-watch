@@ -6,9 +6,14 @@ package com.hongguo.watch.upstream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
+import java.net.InetAddress
 import java.net.ProtocolException
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import okhttp3.Call
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -19,12 +24,104 @@ internal class MediaRangeHttpException(val statusCode: Int) :
 internal class MediaRangeFormatException :
     IOException("视频分段响应异常")
 
+internal fun isSafeBackupRedirectTarget(url: HttpUrl): Boolean {
+    val validSchemeAndPort =
+        (url.isHttps && url.port == 443) || (!url.isHttps && url.scheme == "http" && url.port == 80)
+    if (!validSchemeAndPort) return false
+    if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null) return false
+    val host = url.host.lowercase(Locale.ROOT).trimEnd('.')
+    if (host.isEmpty()) return false
+    if (
+        host == "localhost" ||
+        host.endsWith(".localhost") ||
+        host.endsWith(".local") ||
+        host.endsWith(".internal") ||
+        host.endsWith(".invalid")
+    ) {
+        return false
+    }
+    if (isPrivateOrLoopbackLiteral(host)) return false
+    return true
+}
+
+private fun isPrivateOrLoopbackLiteral(host: String): Boolean {
+    val cleaned = host.removePrefix("[").removeSuffix("]")
+    val isIpLiteral = cleaned.contains(':') || cleaned.all { it in '0'..'9' || it == '.' }
+    if (!isIpLiteral) return false
+    val address = runCatching { InetAddress.getByName(cleaned) }.getOrNull() ?: return true
+    if (
+        address.isAnyLocalAddress ||
+        address.isLoopbackAddress ||
+        address.isLinkLocalAddress ||
+        address.isSiteLocalAddress ||
+        address.isMulticastAddress
+    ) {
+        return true
+    }
+    val bytes = address.address
+    if (bytes.size == 4) {
+        val b0 = bytes[0].toInt() and 0xff
+        val b1 = bytes[1].toInt() and 0xff
+        // 100.64.0.0/10 (CGNAT) and 0.0.0.0/8
+        if (b0 == 0 || (b0 == 100 && b1 in 64..127)) return true
+    } else if (bytes.size == 16) {
+        val b0 = bytes[0].toInt() and 0xff
+        // fc00::/7 unique local IPv6
+        if ((b0 and 0xfe) == 0xfc) return true
+    }
+    return false
+}
+
+private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+private const val MAX_BACKUP_REDIRECTS = 3
+
+private fun safeBackupRedirectInterceptor(): Interceptor = Interceptor { chain ->
+    var request = chain.request()
+    var response = chain.proceed(request)
+    var hops = 0
+    while (response.code in REDIRECT_CODES && hops < MAX_BACKUP_REDIRECTS) {
+        val location = response.header("Location")?.trim().orEmpty()
+        if (location.isEmpty()) break
+        val target = response.request.url.resolve(location)
+        if (target == null || !isSafeBackupRedirectTarget(target)) {
+            break
+        }
+        response.close()
+        request = request.newBuilder().url(target).build()
+        response = chain.proceed(request)
+        hops++
+    }
+    response
+}
+
 internal fun OkHttpClient.forCdnBackup(): OkHttpClient =
-    newBuilder().followRedirects(false).followSslRedirects(false).build()
+    newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .apply { interceptors().add(0, safeBackupRedirectInterceptor()) }
+        .build()
 
 /** One playback stream. No listening socket or local HTTP service. */
 class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
     private val transport = if (info.isCdnBackup) http.forCdnBackup() else http
+    private val prepareTransport = transport.newBuilder()
+        .connectTimeout(
+            minOf(transport.connectTimeoutMillis.toLong(), PREPARE_CONNECT_TIMEOUT_MS),
+            TimeUnit.MILLISECONDS,
+        )
+        .readTimeout(
+            minOf(transport.readTimeoutMillis.toLong(), PREPARE_READ_TIMEOUT_MS),
+            TimeUnit.MILLISECONDS,
+        )
+        .callTimeout(
+            if (transport.callTimeoutMillis > 0) {
+                minOf(transport.callTimeoutMillis.toLong(), PREPARE_CALL_TIMEOUT_MS)
+            } else {
+                PREPARE_CALL_TIMEOUT_MS
+            },
+            TimeUnit.MILLISECONDS,
+        )
+        .build()
     private val upstreamRejection = AtomicReference<MediaRangeHttpException?>(null)
     @Volatile private var closed = false
     private val calls = mutableSetOf<Call>()
@@ -37,7 +134,7 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
     private lateinit var prepared: MediaCrypto.Prepared
     @Volatile private var prefix = byteArrayOf()
 
-    private fun newCall(start: Long, end: Long): Call {
+    private fun newCall(start: Long, end: Long, forPrepare: Boolean = false): Call {
         if (closed) throw IOException("播放请求已取消")
         upstreamRejection.get()?.let { throw it }
         require(start >= 0 && end >= start && end - start < 8 * 1024 * 1024)
@@ -52,7 +149,8 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
                 .header("Range", "bytes=$start-$end")
                 .header("Accept-Encoding", "identity")
                 .build()
-        val call = transport.newCall(request)
+        val client = if (forPrepare) prepareTransport else transport
+        val call = client.newCall(request)
         synchronized(calls) {
             if (closed) throw IOException("播放请求已取消")
             calls += call
@@ -84,8 +182,8 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
         return (last - start + 1).toInt() to full
     }
 
-    private fun range(start: Long, end: Long): Range {
-        val call = newCall(start, end)
+    private fun range(start: Long, end: Long, forPrepare: Boolean = false): Range {
+        val call = newCall(start, end, forPrepare = forPrepare)
         try {
             return RequestScope.execute(call) { response ->
                 val (n, full) = rangeSize(response, start, end)
@@ -105,7 +203,7 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
      * after the initial probe but inside the existing 256 KiB range.
      */
     private fun indexPrefix(initialBytes: Int): Range {
-        val call = newCall(0, 256 * 1024 - 1)
+        val call = newCall(0, 256 * 1024 - 1, forPrepare = true)
         try {
             return RequestScope.execute(call) { response ->
                 val (size, full) = rangeSize(response, 0, 256 * 1024 - 1)
@@ -201,7 +299,7 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
         if (::prepared.isInitialized) return this
         val first =
             if (info.key != null && initialBytes < 256 * 1024) indexPrefix(initialBytes)
-            else range(0, initialBytes - 1L)
+            else range(0, initialBytes - 1L, forPrepare = true)
         total = first.total
         prefix = first.bytes
         if (info.key == null) {
@@ -211,7 +309,7 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
         val end = MediaCrypto.headerEnd(first.bytes, total)
         val header =
             if (end > first.bytes.size)
-                first.bytes + range(first.bytes.size.toLong(), end - 1L).bytes
+                first.bytes + range(first.bytes.size.toLong(), end - 1L, forPrepare = true).bytes
             else first.bytes.copyOf(end)
         if (header.size > prefix.size) prefix = header
         prepared = MediaCrypto.prepare(header, info.key)
@@ -270,5 +368,8 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
 
     private companion object {
         val CONTENT_RANGE = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
+        const val PREPARE_CONNECT_TIMEOUT_MS = 6_000L
+        const val PREPARE_READ_TIMEOUT_MS = 7_000L
+        const val PREPARE_CALL_TIMEOUT_MS = 12_000L
     }
 }

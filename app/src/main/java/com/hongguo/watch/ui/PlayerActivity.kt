@@ -2517,9 +2517,33 @@ class PlayerActivity : WatchDisplayActivity() {
                     ladderOfferedQualities = selection.renditions.map { it.quality }.filter { it > 0 }
                 }
                 ladderEpisodeId = episodeId
-                activeStreamKey = selection.selectedKey
+                var selectedKey = selection.selectedKey
+                var selectedStream = selection.stream
+                val matchedRendition = ladderRenditions.firstOrNull {
+                    it.url == selectedStream.url && StreamFailover.key(it) == selectedKey
+                }
+                if (matchedRendition != null) {
+                    val preferred = StreamFailover.preferHealthyMirror(
+                        rendition = matchedRendition,
+                        isHostDegraded = StreamFailover.cdnHostCooldown::isDegraded,
+                    )
+                    if (preferred !== matchedRendition && preferred.url != matchedRendition.url) {
+                        ladderRenditions = ladderRenditions.map {
+                            if (it === matchedRendition) preferred else it
+                        }
+                        selectedKey = StreamFailover.key(preferred)
+                        selectedStream = selectedStream.copy(
+                            url = preferred.url,
+                            isCdnBackup = preferred.isCdnBackup,
+                        )
+                        PlayerDiagLog.i(
+                            "cdn cooldown prefer healthy mirror quality=${preferred.quality}p",
+                        )
+                    }
+                }
+                activeStreamKey = selectedKey
                 // 本集知情硬扛：顶栏须带括号备注（如 1080p（硬扛）），勿裸 1080p
-                val stream = labelEpisodeInformedStream(selection.stream, settingsCap = userMax)
+                val stream = labelEpisodeInformedStream(selectedStream, settingsCap = userMax)
                 selectedStreamForRecovery = stream
                 // avcOnly 会话：拒绝把 HEVC/bytevc1 交给播放器（选流层已硬拦，此处再防）
                 if (forceAvcOnly && CodecLabels.isHevc(stream.codec)) {
@@ -3298,11 +3322,15 @@ class PlayerActivity : WatchDisplayActivity() {
             }
         }
 
+        if (!StreamFailover.shouldAttemptDecodeRecovery(reason)) {
+            PlayerDiagLog.w("skip decode recovery for network/http reason=$reason")
+            return false
+        }
         return tryDecodeRecovery(stream, positionMs, reason)
     }
 
     private fun tryCdnBackup(stream: StreamInfo, positionMs: Long, reason: String): Boolean {
-        if (playingFromCache || cdnBackupAttempts >= 2 ||
+        if (playingFromCache || cdnBackupAttempts >= 3 ||
             ladderEpisodeId != episodeIds.getOrNull(episodeIndex)
         ) return false
         val currentKey = activeStreamKey ?: return false
@@ -3310,6 +3338,7 @@ class PlayerActivity : WatchDisplayActivity() {
             it.url == stream.url && StreamFailover.key(it) == currentKey
         } ?: return false
         val backup = StreamFailover.pickBackup(current, failedStreamKeys) ?: return false
+        StreamFailover.cdnHostCooldown.markDegraded(stream.url)
         // Replace this one rung so selection retains quality and the decoder policy on retry.
         ladderRenditions = ladderRenditions.map { if (it === current) backup else it }
         failedStreamKeys.add(currentKey)

@@ -140,4 +140,46 @@ class StreamFailoverTest {
         assertTrue(StreamFailover.MAX_ATTEMPTS in 2..6)
         assertTrue(StreamFailover.STALL_TIMEOUT_MS >= 8_000L)
     }
+
+    @Test
+    fun networkErrorsNeverTriggerDecodeRecovery() {
+        assertFalse(StreamFailover.shouldAttemptDecodeRecovery("http_or_io_error"))
+        assertFalse(StreamFailover.shouldAttemptDecodeRecovery("fetch_or_select_failed"))
+        assertTrue(StreamFailover.shouldAttemptDecodeRecovery("decode_error"))
+        assertTrue(StreamFailover.shouldAttemptDecodeRecovery("null_video_decoder"))
+        assertTrue(StreamFailover.shouldAttemptDecodeRecovery("first_frame_timeout"))
+        assertTrue(StreamFailover.shouldAttemptDecodeRecovery("stall_timeout"))
+    }
+
+    @Test
+    fun prefersHealthyMirrorWhenPrimaryHostIsInCooldownAndExpiresAfterTtl() {
+        var now = 1_000L
+        val cooldown = CdnHostCooldown(ttlMs = 60_000L, clockMs = { now })
+        val primaryUrl = "https://v1.qznovelvod.com/ep1"
+        val healthyUrl = "https://v2.fqnovelvod.com/ep1"
+        val original = Rendition(
+            quality = 480,
+            codec = "bytevc2",
+            width = 836,
+            height = 480,
+            url = primaryUrl,
+            key = null,
+            backupUrls = listOf(healthyUrl),
+            isCdnBackup = false,
+        )
+
+        // Healthy primary stays first.
+        assertEquals(original, StreamFailover.preferHealthyMirror(original, cooldown::isDegraded))
+
+        // After primary times out, healthy mirror is promoted and primary kept as last-resort backup.
+        cooldown.markDegraded(primaryUrl)
+        val promoted = StreamFailover.preferHealthyMirror(original, cooldown::isDegraded)
+        assertEquals(healthyUrl, promoted.url)
+        assertTrue(promoted.isCdnBackup)
+        assertEquals(listOf(primaryUrl), promoted.backupUrls)
+
+        // After TTL expires, primary is eligible again.
+        now += 60_001L
+        assertEquals(original, StreamFailover.preferHealthyMirror(original, cooldown::isDegraded))
+    }
 }

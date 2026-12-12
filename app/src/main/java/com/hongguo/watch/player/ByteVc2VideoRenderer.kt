@@ -100,6 +100,9 @@ internal class ByteVc2VideoRenderer(
         surface: Surface,
     ) {
         try {
+            if (!surface.isValid) {
+                return
+            }
             val planes = outputBuffer.yuvPlanes
             val strides = outputBuffer.yuvStrides
             check(planes != null && planes.size >= 3 && strides != null && strides.size >= 2) {
@@ -122,6 +125,10 @@ internal class ByteVc2VideoRenderer(
             }
             recordPresentedFrame(outputBuffer)
         } catch (error: Throwable) {
+            if (!surface.isValid) {
+                PlayerDiagLog.w("ByteVC2 skipped frame on released surface")
+                return
+            }
             throw DecoderException("ByteVC2 surface rendering failed", error)
         } finally {
             outputBuffer.release()

@@ -70,6 +70,13 @@ object StreamFailover {
     fun shouldAttemptDecodeRecovery(reason: String): Boolean =
         reason != "http_or_io_error" && reason != "fetch_or_select_failed"
 
+    /**
+     * 主 CDN 偶发单节点 403 时允许切一次同清晰度官方备用 CDN；
+     * 若备用源也 403，或为 401/429，则立即停手，不降档也不循环重试。
+     */
+    fun shouldTryCdnBackupOnRejection(statusCode: Int?, isCdnBackup: Boolean): Boolean =
+        statusCode == 403 && !isCdnBackup
+
     internal fun hostOf(url: String): String? =
         url.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
 

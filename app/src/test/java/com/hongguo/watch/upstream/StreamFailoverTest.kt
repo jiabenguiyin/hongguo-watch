@@ -152,6 +152,15 @@ class StreamFailoverTest {
     }
 
     @Test
+    fun primaryHttp403AllowsSingleBackupMirrorButNotBackup403Or401Or429() {
+        assertTrue(StreamFailover.shouldTryCdnBackupOnRejection(403, isCdnBackup = false))
+        assertFalse(StreamFailover.shouldTryCdnBackupOnRejection(403, isCdnBackup = true))
+        assertFalse(StreamFailover.shouldTryCdnBackupOnRejection(401, isCdnBackup = false))
+        assertFalse(StreamFailover.shouldTryCdnBackupOnRejection(429, isCdnBackup = false))
+        assertFalse(StreamFailover.shouldTryCdnBackupOnRejection(null, isCdnBackup = false))
+    }
+
+    @Test
     fun prefersHealthyMirrorWhenPrimaryHostIsInCooldownAndExpiresAfterTtl() {
         var now = 1_000L
         val cooldown = CdnHostCooldown(ttlMs = 60_000L, clockMs = { now })

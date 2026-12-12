@@ -2626,7 +2626,8 @@ class PlayerActivity : WatchDisplayActivity() {
                             recoveryTarget,
                             startPositionMs,
                             reason = "fetch_or_select_failed",
-                            trySameQualityBackup = recoverableStream != null && isMediaReadFailure(e),
+                            trySameQualityBackup = recoverableStream != null &&
+                                (isMediaReadFailure(e) || status == 403),
                             httpStatus = status,
                         )
                     ) {
@@ -3125,6 +3126,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 }
                 val tryBackup = reason == "http_or_io_error" && (
                     isMediaReadFailure(error) ||
+                        status == 403 ||
                         status == null && (
                             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                                 error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
@@ -3267,7 +3269,14 @@ class PlayerActivity : WatchDisplayActivity() {
         httpStatus: Int? = null,
     ): Boolean {
         val rejection = remoteVideo?.upstreamRejection()?.statusCode ?: httpStatus
-        if (isExplicitMediaRejection(rejection)) return false
+        if (isExplicitMediaRejection(rejection)) {
+            if (trySameQualityBackup &&
+                StreamFailover.shouldTryCdnBackupOnRejection(rejection, stream.isCdnBackup)
+            ) {
+                return tryCdnBackup(stream, positionMs, reason)
+            }
+            return false
+        }
         if (trySameQualityBackup && tryCdnBackup(stream, positionMs, reason)) return true
         if (playbackFailoverAttempts >= StreamFailover.MAX_ATTEMPTS) {
             PlayerDiagLog.w("failover cap reached ($playbackFailoverAttempts) reason=$reason")

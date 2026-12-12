@@ -2832,21 +2832,21 @@ class MainActivity : WatchDisplayActivity() {
                 source = runCatching { SeriesSource.valueOf(fav.source) }
                     .getOrDefault(SeriesSource.APP),
             ),
-            watchedEpisode = history?.episodeNumber?.takeIf { it > 0 },
+            // 收藏区只显示「全X集」，不混入观看历史进度（同步后也不显示「126集/126集」）
+            watchedEpisode = null,
             totalEpisodes = total.takeIf { it > 0 },
             hasUpdate = fav.seriesId in chaseIds || localUpdate,
             selected = selected,
         )
     }
 
-    /** 收藏列表模式：点击进详情，不展示历史进度条与百分比，保持简洁集数副标（对齐三列收藏卡）。 */
+    /** 收藏列表模式：点击进详情，不展示历史进度与百分比，只显示「全X集」（对齐三列收藏卡与收藏夹）。 */
     private fun favoriteClassicRow(
         fav: FavoriteEntity,
         history: WatchHistoryEntity?,
     ): HomeRow.Item {
         val total = maxOf(fav.episodeCount, history?.episodeCount ?: 0)
-        val watched = history?.episodeNumber?.takeIf { it > 0 }
-        val meta = ChaseUpdatePolicy.progressLabel(watched, total)
+        val meta = ChaseUpdatePolicy.progressLabel(watchedEpisode = null, totalEpisodes = total)
         return HomeRow.Item(
             series = Series(
                 id = fav.seriesId,

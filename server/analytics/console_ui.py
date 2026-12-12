@@ -12,6 +12,40 @@ def esc(value: Any) -> str:
     return html.escape(str(value), quote=True)
 
 
+ANDROID_VERSION_BY_SDK: dict[int, str] = {
+    21: "5.0",
+    22: "5.1",
+    23: "6.0",
+    24: "7.0",
+    25: "7.1",
+    26: "8.0",
+    27: "8.1",
+    28: "9",
+    29: "10",
+    30: "11",
+    31: "12",
+    32: "12L",
+    33: "13",
+    34: "14",
+    35: "15",
+    36: "16",
+    37: "17",
+}
+
+
+def format_android_sdk(raw: Any) -> str:
+    text = str(raw).strip() if raw is not None else ""
+    if not text:
+        return "未知"
+    if text.isdigit():
+        sdk = int(text)
+        if sdk <= 0:
+            return "未知"
+        ver = ANDROID_VERSION_BY_SDK.get(sdk)
+        return f"Android {ver} (API {sdk})" if ver else f"API {sdk}"
+    return text
+
+
 _ICONS: dict[str, str] = {
     "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
     "code": '<path d="M8 9l-3 3 3 3"/><path d="M16 9l3 3-3 3"/><path d="M14 6l-4 12"/>',

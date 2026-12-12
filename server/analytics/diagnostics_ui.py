@@ -5,9 +5,9 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 if __package__:
-    from .console_ui import CSS as BASE_CSS, shell, icon, metric, esc, empty
+    from .console_ui import CSS as BASE_CSS, shell, icon, metric, esc, empty, format_android_sdk
 else:
-    from console_ui import CSS as BASE_CSS, shell, icon, metric, esc, empty
+    from console_ui import CSS as BASE_CSS, shell, icon, metric, esc, empty, format_android_sdk
 
 
 # Keep the diagnostic service's no-scripts, no-inline-styles CSP.
@@ -195,7 +195,7 @@ def _devices(devices, params):
     rows = []
     for d in devices:
         current = dict(params, install_id=d["install_id"])
-        android = f'<small>Android / API {esc(d["android"])}</small>' if d["android"] else ""
+        android = f'<small>{esc(format_android_sdk(d["android"]))}</small>' if d["android"] else ""
         errors = (f'<a class="bad" href="?{esc(urlencode(dict(current, severity="error")))}">'
                   f'{d["errors"]:,}</a>') if d["errors"] else "0"
         rows.append(f"""

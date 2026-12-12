@@ -8,9 +8,9 @@ from typing import Any
 from urllib.parse import urlencode
 
 if __package__:
-    from .console_ui import CSS as BASE_CSS, empty, esc, icon, metric, shell
+    from .console_ui import CSS as BASE_CSS, empty, esc, format_android_sdk, icon, metric, shell
 else:
-    from console_ui import CSS as BASE_CSS, empty, esc, icon, metric, shell
+    from console_ui import CSS as BASE_CSS, empty, esc, format_android_sdk, icon, metric, shell
 
 WEEKDAY_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
@@ -441,7 +441,7 @@ def render_dashboard_html(stats: dict[str, Any], show_auth_nav: bool = False) ->
         stats["shapes"], "shape", {"round": "圆屏手表", "rect": "方屏手表", "unknown": "未知"}
     )
     sdks_html = render_bars(
-        [{"label": f"API {s['sdk']}", "devices": s["devices"]} for s in stats["sdks"]],
+        [{"label": format_android_sdk(s["sdk"]), "devices": s["devices"]} for s in stats["sdks"]],
         "label",
     )
     models_html = render_models(stats.get("models", []))

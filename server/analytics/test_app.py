@@ -198,6 +198,7 @@ class AnalyticsTest(unittest.TestCase):
                 self.assertIn("红果终端", html_text)
                 self.assertIn("0.7.1", html_text)
                 self.assertIn("Xiaomi Watch S3", html_text)
+                self.assertIn("Android 16 (API 36)", html_text)
                 self.assertIn("在线 1", html_text)
         finally:
             server.shutdown()

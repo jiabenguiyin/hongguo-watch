@@ -258,16 +258,17 @@ class AnalyticsStore:
                 ).fetchall()
             ]
             models = [
-                {"model": row[0], "devices": row[1], "online": row[2]}
+                {"model": row[0], "devices": row[1], "online": row[2], "unknown": bool(row[3])}
                 for row in cur.execute(
                     """
                     SELECT
-                        CASE WHEN TRIM(model) = '' THEN '未上报（0.7.1）' ELSE model END AS m,
+                        CASE WHEN TRIM(model) = '' THEN '未上报（0.7.1 初版）' ELSE model END AS m,
                         COUNT(*) AS total_c,
-                        SUM(CASE WHEN last_seen >= ? THEN 1 ELSE 0 END) AS online_c
+                        SUM(CASE WHEN last_seen >= ? THEN 1 ELSE 0 END) AS online_c,
+                        CASE WHEN TRIM(model) = '' THEN 1 ELSE 0 END AS is_unknown
                     FROM devices
-                    GROUP BY m
-                    ORDER BY online_c DESC, total_c DESC, m ASC
+                    GROUP BY m, is_unknown
+                    ORDER BY is_unknown ASC, online_c DESC, total_c DESC, m ASC
                     LIMIT 20
                     """,
                     (online_cutoff,),
@@ -631,10 +632,11 @@ def render_dashboard_html(stats: dict[str, Any], show_auth_nav: bool = False) ->
             online = int(item.get("online", 0))
             pct = (count * 100.0) / total
             badge = f' <span class="online-badge">在线 {online}</span>' if online > 0 else ""
+            fill_cls = "bar-fill bar-fill-muted" if item.get("unknown") else "bar-fill"
             rows.append(
                 f'<div class="bar-row">'
                 f'<div class="bar-head"><span>{label}{badge}</span><span>{count} ({pct:.1f}%)</span></div>'
-                f'<div class="bar-track"><div class="bar-fill" style="width:{pct:.1f}%"></div></div>'
+                f'<div class="bar-track"><div class="{fill_cls}" style="width:{pct:.1f}%"></div></div>'
                 f'</div>'
             )
         return "".join(rows) or '<div class="muted">暂无数据</div>'
@@ -668,6 +670,7 @@ def render_dashboard_html(stats: dict[str, Any], show_auth_nav: bool = False) ->
   .bar-head {{ display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }}
   .bar-track {{ height:7px; border-radius:99px; background:#1c1c1e; overflow:hidden; }}
   .bar-fill {{ height:100%; border-radius:99px; background:var(--accent); }}
+  .bar-fill-muted {{ background:#4a4a4e; }}
   .online-badge {{ display:inline-block; margin-left:6px; padding:1px 6px; border-radius:99px; font-size:11px; color:var(--green); background:rgba(52,199,89,0.16); border:1px solid rgba(52,199,89,0.35); vertical-align:middle; }}
   .nav-links {{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }}
   .nav-pill {{ color:#d4d4d4; text-decoration:none; font-size:12px; padding:4px 10px; border-radius:99px; border:1px solid var(--border); background:#1c1c1e; }}

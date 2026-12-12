@@ -147,7 +147,8 @@ class AnalyticsTest(unittest.TestCase):
             by_model = {m["model"]: m for m in s["models"]}
             self.assertIn("CD_Watch_A", by_model)
             self.assertEqual(by_model["CD_Watch_A"]["devices"], 1)
-            self.assertIn("未上报（0.7.1）", by_model)
+            self.assertIn("未上报（0.7.1 初版）", by_model)
+            self.assertEqual(s["models"][-1]["model"], "未上报（0.7.1 初版）")
         finally:
             migrated.close()
 

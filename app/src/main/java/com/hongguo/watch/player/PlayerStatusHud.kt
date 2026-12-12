@@ -12,6 +12,9 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.view.View
 import android.widget.ImageView
@@ -25,10 +28,18 @@ import com.hongguo.watch.ui.WatchToolbarClock
 import kotlin.math.max
 import kotlin.math.min
 
+/** 播放器顶栏播放来源 / 网络类型状态（时间左侧图标）。 */
+enum class PlaybackSourceKind {
+    LOCAL_CACHE,
+    WIFI,
+    CELLULAR,
+    OFFLINE,
+}
+
 /**
- * 播放器手表状态条：当前时间 + 电量%（充电时着色）。
+ * 播放器手表状态条：播放来源/网络图标 + 当前时间 + 电量%（充电时着色）。
  * 挂在控件叠层内，随 chrome 同显隐（含锁定藏栏）；勿单独常驻画面。
- * TIME_TICK / BATTERY_CHANGED 生命周期内注册、离开注销。
+ * TIME_TICK / BATTERY_CHANGED / NetworkCallback 生命周期内注册、离开注销。
  */
 class PlayerStatusHud(
     private val activity: Activity,
@@ -36,14 +47,20 @@ class PlayerStatusHud(
     private val timeView: TextView,
     private val batteryIcon: ImageView,
     private val batteryText: TextView,
+    private val sourceIcon: ImageView? = null,
 ) : DefaultLifecycleObserver {
     private val clock = WatchToolbarClock(activity, timeView)
     private val batteryDrawable = BatteryIconDrawable(
         initialColor = ContextCompat.getColor(activity, R.color.text_primary),
     )
+    private val connectivityManager =
+        activity.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private var batteryRegistered = false
+    private var networkRegistered = false
     private var lastPercent = -1
     private var lastCharging = false
+    private var playingFromCache = false
+    private var lastSourceKind: PlaybackSourceKind? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -52,11 +69,26 @@ class PlayerStatusHud(
         }
     }
 
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            postRefreshSource()
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            postRefreshSource()
+        }
+
+        override fun onLost(network: Network) {
+            postRefreshSource()
+        }
+    }
+
     init {
         batteryIcon.clearColorFilter()
         batteryIcon.setImageDrawable(batteryDrawable)
         (activity as LifecycleOwner).lifecycle.addObserver(this)
         refreshBatterySticky()
+        refreshSourceIcon()
     }
 
     /** 与控件栏同步显隐；锁定态应由控件叠层一并隐藏。 */
@@ -64,19 +96,120 @@ class PlayerStatusHud(
         strip.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
+    /** 更新是否为本地离线缓存播放；离线播放时固定显示绿色本地图标，不显示网络图标。 */
+    fun setLocalCachePlayback(fromCache: Boolean) {
+        if (playingFromCache == fromCache && lastSourceKind != null) return
+        playingFromCache = fromCache
+        refreshSourceIcon()
+    }
+
     override fun onStart(owner: LifecycleOwner) {
         registerBattery()
+        registerNetwork()
         refreshBatterySticky()
+        refreshSourceIcon()
         clock.refresh()
     }
 
     override fun onStop(owner: LifecycleOwner) {
         unregisterBattery()
+        unregisterNetwork()
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
         unregisterBattery()
+        unregisterNetwork()
         owner.lifecycle.removeObserver(this)
+    }
+
+    private fun registerNetwork() {
+        if (networkRegistered || sourceIcon == null) return
+        val cm = connectivityManager ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(networkCallback)
+            networkRegistered = true
+        }
+    }
+
+    private fun unregisterNetwork() {
+        if (!networkRegistered) return
+        val cm = connectivityManager
+        if (cm != null) {
+            runCatching { cm.unregisterNetworkCallback(networkCallback) }
+        }
+        networkRegistered = false
+    }
+
+    private fun postRefreshSource() {
+        val icon = sourceIcon ?: return
+        icon.post { refreshSourceIcon() }
+    }
+
+    private fun refreshSourceIcon() {
+        val icon = sourceIcon ?: return
+        val kind = detectCurrentSourceKind()
+        if (kind == lastSourceKind) return
+        lastSourceKind = kind
+        val (drawableRes, colorRes, cdRes) = when (kind) {
+            PlaybackSourceKind.LOCAL_CACHE -> Triple(
+                R.drawable.ic_status_local_cache,
+                R.color.rating_good,
+                R.string.cd_play_source_local,
+            )
+            PlaybackSourceKind.WIFI -> Triple(
+                R.drawable.ic_status_wifi,
+                R.color.text_primary,
+                R.string.cd_play_source_wifi,
+            )
+            PlaybackSourceKind.CELLULAR -> Triple(
+                R.drawable.ic_status_cellular,
+                R.color.status_cellular,
+                R.string.cd_play_source_cellular,
+            )
+            PlaybackSourceKind.OFFLINE -> Triple(
+                R.drawable.ic_status_offline,
+                R.color.text_secondary,
+                R.string.cd_play_source_offline,
+            )
+        }
+        icon.setImageResource(drawableRes)
+        icon.setColorFilter(ContextCompat.getColor(activity, colorRes))
+        icon.contentDescription = activity.getString(cdRes)
+        icon.visibility = View.VISIBLE
+    }
+
+    private fun detectCurrentSourceKind(): PlaybackSourceKind {
+        if (playingFromCache) return PlaybackSourceKind.LOCAL_CACHE
+        val cm = connectivityManager ?: return PlaybackSourceKind.OFFLINE
+        val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+            ?: return PlaybackSourceKind.OFFLINE
+        val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val hasWifi = hasInternet && (
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            )
+        val hasCellular = hasInternet && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        return resolvePlaybackSourceKind(
+            playingFromCache = false,
+            hasWifi = hasWifi,
+            hasCellular = hasCellular,
+            hasOtherInternet = hasInternet,
+        )
+    }
+
+    companion object {
+        internal fun resolvePlaybackSourceKind(
+            playingFromCache: Boolean,
+            hasWifi: Boolean,
+            hasCellular: Boolean,
+            hasOtherInternet: Boolean,
+        ): PlaybackSourceKind = when {
+            playingFromCache -> PlaybackSourceKind.LOCAL_CACHE
+            hasWifi -> PlaybackSourceKind.WIFI
+            hasCellular -> PlaybackSourceKind.CELLULAR
+            hasOtherInternet -> PlaybackSourceKind.WIFI
+            else -> PlaybackSourceKind.OFFLINE
+        }
     }
 
     private fun registerBattery() {

@@ -234,7 +234,7 @@ class EpisodeComments(
          * 不做 Unicode 替换。
          */
         fun sanitizeText(raw: String): String =
-            raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " ")
+            raw.replace(Regex("[\\p{Cc}\\u2028\\u2029\\uFFFC]"), " ")
                 .replace(Regex("\\s{2,}"), " ")
                 .trim()
                 .take(MAX_TEXT_LEN)

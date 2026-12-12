@@ -485,91 +485,107 @@
         android:contentDescription="@string/cd_favorite" />
 </LinearLayout>
 
-    <!-- 剧评 sheet：底栏半高，只读浏览 -->
-    <LinearLayout
-        android:id="@+id/reviewsSheet"
+    <!-- 剧评遮罩与底栏 sheet：点遮罩关闭，sheet 内部拦截点击防止点穿到底层详情页 -->
+    <FrameLayout
+        android:id="@+id/reviewsScrim"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:layout_marginHorizontal="6dp"
-        android:layout_marginBottom="8dp"
-        android:background="@drawable/bg_panel"
-        android:orientation="vertical"
-        android:padding="8dp"
+        android:layout_height="match_parent"
+        android:background="#99000000"
+        android:clickable="true"
+        android:elevation="16dp"
+        android:focusable="true"
         android:visibility="gone">
 
         <LinearLayout
+            android:id="@+id/reviewsSheet"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_gravity="bottom"
+            android:layout_marginHorizontal="6dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_panel"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:padding="8dp"
+            android:visibility="gone">
 
-            <TextView
-                android:id="@+id/reviewsSheetTitle"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/series_reviews"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <ImageButton
-                android:id="@+id/reviewsSheetClose"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:background="@drawable/bg_control_button"
-                android:contentDescription="@string/cd_series_reviews_close"
-                android:padding="8dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_close"
-                android:tint="@color/text_primary" />
+                <TextView
+                    android:id="@+id/reviewsSheetTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/series_reviews"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:textStyle="bold" />
+
+                <ImageButton
+                    android:id="@+id/reviewsSheetClose"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:background="@drawable/bg_control_button"
+                    android:contentDescription="@string/cd_series_reviews_close"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_close"
+                    android:tint="@color/text_primary" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:id="@+id/reviewsListContainer"
+                android:layout_width="match_parent"
+                android:layout_height="220dp"
+                android:layout_marginTop="6dp">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/reviewsList"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:overScrollMode="never"
+                    android:paddingBottom="2dp" />
+
+                <ProgressBar
+                    android:id="@+id/reviewsLoading"
+                    style="?android:attr/progressBarStyle"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_gravity="center"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/reviewsEmpty"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:padding="12dp"
+                    android:text="@string/series_reviews_empty"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/watch_body"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/reviewsError"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:padding="12dp"
+                    android:text="@string/series_reviews_load_failed"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:visibility="gone" />
+            </FrameLayout>
         </LinearLayout>
-
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="220dp"
-            android:layout_marginTop="6dp">
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/reviewsList"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:clipToPadding="false"
-                android:overScrollMode="never"
-                android:paddingBottom="2dp" />
-
-            <ProgressBar
-                android:id="@+id/reviewsLoading"
-                style="?android:attr/progressBarStyle"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:layout_gravity="center"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/reviewsEmpty"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:gravity="center"
-                android:padding="12dp"
-                android:text="@string/series_reviews_empty"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/watch_body"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/reviewsError"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:gravity="center"
-                android:padding="12dp"
-                android:text="@string/series_reviews_load_failed"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body"
-                android:visibility="gone" />
-        </FrameLayout>
-    </LinearLayout>
+    </FrameLayout>
 
     <!-- 剧评附图全屏预览：点缩略图打开，点空白/关闭；盖住剧评 sheet -->
     <FrameLayout

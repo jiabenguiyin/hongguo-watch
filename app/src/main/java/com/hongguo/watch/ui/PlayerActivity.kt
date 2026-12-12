@@ -242,6 +242,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var commentsHasMore: Boolean = false
     private var commentsLoading: Boolean = false
     private var commentsLoadedOnce: Boolean = false
+    private var commentsTotalCount: Long = 0L
     private lateinit var audioManager: AudioManager
     /** 单击显隐 / 双击播停（内置长按已关；长按加速自管）。 */
     private lateinit var tapDetector: GestureDetector
@@ -313,6 +314,7 @@ class PlayerActivity : WatchDisplayActivity() {
             timeView = binding.statusClock,
             batteryIcon = binding.statusBatteryIcon,
             batteryText = binding.statusBatteryText,
+            sourceIcon = binding.statusSourceIcon,
         )
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         seriesId = intent.getStringExtra(EXTRA_SERIES_ID).orEmpty()
@@ -639,6 +641,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.playerRoot.post {
             applyVideoTransform()
             refreshEpisodeGridSpan()
+            updateCommentsSheetHeight()
         }
     }
 
@@ -751,16 +754,18 @@ class PlayerActivity : WatchDisplayActivity() {
             onImageClick = ::openCommentImageViewer,
             onLikeClick = { comment -> toggleCommentDigg(comment, like = true) },
             onDislikeClick = { comment -> toggleCommentDigg(comment, like = false) },
+            onFooterRetry = { loadComments(append = true) },
         )
         binding.commentsList.layoutManager = LinearLayoutManager(this)
         binding.commentsList.adapter = commentAdapter
+        binding.commentsList.itemAnimator = null
         binding.commentsList.addOnScrollListener(
             object : RecyclerView.OnScrollListener() {
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                     if (dy <= 0 || !commentsHasMore || commentsLoading) return
                     val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
                     val last = lm.findLastVisibleItemPosition()
-                    if (last >= commentAdapter.itemCount - 3) {
+                    if (last >= commentAdapter.commentCount() - 3) {
                         loadComments(append = true)
                     }
                 }
@@ -1623,6 +1628,7 @@ class PlayerActivity : WatchDisplayActivity() {
     /** 打开评论 sheet；不暂停播放；仅此时才拉第一页。离线包入口不展示评论钮。 */
     private fun openCommentsSheet() {
         if (locked || offlineOnly) return
+        updateCommentsSheetHeight()
         binding.sheetScrim.visibility = View.VISIBLE
         binding.commentsSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
@@ -1657,6 +1663,31 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun updateCommentsSheetHeight() {
+        val viewportH = binding.playerRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val isLandscape =
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val targetH = CommentUiFormat.sheetListHeightPx(
+            viewportHeightPx = viewportH,
+            isLandscape = isLandscape,
+            density = resources.displayMetrics.density,
+        )
+        val lp = binding.commentsListContainer.layoutParams
+        if (lp != null && lp.height != targetH) {
+            lp.height = targetH
+            binding.commentsListContainer.layoutParams = lp
+        }
+    }
+
+    private fun updateCommentsSheetTitle() {
+        val countLabel = CommentUiFormat.formatCount(commentsTotalCount)
+        binding.commentsSheetTitle.text = if (countLabel.isNotEmpty()) {
+            getString(R.string.comments_with_count, countLabel)
+        } else {
+            getString(R.string.comments)
+        }
+    }
+
     private fun resetCommentsState(episodeId: String) {
         commentsJob?.cancel()
         commentsJob = null
@@ -1665,6 +1696,8 @@ class PlayerActivity : WatchDisplayActivity() {
         commentsHasMore = false
         commentsLoading = false
         commentsLoadedOnce = false
+        commentsTotalCount = 0L
+        updateCommentsSheetTitle()
         commentAdapter.clear()
         binding.commentsList.scrollToPosition(0)
     }
@@ -1685,53 +1718,26 @@ class PlayerActivity : WatchDisplayActivity() {
         if (!commentDiggInFlight.add(comment.id)) return
         val snapshot = commentAdapter.find(comment.id) ?: comment
         val episodeId = episodeIds.getOrNull(episodeIndex).orEmpty()
+        val transition = CommentUiFormat.computeDiggTransition(snapshot, like)
+        // 乐观立即更新图标与计数，弱网下无需等待网络往返；失败时回滚
+        commentAdapter.patch(snapshot.id) { transition.optimisticRow }
+        val remoteAgree = transition.remoteAgree
+        if (remoteAgree == null) {
+            commentDiggInFlight.remove(comment.id)
+            return
+        }
         lifecycleScope.launch {
             try {
-                if (like) {
-                    val nextDigged = !snapshot.userDigged
-                    redfruitAccount.agreeVideoComment(
-                        commentId = snapshot.id,
-                        agree = nextDigged,
-                    )
-                    commentDiggOverrides[snapshot.id] = nextDigged
-                    if (episodeId.isNotBlank()) {
-                        repo.clearEpisodeCommentsFor(seriesId, episodeId)
-                    }
-                    commentAdapter.patch(snapshot.id) { row ->
-                        val count =
-                            when {
-                                nextDigged && !row.userDigged -> row.diggCount + 1
-                                !nextDigged && row.userDigged -> (row.diggCount - 1).coerceAtLeast(0)
-                                else -> row.diggCount
-                            }
-                        row.copy(
-                            userDigged = nextDigged,
-                            userDisliked = if (nextDigged) false else row.userDisliked,
-                            diggCount = count,
-                        )
-                    }
-                } else {
-                    if (snapshot.userDigged) {
-                        redfruitAccount.agreeVideoComment(
-                            commentId = snapshot.id,
-                            agree = false,
-                        )
-                        commentDiggOverrides[snapshot.id] = false
-                        if (episodeId.isNotBlank()) {
-                            repo.clearEpisodeCommentsFor(seriesId, episodeId)
-                        }
-                    }
-                    commentAdapter.patch(snapshot.id) { row ->
-                        val undigged = row.userDigged
-                        row.copy(
-                            userDigged = false,
-                            userDisliked = !row.userDisliked,
-                            diggCount =
-                                if (undigged) (row.diggCount - 1).coerceAtLeast(0) else row.diggCount,
-                        )
-                    }
+                redfruitAccount.agreeVideoComment(
+                    commentId = snapshot.id,
+                    agree = remoteAgree,
+                )
+                commentDiggOverrides[snapshot.id] = remoteAgree
+                if (episodeId.isNotBlank()) {
+                    repo.clearEpisodeCommentsFor(seriesId, episodeId)
                 }
             } catch (error: Exception) {
+                commentAdapter.patch(snapshot.id) { snapshot }
                 com.hongguo.watch.player.PlayerDiagLog.e(
                     "comment digg failed id=${snapshot.id} book=$seriesId like=$like",
                     error,
@@ -1758,6 +1764,8 @@ class PlayerActivity : WatchDisplayActivity() {
             binding.commentsEmpty.visibility = View.GONE
             binding.commentsError.visibility = View.GONE
             if (force) commentAdapter.clear()
+        } else {
+            commentAdapter.setFooterState(EpisodeCommentAdapter.FooterState.LOADING)
         }
         val requestSeries = seriesId
         val requestEpisode = episodeId
@@ -1768,6 +1776,10 @@ class PlayerActivity : WatchDisplayActivity() {
                 if (seriesId != requestSeries || episodeIds.getOrNull(episodeIndex) != requestEpisode) {
                     return@launch
                 }
+                if (!append || page.total > commentsTotalCount) {
+                    commentsTotalCount = page.total
+                    updateCommentsSheetTitle()
+                }
                 commentsNextCursor = page.nextCursor
                 commentsHasMore = page.hasMore
                 commentsLoadedOnce = true
@@ -1776,10 +1788,21 @@ class PlayerActivity : WatchDisplayActivity() {
                     append = append,
                     diggOverrides = commentDiggOverrides,
                 )
+                commentAdapter.setFooterState(
+                    if (commentsHasMore) {
+                        EpisodeCommentAdapter.FooterState.HIDDEN
+                    } else if (commentAdapter.commentCount() > 0) {
+                        EpisodeCommentAdapter.FooterState.END
+                    } else {
+                        EpisodeCommentAdapter.FooterState.HIDDEN
+                    },
+                )
                 showCommentsContentState()
             } catch (_: Exception) {
-                if (!append && commentAdapter.itemCount == 0) {
+                if (!append && commentAdapter.commentCount() == 0) {
                     showCommentsError()
+                } else if (append) {
+                    commentAdapter.setFooterState(EpisodeCommentAdapter.FooterState.ERROR)
                 }
             } finally {
                 commentsLoading = false
@@ -1791,7 +1814,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun showCommentsContentState() {
         binding.commentsLoading.visibility = View.GONE
         binding.commentsError.visibility = View.GONE
-        if (commentAdapter.itemCount == 0) {
+        if (commentAdapter.commentCount() == 0) {
             binding.commentsEmpty.visibility = View.VISIBLE
             binding.commentsList.visibility = View.INVISIBLE
         } else {
@@ -2447,6 +2470,11 @@ class PlayerActivity : WatchDisplayActivity() {
         // 取消上一次取流，避免快速切集时旧结果覆盖当前集
         playJob?.cancel()
         firstFrameWatchJob?.cancel()
+        // 与取流/起播并行预拉首窗弹幕，避免等首帧后才请求导致开场弹幕滞后或半路刷出
+        if (danmakuActive()) {
+            ensureDanmakuEpisodeBound()
+            danmakuSession?.tick(startPositionMs.coerceAtLeast(0L))
+        }
         val token = ++playGeneration
         playJob = lifecycleScope.launch {
             // 优先本地缓存：弱网 / 无网可播；Wi‑Fi 限制不拦缓存命中
@@ -2763,10 +2791,11 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    /** 本地缓存播放态 + 顶栏小绿点；切集/回网络时更新，勿 Toast。 */
+    /** 本地缓存播放态：同步更新顶栏左侧来源图标；切集/回网络时刷新，勿 Toast。 */
     private fun setPlayingFromCache(fromCache: Boolean) {
         playingFromCache = fromCache
-        binding.offlinePlayDot.visibility = if (fromCache) View.VISIBLE else View.GONE
+        binding.offlinePlayDot.visibility = View.GONE
+        statusHud.setLocalCachePlayback(fromCache)
     }
 
     /** 本地解密文件：IJK / Media3 均走 file URI，不再经过 RemoteVideo。 */
@@ -3547,7 +3576,8 @@ class PlayerActivity : WatchDisplayActivity() {
                 rebuildDanmakuSchedule(items)
             }
         }
-        binding.danmakuOverlay.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        binding.danmakuOverlay.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left == oldRight - oldLeft && bottom - top == oldBottom - oldTop) return@addOnLayoutChangeListener
             rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty())
         }
         applyDanmakuPreferences()
@@ -3665,6 +3695,7 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         val travel = SettingsStore.danmakuTravelMs(danmakuSpeedKey)
         val gapPx = (8 * resources.displayMetrics.density).roundToInt()
+        val measureSnapshot = overlay.createMeasureSnapshot()
         val revision = ++danmakuScheduledRevision
         lifecycleScope.launch(Dispatchers.Default) {
             val scheduled = DanmakuLayout.assign(
@@ -3675,26 +3706,12 @@ class PlayerActivity : WatchDisplayActivity() {
                 gapPx = gapPx,
                 merge = danmakuMerge,
                 allowOverlap = false,
-                measureText = { text ->
-                    // measure on UI thread paint via overlay helper; approximate by char count if detached
-                    text.length * textH * 0.62f
-                },
+                measureText = measureSnapshot,
             )
             withContext(Dispatchers.Main) {
                 if (revision != danmakuScheduledRevision) return@withContext
-                // 用真实字宽再排一次（轻量；条目已限流）
-                val measured = DanmakuLayout.assign(
-                    items = capped,
-                    lanes = lanes,
-                    travelMs = travel,
-                    viewportWidthPx = width,
-                    gapPx = gapPx,
-                    merge = danmakuMerge,
-                    allowOverlap = false,
-                    measureText = overlay::measureTextWidth,
-                )
                 overlay.setRegion(region, lanes)
-                overlay.setScheduled(measured.ifEmpty { scheduled })
+                overlay.setScheduled(scheduled)
             }
         }
     }

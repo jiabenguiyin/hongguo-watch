@@ -11,6 +11,7 @@ import coil.load
 import coil.transform.CircleCropTransformation
 import com.hongguo.watch.R
 import com.hongguo.watch.data.CoverUrls
+import com.hongguo.watch.databinding.ItemCommentFooterBinding
 import com.hongguo.watch.databinding.ItemEpisodeCommentBinding
 import com.hongguo.watch.upstream.EpisodeComment
 import com.hongguo.watch.upstream.EpisodeCommentImage
@@ -18,8 +19,8 @@ import com.hongguo.watch.upstream.RelativeCommentTime
 
 /**
  * 分集/剧评列表（靠拢官方排版）：
- * 头像 | 昵称 / 正文(短码→官方贴图) / 贴纸图 / 附图 / 日期。
- * 赞/踩仅在提供 [onLikeClick]/[onDislikeClick]（真实写入）时展示。
+ * 头像 | 昵称 / 正文(短码→官方贴图、>5行展开提示) / 贴纸图 / 附图 / 日期 | 赞/踩；
+ * 列表底部可挂分页状态行（加载中 / 失败重试 / 没有更多了）。
  */
 class EpisodeCommentAdapter(
     private val onImageClick: (EpisodeCommentImage) -> Unit = {},
@@ -27,13 +28,38 @@ class EpisodeCommentAdapter(
     private val onLikeClick: ((EpisodeComment) -> Unit)? = null,
     /** 点踩（已赞时会先取消赞）。为 null 且 [onLikeClick] 也为 null 时隐藏按钮。 */
     private val onDislikeClick: ((EpisodeComment) -> Unit)? = null,
-) : RecyclerView.Adapter<EpisodeCommentAdapter.Holder>() {
+    /** 底部「加载失败，点此重试」点击回调。 */
+    private val onFooterRetry: () -> Unit = {},
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    enum class FooterState {
+        HIDDEN,
+        LOADING,
+        ERROR,
+        END,
+    }
+
     private val items = mutableListOf<EpisodeComment>()
     private val expanded = mutableSetOf<String>()
     private var nowMs: Long = System.currentTimeMillis()
+    private var footerState: FooterState = FooterState.HIDDEN
 
     private val diggActionsEnabled: Boolean
         get() = onLikeClick != null || onDislikeClick != null
+
+    private fun hasFooter(): Boolean = items.isNotEmpty() && footerState != FooterState.HIDDEN
+
+    fun commentCount(): Int = items.size
+
+    fun setFooterState(state: FooterState) {
+        val hadFooter = hasFooter()
+        footerState = state
+        val nowHasFooter = hasFooter()
+        when {
+            !hadFooter && nowHasFooter -> notifyItemInserted(items.size)
+            hadFooter && !nowHasFooter -> notifyItemRemoved(items.size)
+            hadFooter && nowHasFooter -> notifyItemChanged(items.size)
+        }
+    }
 
     /**
      * @deprecated 写入未接前不要打开赞/踩按钮；保留空实现以免旧调用编译失败。
@@ -70,13 +96,16 @@ class EpisodeCommentAdapter(
         if (!append) {
             items.clear()
             expanded.clear()
+            footerState = FooterState.HIDDEN
         }
         if (append) {
             val seen = items.mapTo(HashSet()) { it.id }
             val fresh = comments.map(::applyOverride).filter { seen.add(it.id) }
             if (fresh.isEmpty()) return
+            val prevLast = items.lastIndex
             val start = items.size
             items += fresh
+            if (prevLast >= 0) notifyItemChanged(prevLast)
             notifyItemRangeInserted(start, fresh.size)
         } else {
             items += comments.map(::applyOverride)
@@ -87,10 +116,11 @@ class EpisodeCommentAdapter(
     fun clear() {
         items.clear()
         expanded.clear()
+        footerState = FooterState.HIDDEN
         notifyDataSetChanged()
     }
 
-    /** 乐观更新赞/踩态。 */
+    /** 乐观更新或回滚赞/踩态。 */
     fun patch(commentId: String, transform: (EpisodeComment) -> EpisodeComment) {
         val index = items.indexOfFirst { it.id == commentId }
         if (index < 0) return
@@ -123,25 +153,69 @@ class EpisodeCommentAdapter(
         if (items.isNotEmpty()) notifyItemRangeChanged(0, items.size)
     }
 
-    override fun getItemCount(): Int = items.size
+    override fun getItemCount(): Int = items.size + if (hasFooter()) 1 else 0
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-        val binding = ItemEpisodeCommentBinding.inflate(
-            LayoutInflater.from(parent.context),
-            parent,
-            false,
-        )
-        return Holder(binding)
+    override fun getItemViewType(position: Int): Int =
+        if (position < items.size) VIEW_TYPE_COMMENT else VIEW_TYPE_FOOTER
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inflater = LayoutInflater.from(parent.context)
+        return if (viewType == VIEW_TYPE_FOOTER) {
+            FooterHolder(ItemCommentFooterBinding.inflate(inflater, parent, false))
+        } else {
+            Holder(ItemEpisodeCommentBinding.inflate(inflater, parent, false))
+        }
     }
 
-    override fun onBindViewHolder(holder: Holder, position: Int) {
-        holder.bind(items[position])
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        when (holder) {
+            is Holder -> holder.bind(items[position], isLast = position == items.lastIndex)
+            is FooterHolder -> holder.bind(footerState)
+        }
+    }
+
+    inner class FooterHolder(
+        private val binding: ItemCommentFooterBinding,
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(state: FooterState) {
+            val ctx = binding.root.context
+            when (state) {
+                FooterState.LOADING -> {
+                    binding.commentFooterSpinner.visibility = View.VISIBLE
+                    binding.commentFooterText.text = ctx.getString(R.string.comment_footer_loading)
+                    binding.commentFooterText.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+                    binding.commentFooterRoot.setOnClickListener(null)
+                    binding.commentFooterRoot.isClickable = false
+                }
+                FooterState.ERROR -> {
+                    binding.commentFooterSpinner.visibility = View.GONE
+                    binding.commentFooterText.text = ctx.getString(R.string.comment_footer_retry)
+                    binding.commentFooterText.setTextColor(ContextCompat.getColor(ctx, R.color.accent))
+                    binding.commentFooterRoot.isClickable = true
+                    binding.commentFooterRoot.setOnClickListener { onFooterRetry() }
+                }
+                FooterState.END -> {
+                    binding.commentFooterSpinner.visibility = View.GONE
+                    binding.commentFooterText.text = ctx.getString(R.string.comment_footer_end)
+                    binding.commentFooterText.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+                    binding.commentFooterRoot.setOnClickListener(null)
+                    binding.commentFooterRoot.isClickable = false
+                }
+                FooterState.HIDDEN -> {
+                    binding.commentFooterSpinner.visibility = View.GONE
+                    binding.commentFooterText.text = ""
+                    binding.commentFooterRoot.setOnClickListener(null)
+                    binding.commentFooterRoot.isClickable = false
+                }
+            }
+        }
     }
 
     inner class Holder(
         private val binding: ItemEpisodeCommentBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(item: EpisodeComment) {
+        fun bind(item: EpisodeComment, isLast: Boolean) {
+            binding.commentDivider.visibility = if (isLast) View.GONE else View.VISIBLE
             bindAvatar(item.avatarUrl)
             binding.commentAuthor.text = item.author
             val open = item.id in expanded
@@ -152,12 +226,40 @@ class EpisodeCommentAdapter(
                 // 贴图边长跟 commentBody 当前字号走（含显示缩放）；分集评论与剧评共用本 Adapter。
                 binding.commentBody.text =
                     CommentEmoji.spannable(binding.commentBody, item.content)
-                binding.commentBody.setOnClickListener {
+                val toggleExpand = View.OnClickListener {
+                    val pos = bindingAdapterPosition
+                    if (pos == RecyclerView.NO_POSITION) return@OnClickListener
                     if (item.id in expanded) expanded.remove(item.id) else expanded.add(item.id)
-                    notifyItemChanged(bindingAdapterPosition)
+                    notifyItemChanged(pos)
+                }
+                binding.commentBody.setOnClickListener(toggleExpand)
+                binding.commentExpandToggle.setOnClickListener(toggleExpand)
+                binding.commentBody.tag = item.id
+                if (open) {
+                    binding.commentExpandToggle.visibility = View.VISIBLE
+                    binding.commentExpandToggle.text =
+                        binding.root.context.getString(R.string.comment_collapse)
+                } else {
+                    binding.commentExpandToggle.visibility = View.GONE
+                    binding.commentExpandToggle.text =
+                        binding.root.context.getString(R.string.comment_expand)
+                    binding.commentBody.post {
+                        if (binding.commentBody.tag != item.id) return@post
+                        val layout = binding.commentBody.layout ?: return@post
+                        val lines = layout.lineCount
+                        val ellipsized = lines > 0 && (
+                            lines > COLLAPSED_LINES ||
+                                layout.getEllipsisCount(lines - 1) > 0
+                            )
+                        binding.commentExpandToggle.visibility =
+                            if (ellipsized) View.VISIBLE else View.GONE
+                    }
                 }
             } else {
+                binding.commentBody.tag = null
                 binding.commentBody.setOnClickListener(null)
+                binding.commentExpandToggle.setOnClickListener(null)
+                binding.commentExpandToggle.visibility = View.GONE
             }
             bindSticker(item.stickers.firstOrNull())
             bindImages(item.images)
@@ -166,10 +268,9 @@ class EpisodeCommentAdapter(
             binding.commentMeta.text = day
             if (diggActionsEnabled) {
                 binding.commentActions.visibility = View.VISIBLE
+                val compactDigg = CommentUiFormat.formatCount(item.diggCount)
                 binding.commentDigg.text =
-                    if (item.diggCount > 0) {
-                        item.diggCount.toString()
-                    } else {
+                    compactDigg.ifEmpty {
                         binding.root.context.getString(R.string.comment_like)
                     }
                 val active = ContextCompat.getColor(binding.root.context, R.color.accent)
@@ -277,6 +378,8 @@ class EpisodeCommentAdapter(
     }
 
     companion object {
+        private const val VIEW_TYPE_COMMENT = 0
+        private const val VIEW_TYPE_FOOTER = 1
         private const val COLLAPSED_LINES = 5
         private const val THUMB_DP = 56f
         private const val AVATAR_PX = 84

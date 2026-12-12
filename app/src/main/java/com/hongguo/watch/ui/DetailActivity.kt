@@ -86,6 +86,9 @@ class DetailActivity : WatchDisplayActivity() {
     private var reviewsLoading: Boolean = false
     private var reviewsLoadedOnce: Boolean = false
     private var reviewsSheetWasOpen: Boolean = false
+    private var reviewsTotalCount: Long = 0L
+    private var reviewsFromEpisodeFallback: Boolean = false
+    private var reviewsLoadedWithoutEpisodes: Boolean = false
     private var detailRatingText: String = ""
     private var detailHeatText: String = ""
     private val redfruitAccount get() = container.redfruitAccount
@@ -129,6 +132,7 @@ class DetailActivity : WatchDisplayActivity() {
         binding.favoriteButton.setOnClickListener { toggleFavorite() }
         binding.reviewsAction.setOnClickListener { openReviewsSheet() }
         binding.reviewsAction.contentDescription = getString(R.string.cd_series_reviews)
+        binding.reviewsScrim.setOnClickListener { closeReviewsSheet() }
         binding.reviewsSheetClose.setOnClickListener { closeReviewsSheet() }
         binding.reviewsError.setOnClickListener { loadReviews(append = false, force = true) }
         binding.reviewImageClose.setOnClickListener { closeReviewImageViewer() }
@@ -196,6 +200,7 @@ class DetailActivity : WatchDisplayActivity() {
             onImageClick = ::openReviewImageViewer,
             onLikeClick = { comment -> toggleReviewDigg(comment, like = true) },
             onDislikeClick = { comment -> toggleReviewDigg(comment, like = false) },
+            onFooterRetry = { loadReviews(append = true) },
         )
         binding.reviewsList.layoutManager = LinearLayoutManager(this)
         binding.reviewsList.adapter = reviewAdapter
@@ -206,7 +211,7 @@ class DetailActivity : WatchDisplayActivity() {
                     if (dy <= 0 || !reviewsHasMore || reviewsLoading) return
                     val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
                     val last = lm.findLastVisibleItemPosition()
-                    if (last >= reviewAdapter.itemCount - 3) {
+                    if (last >= reviewAdapter.commentCount() - 3) {
                         loadReviews(append = true)
                     }
                 }
@@ -277,9 +282,21 @@ class DetailActivity : WatchDisplayActivity() {
                 bindTags(tags)
                 bindHeatAndRating(tags)
                 episodes = detail.episodes
-                // 换剧后清剧评缓存，避免串页。
-                repo.clearSeriesReviewsFor(seriesId)
-                resetReviewsState()
+                // 若用户在剧集尚未加载完时抢先点开了剧评且结果为空，待拿到首集 ID 后再补一次兜底集评；
+                // 正常情况下不打断已打开的剧评。
+                val reopenReviewsForFallback =
+                    binding.reviewsSheet.visibility == View.VISIBLE &&
+                        reviewsLoadedWithoutEpisodes &&
+                        reviewAdapter.commentCount() == 0 &&
+                        episodes.isNotEmpty()
+                if (!reopenReviewsForFallback && binding.reviewsSheet.visibility != View.VISIBLE) {
+                    repo.clearSeriesReviewsFor(seriesId)
+                    resetReviewsState()
+                } else if (reopenReviewsForFallback) {
+                    repo.clearSeriesReviewsFor(seriesId)
+                    reviewsLoadedOnce = false
+                    loadReviews(append = false, force = true)
+                }
                 binding.episodesLabel.text = getString(R.string.episodes_with_total, episodes.size)
                 binding.episodesMeta.text = getString(
                     if (episodes.size >= 20) R.string.detail_meta_done else R.string.detail_meta_ongoing,
@@ -971,7 +988,9 @@ class DetailActivity : WatchDisplayActivity() {
             return
         }
         closeReviewImageViewer(restoreSheet = false)
+        updateReviewsSheetHeight()
         reviewsSheetWasOpen = true
+        binding.reviewsScrim.visibility = View.VISIBLE
         binding.reviewsSheet.visibility = View.VISIBLE
         if (!reviewsLoadedOnce) {
             loadReviews(append = false)
@@ -980,10 +999,41 @@ class DetailActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun updateReviewsSheetHeight() {
+        val viewportH = binding.detailRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val isLandscape =
+            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val targetH = CommentUiFormat.sheetListHeightPx(
+            viewportHeightPx = viewportH,
+            isLandscape = isLandscape,
+            density = resources.displayMetrics.density,
+        )
+        val lp = binding.reviewsListContainer.layoutParams
+        if (lp != null && lp.height != targetH) {
+            lp.height = targetH
+            binding.reviewsListContainer.layoutParams = lp
+        }
+    }
+
+    private fun updateReviewsSheetTitle() {
+        val countLabel = CommentUiFormat.formatCount(reviewsTotalCount)
+        binding.reviewsSheetTitle.text = when {
+            reviewsFromEpisodeFallback && countLabel.isNotEmpty() ->
+                getString(R.string.series_reviews_fallback_with_count, countLabel)
+            reviewsFromEpisodeFallback ->
+                getString(R.string.series_reviews_fallback)
+            countLabel.isNotEmpty() ->
+                getString(R.string.series_reviews_with_count, countLabel)
+            else ->
+                getString(R.string.series_reviews)
+        }
+    }
+
     private fun closeReviewsSheet() {
         closeReviewImageViewer(restoreSheet = false)
         reviewsSheetWasOpen = false
         binding.reviewsSheet.visibility = View.GONE
+        binding.reviewsScrim.visibility = View.GONE
     }
 
     private fun resetReviewsState() {
@@ -993,6 +1043,10 @@ class DetailActivity : WatchDisplayActivity() {
         reviewsHasMore = false
         reviewsLoading = false
         reviewsLoadedOnce = false
+        reviewsTotalCount = 0L
+        reviewsFromEpisodeFallback = false
+        reviewsLoadedWithoutEpisodes = false
+        updateReviewsSheetTitle()
         reviewAdapter.clear()
         binding.reviewsList.scrollToPosition(0)
         closeReviewsSheet()
@@ -1007,6 +1061,7 @@ class DetailActivity : WatchDisplayActivity() {
         val thumb = CoverUrls.normalize(image.thumbUrl).ifBlank { null }
         reviewsSheetWasOpen = binding.reviewsSheet.visibility == View.VISIBLE || reviewsSheetWasOpen
         binding.reviewsSheet.visibility = View.GONE
+        binding.reviewsScrim.visibility = View.GONE
         binding.reviewImageViewer.visibility = View.VISIBLE
         binding.reviewImageViewer.bringToFront()
         binding.reviewImageViewer.elevation = 48f
@@ -1057,6 +1112,7 @@ class DetailActivity : WatchDisplayActivity() {
         binding.reviewImageError.visibility = View.GONE
         binding.reviewImageFull.setImageDrawable(null)
         if (restoreSheet && reviewsSheetWasOpen) {
+            binding.reviewsScrim.visibility = View.VISIBLE
             binding.reviewsSheet.visibility = View.VISIBLE
         }
     }
@@ -1067,6 +1123,8 @@ class DetailActivity : WatchDisplayActivity() {
 
     /**
      * @param like true=点赞/取消赞；false=点踩（已赞则先取消赞，并切换本地踩态）。
+     * 采用乐观更新：点击瞬间反馈图标与计数，接口失败再回滚。
+     * 兜底展示分集评论（fromEpisodeFallback=true）时走 agreeVideoComment，避免 comment_type 不匹配。
      */
     private fun toggleReviewDigg(comment: com.hongguo.watch.upstream.EpisodeComment, like: Boolean) {
         if (!redfruitAccount.hasCloudSession()) {
@@ -1076,51 +1134,39 @@ class DetailActivity : WatchDisplayActivity() {
         if (seriesId.isBlank() || comment.id.isBlank()) return
         if (!reviewDiggInFlight.add(comment.id)) return
         val snapshot = reviewAdapter.find(comment.id) ?: comment
+        val transition = CommentUiFormat.computeDiggTransition(snapshot, like)
+        val useVideoCommentApi = reviewsFromEpisodeFallback
+        val fallbackEpisodeId = episodes.firstOrNull()?.id.orEmpty()
+        // 乐观立即反馈
+        reviewAdapter.patch(snapshot.id) { transition.optimisticRow }
+        val remoteAgree = transition.remoteAgree
+        if (remoteAgree == null) {
+            reviewDiggInFlight.remove(comment.id)
+            return
+        }
         lifecycleScope.launch {
             try {
-                if (like) {
-                    val nextDigged = !snapshot.userDigged
-                    redfruitAccount.agreePlayletComment(
+                if (useVideoCommentApi) {
+                    redfruitAccount.agreeVideoComment(
                         commentId = snapshot.id,
-                        agree = nextDigged,
+                        agree = remoteAgree,
                     )
-                    reviewDiggOverrides[snapshot.id] = nextDigged
-                    repo.clearSeriesReviewsFor(seriesId)
-                    reviewAdapter.patch(snapshot.id) { row ->
-                        val count =
-                            when {
-                                nextDigged && !row.userDigged -> row.diggCount + 1
-                                !nextDigged && row.userDigged -> (row.diggCount - 1).coerceAtLeast(0)
-                                else -> row.diggCount
-                            }
-                        row.copy(
-                            userDigged = nextDigged,
-                            userDisliked = if (nextDigged) false else row.userDisliked,
-                            diggCount = count,
-                        )
+                    if (fallbackEpisodeId.isNotBlank()) {
+                        repo.clearEpisodeCommentsFor(seriesId, fallbackEpisodeId)
                     }
                 } else {
-                    if (snapshot.userDigged) {
-                        redfruitAccount.agreePlayletComment(
-                            commentId = snapshot.id,
-                            agree = false,
-                        )
-                        reviewDiggOverrides[snapshot.id] = false
-                        repo.clearSeriesReviewsFor(seriesId)
-                    }
-                    reviewAdapter.patch(snapshot.id) { row ->
-                        val undigged = row.userDigged
-                        row.copy(
-                            userDigged = false,
-                            userDisliked = !row.userDisliked,
-                            diggCount =
-                                if (undigged) (row.diggCount - 1).coerceAtLeast(0) else row.diggCount,
-                        )
-                    }
+                    redfruitAccount.agreePlayletComment(
+                        commentId = snapshot.id,
+                        agree = remoteAgree,
+                    )
                 }
+                reviewDiggOverrides[snapshot.id] = remoteAgree
+                repo.clearSeriesReviewsFor(seriesId)
             } catch (error: Exception) {
+                // 回滚到请求前快照
+                reviewAdapter.patch(snapshot.id) { snapshot }
                 com.hongguo.watch.player.PlayerDiagLog.e(
-                    "review digg failed id=${snapshot.id} book=$seriesId like=$like",
+                    "review digg failed id=${snapshot.id} book=$seriesId like=$like fallback=$useVideoCommentApi",
                     error,
                 )
                 Toast.makeText(this@DetailActivity, R.string.comment_digg_failed, Toast.LENGTH_SHORT)
@@ -1143,6 +1189,8 @@ class DetailActivity : WatchDisplayActivity() {
             binding.reviewsEmpty.visibility = View.GONE
             binding.reviewsError.visibility = View.GONE
             if (force) reviewAdapter.clear()
+        } else {
+            reviewAdapter.setFooterState(EpisodeCommentAdapter.FooterState.LOADING)
         }
         val fallbackEpisode = episodes.firstOrNull()?.id.orEmpty()
         reviewsJob?.cancel()
@@ -1153,7 +1201,16 @@ class DetailActivity : WatchDisplayActivity() {
                     cursor = cursor,
                     fallbackEpisodeId = if (append) "" else fallbackEpisode,
                 )
-                if (!append) reviewAdapter.clear()
+                if (!append) {
+                    reviewAdapter.clear()
+                    reviewsTotalCount = page.total
+                    reviewsFromEpisodeFallback = page.fromEpisodeFallback
+                    reviewsLoadedWithoutEpisodes = fallbackEpisode.isBlank()
+                    updateReviewsSheetTitle()
+                } else if (page.total > reviewsTotalCount) {
+                    reviewsTotalCount = page.total
+                    updateReviewsSheetTitle()
+                }
                 reviewsNextCursor = page.nextCursor
                 reviewsHasMore = page.hasMore
                 reviewsLoadedOnce = true
@@ -1162,10 +1219,21 @@ class DetailActivity : WatchDisplayActivity() {
                     append = append,
                     diggOverrides = reviewDiggOverrides,
                 )
+                reviewAdapter.setFooterState(
+                    if (reviewsHasMore) {
+                        EpisodeCommentAdapter.FooterState.HIDDEN
+                    } else if (reviewAdapter.commentCount() > 0) {
+                        EpisodeCommentAdapter.FooterState.END
+                    } else {
+                        EpisodeCommentAdapter.FooterState.HIDDEN
+                    },
+                )
                 showReviewsContentState()
             } catch (_: Exception) {
-                if (!append && reviewAdapter.itemCount == 0) {
+                if (!append && reviewAdapter.commentCount() == 0) {
                     showReviewsError()
+                } else if (append) {
+                    reviewAdapter.setFooterState(EpisodeCommentAdapter.FooterState.ERROR)
                 }
             } finally {
                 reviewsLoading = false
@@ -1177,7 +1245,7 @@ class DetailActivity : WatchDisplayActivity() {
     private fun showReviewsContentState() {
         binding.reviewsLoading.visibility = View.GONE
         binding.reviewsError.visibility = View.GONE
-        if (reviewAdapter.itemCount == 0) {
+        if (reviewAdapter.commentCount() == 0) {
             binding.reviewsEmpty.visibility = View.VISIBLE
             binding.reviewsList.visibility = View.INVISIBLE
         } else {

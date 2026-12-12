@@ -45,6 +45,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var opacity = 0.85f
     private var drawing = true
     private val runCache = LruCache<String, List<CommentEmoji.CanvasRun>>(96)
+    /** 迟到条目抑制表：新拉到的批次里已经显著晚于当前播放进度的弹幕不半路凭空冒出。 */
+    private val suppressedLateKeys = HashSet<String>()
 
     init {
         isClickable = false
@@ -71,31 +73,69 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     fun setRegion(region: DanmakuRegion, lanes: Int) {
+        val clampedLanes = lanes.coerceAtLeast(0)
+        if (this.region == region && this.laneCount == clampedLanes) return
         this.region = region
-        this.laneCount = lanes.coerceAtLeast(0)
+        this.laneCount = clampedLanes
         invalidate()
     }
 
     fun setScheduled(items: List<ScheduledDanmaku>) {
+        if (items.isEmpty()) {
+            scheduled = emptyList()
+            suppressedLateKeys.clear()
+            invalidate()
+            return
+        }
+        val prevKeys = HashSet<String>(scheduled.size * 2)
+        for (item in scheduled) {
+            prevKeys.add(itemKey(item))
+        }
+        val lateCutoff = clockPositionMs - LATE_POP_IN_GRACE_MS
+        if (lateCutoff > 0L) {
+            for (item in items) {
+                val key = itemKey(item)
+                if (item.startMs < lateCutoff && key !in prevKeys) {
+                    suppressedLateKeys.add(key)
+                }
+            }
+        }
         scheduled = items
         invalidate()
     }
 
     fun setClockPosition(timeMs: Long) {
+        // 往回拖进度或重新播时清空迟到抑制表，确保回看能正常从右侧入场。
+        if (timeMs + SEEK_BACK_RESET_MS < clockPositionMs) {
+            suppressedLateKeys.clear()
+        }
         clockPositionMs = timeMs
         invalidate()
     }
 
     fun setDrawingEnabled(enabled: Boolean) {
+        if (drawing == enabled) return
         drawing = enabled
-        if (!enabled) {
-            scheduled = emptyList()
-        }
+        // 仅暂停/恢复绘制（例如打开评论 sheet），不销毁已排好的 scheduled。
         invalidate()
     }
 
     fun measureTextWidth(text: String): Float =
         CommentEmoji.measureCanvasWidth(textPaint, runsFor(text))
+
+    /** 生成可安全在后台线程执行的量测闭包，避免主线程重复排布或同步解码贴图。 */
+    fun createMeasureSnapshot(): (String) -> Float {
+        val paintCopy = Paint(textPaint)
+        val appCtx = context.applicationContext
+        val sizePx = paintCopy.textSize
+        val localCache = HashMap<String, Float>()
+        return { text ->
+            localCache.getOrPut(text) {
+                val runs = CommentEmoji.canvasRuns(appCtx, text, sizePx)
+                CommentEmoji.measureCanvasWidth(paintCopy, runs)
+            }
+        }
+    }
 
     fun textHeightPx(): Int = textHeightPx.coerceAtLeast(1)
 
@@ -117,6 +157,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
             if (item.startMs > time) break
             if (item.endMs <= time) continue
             if (item.lane !in 0 until laneCount) continue
+            if (suppressedLateKeys.isNotEmpty() && itemKey(item) in suppressedLateKeys) continue
             val x = item.xAt(time, w)
             if (x + item.widthPx < 0f || x > w) continue
             val y = region.topPx + item.lane * lineHeightPx() + textHeightPx()
@@ -141,5 +182,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val runs = CommentEmoji.canvasRuns(context, text, textPaint.textSize)
         runCache.put(text, runs)
         return runs
+    }
+
+    private fun itemKey(item: ScheduledDanmaku): String = "${item.startMs}:${item.text}"
+
+    companion object {
+        /** 超过此宽限才到达的新批次弹幕不半路凭空刷出（ms）。 */
+        private const val LATE_POP_IN_GRACE_MS = 1_200L
+        private const val SEEK_BACK_RESET_MS = 1_500L
     }
 }

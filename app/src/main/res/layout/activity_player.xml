@@ -251,7 +251,7 @@
             android:background="@drawable/bg_control_bar_top"
             android:orientation="vertical">
 
-            <!-- 时间+电量：随控件栏显隐；顶 padding 由 PlayerChromeInsets 避让系统栏 -->
+            <!-- 播放来源(WiFi/流量/本地)+时间+电量：随控件栏显隐；顶 padding 由 PlayerChromeInsets 避让系统栏 -->
             <LinearLayout
                 android:id="@+id/playerStatusStrip"
                 android:layout_width="match_parent"
@@ -261,6 +261,16 @@
                 android:paddingHorizontal="6dp"
                 android:paddingTop="2dp"
                 android:paddingBottom="2dp">
+
+                <ImageView
+                    android:id="@+id/statusSourceIcon"
+                    android:layout_width="12dp"
+                    android:layout_height="12dp"
+                    android:layout_marginEnd="5dp"
+                    android:contentDescription="@string/cd_play_source_wifi"
+                    android:importantForAccessibility="yes"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_status_wifi" />
 
                 <TextView
                     android:id="@+id/statusClock"
@@ -1013,7 +1023,7 @@
                 android:paddingBottom="2dp" />
         </LinearLayout>
 
-        <!-- 分集评论 sheet：底栏半高；打开不暂停播放 -->
+        <!-- 分集评论 sheet：底栏自适应高度；打开不暂停播放；内部拦截点击防误触关闭 -->
         <LinearLayout
             android:id="@+id/commentsSheet"
             android:layout_width="match_parent"
@@ -1022,6 +1032,8 @@
             android:layout_marginHorizontal="6dp"
             android:layout_marginBottom="8dp"
             android:background="@drawable/bg_panel"
+            android:clickable="true"
+            android:focusable="true"
             android:orientation="vertical"
             android:padding="8dp"
             android:visibility="gone">
@@ -1037,6 +1049,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="@string/comments"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
@@ -1055,6 +1069,7 @@
             </LinearLayout>
 
             <FrameLayout
+                android:id="@+id/commentsListContainer"
                 android:layout_width="match_parent"
                 android:layout_height="220dp"
                 android:layout_marginTop="6dp">

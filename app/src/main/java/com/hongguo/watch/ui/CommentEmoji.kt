@@ -192,11 +192,13 @@ object CommentEmoji {
         strokePaint: Paint?,
         runs: List<CanvasRun>,
         bitmapPaint: Paint,
+        scratchRect: RectF? = null,
     ) {
         if (runs.isEmpty()) return
         bitmapPaint.alpha = textPaint.alpha
         var cursor = x
         val fm = textPaint.fontMetrics
+        val rect = scratchRect ?: RectF()
         for (run in runs) {
             when (run) {
                 is CanvasRun.Text -> {
@@ -210,10 +212,11 @@ object CommentEmoji {
                     val size = run.sizePx.toFloat()
                     val bottom = baselineY + fm.descent
                     val top = bottom - size
+                    rect.set(cursor, top, cursor + size, bottom)
                     canvas.drawBitmap(
                         run.bitmap,
                         null,
-                        RectF(cursor, top, cursor + size, bottom),
+                        rect,
                         bitmapPaint,
                     )
                     cursor += size

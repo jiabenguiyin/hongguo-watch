@@ -63,7 +63,7 @@ class IjkPlayerEngine(
         ensureLibs()
         val ijk = IjkMediaPlayer()
         player = ijk
-        applyOptions(ijk, softDecode, lightSoftLoad)
+        applyOptions(ijk, softDecode, lightSoftLoad, stream.quality)
         ijk.setOnPreparedListener {
             if (released.get()) return@setOnPreparedListener
             if (positionMs > 0) ijk.seekTo(positionMs)
@@ -239,10 +239,27 @@ class IjkPlayerEngine(
             }
         }
 
+        /**
+         * 仅在脆弱 SoC 软解高清晰度（>540p，例如手动切 720p/1080p）时才静态跳过非参考帧(B帧)；
+         * 360p/480p/540p 全帧解码（skip_frame=0），仅靠动态 framedrop 在真落后时丢帧，
+         * 避免 25fps 短剧被硬砍成 ~17fps 抽帧。
+         */
+        internal fun shouldDiscardNonRefFrames(
+            softDecode: Boolean,
+            lightSoftLoad: Boolean,
+            qualityLabel: String,
+        ): Boolean {
+            if (!softDecode || !lightSoftLoad) return false
+            val height = Regex("(\\d{3,4})").find(qualityLabel)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: return false
+            return height > 540
+        }
+
         fun applyOptions(
             player: IjkMediaPlayer,
             softDecode: Boolean,
             lightSoftLoad: Boolean = false,
+            qualityLabel: String = "",
         ) {
             // 手表路径默认软解：mediacodec=0 → FFmpeg 软解（含标准 HEVC / bytevc1）
             player.setOption(
@@ -260,7 +277,7 @@ class IjkPlayerEngine(
             player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 0)
             player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "soundtouch", 1)
             player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "packet-buffering", 1)
-            // 缓冲保持与默认同级（或略大），避免中途缓冲退化；软解减负靠丢帧/skip，不靠砍缓冲
+            // 缓冲保持与默认同级（或略大），避免中途缓冲退化；软解减负靠动态丢帧，不靠砍缓冲
             player.setOption(
                 IjkMediaPlayer.OPT_CATEGORY_PLAYER,
                 "max-buffer-size",
@@ -272,14 +289,21 @@ class IjkPlayerEngine(
                 if (softDecode && lightSoftLoad) 8_000L else 6_000L,
             )
             player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "min-frames", 5)
-            if (softDecode && lightSoftLoad) {
-                // 软解久播：更敢丢帧，CPU 跟不上时别拖成 PPT
+            val discardNonRef = shouldDiscardNonRefFrames(softDecode, lightSoftLoad, qualityLabel)
+            if (discardNonRef) {
+                // 软解 720p/1080p：强丢帧 + 跳 B 帧，防久播发热/PPT
                 player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 8)
                 // skip_frame: 8 = AVDISCARD_NONREF
                 player.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_frame", 8)
                 player.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48)
             } else {
-                player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 4)
+                // ≤540p 全帧解码（skip_frame=0），仅在真落后音画时由 framedrop 动态追帧
+                player.setOption(
+                    IjkMediaPlayer.OPT_CATEGORY_PLAYER,
+                    "framedrop",
+                    if (softDecode && lightSoftLoad) 5 else 4,
+                )
+                player.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_frame", 0)
                 player.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48)
             }
             player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", 100)

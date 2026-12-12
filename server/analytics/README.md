@@ -14,6 +14,7 @@
 - `version` / `version_code`：应用版本（如 `0.7.1` / `68`）
 - `shape`：屏幕形态（`round` 圆屏 / `rect` 方屏）
 - `sdk` / `abi`：Android API 版本与主 ABI
+- `model`：设备品牌与型号（如 `CD_Watch_A`、`Xiaomi Watch S3`）
 
 **不采集**红果账号、手机号、Cookie、Token、剧名或观看历史。
 

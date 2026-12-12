@@ -30,6 +30,7 @@ TZ_SHANGHAI = dt.timezone(dt.timedelta(hours=8))
 INSTALL_ID_RE = re.compile(r"^[A-Za-z0-9._-]{6,80}$")
 VERSION_RE = re.compile(r"^[A-Za-z0-9._+-]{1,32}$")
 ABI_RE = re.compile(r"^[A-Za-z0-9._-]{0,24}$")
+MODEL_MAX_LEN = 64
 VALID_SHAPES = {"round", "rect", "unknown"}
 MAX_BODY_BYTES = 2048
 DEFAULT_ONLINE_MINUTES = 5
@@ -92,7 +93,8 @@ class AnalyticsStore:
                     version_code INTEGER NOT NULL,
                     shape TEXT NOT NULL,
                     sdk INTEGER NOT NULL,
-                    abi TEXT NOT NULL
+                    abi TEXT NOT NULL,
+                    model TEXT NOT NULL DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen);
                 CREATE INDEX IF NOT EXISTS idx_devices_first_day ON devices(first_day);
@@ -108,6 +110,9 @@ class AnalyticsStore:
                 CREATE INDEX IF NOT EXISTS idx_daily_active_day ON daily_active(day);
                 """
             )
+            cols = {row[1] for row in self._conn.execute("PRAGMA table_info(devices)").fetchall()}
+            if "model" not in cols:
+                self._conn.execute("ALTER TABLE devices ADD COLUMN model TEXT NOT NULL DEFAULT ''")
 
     def close(self) -> None:
         with self._lock:
@@ -121,24 +126,27 @@ class AnalyticsStore:
         shape: str,
         sdk: int,
         abi: str,
+        model: str = "",
         now_ts: float | None = None,
     ) -> None:
         ts = int(time.time() if now_ts is None else now_ts)
         day = shanghai_day(ts)
+        clean_model = sanitize_model(model)
         with self._lock, self._conn:
             self._conn.execute(
                 """
-                INSERT INTO devices (install_id, first_seen, last_seen, first_day, app_version, version_code, shape, sdk, abi)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO devices (install_id, first_seen, last_seen, first_day, app_version, version_code, shape, sdk, abi, model)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(install_id) DO UPDATE SET
                     last_seen = MAX(devices.last_seen, excluded.last_seen),
                     app_version = excluded.app_version,
                     version_code = excluded.version_code,
                     shape = excluded.shape,
                     sdk = excluded.sdk,
-                    abi = excluded.abi
+                    abi = excluded.abi,
+                    model = CASE WHEN excluded.model != '' THEN excluded.model ELSE devices.model END
                 """,
-                (install_id, ts, ts, day, version, version_code, shape, sdk, abi),
+                (install_id, ts, ts, day, version, version_code, shape, sdk, abi, clean_model),
             )
             self._conn.execute(
                 """
@@ -238,6 +246,22 @@ class AnalyticsStore:
                     "SELECT sdk, COUNT(*) AS c FROM devices GROUP BY sdk ORDER BY c DESC, sdk DESC LIMIT 10"
                 ).fetchall()
             ]
+            models = [
+                {"model": row[0], "devices": row[1], "online": row[2]}
+                for row in cur.execute(
+                    """
+                    SELECT
+                        CASE WHEN TRIM(model) = '' THEN '未上报（0.7.1）' ELSE model END AS m,
+                        COUNT(*) AS total_c,
+                        SUM(CASE WHEN last_seen >= ? THEN 1 ELSE 0 END) AS online_c
+                    FROM devices
+                    GROUP BY m
+                    ORDER BY online_c DESC, total_c DESC, m ASC
+                    LIMIT 20
+                    """,
+                    (online_cutoff,),
+                ).fetchall()
+            ]
 
         daily_series = []
         for offset in range(days - 1, -1, -1):
@@ -266,7 +290,17 @@ class AnalyticsStore:
             "versions": versions,
             "shapes": shapes,
             "sdks": sdks,
+            "models": models,
         }
+
+
+def sanitize_model(raw: Any) -> str:
+    if raw is None:
+        return ""
+    text = re.sub(r"[\x00-\x1f\x7f\s]+", " ", str(raw)).strip()
+    if len(text) > MODEL_MAX_LEN:
+        text = text[:MODEL_MAX_LEN].strip()
+    return text
 
 
 def parse_heartbeat_payload(raw: bytes) -> dict[str, Any]:
@@ -293,6 +327,7 @@ def parse_heartbeat_payload(raw: bytes) -> dict[str, Any]:
     abi = str(data.get("abi", "")).strip()
     if not ABI_RE.match(abi):
         abi = ""
+    model = sanitize_model(data.get("model", ""))
     return {
         "install_id": install_id,
         "version": version,
@@ -300,6 +335,7 @@ def parse_heartbeat_payload(raw: bytes) -> dict[str, Any]:
         "shape": shape,
         "sdk": sdk,
         "abi": abi,
+        "model": model,
     }
 
 
@@ -358,6 +394,25 @@ def render_dashboard_html(stats: dict[str, Any]) -> str:
         "label",
     )
 
+    def render_models(items: list[dict[str, Any]]) -> str:
+        total = max(1, sum(int(i["devices"]) for i in items))
+        rows = []
+        for item in items:
+            label = html.escape(str(item["model"]))
+            count = int(item["devices"])
+            online = int(item.get("online", 0))
+            pct = (count * 100.0) / total
+            badge = f' <span class="online-badge">在线 {online}</span>' if online > 0 else ""
+            rows.append(
+                f'<div class="bar-row">'
+                f'<div class="bar-head"><span>{label}{badge}</span><span>{count} ({pct:.1f}%)</span></div>'
+                f'<div class="bar-track"><div class="bar-fill" style="width:{pct:.1f}%"></div></div>'
+                f'</div>'
+            )
+        return "".join(rows) or '<div class="muted">暂无数据</div>'
+
+    models_html = render_models(stats.get("models", []))
+
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -385,6 +440,7 @@ def render_dashboard_html(stats: dict[str, Any]) -> str:
   .bar-head {{ display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }}
   .bar-track {{ height:7px; border-radius:99px; background:#1c1c1e; overflow:hidden; }}
   .bar-fill {{ height:100%; border-radius:99px; background:var(--accent); }}
+  .online-badge {{ display:inline-block; margin-left:6px; padding:1px 6px; border-radius:99px; font-size:11px; color:var(--green); background:rgba(52,199,89,0.16); border:1px solid rgba(52,199,89,0.35); vertical-align:middle; }}
   svg {{ width:100%; height:auto; display:block; }}
 </style>
 </head>
@@ -412,6 +468,10 @@ def render_dashboard_html(stats: dict[str, Any]) -> str:
       {polyline}
       {"".join(labels_svg)}
     </svg>
+  </div>
+  <div class="section">
+    <h2>设备型号分布（Top 20）</h2>
+    {models_html}
   </div>
   <div class="cols">
     <div class="section"><h2>版本分布</h2>{versions_html}</div>

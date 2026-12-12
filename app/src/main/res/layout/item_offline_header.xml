@@ -43,6 +43,57 @@
         android:textSize="@dimen/watch_meta" />
 
     <TextView
+        android:id="@+id/resumeSeriesButton"
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_detail_primary"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="1"
+        android:paddingHorizontal="10dp"
+        android:textColor="@color/text_primary"
+        android:textSize="@dimen/watch_meta"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/drillActionsRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/backSeriesButton"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_quality_chip"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="@string/offline_back_series"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/watch_meta"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/multiSelectButton"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_quality_chip"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="@string/offline_multi_select"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/watch_meta"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
         android:id="@+id/clearAllButton"
         android:layout_width="match_parent"
         android:layout_height="36dp"

@@ -27,4 +27,24 @@ class ActiveHeartbeatEndpointTest {
         assertNull(ActiveHeartbeatEndpoint.resolve(""))
         assertNull(ActiveHeartbeatEndpoint.resolve("   "))
     }
+
+    @Test
+    fun formatsDeviceModelWithoutDuplicateBrand() {
+        assertEquals(
+            "CD_Watch_A",
+            ActiveHeartbeatEndpoint.formatDeviceModel("CD_Watch_A", "CD_Watch_A"),
+        )
+        assertEquals(
+            "Xiaomi Watch S3",
+            ActiveHeartbeatEndpoint.formatDeviceModel("Xiaomi", "Watch S3"),
+        )
+        assertEquals(
+            "Xiaomi M2102K1C",
+            ActiveHeartbeatEndpoint.formatDeviceModel("xiaomi", "Xiaomi M2102K1C"),
+        )
+        assertEquals(
+            "sdk_gwear_x86_64",
+            ActiveHeartbeatEndpoint.formatDeviceModel("generic", "sdk_gwear_x86_64"),
+        )
+    }
 }

@@ -97,6 +97,10 @@ internal class ActiveHeartbeatTracker(
         if (installId.isEmpty()) return false
         val shape = if (app.resources.configuration.isScreenRound) "round" else "rect"
         val abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty().take(24)
+        val model = ActiveHeartbeatEndpoint.formatDeviceModel(
+            brand = Build.BRAND.orEmpty(),
+            model = Build.MODEL.orEmpty(),
+        )
         val payload = JSONObject()
             .put("install_id", installId)
             .put("version", BuildConfig.VERSION_NAME)
@@ -104,6 +108,7 @@ internal class ActiveHeartbeatTracker(
             .put("shape", shape)
             .put("sdk", Build.VERSION.SDK_INT)
             .put("abi", abi)
+            .put("model", model)
             .toString()
         val request = Request.Builder()
             .url(url)

@@ -178,7 +178,9 @@ class MainActivity : WatchDisplayActivity() {
         }
         offlineAdapter = OfflineCacheAdapter(
             onOpenSeries = { openOfflineSeries(it) },
+            onResumeSeries = { resumeOfflineSeries(it) },
             onBackToSeries = { closeOfflineSeriesDrillIn() },
+            onEnterEpisodeMultiSelect = { enterLibraryEditMode() },
             onPlay = { playOfflineEntry(it) },
             onDeleteEpisode = { confirmDeleteOfflineEntry(it) },
             onDeleteSeries = { confirmDeleteOfflineSeries(it) },
@@ -199,10 +201,22 @@ class MainActivity : WatchDisplayActivity() {
                 }
             },
             onLongPressEpisode = { entry ->
-                confirmDeleteOfflineEntry(entry)
-                true
+                if (mode != Mode.LIBRARY ||
+                    librarySegment != LibrarySegmentPolicy.Segment.OFFLINE ||
+                    !offlineAdapter.isDrilledIn()
+                ) {
+                    false
+                } else {
+                    if (libraryEditMode) {
+                        toggleLibrarySelection(entry.episodeId)
+                    } else {
+                        enterLibraryEditMode(preselect = entry.episodeId)
+                    }
+                    true
+                }
             },
             onSelectionToggleSeries = { group -> toggleLibrarySelection(group.seriesId) },
+            onSelectionToggleEpisode = { entry -> toggleLibrarySelection(entry.episodeId) },
         )
         binding.seriesList.layoutManager = LinearLayoutManager(this)
         binding.seriesList.adapter = adapter
@@ -2022,6 +2036,18 @@ class MainActivity : WatchDisplayActivity() {
                 val summary = withContext(Dispatchers.IO) { container.videoCache.spaceSummary() }
                 val groups = withContext(Dispatchers.IO) { container.videoCache.listSeriesGroups() }
                     .filter { matchesLibrarySearch(it.seriesTitle) }
+                val historyBySeries = withContext(Dispatchers.IO) {
+                    repo.recentHistory().associateBy { it.seriesId }
+                }
+                val resumeTargets = groups.mapNotNull { group ->
+                    val history = historyBySeries[group.seriesId]
+                    val target = OfflineResumePolicy.resolveResumeTarget(
+                        episodes = group.episodes,
+                        history = history,
+                        resumePositionMs = repo.resumePositionMs(history),
+                    )
+                    target?.let { group.seriesId to it }
+                }.toMap()
                 if (token != listGeneration || mode != Mode.LIBRARY ||
                     librarySegment != LibrarySegmentPolicy.Segment.OFFLINE
                 ) {
@@ -2037,12 +2063,22 @@ class MainActivity : WatchDisplayActivity() {
                     libraryItemSnapshot = emptyList()
                     val coverById = buildMap {
                         repo.favorites().forEach { put(it.seriesId, it.cover) }
-                        repo.recentHistory().forEach {
+                        historyBySeries.values.forEach {
                             if (it.seriesId !in this) put(it.seriesId, it.cover)
                         }
                     }
                     useSeriesAdapter(posterGrid = true)
                     val posters = groups.map { group ->
+                        val target = resumeTargets[group.seriesId]
+                        val meta = if (target?.fromHistory == true) {
+                            getString(
+                                R.string.offline_poster_resume_meta,
+                                target.entry.episodeNumber,
+                                group.sizeLabel,
+                            )
+                        } else {
+                            group.sizeLabel
+                        }
                         HomeRow.Poster(
                             series = Series(
                                 id = group.seriesId,
@@ -2054,7 +2090,7 @@ class MainActivity : WatchDisplayActivity() {
                                 source = SeriesSource.APP,
                             ),
                             totalEpisodes = group.episodeCount.takeIf { it > 0 },
-                            metaLabel = group.sizeLabel,
+                            metaLabel = meta,
                             selected = group.seriesId in librarySelectedIds,
                         )
                     }
@@ -2081,19 +2117,37 @@ class MainActivity : WatchDisplayActivity() {
                     binding.emptyView.text = libraryEmptyText(R.string.offline_empty)
                     refreshLibraryEditChrome()
                 } else {
-                    val canSelectGroups = libraryLayoutList && !drilled
-                    if (libraryEditMode && !canSelectGroups) {
+                    val canSelectOffline = (libraryLayoutList && !drilled) || drilled
+                    if (libraryEditMode && !canSelectOffline) {
                         exitLibraryEditMode(reload = false)
                     }
                     libraryPosterSnapshot = emptyList()
                     libraryItemSnapshot = emptyList()
                     useOfflineAdapter()
-                    offlineAdapter.selectionMode = canSelectGroups && libraryEditMode
-                    offlineAdapter.selectedSeriesIds = librarySelectedIds
-                    offlineAdapter.submit(summary, groups)
+                    offlineAdapter.selectionMode = canSelectOffline && libraryEditMode
+                    if (drilled) {
+                        offlineAdapter.selectedEpisodeIds = librarySelectedIds
+                        offlineAdapter.selectedSeriesIds = emptySet()
+                    } else {
+                        offlineAdapter.selectedSeriesIds = librarySelectedIds
+                        offlineAdapter.selectedEpisodeIds = emptySet()
+                    }
+                    offlineAdapter.submit(summary, groups, resumeTargets)
+                    if (!offlineAdapter.isDrilledIn()) {
+                        binding.pageSubtitle.text = getString(R.string.offline_subtitle)
+                        if (libraryEditMode && drilled) {
+                            exitLibraryEditMode(reload = false)
+                        }
+                    } else {
+                        offlineAdapter.currentDrilledGroup()?.let { openGroup ->
+                            binding.pageSubtitle.text =
+                                getString(R.string.offline_series_subtitle, openGroup.seriesTitle)
+                        }
+                    }
                     if (keepScroll) restoreListScrollPosition(savedScroll)
                     // 空态写在列表头内，避免盖住占用进度
                     binding.emptyView.visibility = View.GONE
+                    refreshLibraryEditChrome()
                 }
             } finally {
                 if (token == listGeneration) {
@@ -2104,23 +2158,49 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun openOfflineSeries(group: VideoCacheSeriesGroup) {
+        if (libraryEditMode) exitLibraryEditMode(reload = false)
         offlineAdapter.openSeries(group)
         useOfflineAdapter()
-        val summary = container.videoCache.spaceSummary()
-        offlineAdapter.submit(summary, offlineGroupsSnapshot.ifEmpty {
-            container.videoCache.listSeriesGroups()
-        })
-        binding.pageSubtitle.visibility = View.VISIBLE
+        binding.pageSubtitle.visibility = if (compactRound) View.GONE else View.VISIBLE
         binding.pageSubtitle.text = getString(R.string.offline_series_subtitle, group.seriesTitle)
         binding.seriesList.scrollToPosition(0)
         binding.emptyView.visibility = View.GONE
+        loadOfflineCacheList(fromSwipe = false)
     }
 
     private fun closeOfflineSeriesDrillIn() {
+        if (libraryEditMode) exitLibraryEditMode(reload = false)
         offlineAdapter.closeSeries()
         binding.pageSubtitle.text = getString(R.string.offline_subtitle)
         // 退出钻入后按当前布局模式重载（三列回海报）
         loadOfflineCacheList(fromSwipe = false)
+    }
+
+    private fun resumeOfflineSeries(group: VideoCacheSeriesGroup) {
+        lifecycleScope.launch {
+            if (container.timeLock.isBlocked()) {
+                TimeLockGate.showLockDialog(this@MainActivity, container.timeLock)
+                return@launch
+            }
+            val cachedEpisodes = withContext(Dispatchers.IO) {
+                offlineCacheEpisodes(container.videoCache.listReady(), group.seriesId)
+            }
+            val history = withContext(Dispatchers.IO) { repo.historyFor(group.seriesId) }
+            val target = OfflineResumePolicy.resolveResumeTarget(
+                episodes = cachedEpisodes,
+                history = history,
+                resumePositionMs = repo.resumePositionMs(history),
+            )
+            if (target == null) {
+                Toast.makeText(this@MainActivity, R.string.offline_entry_missing, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            launchOfflinePlayer(
+                entry = target.entry,
+                cachedEpisodes = cachedEpisodes,
+                startPositionMs = target.startPositionMs,
+            )
+        }
     }
 
     private fun playOfflineEntry(entry: VideoCacheEntry) {
@@ -2129,26 +2209,49 @@ class MainActivity : WatchDisplayActivity() {
                 TimeLockGate.showLockDialog(this@MainActivity, container.timeLock)
                 return@launch
             }
-            val cachedEpisodes = offlineCacheEpisodes(container.videoCache.listReady(), entry.seriesId)
-            startActivity(
-                Intent(this@MainActivity, PlayerActivity::class.java).apply {
-                    putExtra(PlayerActivity.EXTRA_SERIES_ID, entry.seriesId)
-                    putExtra(PlayerActivity.EXTRA_SERIES_TITLE, entry.seriesTitle)
-                    putExtra(PlayerActivity.EXTRA_EPISODE_ID, entry.episodeId)
-                    putExtra(PlayerActivity.EXTRA_EPISODE_NUMBER, entry.episodeNumber)
-                    putStringArrayListExtra(
-                        PlayerActivity.EXTRA_EPISODE_IDS,
-                        ArrayList(cachedEpisodes.map { it.episodeId }),
-                    )
-                    putIntegerArrayListExtra(
-                        PlayerActivity.EXTRA_EPISODE_NUMBERS,
-                        ArrayList(cachedEpisodes.map { it.episodeNumber }),
-                    )
-                    putExtra(PlayerActivity.EXTRA_OFFLINE_ONLY, true)
-                    putExtra(PlayerActivity.EXTRA_SOURCE, SeriesSource.APP.name)
-                },
+            val cachedEpisodes = withContext(Dispatchers.IO) {
+                offlineCacheEpisodes(container.videoCache.listReady(), entry.seriesId)
+            }
+            val history = withContext(Dispatchers.IO) { repo.historyFor(entry.seriesId) }
+            val startPos = OfflineResumePolicy.episodeStartPositionMs(
+                entry = entry,
+                history = history,
+                resumePositionMs = repo.resumePositionMs(history),
+            )
+            launchOfflinePlayer(
+                entry = entry,
+                cachedEpisodes = cachedEpisodes,
+                startPositionMs = startPos,
             )
         }
+    }
+
+    private fun launchOfflinePlayer(
+        entry: VideoCacheEntry,
+        cachedEpisodes: List<VideoCacheEntry>,
+        startPositionMs: Long,
+    ) {
+        startActivity(
+            Intent(this@MainActivity, PlayerActivity::class.java).apply {
+                putExtra(PlayerActivity.EXTRA_SERIES_ID, entry.seriesId)
+                putExtra(PlayerActivity.EXTRA_SERIES_TITLE, entry.seriesTitle)
+                putExtra(PlayerActivity.EXTRA_EPISODE_ID, entry.episodeId)
+                putExtra(PlayerActivity.EXTRA_EPISODE_NUMBER, entry.episodeNumber)
+                if (startPositionMs > 0L) {
+                    putExtra(PlayerActivity.EXTRA_START_POSITION_MS, startPositionMs)
+                }
+                putStringArrayListExtra(
+                    PlayerActivity.EXTRA_EPISODE_IDS,
+                    ArrayList(cachedEpisodes.map { it.episodeId }),
+                )
+                putIntegerArrayListExtra(
+                    PlayerActivity.EXTRA_EPISODE_NUMBERS,
+                    ArrayList(cachedEpisodes.map { it.episodeNumber }),
+                )
+                putExtra(PlayerActivity.EXTRA_OFFLINE_ONLY, true)
+                putExtra(PlayerActivity.EXTRA_SOURCE, SeriesSource.APP.name)
+            },
+        )
     }
 
     private fun confirmDeleteOfflineEntry(entry: VideoCacheEntry) {
@@ -2872,7 +2975,21 @@ class MainActivity : WatchDisplayActivity() {
                 }
             }
             LibrarySegmentPolicy.Segment.OFFLINE -> {
-                if (offlineAdapter.isDrilledIn()) closeOfflineSeriesDrillIn() else enterLibraryEditMode()
+                if (offlineAdapter.isDrilledIn()) {
+                    val drilledGroup = offlineAdapter.currentDrilledGroup()
+                    RoundWatchPanel(this, drilledGroup?.seriesTitle ?: getString(R.string.segment_offline)).apply {
+                        if (drilledGroup != null) {
+                            option(getString(R.string.redfruit_cloud_action_resume)) {
+                                resumeOfflineSeries(drilledGroup)
+                            }
+                        }
+                        option(getString(R.string.offline_multi_select)) { enterLibraryEditMode() }
+                        option(getString(R.string.offline_back_series)) { closeOfflineSeriesDrillIn() }
+                        show()
+                    }
+                } else {
+                    enterLibraryEditMode()
+                }
             }
         }
     }
@@ -2937,23 +3054,23 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun enterLibraryEditMode(preselect: String? = null) {
         if (!librarySegmentSupportsBatchEdit()) return
-        // 离线钻入分集时是列表，不进三列勾选态
-        if (librarySegment == LibrarySegmentPolicy.Segment.OFFLINE &&
+        val offlineDrilled = librarySegment == LibrarySegmentPolicy.Segment.OFFLINE &&
             offlineAdapter.isDrilledIn()
-        ) {
-            return
-        }
         libraryEditMode = true
         librarySelectedIds.clear()
         if (!preselect.isNullOrBlank()) librarySelectedIds += preselect
-        adapter.selectionMode = !libraryLayoutList ||
-            librarySegment != LibrarySegmentPolicy.Segment.OFFLINE
+        adapter.selectionMode = !offlineDrilled && (!libraryLayoutList ||
+            librarySegment != LibrarySegmentPolicy.Segment.OFFLINE)
         adapter.swipeActionsEnabled = false
-        offlineAdapter.selectionMode =
-            libraryLayoutList &&
-                librarySegment == LibrarySegmentPolicy.Segment.OFFLINE &&
-                !offlineAdapter.isDrilledIn()
-        offlineAdapter.selectedSeriesIds = librarySelectedIds
+        offlineAdapter.selectionMode = offlineDrilled ||
+            (libraryLayoutList && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE)
+        if (offlineDrilled) {
+            offlineAdapter.selectedEpisodeIds = librarySelectedIds
+            offlineAdapter.selectedSeriesIds = emptySet()
+        } else {
+            offlineAdapter.selectedSeriesIds = librarySelectedIds
+            offlineAdapter.selectedEpisodeIds = emptySet()
+        }
         when (librarySegment) {
             LibrarySegmentPolicy.Segment.HISTORY ->
                 binding.historyFilterChipScroll.visibility = View.GONE
@@ -2974,6 +3091,7 @@ class MainActivity : WatchDisplayActivity() {
         adapter.selectionMode = false
         offlineAdapter.selectionMode = false
         offlineAdapter.selectedSeriesIds = emptySet()
+        offlineAdapter.selectedEpisodeIds = emptySet()
         adapter.swipeActionsEnabled = mode == Mode.LIBRARY && libraryLayoutList
         binding.libraryEditBar.visibility = View.GONE
         binding.libraryDeleteBar.visibility = View.GONE
@@ -3043,6 +3161,8 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun selectableLibraryIds(): Set<String> = when {
+        librarySegment == LibrarySegmentPolicy.Segment.OFFLINE && offlineAdapter.isDrilledIn() ->
+            offlineAdapter.currentDrilledGroup()?.episodes?.map { it.episodeId }?.toSet().orEmpty()
         libraryLayoutList && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE ->
             offlineGroupsSnapshot.map { it.seriesId }.toSet()
         libraryLayoutList -> libraryItemSnapshot.map { it.series.id }.toSet()
@@ -3050,6 +3170,10 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun submitLibrarySelectionRows() {
+        if (librarySegment == LibrarySegmentPolicy.Segment.OFFLINE && offlineAdapter.isDrilledIn()) {
+            offlineAdapter.selectedEpisodeIds = librarySelectedIds
+            return
+        }
         if (libraryLayoutList && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
             offlineAdapter.selectedSeriesIds = librarySelectedIds
             return
@@ -3082,13 +3206,20 @@ class MainActivity : WatchDisplayActivity() {
         val ids = librarySelectedIds.toList()
         if (ids.isEmpty()) return
         val segment = librarySegment
-        val titleRes = when (segment) {
-            LibrarySegmentPolicy.Segment.HISTORY -> R.string.history_batch_delete_confirm_title
-            LibrarySegmentPolicy.Segment.OFFLINE -> R.string.offline_batch_delete_confirm_title
+        val drilledOffline = if (segment == LibrarySegmentPolicy.Segment.OFFLINE) {
+            offlineAdapter.currentDrilledGroup()
+        } else {
+            null
+        }
+        val titleRes = when {
+            drilledOffline != null -> R.string.offline_episode_batch_delete_confirm_title
+            segment == LibrarySegmentPolicy.Segment.HISTORY -> R.string.history_batch_delete_confirm_title
+            segment == LibrarySegmentPolicy.Segment.OFFLINE -> R.string.offline_batch_delete_confirm_title
             else -> R.string.library_delete_confirm_title
         }
-        val bodyRes = when (segment) {
-            LibrarySegmentPolicy.Segment.HISTORY -> when {
+        val bodyRes = when {
+            drilledOffline != null -> R.string.offline_episode_batch_delete_confirm_body
+            segment == LibrarySegmentPolicy.Segment.HISTORY -> when {
                 container.redfruitAccount.isLoggedIn() && container.redfruitAccount.status.value.autoSyncEnabled ->
                     R.string.history_batch_delete_confirm_body_cloud_sync
                 container.redfruitAccount.isLoggedIn() ->
@@ -3096,7 +3227,7 @@ class MainActivity : WatchDisplayActivity() {
                 else ->
                     R.string.history_batch_delete_confirm_body
             }
-            LibrarySegmentPolicy.Segment.OFFLINE -> R.string.offline_batch_delete_confirm_body
+            segment == LibrarySegmentPolicy.Segment.OFFLINE -> R.string.offline_batch_delete_confirm_body
             else -> R.string.library_delete_confirm_body
         }
         val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
@@ -3104,13 +3235,20 @@ class MainActivity : WatchDisplayActivity() {
             .setMessage(getString(bodyRes, ids.size))
             .setPositiveButton(R.string.library_delete) { _, _ ->
                 lifecycleScope.launch {
-                    when (segment) {
-                        LibrarySegmentPolicy.Segment.HISTORY -> {
+                    when {
+                        drilledOffline != null -> {
+                            ids.forEach { epId ->
+                                withContext(Dispatchers.IO) {
+                                    container.videoCache.remove(drilledOffline.seriesId, epId)
+                                }
+                            }
+                        }
+                        segment == LibrarySegmentPolicy.Segment.HISTORY -> {
                             ids.forEach { id ->
                                 withContext(Dispatchers.IO) { repo.deleteHistory(id) }
                             }
                         }
-                        LibrarySegmentPolicy.Segment.OFFLINE -> {
+                        segment == LibrarySegmentPolicy.Segment.OFFLINE -> {
                             ids.forEach { id ->
                                 withContext(Dispatchers.IO) {
                                     container.videoCache.removeSeries(id)
@@ -3124,9 +3262,14 @@ class MainActivity : WatchDisplayActivity() {
                             }
                         }
                     }
+                    val toastRes = if (drilledOffline != null) {
+                        R.string.offline_episode_deleted_count
+                    } else {
+                        R.string.library_deleted_count
+                    }
                     Toast.makeText(
                         this@MainActivity,
-                        getString(R.string.library_deleted_count, ids.size),
+                        getString(toastRes, ids.size),
                         Toast.LENGTH_SHORT,
                     ).show()
                     exitLibraryEditMode(reload = true)

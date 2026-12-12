@@ -62,6 +62,7 @@ class AnalyticsTest(unittest.TestCase):
                     "shape": "round",
                     "sdk": 36,
                     "abi": "arm64-v8a",
+                    "model": "Xiaomi Watch S3",
                 }
             ).encode("utf-8")
             req = urllib.request.Request(
@@ -90,6 +91,8 @@ class AnalyticsTest(unittest.TestCase):
                 self.assertEqual(data["online_now"], 1)
                 self.assertEqual(data["dau_today"], 1)
                 self.assertEqual(data["shapes"][0]["shape"], "round")
+                self.assertEqual(data["models"][0]["model"], "Xiaomi Watch S3")
+                self.assertEqual(data["models"][0]["online"], 1)
 
             html_req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/",
@@ -99,9 +102,46 @@ class AnalyticsTest(unittest.TestCase):
                 html_text = resp.read().decode("utf-8")
                 self.assertIn("红果终端", html_text)
                 self.assertIn("0.7.1", html_text)
+                self.assertIn("Xiaomi Watch S3", html_text)
+                self.assertIn("在线 1", html_text)
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_migrates_legacy_db_without_model_column(self) -> None:
+        import sqlite3
+
+        legacy_path = os.path.join(self.tmpdir.name, "legacy.sqlite3")
+        conn = sqlite3.connect(legacy_path)
+        conn.executescript(
+            """
+            CREATE TABLE devices (
+                install_id TEXT PRIMARY KEY,
+                first_seen INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                first_day TEXT NOT NULL,
+                app_version TEXT NOT NULL,
+                version_code INTEGER NOT NULL,
+                shape TEXT NOT NULL,
+                sdk INTEGER NOT NULL,
+                abi TEXT NOT NULL
+            );
+            INSERT INTO devices VALUES ('legacy-dev-1', 1000, 1000, '2026-12-12', '0.7.1', 68, 'rect', 28, 'arm64-v8a');
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = AnalyticsStore(legacy_path)
+        try:
+            migrated.record_heartbeat("new-dev-2", "0.7.2", 69, "rect", 28, "arm64-v8a", model="CD_Watch_A")
+            s = migrated.stats()
+            by_model = {m["model"]: m for m in s["models"]}
+            self.assertIn("CD_Watch_A", by_model)
+            self.assertEqual(by_model["CD_Watch_A"]["devices"], 1)
+            self.assertIn("未上报（0.7.1）", by_model)
+        finally:
+            migrated.close()
 
     def test_rejects_malformed_payload(self) -> None:
         with self.assertRaises(ValueError):

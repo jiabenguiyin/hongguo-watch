@@ -152,15 +152,24 @@
     <string name="playing_from_cache">本地缓存播放</string>
     <string name="segment_offline">离线</string>
     <string name="offline_title">离线缓存</string>
-    <string name="offline_subtitle">按剧分组 · 点进看分集 · 长按多选 · 左滑删除</string>
-    <string name="offline_series_subtitle">%1$s · 按集顺序</string>
+    <string name="offline_subtitle">按剧分组 · 点「续」续播 · 长按多选 · 左滑删除</string>
+    <string name="offline_series_subtitle">%1$s · 长按多选 · 左滑删除</string>
     <string name="offline_free_space">设备剩余约 %1$s</string>
     <string name="offline_entry_count">已缓存 %1$d 集</string>
     <string name="offline_series_count">%1$d 部 · 共 %2$d 集</string>
     <string name="offline_series_episode_count">%1$s · %2$d 集</string>
     <string name="offline_series_meta">%1$d 集 · %2$s</string>
+    <string name="offline_series_meta_resume">%1$d 集 · %2$s · 看到第%3$d集</string>
+    <string name="offline_series_meta_resume_pct">%1$d 集 · %2$s · 第%3$d集 %4$d%%</string>
+    <string name="offline_poster_resume_meta">续第%1$d集 · %2$s</string>
+    <string name="offline_resume_series_button">续播 第%1$d集</string>
+    <string name="offline_resume_series_button_pct">续播 第%1$d集 · %2$d%%</string>
+    <string name="offline_play_series_button">播放 第%1$d集</string>
+    <string name="offline_multi_select">多选删除</string>
     <string name="offline_episode_title">第%1$d集</string>
     <string name="offline_episode_meta">%1$s · %2$s</string>
+    <string name="offline_episode_meta_resume">%1$s · %2$s · 上次看到</string>
+    <string name="offline_episode_meta_resume_pct">%1$s · %2$s · 上次看到 %3$d%%</string>
     <string name="offline_entry_meta">第%1$d集 · %2$s · %3$s</string>
     <string name="offline_delete">删</string>
     <string name="offline_delete_series">删整部</string>
@@ -177,6 +186,9 @@
     <string name="offline_delete_series_confirm_body">%1$s（%2$d 集 · %3$s），不可恢复。</string>
     <string name="offline_batch_delete_confirm_title">删除选中缓存？</string>
     <string name="offline_batch_delete_confirm_body">将删除 %1$d 部剧的全部离线分集，不可恢复。</string>
+    <string name="offline_episode_batch_delete_confirm_title">删除选中分集缓存？</string>
+    <string name="offline_episode_batch_delete_confirm_body">将删除已选 %1$d 集离线缓存，不可恢复。</string>
+    <string name="offline_episode_deleted_count">已删除 %1$d 集缓存</string>
     <string name="offline_entry_missing">本地缓存文件不存在，请重新缓存后再播放</string>
     <string name="empty_history">暂无观看历史\n看过的剧会显示在这里</string>
     <string name="empty_favorites">暂无收藏\n在详情页点♡即可加入</string>
@@ -349,6 +361,7 @@
     <string name="setting_chevron">›</string>
     <string name="open_hint">进</string>
     <string name="resume_hint">续</string>
+    <string name="play_hint_short">播</string>
     <string name="episodes_count">共 %1$d 集</string>
     <string name="loading">加载中…</string>
     <!-- 首页推荐/榜单触底续页；勿用中心大圈，避免误以为整页重刷 -->

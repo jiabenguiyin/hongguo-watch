@@ -19,13 +19,15 @@ data class SeriesReviewPage(
 /**
  * 匿名只读整剧剧评。
  *
- * 主路径：`comment_source=4` / `group_type=30` / `comment_type=4`，`group_id=seriesId`
- *（live 探针该 contour 返回 code=0；有内容时按同形解析）。
- * 无整剧条目且提供 [fallbackEpisodeId] 时，复用分集评论页作手表兜底浏览。
+ * 对齐红果官方剧评协议：
+ * `comment_source=1`（NovelBookComment）/ `server_channel=34`（NovelPlayletCommentInnerList）
+ * / `group_type=1`（UgcRelativeType.Book）/ `comment_type=2`（UgcCommentGroupTypeOutter.Book），
+ * `group_id=seriesId`。不再静默兜底第 1 集分集评论。
  */
 class SeriesReviews(
     private val identityProvider: () -> RegisteredCommentIdentity,
     private val transport: CommentListTransport,
+    @Suppress("UNUSED_PARAMETER")
     private val episodeComments: EpisodeComments,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -41,6 +43,7 @@ class SeriesReviews(
     fun read(
         seriesId: String,
         cursor: String = "",
+        @Suppress("UNUSED_PARAMETER")
         fallbackEpisodeId: String = "",
     ): SeriesReviewPage {
         val series = seriesId.trim()
@@ -49,7 +52,7 @@ class SeriesReviews(
         val identity = identityProvider()
         val authed = identity.cookies.keys.any { it.equals("sessionid", ignoreCase = true) }
         val key =
-            "$series/${cursor.ifBlank { "_" }}/${fallbackEpisodeId.trim()}" +
+            "$series/${cursor.ifBlank { "_" }}" +
                 if (authed) "/auth" else ""
         if (!authed) {
             synchronized(cache) {
@@ -60,24 +63,7 @@ class SeriesReviews(
         }
         val payload = buildPayload(series, cursor)
         val root = transport.post(series, payload, identity)
-        var page = parse(root, series, cursor)
-        if (page.items.isEmpty() &&
-            cursor.isBlank() &&
-            SERIES_ID.matches(fallbackEpisodeId.trim())
-        ) {
-            val episodePage = episodeComments.read(series, fallbackEpisodeId.trim(), cursor = "")
-            if (episodePage.items.isNotEmpty()) {
-                // 手表兜底只展示首屏集评，避免与整剧游标混分页。
-                page = SeriesReviewPage(
-                    seriesId = series,
-                    total = episodePage.total,
-                    items = episodePage.items,
-                    nextCursor = "",
-                    hasMore = false,
-                    fromEpisodeFallback = true,
-                )
-            }
-        }
+        val page = parse(root, series, cursor)
         if (!authed) {
             synchronized(cache) {
                 cache[key] = clock() to page
@@ -92,16 +78,18 @@ class SeriesReviews(
         private const val CACHE_TTL_MS = 90_000L
         private const val CACHE_MAX = 32
         const val PAGE_SIZE = 20
-        const val COMMENT_SOURCE = 4
-        const val SERVER_CHANNEL = 18
+        const val COMMENT_SOURCE = 1
+        const val SERVER_CHANNEL = 34
+        const val GROUP_TYPE = 1
+        const val COMMENT_TYPE = 2
 
         fun buildPayload(seriesId: String, cursor: String = ""): JSONObject =
             JSONObject()
                 .put("comment_source", COMMENT_SOURCE)
                 .put("server_channel", SERVER_CHANNEL)
                 .put("group_id", seriesId)
-                .put("group_type", 30)
-                .put("comment_type", 4)
+                .put("group_type", GROUP_TYPE)
+                .put("comment_type", COMMENT_TYPE)
                 .put("sort", 1)
                 .put("need_count", true)
                 .put("count", PAGE_SIZE)
@@ -159,10 +147,7 @@ class SeriesReviews(
                         .ifBlank { "用户" },
                     content = content,
                     createdEpochSec = common.optLong("create_timestamp", 0).coerceAtLeast(0),
-                    avatarUrl = user?.optString("user_avatar").orEmpty()
-                        .take(4_096)
-                        .takeIf { it.startsWith("https://") }
-                        .orEmpty(),
+                    avatarUrl = EpisodeComments.parseAvatarUrl(user),
                     images = media.images,
                     stickers = media.stickers,
                     diggCount = digg,

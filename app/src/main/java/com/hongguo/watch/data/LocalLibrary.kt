@@ -92,6 +92,8 @@ internal class LocalLibrary(private val database: AppDatabase) {
         remoteHistory: List<WatchHistoryEntity>,
         remoteFavorites: List<FavoriteEntity>,
         replaceLocal: Boolean = false,
+        replaceLocalHistory: Boolean = replaceLocal,
+        preserveHistoryIds: Set<String> = emptySet(),
         replaceLocalFavorites: Boolean = replaceLocal,
         preserveFavoriteIds: Set<String> = emptySet(),
     ) = database.withTransaction {
@@ -105,14 +107,17 @@ internal class LocalLibrary(private val database: AppDatabase) {
         val mergedHistory = RedfruitSyncPolicy.mergedHistory(
             local = officialLocalHistory,
             remote = officialRemoteHistory,
-            replaceLocal = replaceLocal,
+            replaceLocal = replaceLocalHistory,
+            preserveLocalIds = preserveHistoryIds,
         )
         val remoteHistoryIds = officialRemoteHistory.mapTo(mutableSetOf()) { it.seriesId }
-        if (replaceLocal) {
+        if (replaceLocalHistory) {
             val remove = officialLocalHistory
                 .map { it.seriesId }
-                .filter { it !in remoteHistoryIds }
-            if (remove.isNotEmpty()) history.deleteAll(remove)
+                .filter { it !in remoteHistoryIds && it !in preserveHistoryIds }
+            if (remove.isNotEmpty()) {
+                remove.chunked(KEY_CHUNK_SIZE).forEach { history.deleteAll(it) }
+            }
         }
         val localHistoryBySeries = officialLocalHistory.associateBy { it.seriesId }
         mergedHistory
@@ -132,7 +137,9 @@ internal class LocalLibrary(private val database: AppDatabase) {
             val remove = officialLocalFavorites
                 .map { it.seriesId }
                 .filter { it !in remoteFavoriteIds && it !in preserveFavoriteIds }
-            if (remove.isNotEmpty()) favorites.deleteAll(remove)
+            if (remove.isNotEmpty()) {
+                remove.chunked(KEY_CHUNK_SIZE).forEach { favorites.deleteAll(it) }
+            }
         }
         mergedFavorites
             .filter { localFavoriteBySeries[it.seriesId] != it }

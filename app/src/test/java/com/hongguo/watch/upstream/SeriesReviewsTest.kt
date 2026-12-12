@@ -125,11 +125,41 @@ class SeriesReviewsTest {
     @Test
     fun payloadUsesSeriesAsGroup() {
         val payload = SeriesReviews.buildPayload("7703596559572667454")
-        assertEquals(4, payload.getInt("comment_source"))
-        assertEquals(18, payload.getInt("server_channel"))
-        assertEquals(30, payload.getInt("group_type"))
-        assertEquals(4, payload.getInt("comment_type"))
+        assertEquals(1, payload.getInt("comment_source"))
+        assertEquals(34, payload.getInt("server_channel"))
+        assertEquals(1, payload.getInt("group_type"))
+        assertEquals(2, payload.getInt("comment_type"))
         assertEquals("7703596559572667454", payload.getString("group_id"))
+    }
+
+    @Test
+    fun parseSeriesReviewsUpgradesHttpAvatar() {
+        val series = "1234567890123456789"
+        val root = JSONObject()
+            .put("code", 0)
+            .put(
+                "data",
+                JSONObject()
+                    .put(
+                        "common_list_info",
+                        JSONObject()
+                            .put("has_more", false)
+                            .put("cursor", "")
+                            .put("total", 1),
+                    )
+                    .put(
+                        "data_list",
+                        JSONArray().put(
+                            row(
+                                series = series,
+                                avatar = "http://p3-novel.byteimg.com/avatar.jpeg",
+                            ),
+                        ),
+                    ),
+            )
+        val page = SeriesReviews.parse(root, series, "")
+        assertEquals(1, page.items.size)
+        assertEquals("https://p3-novel.byteimg.com/avatar.jpeg", page.items[0].avatarUrl)
     }
 
     @Test

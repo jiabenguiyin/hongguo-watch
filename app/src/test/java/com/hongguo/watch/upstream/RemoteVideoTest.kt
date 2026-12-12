@@ -135,6 +135,69 @@ class RemoteVideoTest {
         }
     }
 
+    @Test
+    fun backupFollowsSafePublicCdnRedirectAndBlocksPrivateTargets() {
+        val seenUrls = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                seenUrls += url
+                if (url == officialUrl) {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(302)
+                        .message("Found")
+                        .header("Location", "https://v2.fqnovelvod.com/edge-media")
+                        .body(ByteArray(0).toResponseBody())
+                        .build()
+                } else {
+                    response(req, 206, "bytes 0-3/4")
+                }
+            }
+            .build()
+
+        RemoteVideo(client, stream(isBackup = true)).use { video ->
+            assertArrayEquals(media, video.prepare().read(0, media.size))
+        }
+        assertEquals(
+            listOf(officialUrl, "https://v2.fqnovelvod.com/edge-media"),
+            seenUrls,
+        )
+
+        // Private IP, loopback, credentials, and non-standard ports must stay blocked.
+        val privateTargets = listOf(
+            "https://127.0.0.1/media",
+            "https://192.168.1.1/media",
+            "https://10.0.0.5/media",
+            "https://localhost/media",
+            "https://user:pass@v2.fqnovelvod.com/media",
+            "http://v2.fqnovelvod.com:8080/media",
+        )
+        for (badTarget in privateTargets) {
+            val badClient = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(302)
+                        .message("Found")
+                        .header("Location", badTarget)
+                        .body(ByteArray(0).toResponseBody())
+                        .build()
+                }
+                .build()
+            RemoteVideo(badClient, stream(isBackup = true)).use { video ->
+                val err = assertThrows("Target $badTarget", MediaRangeHttpException::class.java) {
+                    video.prepare()
+                }
+                assertEquals(302, err.statusCode)
+            }
+        }
+    }
+
     private fun stream(url: String = officialUrl, isBackup: Boolean = false): StreamInfo =
         StreamInfo(url, key = null, quality = "480p", isCdnBackup = isBackup)
 

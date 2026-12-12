@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="first_run_notice_message_compact">软件免费，欢迎上传到其他应用商店。\n按 GPL-3.0 分享时请注明作者张の梦想并保留许可声明；修改版请注明改动并提供源码。\n项目链接见设置中的「关于」。\n%1$s</string>
+</resources>

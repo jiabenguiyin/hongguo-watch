@@ -12,8 +12,8 @@ android {
         applicationId = "com.hongguo.watch"
         minSdk = 24
         targetSdk = 34
-        versionCode = 67
-        versionName = "0.7.0"
+        versionCode = 68
+        versionName = "0.7.1"
         resourceConfigurations += listOf("zh", "en")
         // 自建诊断服务 base（可含非标准端口）。默认生产：http://121.4.26.60:18766
         // 环境变量 HG_DIAG_UPLOAD_URL 可覆盖；空字符串强制粘贴降级。切勿把密钥写进仓库 / APK。
@@ -21,6 +21,11 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "DIAG_UPLOAD_URL", "\"$diagUrl\"")
+        // 0.7.1+ 匿名活跃心跳（仅在线人数 / DAU / MAU，不含账号与观影记录；空字符串可关闭）。
+        val analyticsUrl = (System.getenv("HG_ANALYTICS_URL") ?: "http://121.4.26.60:18766")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "ANALYTICS_URL", "\"$analyticsUrl\"")
         val syncUrl = providers.gradleProperty("hongguoSyncUrl")
             .orElse(providers.environmentVariable("HG_SYNC_URL")).orElse("").get()
         require(syncUrl.isBlank() || Regex("https://[a-zA-Z0-9.-]+(?::[0-9]+)?/?").matches(syncUrl)) {

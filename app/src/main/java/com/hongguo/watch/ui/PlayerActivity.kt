@@ -132,7 +132,23 @@ class PlayerActivity : WatchDisplayActivity() {
     private var decodePathPreference: DecodePath = DecodePath.AUTO
     private var softDecodePreferred: Boolean = true
     private var progressJob: Job? = null
-    private var danmakuDrawJob: Job? = null
+    private var danmakuChoreographerActive = false
+    private var lastDanmakuFrameNanos = 0L
+    private val danmakuMinIntervalNs: Long by lazy {
+        WatchDecodePolicy.danmakuFrameIntervalNs(this)
+    }
+    private val danmakuFrameCallback = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!danmakuChoreographerActive || isFinishing || isDestroyed) return
+            if (lastDanmakuFrameNanos == 0L || frameTimeNanos - lastDanmakuFrameNanos >= danmakuMinIntervalNs) {
+                lastDanmakuFrameNanos = frameTimeNanos
+                tickDanmakuFrame()
+            }
+            if (danmakuChoreographerActive) {
+                android.view.Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+    }
     private var playJob: Job? = null
     private var hideControlsJob: Job? = null
     /** 锁定态：小解锁钮自动隐藏。 */
@@ -179,6 +195,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var cover = ""
     private var source = SeriesSource.APP
     private var offlineOnly = false
+    private var compactPlayerControls = false
     private var episodeIds: List<String> = emptyList()
     private var episodeNumbers: List<Int> = emptyList()
     private var episodeIndex = 0
@@ -242,6 +259,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var commentsHasMore: Boolean = false
     private var commentsLoading: Boolean = false
     private var commentsLoadedOnce: Boolean = false
+    private var commentsTotalCount: Long = 0L
     private lateinit var audioManager: AudioManager
     /** 单击显隐 / 双击播停（内置长按已关；长按加速自管）。 */
     private lateinit var tapDetector: GestureDetector
@@ -313,6 +331,7 @@ class PlayerActivity : WatchDisplayActivity() {
             timeView = binding.statusClock,
             batteryIcon = binding.statusBatteryIcon,
             batteryText = binding.statusBatteryText,
+            sourceIcon = binding.statusSourceIcon,
         )
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         seriesId = intent.getStringExtra(EXTRA_SERIES_ID).orEmpty()
@@ -615,6 +634,7 @@ class PlayerActivity : WatchDisplayActivity() {
             binding.speedSheet.visibility == View.VISIBLE ||
             binding.moreSheet.visibility == View.VISIBLE ||
             binding.aspectSheet.visibility == View.VISIBLE ||
+            binding.danmakuSheet.visibility == View.VISIBLE ||
             binding.episodesSheet.visibility == View.VISIBLE ||
             binding.commentsSheet.visibility == View.VISIBLE
 
@@ -639,6 +659,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.playerRoot.post {
             applyVideoTransform()
             refreshEpisodeGridSpan()
+            updateCommentsSheetHeight()
+            updateDanmakuSheetHeight()
         }
     }
 
@@ -672,16 +694,43 @@ class PlayerActivity : WatchDisplayActivity() {
             if (locked) return@setOnClickListener
             openMoreSheet()
         }
+        binding.moreCloseButton.setOnClickListener { closeSheets() }
+        binding.moreQualityButton.setOnClickListener { openQualitySheet() }
+        binding.moreCommentsButton.setOnClickListener { openCommentsSheet() }
+        binding.moreSpeedButton.setOnClickListener { openSpeedSheet() }
+        binding.moreRotateButton.setOnClickListener {
+            closeSheets()
+            rotatePlayer()
+        }
+        binding.morePreviousButton.setOnClickListener {
+            closeSheets()
+            switchEpisode(episodeIndex - 1)
+        }
+        binding.moreLockButton.setOnClickListener { setLocked(true) }
         binding.moreAspectRow.setOnClickListener {
             if (locked) return@setOnClickListener
             openAspectSheet()
         }
-        binding.rotateButton.setOnClickListener {
-            if (locked) return@setOnClickListener
-            landscapePreferred = !landscapePreferred
-            applyRequestedOrientation(announce = true)
-            scheduleHideControls()
+        binding.moreDanmakuRow.setOnClickListener {
+            if (locked || offlineOnly) return@setOnClickListener
+            openDanmakuSheet()
         }
+        binding.danmakuSheetClose.setOnClickListener { closeSheets() }
+        binding.danmakuSwitchChip.setOnClickListener { toggleDanmaku() }
+        binding.danmakuAreaSingle.setOnClickListener { updateDanmakuAreaInPlayer(DanmakuArea.SINGLE) }
+        binding.danmakuAreaTop.setOnClickListener { updateDanmakuAreaInPlayer(DanmakuArea.TOP) }
+        binding.danmakuAreaFull.setOnClickListener { updateDanmakuAreaInPlayer(DanmakuArea.FULL) }
+        binding.danmakuOpacity60.setOnClickListener { updateDanmakuOpacityInPlayer(0.60f) }
+        binding.danmakuOpacity85.setOnClickListener { updateDanmakuOpacityInPlayer(0.85f) }
+        binding.danmakuOpacity100.setOnClickListener { updateDanmakuOpacityInPlayer(1.0f) }
+        binding.danmakuSizeSmall.setOnClickListener { updateDanmakuTextScaleInPlayer(0.70f) }
+        binding.danmakuSizeNormal.setOnClickListener { updateDanmakuTextScaleInPlayer(0.85f) }
+        binding.danmakuSizeLarge.setOnClickListener { updateDanmakuTextScaleInPlayer(1.0f) }
+        binding.danmakuSpeedSlow.setOnClickListener { updateDanmakuSpeedInPlayer("slow") }
+        binding.danmakuSpeedNormal.setOnClickListener { updateDanmakuSpeedInPlayer("normal") }
+        binding.danmakuSpeedFast.setOnClickListener { updateDanmakuSpeedInPlayer("fast") }
+        binding.danmakuMergeRow.setOnClickListener { toggleDanmakuMergeInPlayer() }
+        binding.rotateButton.setOnClickListener { rotatePlayer() }
         binding.prevButton.setOnClickListener {
             switchEpisode(episodeIndex - 1)
             scheduleHideControls()
@@ -751,16 +800,18 @@ class PlayerActivity : WatchDisplayActivity() {
             onImageClick = ::openCommentImageViewer,
             onLikeClick = { comment -> toggleCommentDigg(comment, like = true) },
             onDislikeClick = { comment -> toggleCommentDigg(comment, like = false) },
+            onFooterRetry = { loadComments(append = true) },
         )
         binding.commentsList.layoutManager = LinearLayoutManager(this)
         binding.commentsList.adapter = commentAdapter
+        binding.commentsList.itemAnimator = null
         binding.commentsList.addOnScrollListener(
             object : RecyclerView.OnScrollListener() {
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                     if (dy <= 0 || !commentsHasMore || commentsLoading) return
                     val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
                     val last = lm.findLastVisibleItemPosition()
-                    if (last >= commentAdapter.itemCount - 3) {
+                    if (last >= commentAdapter.commentCount() - 3) {
                         loadComments(append = true)
                     }
                 }
@@ -866,6 +917,17 @@ class PlayerActivity : WatchDisplayActivity() {
         val sidePad = safe?.let { maxOf(it.left, it.right) } ?: preferred.horizontal
         val topSafe = safe?.top ?: preferred.top
         val bottomSafe = safe?.bottom ?: preferred.vertical
+        // 方形或圆角矩形屏保留老布局的直达入口，只有圆屏用精简控件。
+        compactPlayerControls = round
+        val quickActionsVisible = if (compactPlayerControls) View.GONE else View.VISIBLE
+        binding.qualityButton.visibility = quickActionsVisible
+        binding.danmakuButton.visibility = quickActionsVisible
+        binding.commentsButton.visibility = if (offlineOnly) View.GONE else quickActionsVisible
+        binding.rotateButton.visibility = quickActionsVisible
+        binding.prevButton.visibility = quickActionsVisible
+        binding.lockButton.visibility = quickActionsVisible
+        binding.speedButton.visibility = quickActionsVisible
+        refreshMoreActionVisibility()
         // 横屏底栏左右：清圆角即可，勿把角弧全量内收（0.5.6 过大留白）
         val landscape = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE || landscapePreferred
@@ -903,8 +965,27 @@ class PlayerActivity : WatchDisplayActivity() {
         applyBottomRoundControlsFit(bottomSidePad)
         val timeRow = binding.timeCurrent.parent as? android.view.View
         timeRow?.setPadding(sidePad, timeRow.paddingTop, sidePad, timeRow.paddingBottom)
-        binding.seekBar.setPadding(sidePad, binding.seekBar.paddingTop, sidePad, binding.seekBar.paddingBottom)
         binding.playerNotice.setPadding(sidePad, binding.playerNotice.paddingTop, sidePad, binding.playerNotice.paddingBottom)
+        (binding.moreSheet.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val verticalMargin = if (round) maxOf(topSafe, bottomSafe) else WatchUi.dp(this, 12f)
+            val horizontalMargin = maxOf(sidePad, WatchUi.dp(this, if (round) 12f else 18f))
+            val targetWidth = if (!round) {
+                minOf(
+                    resources.displayMetrics.widthPixels - horizontalMargin * 2,
+                    WatchUi.dp(this, 240f),
+                ).coerceAtLeast(WatchUi.dp(this, 180f))
+            } else {
+                FrameLayout.LayoutParams.MATCH_PARENT
+            }
+            if (lp.width != targetWidth ||
+                lp.leftMargin != horizontalMargin || lp.rightMargin != horizontalMargin ||
+                lp.topMargin != verticalMargin || lp.bottomMargin != verticalMargin
+            ) {
+                lp.width = targetWidth
+                lp.setMargins(horizontalMargin, verticalMargin, horizontalMargin, verticalMargin)
+                binding.moreSheet.layoutParams = lp
+            }
+        }
         val seasonLp = binding.seasonBanner.layoutParams as? android.widget.FrameLayout.LayoutParams
         if (seasonLp != null) {
             val h = when {
@@ -939,6 +1020,7 @@ class PlayerActivity : WatchDisplayActivity() {
             binding.topBar.paddingBottom,
         )
         applyTopChromeFit(topSidePad)
+        refreshPlayerTitle()
         // 解锁芯片靠左：与 midControls 左 padding 对齐
         (binding.unlockButton.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
             lp.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
@@ -972,26 +1054,47 @@ class PlayerActivity : WatchDisplayActivity() {
             view.setPadding(pad, pad, pad, pad)
         }
 
-        setSquareNoWeight(binding.playPauseButton, spec.playSizePx, spec.playPadPx)
-        setSquareNoWeight(binding.episodesButton, spec.pillSizePx, spec.pillPadHPx)
-        setSquareNoWeight(binding.rotateButton, spec.pillSizePx, spec.iconPadPx)
-
-        // 上/下集：可吃剩余宽，高度与最小宽同档，避免压扁
-        listOf(binding.prevButton, binding.nextButton).forEach { button ->
+        val playSize = if (compactPlayerControls) WatchUi.dp(this, 42f) else spec.playSizePx
+        val playPad = if (compactPlayerControls) WatchUi.dp(this, 10f) else spec.playPadPx
+        setSquareNoWeight(binding.playPauseButton, playSize, playPad)
+        if (!compactPlayerControls) {
+            setSquareNoWeight(binding.episodesButton, spec.pillSizePx, spec.pillPadHPx)
+            setSquareNoWeight(binding.rotateButton, spec.pillSizePx, spec.iconPadPx)
+        }
+        val weightedButtons = if (compactPlayerControls) {
+            listOf(binding.episodesButton, binding.nextButton)
+        } else {
+            listOf(binding.prevButton, binding.nextButton)
+        }
+        val touchHeight = if (compactPlayerControls) WatchUi.dp(this, 42f) else spec.prevNextMinPx
+        weightedButtons.forEach { button ->
             val lp = button.layoutParams as? LinearLayout.LayoutParams ?: return@forEach
-            if (lp.height != spec.prevNextMinPx || lp.weight != 1f) {
-                lp.height = spec.prevNextMinPx
+            if (lp.height != touchHeight || lp.weight != 1f) {
+                lp.height = touchHeight
                 lp.width = 0
                 lp.weight = 1f
                 button.layoutParams = lp
             }
-            button.minimumWidth = spec.prevNextMinPx
-            button.minimumHeight = spec.prevNextMinPx
-            button.setPadding(spec.iconPadPx, spec.iconPadPx, spec.iconPadPx, spec.iconPadPx)
+            button.minimumWidth = if (compactPlayerControls) 0 else spec.prevNextMinPx
+            button.minimumHeight = touchHeight
+            val pad = if (compactPlayerControls) WatchUi.dp(this, 4f) else spec.iconPadPx
+            button.setPadding(pad, pad, pad, pad)
+        }
+        if (compactPlayerControls) {
+            applyBorderlessCompactBackground(binding.episodesButton)
+            binding.episodesButton.setShadowLayer(2f * density, 0f, density, 0xCC000000.toInt())
+        } else {
+            binding.episodesButton.setBackgroundResource(R.drawable.bg_player_pill)
+            binding.episodesButton.setShadowLayer(0f, 0f, 0f, 0)
         }
 
         // 中区侧控（锁/倍速）+ 解锁：偏小正方形，不抢画面
         applyMidSideControlsFit()
+    }
+
+    /** 圆屏精简播放器去掉按钮底框，保留圆形无边界点击反馈。 */
+    private fun applyBorderlessCompactBackground(view: View) {
+        view.setBackgroundResource(R.drawable.bg_icon_borderless)
     }
 
     /** 左锁 / 右倍速 / 解锁：紧凑 34dp 方控（低于旧 48dp）。 */
@@ -1041,8 +1144,35 @@ class PlayerActivity : WatchDisplayActivity() {
             }
         }
 
+        if (compactPlayerControls) {
+            val size = WatchUi.dp(this, 36f)
+            val iconPad = WatchUi.dp(this, 7f)
+            sizeSquare(binding.backButton, size)
+            sizeSquare(binding.moreButton, size)
+            applyBorderlessCompactBackground(binding.backButton)
+            applyBorderlessCompactBackground(binding.moreButton)
+            binding.backButton.setPadding(iconPad, iconPad, iconPad, iconPad)
+            binding.moreButton.setPadding(WatchUi.dp(this, 8f), WatchUi.dp(this, 8f), WatchUi.dp(this, 8f), WatchUi.dp(this, 8f))
+            binding.playerTitle.minimumWidth = 0
+            binding.playerTitle.visibility = View.VISIBLE
+            binding.playerTitle.gravity = android.view.Gravity.CENTER
+            binding.playerTitle.ellipsize = android.text.TextUtils.TruncateAt.END
+            binding.topBar.setPadding(topSidePad, 0, topSidePad, WatchUi.dp(this, 3f))
+            binding.statusClock.textSize = 10f
+            binding.statusBatteryText.textSize = 10f
+            return
+        }
+
+        binding.backButton.setBackgroundResource(R.drawable.bg_icon_borderless)
+        binding.moreButton.setBackgroundResource(R.drawable.bg_icon_borderless)
+        binding.topBar.setPadding(topSidePad, WatchUi.dp(this, 2f), topSidePad, WatchUi.dp(this, 8f))
+        binding.statusClock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.watch_meta))
+        binding.statusBatteryText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.watch_meta))
+        binding.playerTitle.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+        binding.playerTitle.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
         sizeSquare(binding.backButton, spec.backSizePx)
-        binding.backButton.textSize = (spec.backSizePx / density) * 0.47f
+        val backPad = (spec.backSizePx * 0.22f).roundToInt().coerceAtLeast(WatchUi.dp(this, 5f))
+        binding.backButton.setPadding(backPad, backPad, backPad, backPad)
 
         val titleLp = binding.playerTitle.layoutParams as? LinearLayout.LayoutParams
         if (titleLp != null) {
@@ -1101,6 +1231,13 @@ class PlayerActivity : WatchDisplayActivity() {
             hideUnlockChip()
             showControls(autoHide = true)
         }
+    }
+
+    private fun rotatePlayer() {
+        if (locked) return
+        landscapePreferred = !landscapePreferred
+        applyRequestedOrientation(announce = true)
+        scheduleHideControls()
     }
 
     private fun applyRequestedOrientation(announce: Boolean) {
@@ -1549,6 +1686,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speedSheet.visibility = View.GONE
         binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -1565,6 +1703,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.qualitySheet.visibility = View.GONE
         binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -1577,9 +1716,16 @@ class PlayerActivity : WatchDisplayActivity() {
         if (locked) return
         binding.sheetScrim.visibility = View.VISIBLE
         binding.moreSheet.visibility = View.VISIBLE
+        refreshMoreActionVisibility()
+        binding.morePreviousButton.isEnabled = episodeIndex > 0
+        binding.morePreviousButton.alpha = if (binding.morePreviousButton.isEnabled) 1f else 0.45f
+        binding.moreRotateButton.text = binding.rotateButton.contentDescription
+        binding.moreSheet.scrollTo(0, 0)
+        refreshMoreDanmakuSummary()
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -1587,11 +1733,31 @@ class PlayerActivity : WatchDisplayActivity() {
         showControls(autoHide = false)
     }
 
+    private fun refreshMoreActionVisibility() = with(binding) {
+        val round = compactPlayerControls
+        val extraActions = if (round) View.VISIBLE else View.GONE
+        moreQualityButton.visibility = extraActions
+        moreCommentsButton.visibility = if (round && !offlineOnly) View.VISIBLE else View.GONE
+        moreDanmakuActions.visibility = if (offlineOnly) View.GONE else View.VISIBLE
+        morePlaybackActions.visibility = extraActions
+        moreEpisodeActions.visibility = extraActions
+
+        listOf(moreAspectRow, moreDanmakuRow).forEach { view ->
+            val params = view.layoutParams as LinearLayout.LayoutParams
+            val margin = if (round) WatchUi.dp(this@PlayerActivity, 4f) else 0
+            if (params.marginStart != margin) {
+                params.marginStart = margin
+                view.layoutParams = params
+            }
+        }
+    }
+
     private fun openAspectSheet() {
         if (locked) return
         binding.sheetScrim.visibility = View.VISIBLE
         binding.aspectSheet.visibility = View.VISIBLE
         binding.moreSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
@@ -1600,6 +1766,150 @@ class PlayerActivity : WatchDisplayActivity() {
         refreshAspectUi()
         hideControlsJob?.cancel()
         showControls(autoHide = false)
+    }
+
+    /** 播放内弹幕设置面板：底栏半高，不暂停播放与弹幕，调参数可即时看到效果。 */
+    private fun openDanmakuSheet() {
+        if (locked || offlineOnly) return
+        updateDanmakuSheetHeight()
+        binding.sheetScrim.visibility = View.VISIBLE
+        binding.danmakuSheet.visibility = View.VISIBLE
+        binding.moreSheet.visibility = View.GONE
+        binding.aspectSheet.visibility = View.GONE
+        binding.qualitySheet.visibility = View.GONE
+        binding.speedSheet.visibility = View.GONE
+        binding.episodesSheet.visibility = View.GONE
+        binding.commentsSheet.visibility = View.GONE
+        setCommentsSheetOpen(false)
+        refreshDanmakuSheetUi()
+        hideControlsJob?.cancel()
+        showControls(autoHide = false)
+    }
+
+    private fun updateDanmakuSheetHeight() {
+        val viewportH = binding.playerRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val isLandscape =
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val defaultHeight = CommentUiFormat.sheetListHeightPx(
+            viewportHeightPx = viewportH,
+            isLandscape = isLandscape,
+            density = resources.displayMetrics.density,
+        )
+        val targetH = if (compactPlayerControls) minOf(defaultHeight, viewportH * 2 / 5) else defaultHeight
+        val lp = binding.danmakuSettingsScroll.layoutParams
+        if (lp != null && lp.height != targetH) {
+            lp.height = targetH
+            binding.danmakuSettingsScroll.layoutParams = lp
+        }
+    }
+
+    private fun refreshMoreDanmakuSummary() {
+        val active = danmakuActive()
+        binding.moreDanmakuRow.setText(
+            when {
+                compactPlayerControls && active -> R.string.player_more_danmaku_compact_active
+                compactPlayerControls -> R.string.player_more_danmaku_compact_inactive
+                active -> R.string.player_more_danmaku_active
+                else -> R.string.player_more_danmaku_inactive
+            },
+        )
+    }
+
+    private fun refreshDanmakuSheetUi() {
+        val active = danmakuActive()
+        binding.danmakuSwitchChip.isSelected = active
+        binding.danmakuSwitchChip.text = getString(
+            if (active) R.string.danmaku_state_on else R.string.danmaku_state_off,
+        )
+        binding.danmakuOptionsGroup.alpha = if (active) 1f else 0.55f
+
+        binding.danmakuAreaSingle.isSelected = danmakuArea == DanmakuArea.SINGLE
+        binding.danmakuAreaTop.isSelected = danmakuArea == DanmakuArea.TOP
+        binding.danmakuAreaFull.isSelected = danmakuArea == DanmakuArea.FULL
+
+        val normOpacity = SettingsStore.normalizeDanmakuOpacity(danmakuOpacity)
+        binding.danmakuOpacity60.isSelected = normOpacity == 0.60f
+        binding.danmakuOpacity85.isSelected = normOpacity == 0.85f
+        binding.danmakuOpacity100.isSelected = normOpacity == 1.0f
+
+        val normScale = SettingsStore.normalizeDanmakuTextScale(danmakuTextScale)
+        binding.danmakuSizeSmall.isSelected = normScale == 0.70f
+        binding.danmakuSizeNormal.isSelected = normScale == 0.85f
+        binding.danmakuSizeLarge.isSelected = normScale == 1.0f
+
+        val normSpeed = SettingsStore.normalizeDanmakuSpeed(danmakuSpeedKey)
+        binding.danmakuSpeedSlow.isSelected = normSpeed == "slow"
+        binding.danmakuSpeedNormal.isSelected = normSpeed == "normal"
+        binding.danmakuSpeedFast.isSelected = normSpeed == "fast"
+
+        binding.danmakuMergeChip.isSelected = danmakuMerge
+        binding.danmakuMergeChip.text = getString(
+            if (danmakuMerge) R.string.danmaku_state_on else R.string.danmaku_state_off,
+        )
+        refreshMoreDanmakuSummary()
+    }
+
+    private suspend fun ensureDanmakuOnForEdit() {
+        if (!danmakuEnabled) {
+            danmakuEnabled = true
+            settings.setDanmakuEnabled(true)
+        }
+        if (danmakuArea == DanmakuArea.OFF) {
+            danmakuArea = DanmakuArea.TOP
+            settings.setDanmakuArea(danmakuArea)
+        }
+    }
+
+    private fun updateDanmakuAreaInPlayer(area: DanmakuArea) {
+        lifecycleScope.launch {
+            danmakuArea = area
+            if (!danmakuEnabled) {
+                danmakuEnabled = true
+                settings.setDanmakuEnabled(true)
+            }
+            settings.setDanmakuArea(area)
+            applyDanmakuPreferences()
+            refreshDanmakuSheetUi()
+        }
+    }
+
+    private fun updateDanmakuOpacityInPlayer(opacity: Float) {
+        lifecycleScope.launch {
+            danmakuOpacity = SettingsStore.normalizeDanmakuOpacity(opacity)
+            ensureDanmakuOnForEdit()
+            settings.setDanmakuOpacity(danmakuOpacity)
+            applyDanmakuPreferences()
+            refreshDanmakuSheetUi()
+        }
+    }
+
+    private fun updateDanmakuTextScaleInPlayer(scale: Float) {
+        lifecycleScope.launch {
+            danmakuTextScale = SettingsStore.normalizeDanmakuTextScale(scale)
+            ensureDanmakuOnForEdit()
+            settings.setDanmakuTextScale(danmakuTextScale)
+            applyDanmakuPreferences()
+            refreshDanmakuSheetUi()
+        }
+    }
+
+    private fun updateDanmakuSpeedInPlayer(speedKey: String) {
+        lifecycleScope.launch {
+            danmakuSpeedKey = SettingsStore.normalizeDanmakuSpeed(speedKey)
+            ensureDanmakuOnForEdit()
+            settings.setDanmakuSpeed(danmakuSpeedKey)
+            applyDanmakuPreferences()
+            refreshDanmakuSheetUi()
+        }
+    }
+
+    private fun toggleDanmakuMergeInPlayer() {
+        lifecycleScope.launch {
+            danmakuMerge = !danmakuMerge
+            settings.setDanmakuMerge(danmakuMerge)
+            applyDanmakuPreferences()
+            refreshDanmakuSheetUi()
+        }
     }
 
     private fun openEpisodesSheet() {
@@ -1611,6 +1921,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speedSheet.visibility = View.GONE
         binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
         hideControlsJob?.cancel()
@@ -1623,12 +1934,14 @@ class PlayerActivity : WatchDisplayActivity() {
     /** 打开评论 sheet；不暂停播放；仅此时才拉第一页。离线包入口不展示评论钮。 */
     private fun openCommentsSheet() {
         if (locked || offlineOnly) return
+        updateCommentsSheetHeight()
         binding.sheetScrim.visibility = View.VISIBLE
         binding.commentsSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
         binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         setCommentsSheetOpen(true)
         hideControlsJob?.cancel()
@@ -1657,6 +1970,31 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun updateCommentsSheetHeight() {
+        val viewportH = binding.playerRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val isLandscape =
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val targetH = CommentUiFormat.sheetListHeightPx(
+            viewportHeightPx = viewportH,
+            isLandscape = isLandscape,
+            density = resources.displayMetrics.density,
+        )
+        val lp = binding.commentsListContainer.layoutParams
+        if (lp != null && lp.height != targetH) {
+            lp.height = targetH
+            binding.commentsListContainer.layoutParams = lp
+        }
+    }
+
+    private fun updateCommentsSheetTitle() {
+        val countLabel = CommentUiFormat.formatCount(commentsTotalCount)
+        binding.commentsSheetTitle.text = if (countLabel.isNotEmpty()) {
+            getString(R.string.comments_with_count, countLabel)
+        } else {
+            getString(R.string.comments)
+        }
+    }
+
     private fun resetCommentsState(episodeId: String) {
         commentsJob?.cancel()
         commentsJob = null
@@ -1665,6 +2003,8 @@ class PlayerActivity : WatchDisplayActivity() {
         commentsHasMore = false
         commentsLoading = false
         commentsLoadedOnce = false
+        commentsTotalCount = 0L
+        updateCommentsSheetTitle()
         commentAdapter.clear()
         binding.commentsList.scrollToPosition(0)
     }
@@ -1685,53 +2025,26 @@ class PlayerActivity : WatchDisplayActivity() {
         if (!commentDiggInFlight.add(comment.id)) return
         val snapshot = commentAdapter.find(comment.id) ?: comment
         val episodeId = episodeIds.getOrNull(episodeIndex).orEmpty()
+        val transition = CommentUiFormat.computeDiggTransition(snapshot, like)
+        // 乐观立即更新图标与计数，弱网下无需等待网络往返；失败时回滚
+        commentAdapter.patch(snapshot.id) { transition.optimisticRow }
+        val remoteAgree = transition.remoteAgree
+        if (remoteAgree == null) {
+            commentDiggInFlight.remove(comment.id)
+            return
+        }
         lifecycleScope.launch {
             try {
-                if (like) {
-                    val nextDigged = !snapshot.userDigged
-                    redfruitAccount.agreeVideoComment(
-                        commentId = snapshot.id,
-                        agree = nextDigged,
-                    )
-                    commentDiggOverrides[snapshot.id] = nextDigged
-                    if (episodeId.isNotBlank()) {
-                        repo.clearEpisodeCommentsFor(seriesId, episodeId)
-                    }
-                    commentAdapter.patch(snapshot.id) { row ->
-                        val count =
-                            when {
-                                nextDigged && !row.userDigged -> row.diggCount + 1
-                                !nextDigged && row.userDigged -> (row.diggCount - 1).coerceAtLeast(0)
-                                else -> row.diggCount
-                            }
-                        row.copy(
-                            userDigged = nextDigged,
-                            userDisliked = if (nextDigged) false else row.userDisliked,
-                            diggCount = count,
-                        )
-                    }
-                } else {
-                    if (snapshot.userDigged) {
-                        redfruitAccount.agreeVideoComment(
-                            commentId = snapshot.id,
-                            agree = false,
-                        )
-                        commentDiggOverrides[snapshot.id] = false
-                        if (episodeId.isNotBlank()) {
-                            repo.clearEpisodeCommentsFor(seriesId, episodeId)
-                        }
-                    }
-                    commentAdapter.patch(snapshot.id) { row ->
-                        val undigged = row.userDigged
-                        row.copy(
-                            userDigged = false,
-                            userDisliked = !row.userDisliked,
-                            diggCount =
-                                if (undigged) (row.diggCount - 1).coerceAtLeast(0) else row.diggCount,
-                        )
-                    }
+                redfruitAccount.agreeVideoComment(
+                    commentId = snapshot.id,
+                    agree = remoteAgree,
+                )
+                commentDiggOverrides[snapshot.id] = remoteAgree
+                if (episodeId.isNotBlank()) {
+                    repo.clearEpisodeCommentsFor(seriesId, episodeId)
                 }
             } catch (error: Exception) {
+                commentAdapter.patch(snapshot.id) { snapshot }
                 com.hongguo.watch.player.PlayerDiagLog.e(
                     "comment digg failed id=${snapshot.id} book=$seriesId like=$like",
                     error,
@@ -1758,6 +2071,8 @@ class PlayerActivity : WatchDisplayActivity() {
             binding.commentsEmpty.visibility = View.GONE
             binding.commentsError.visibility = View.GONE
             if (force) commentAdapter.clear()
+        } else {
+            commentAdapter.setFooterState(EpisodeCommentAdapter.FooterState.LOADING)
         }
         val requestSeries = seriesId
         val requestEpisode = episodeId
@@ -1768,6 +2083,10 @@ class PlayerActivity : WatchDisplayActivity() {
                 if (seriesId != requestSeries || episodeIds.getOrNull(episodeIndex) != requestEpisode) {
                     return@launch
                 }
+                if (!append || page.total > commentsTotalCount) {
+                    commentsTotalCount = page.total
+                    updateCommentsSheetTitle()
+                }
                 commentsNextCursor = page.nextCursor
                 commentsHasMore = page.hasMore
                 commentsLoadedOnce = true
@@ -1776,10 +2095,21 @@ class PlayerActivity : WatchDisplayActivity() {
                     append = append,
                     diggOverrides = commentDiggOverrides,
                 )
+                commentAdapter.setFooterState(
+                    if (commentsHasMore) {
+                        EpisodeCommentAdapter.FooterState.HIDDEN
+                    } else if (commentAdapter.commentCount() > 0) {
+                        EpisodeCommentAdapter.FooterState.END
+                    } else {
+                        EpisodeCommentAdapter.FooterState.HIDDEN
+                    },
+                )
                 showCommentsContentState()
             } catch (_: Exception) {
-                if (!append && commentAdapter.itemCount == 0) {
+                if (!append && commentAdapter.commentCount() == 0) {
                     showCommentsError()
+                } else if (append) {
+                    commentAdapter.setFooterState(EpisodeCommentAdapter.FooterState.ERROR)
                 }
             } finally {
                 commentsLoading = false
@@ -1791,7 +2121,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun showCommentsContentState() {
         binding.commentsLoading.visibility = View.GONE
         binding.commentsError.visibility = View.GONE
-        if (commentAdapter.itemCount == 0) {
+        if (commentAdapter.commentCount() == 0) {
             binding.commentsEmpty.visibility = View.VISIBLE
             binding.commentsList.visibility = View.INVISIBLE
         } else {
@@ -1821,6 +2151,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speedSheet.visibility = View.GONE
         binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -1830,11 +2161,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
     /** 手表精简全屏：点缩略图看原图/大图，再点关闭；不暂停播放。 */
     private fun openCommentImageViewer(image: EpisodeCommentImage) {
-        val full =
-            CoverUrls.normalize(image.fullUrl)
-                .ifBlank { CoverUrls.normalize(image.thumbUrl) }
-                .ifBlank { null }
-        val thumb = CoverUrls.normalize(image.thumbUrl).ifBlank { null }
+        val candidates = CoverUrls.candidates(image.fullUrl, image.thumbUrl)
         // 全屏盖住评论 sheet，避免缩略图点开后仍被半高面板挡住
         binding.commentsSheet.visibility = View.GONE
         binding.commentImageViewer.visibility = View.VISIBLE
@@ -1843,34 +2170,36 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.commentImageError.visibility = View.GONE
         binding.commentImageLoading.visibility = View.VISIBLE
         binding.commentImageFull.setImageDrawable(null)
-        val primary = full ?: thumb
-        if (primary == null) {
+        if (candidates.isEmpty()) {
             binding.commentImageLoading.visibility = View.GONE
             binding.commentImageError.visibility = View.VISIBLE
             return
         }
-        binding.commentImageFull.load(primary) {
+        loadCommentFullImage(candidates, 0)
+    }
+
+    private fun loadCommentFullImage(candidates: List<String>, index: Int) {
+        val url = candidates.getOrNull(index)
+        if (url == null) {
+            binding.commentImageLoading.visibility = View.GONE
+            binding.commentImageError.visibility = View.VISIBLE
+            return
+        }
+        binding.commentImageFull.load(url) {
             crossfade(false)
             listener(
                 onSuccess = { _, _ ->
                     binding.commentImageLoading.visibility = View.GONE
                     binding.commentImageError.visibility = View.GONE
                 },
-                onError = { _, _ ->
-                    if (thumb != null && thumb != primary) {
-                        binding.commentImageFull.load(thumb) {
-                            crossfade(false)
-                            listener(
-                                onSuccess = { _, _ ->
-                                    binding.commentImageLoading.visibility = View.GONE
-                                    binding.commentImageError.visibility = View.GONE
-                                },
-                                onError = { _, _ ->
-                                    binding.commentImageLoading.visibility = View.GONE
-                                    binding.commentImageError.visibility = View.VISIBLE
-                                },
-                            )
-                        }
+                onError = { _, result ->
+                    android.util.Log.w(
+                        "CommentImage",
+                        "full failed [$index/${candidates.size}] host=${runCatching { java.net.URI(url).host }.getOrNull()} " +
+                            "path=${runCatching { java.net.URI(url).path }.getOrNull()} err=${result.throwable}",
+                    )
+                    if (index + 1 < candidates.size) {
+                        loadCommentFullImage(candidates, index + 1)
                     } else {
                         binding.commentImageLoading.visibility = View.GONE
                         binding.commentImageError.visibility = View.VISIBLE
@@ -1892,6 +2221,7 @@ class PlayerActivity : WatchDisplayActivity() {
             binding.speedSheet.visibility != View.VISIBLE &&
             binding.moreSheet.visibility != View.VISIBLE &&
             binding.aspectSheet.visibility != View.VISIBLE &&
+            binding.danmakuSheet.visibility != View.VISIBLE &&
             binding.episodesSheet.visibility != View.VISIBLE
         ) {
             binding.commentsSheet.visibility = View.VISIBLE
@@ -2433,13 +2763,25 @@ class PlayerActivity : WatchDisplayActivity() {
         blackScreenRecoveryStage = 0
     }
 
+    private fun refreshPlayerTitle() {
+        if (episodeIndex !in episodeIds.indices) return
+        val episodeNumber = episodeNumbers.getOrNull(episodeIndex) ?: (episodeIndex + 1)
+        val fullTitle = getString(R.string.playing_now, seriesTitle, episodeNumber)
+        binding.playerTitle.text = if (compactPlayerControls) {
+            getString(R.string.player_episode_compact, episodeNumber)
+        } else {
+            fullTitle
+        }
+        binding.playerTitle.contentDescription = fullTitle
+        binding.playerTitle.isSelected = !compactPlayerControls
+    }
+
     private fun loadCurrent() {
         val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
         val episodeNumber = episodeNumbers.getOrNull(episodeIndex) ?: (episodeIndex + 1)
         val requestedSeriesId = seriesId
         val requestedIndex = episodeIndex
-        binding.playerTitle.text = getString(R.string.playing_now, seriesTitle, episodeNumber)
-        binding.playerTitle.isSelected = true
+        refreshPlayerTitle()
         binding.retryButton.visibility = View.GONE
         setLoadingIndicator(visible = true, immediate = true)
         if (!locked) showControls(autoHide = false)
@@ -2447,6 +2789,11 @@ class PlayerActivity : WatchDisplayActivity() {
         // 取消上一次取流，避免快速切集时旧结果覆盖当前集
         playJob?.cancel()
         firstFrameWatchJob?.cancel()
+        // 与取流/起播并行预拉首窗弹幕，避免等首帧后才请求导致开场弹幕滞后或半路刷出
+        if (danmakuActive()) {
+            ensureDanmakuEpisodeBound()
+            danmakuSession?.tick(startPositionMs.coerceAtLeast(0L))
+        }
         val token = ++playGeneration
         playJob = lifecycleScope.launch {
             // 优先本地缓存：弱网 / 无网可播；Wi‑Fi 限制不拦缓存命中
@@ -2517,9 +2864,33 @@ class PlayerActivity : WatchDisplayActivity() {
                     ladderOfferedQualities = selection.renditions.map { it.quality }.filter { it > 0 }
                 }
                 ladderEpisodeId = episodeId
-                activeStreamKey = selection.selectedKey
+                var selectedKey = selection.selectedKey
+                var selectedStream = selection.stream
+                val matchedRendition = ladderRenditions.firstOrNull {
+                    it.url == selectedStream.url && StreamFailover.key(it) == selectedKey
+                }
+                if (matchedRendition != null) {
+                    val preferred = StreamFailover.preferHealthyMirror(
+                        rendition = matchedRendition,
+                        isHostDegraded = StreamFailover.cdnHostCooldown::isDegraded,
+                    )
+                    if (preferred !== matchedRendition && preferred.url != matchedRendition.url) {
+                        ladderRenditions = ladderRenditions.map {
+                            if (it === matchedRendition) preferred else it
+                        }
+                        selectedKey = StreamFailover.key(preferred)
+                        selectedStream = selectedStream.copy(
+                            url = preferred.url,
+                            isCdnBackup = preferred.isCdnBackup,
+                        )
+                        PlayerDiagLog.i(
+                            "cdn cooldown prefer healthy mirror quality=${preferred.quality}p",
+                        )
+                    }
+                }
+                activeStreamKey = selectedKey
                 // 本集知情硬扛：顶栏须带括号备注（如 1080p（硬扛）），勿裸 1080p
-                val stream = labelEpisodeInformedStream(selection.stream, settingsCap = userMax)
+                val stream = labelEpisodeInformedStream(selectedStream, settingsCap = userMax)
                 selectedStreamForRecovery = stream
                 // avcOnly 会话：拒绝把 HEVC/bytevc1 交给播放器（选流层已硬拦，此处再防）
                 if (forceAvcOnly && CodecLabels.isHevc(stream.codec)) {
@@ -2602,7 +2973,8 @@ class PlayerActivity : WatchDisplayActivity() {
                             recoveryTarget,
                             startPositionMs,
                             reason = "fetch_or_select_failed",
-                            trySameQualityBackup = recoverableStream != null && isMediaReadFailure(e),
+                            trySameQualityBackup = recoverableStream != null &&
+                                (isMediaReadFailure(e) || status == 403),
                             httpStatus = status,
                         )
                     ) {
@@ -2738,10 +3110,11 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    /** 本地缓存播放态 + 顶栏小绿点；切集/回网络时更新，勿 Toast。 */
+    /** 本地缓存播放态：同步更新顶栏左侧来源图标；切集/回网络时刷新，勿 Toast。 */
     private fun setPlayingFromCache(fromCache: Boolean) {
         playingFromCache = fromCache
-        binding.offlinePlayDot.visibility = if (fromCache) View.VISIBLE else View.GONE
+        binding.offlinePlayDot.visibility = View.GONE
+        statusHud.setLocalCachePlayback(fromCache)
     }
 
     /** 本地解密文件：IJK / Media3 均走 file URI，不再经过 RemoteVideo。 */
@@ -3101,6 +3474,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 }
                 val tryBackup = reason == "http_or_io_error" && (
                     isMediaReadFailure(error) ||
+                        status == 403 ||
                         status == null && (
                             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                                 error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
@@ -3243,7 +3617,14 @@ class PlayerActivity : WatchDisplayActivity() {
         httpStatus: Int? = null,
     ): Boolean {
         val rejection = remoteVideo?.upstreamRejection()?.statusCode ?: httpStatus
-        if (isExplicitMediaRejection(rejection)) return false
+        if (isExplicitMediaRejection(rejection)) {
+            if (trySameQualityBackup &&
+                StreamFailover.shouldTryCdnBackupOnRejection(rejection, stream.isCdnBackup)
+            ) {
+                return tryCdnBackup(stream, positionMs, reason)
+            }
+            return false
+        }
         if (trySameQualityBackup && tryCdnBackup(stream, positionMs, reason)) return true
         if (playbackFailoverAttempts >= StreamFailover.MAX_ATTEMPTS) {
             PlayerDiagLog.w("failover cap reached ($playbackFailoverAttempts) reason=$reason")
@@ -3298,11 +3679,15 @@ class PlayerActivity : WatchDisplayActivity() {
             }
         }
 
+        if (!StreamFailover.shouldAttemptDecodeRecovery(reason)) {
+            PlayerDiagLog.w("skip decode recovery for network/http reason=$reason")
+            return false
+        }
         return tryDecodeRecovery(stream, positionMs, reason)
     }
 
     private fun tryCdnBackup(stream: StreamInfo, positionMs: Long, reason: String): Boolean {
-        if (playingFromCache || cdnBackupAttempts >= 2 ||
+        if (playingFromCache || cdnBackupAttempts >= 3 ||
             ladderEpisodeId != episodeIds.getOrNull(episodeIndex)
         ) return false
         val currentKey = activeStreamKey ?: return false
@@ -3310,6 +3695,7 @@ class PlayerActivity : WatchDisplayActivity() {
             it.url == stream.url && StreamFailover.key(it) == currentKey
         } ?: return false
         val backup = StreamFailover.pickBackup(current, failedStreamKeys) ?: return false
+        StreamFailover.cdnHostCooldown.markDegraded(stream.url)
         // Replace this one rung so selection retains quality and the decoder policy on retry.
         ladderRenditions = ladderRenditions.map { if (it === current) backup else it }
         failedStreamKeys.add(currentKey)
@@ -3433,6 +3819,7 @@ class PlayerActivity : WatchDisplayActivity() {
         ijkEngine?.play()
         player?.play()
         syncPlaybackPower()
+        if (danmakuActive()) startDanmakuDrawLoop()
     }
 
     private fun pauseActive() {
@@ -3470,6 +3857,14 @@ class PlayerActivity : WatchDisplayActivity() {
                 updateSeekUi()
                 maybePrepareSeason()
                 ensureDanmakuEpisodeBound()
+                if (danmakuActive()) {
+                    danmakuSession?.tick(activePosition().coerceAtLeast(0L))
+                    if (!danmakuChoreographerActive && isActivelyPlaying()) {
+                        startDanmakuDrawLoop()
+                    }
+                } else if (danmakuChoreographerActive) {
+                    stopDanmakuDrawLoop()
+                }
                 delay(500)
                 ticks++
                 // ~8s 写一次历史（500ms×16）；暂停/退出另有 force 落盘
@@ -3509,20 +3904,29 @@ class PlayerActivity : WatchDisplayActivity() {
                 rebuildDanmakuSchedule(items)
             }
         }
-        binding.danmakuOverlay.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        binding.danmakuOverlay.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left == oldRight - oldLeft && bottom - top == oldBottom - oldTop) return@addOnLayoutChangeListener
             rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty())
         }
         applyDanmakuPreferences()
     }
 
     private fun startDanmakuDrawLoop() {
-        danmakuDrawJob?.cancel()
-        danmakuDrawJob = lifecycleScope.launch {
-            while (isActive) {
-                tickDanmakuFrame()
-                delay(if (isActivelyPlaying() && danmakuActive()) 16L else 200L)
-            }
+        if (!danmakuActive()) {
+            stopDanmakuDrawLoop()
+            return
         }
+        if (danmakuChoreographerActive) return
+        danmakuChoreographerActive = true
+        lastDanmakuFrameNanos = 0L
+        android.view.Choreographer.getInstance().postFrameCallback(danmakuFrameCallback)
+    }
+
+    private fun stopDanmakuDrawLoop() {
+        if (!danmakuChoreographerActive) return
+        danmakuChoreographerActive = false
+        lastDanmakuFrameNanos = 0L
+        android.view.Choreographer.getInstance().removeFrameCallback(danmakuFrameCallback)
     }
 
     private fun danmakuActive(): Boolean =
@@ -3543,11 +3947,15 @@ class PlayerActivity : WatchDisplayActivity() {
         danmakuSession?.setEnabled(active)
         if (active) {
             ensureDanmakuEpisodeBound()
+            danmakuSession?.tick(activePosition().coerceAtLeast(0L))
             rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty())
+            if (isActivelyPlaying()) startDanmakuDrawLoop()
         } else {
+            stopDanmakuDrawLoop()
             danmakuSession?.clear()
             binding.danmakuOverlay.setScheduled(emptyList())
         }
+        refreshDanmakuSheetUi()
     }
 
     private fun updateDanmakuRegion() {
@@ -3586,15 +3994,17 @@ class PlayerActivity : WatchDisplayActivity() {
         if (!::binding.isInitialized) return
         if (!danmakuActive()) {
             danmakuClock.reconcile(activePosition(), false, currentSpeed)
+            stopDanmakuDrawLoop()
             return
         }
-        ensureDanmakuEpisodeBound()
-        updateDanmakuRegion()
         val playing = isActivelyPlaying()
         danmakuClock.reconcile(activePosition(), playing, currentSpeed)
         val clock = danmakuClock.current()
-        danmakuSession?.tick(clock)
         binding.danmakuOverlay.setClockPosition(clock)
+        if (!playing) {
+            // 暂停时停止 VSync 回调，避免空转耗电；恢复播放时由进度循环自动重启
+            stopDanmakuDrawLoop()
+        }
     }
 
     private fun rebuildDanmakuSchedule(items: List<DanmakuItem>) {
@@ -3627,6 +4037,7 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         val travel = SettingsStore.danmakuTravelMs(danmakuSpeedKey)
         val gapPx = (8 * resources.displayMetrics.density).roundToInt()
+        val measureSnapshot = overlay.createMeasureSnapshot()
         val revision = ++danmakuScheduledRevision
         lifecycleScope.launch(Dispatchers.Default) {
             val scheduled = DanmakuLayout.assign(
@@ -3637,34 +4048,25 @@ class PlayerActivity : WatchDisplayActivity() {
                 gapPx = gapPx,
                 merge = danmakuMerge,
                 allowOverlap = false,
-                measureText = { text ->
-                    // measure on UI thread paint via overlay helper; approximate by char count if detached
-                    text.length * textH * 0.62f
-                },
+                measureText = measureSnapshot,
             )
             withContext(Dispatchers.Main) {
                 if (revision != danmakuScheduledRevision) return@withContext
-                // 用真实字宽再排一次（轻量；条目已限流）
-                val measured = DanmakuLayout.assign(
-                    items = capped,
-                    lanes = lanes,
-                    travelMs = travel,
-                    viewportWidthPx = width,
-                    gapPx = gapPx,
-                    merge = danmakuMerge,
-                    allowOverlap = false,
-                    measureText = overlay::measureTextWidth,
-                )
                 overlay.setRegion(region, lanes)
-                overlay.setScheduled(measured.ifEmpty { scheduled })
+                overlay.setScheduled(scheduled)
             }
         }
     }
 
     private fun toggleDanmaku() {
         lifecycleScope.launch {
-            danmakuEnabled = !danmakuEnabled
+            val nextEnabled = !danmakuActive()
+            danmakuEnabled = nextEnabled
             settings.setDanmakuEnabled(danmakuEnabled)
+            if (nextEnabled && danmakuArea == DanmakuArea.OFF) {
+                danmakuArea = DanmakuArea.TOP
+                settings.setDanmakuArea(danmakuArea)
+            }
             applyDanmakuPreferences()
             showGestureHint(getString(if (danmakuActive()) R.string.danmaku_on else R.string.danmaku_off))
         }
@@ -3751,17 +4153,28 @@ class PlayerActivity : WatchDisplayActivity() {
         val position = activePosition()
         if (duration > 0) {
             val progress = ((position * 1000) / duration).toInt().coerceIn(0, 1000)
-            binding.seekBar.progress = progress
-            binding.miniProgress.progress = progress
             val buffered = player?.bufferedPosition?.coerceAtLeast(0L) ?: position
             val secondary = ((buffered * 1000) / duration).toInt().coerceIn(0, 1000)
-            binding.seekBar.secondaryProgress = secondary
-            binding.miniProgress.secondaryProgress = secondary
-            binding.timeTotal.text = formatTime(duration)
+            if (controlsVisible) {
+                if (binding.seekBar.progress != progress) binding.seekBar.progress = progress
+                if (binding.seekBar.secondaryProgress != secondary) {
+                    binding.seekBar.secondaryProgress = secondary
+                }
+                val totalText = formatTime(duration)
+                if (binding.timeTotal.text != totalText) binding.timeTotal.text = totalText
+            } else {
+                if (binding.miniProgress.progress != progress) binding.miniProgress.progress = progress
+                if (binding.miniProgress.secondaryProgress != secondary) {
+                    binding.miniProgress.secondaryProgress = secondary
+                }
+            }
         }
-        binding.timeCurrent.text = formatTime(position)
-        // IJK 无 isPlaying 回调：进度循环顺带校正播放键，避免偶发不同步
-        if (ijkEngine != null && controlsVisible) updatePlayPause()
+        if (controlsVisible) {
+            val curText = formatTime(position)
+            if (binding.timeCurrent.text != curText) binding.timeCurrent.text = curText
+            // IJK 无 isPlaying 回调：进度循环顺带校正播放键，避免偶发不同步
+            if (ijkEngine != null) updatePlayPause()
+        }
     }
 
     private fun formatTime(ms: Long): String {
@@ -3838,7 +4251,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun releasePlayer(save: Boolean = true) {
         cancelGesture()
         progressJob?.cancel()
-        danmakuDrawJob?.cancel()
+        stopDanmakuDrawLoop()
         firstFrameWatchJob?.cancel()
         stallWatchJob?.cancel()
         if (save) saveProgress(force = true)
@@ -3886,6 +4299,7 @@ class PlayerActivity : WatchDisplayActivity() {
             isActivelyPlaying = isActivelyPlaying(),
         )
         playerForeground = false
+        stopDanmakuDrawLoop()
         cancelGesture()
         if (continuePlay) {
             // 息屏续听：不停播、不取消取流；清亮屏锁、持有 PARTIAL_WAKE_LOCK

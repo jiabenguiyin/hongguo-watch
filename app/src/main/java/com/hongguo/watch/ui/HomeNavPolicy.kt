@@ -59,23 +59,15 @@ object HomeNavPolicy {
     fun bannerSeriesList(
         items: List<com.hongguo.watch.data.model.Series>,
         max: Int = BANNER_PAGE_COUNT,
-    ): List<com.hongguo.watch.data.model.Series> =
-        items.take(max.coerceAtLeast(0))
+    ): List<com.hongguo.watch.data.model.Series> {
+        // 首屏条数少时减少轮播页数，给推荐列表留至少一部不同的剧。
+        val limit = (items.size - 1).coerceAtLeast(1)
+        return items.take(max.coerceIn(0, limit))
+    }
 
-    /**
-     * 推荐「为你推荐」列表：与 Banner **并行**展示全部条目，不从列表扣掉 Banner 占用的前几条。
-     * 旧 [listSeriesAfterBanner] 在首屏只有 3～6 条时会把列表扣空，体感比榜单慢一截。
-     */
-    fun recommendListSeries(
-        items: List<com.hongguo.watch.data.model.Series>,
-    ): List<com.hongguo.watch.data.model.Series> = items
-
-    /** 旧行为：Banner 之后剩余条目（仅单测 / 兼容；首屏勿用）。 */
     fun listSeriesAfterBanner(
         items: List<com.hongguo.watch.data.model.Series>,
         bannerCount: Int = BANNER_PAGE_COUNT,
-    ): List<com.hongguo.watch.data.model.Series> {
-        val drop = bannerCount.coerceAtLeast(0).coerceAtMost(items.size)
-        return if (drop >= items.size) emptyList() else items.drop(drop)
-    }
+    ): List<com.hongguo.watch.data.model.Series> =
+        items.drop(bannerSeriesList(items, bannerCount).size)
 }

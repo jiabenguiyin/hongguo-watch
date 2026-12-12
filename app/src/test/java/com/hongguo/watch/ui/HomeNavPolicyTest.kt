@@ -68,14 +68,13 @@ class HomeNavPolicyTest {
     }
 
     @Test
-    fun recommendListKeepsAllItemsAlongsideBanner() {
+    fun smallFeedReservesOneDifferentShowForTheList() {
         val items = listOf(
             Series(id = "1", title = "A"),
             Series(id = "2", title = "B"),
             Series(id = "3", title = "C"),
         )
-        // 首屏条数少时也不能扣空「为你推荐」
-        assertEquals(listOf("1", "2", "3"), HomeNavPolicy.recommendListSeries(items).map { it.id })
-        assertTrue(HomeNavPolicy.listSeriesAfterBanner(items).isEmpty())
+        assertEquals(listOf("1", "2"), HomeNavPolicy.bannerSeriesList(items).map { it.id })
+        assertEquals(listOf("3"), HomeNavPolicy.listSeriesAfterBanner(items).map { it.id })
     }
 }

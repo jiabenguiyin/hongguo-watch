@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="detail_resume_episode">续播 · 第 %1$d 集</string>
+    <string name="detail_episodes_count_compact">选集 · %1$d 集</string>
+</resources>

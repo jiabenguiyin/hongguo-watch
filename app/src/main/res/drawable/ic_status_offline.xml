@@ -1,0 +1,43 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="20">
+    <!-- 无网络：同款圆角扇形 3 格 Wi-Fi，在斜杠穿过处留出精确对称断口 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9.10,2.88 A15.2,15.2 0 0,1 22.75,7.05 L21.48,8.32 A13.4,13.4 0 0,0 9.44,4.65 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M1.25,7.05 A15.2,15.2 0 0,1 3.72,5.05 L4.70,6.56 A13.4,13.4 0 0,0 2.52,8.32 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.70,8.15 A9.8,9.8 0 0,1 18.93,10.87 L17.52,12.28 A7.8,7.8 0 0,0 13.35,10.12 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5.07,10.87 A9.8,9.8 0 0,1 8.33,8.71 L9.08,10.57 A7.8,7.8 0 0,0 6.48,12.28 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,17.8 L9.03,14.83 A4.2,4.2 0 0,1 14.97,14.83 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M4.2,2.2 L19.8,17.8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+</vector>

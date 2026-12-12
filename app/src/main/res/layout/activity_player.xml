@@ -251,7 +251,7 @@
             android:background="@drawable/bg_control_bar_top"
             android:orientation="vertical">
 
-            <!-- 时间+电量：随控件栏显隐；顶 padding 由 PlayerChromeInsets 避让系统栏 -->
+            <!-- 播放来源(WiFi/流量/本地)+时间+电量：随控件栏显隐；顶 padding 由 PlayerChromeInsets 避让系统栏 -->
             <LinearLayout
                 android:id="@+id/playerStatusStrip"
                 android:layout_width="match_parent"
@@ -262,12 +262,23 @@
                 android:paddingTop="2dp"
                 android:paddingBottom="2dp">
 
+                <ImageView
+                    android:id="@+id/statusSourceIcon"
+                    android:layout_width="13dp"
+                    android:layout_height="11dp"
+                    android:layout_marginEnd="5dp"
+                    android:contentDescription="@string/cd_play_source_wifi"
+                    android:importantForAccessibility="yes"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_status_wifi" />
+
                 <TextView
                     android:id="@+id/statusClock"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:contentDescription="@string/cd_toolbar_clock"
                     android:fontFamily="sans-serif-medium"
+                    android:includeFontPadding="false"
                     android:shadowColor="#CC000000"
                     android:shadowDx="0"
                     android:shadowDy="1"
@@ -291,6 +302,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="3dp"
                     android:fontFamily="sans-serif-medium"
+                    android:includeFontPadding="false"
                     android:shadowColor="#CC000000"
                     android:shadowDx="0"
                     android:shadowDy="1"
@@ -311,7 +323,7 @@
                     android:visibility="gone" />
             </LinearLayout>
 
-            <!-- 表盘顶栏：返回/标题/清晰度/弹/评论/⋮；画面进更多；横屏底右角；倍速中区右。 -->
+            <!-- 圆屏只显示返回、集数和更多；方屏还保留清晰度、弹幕和评论。 -->
             <LinearLayout
                 android:id="@+id/topBar"
                 android:layout_width="match_parent"
@@ -324,15 +336,15 @@
                 android:paddingTop="2dp"
                 android:paddingBottom="8dp">
 
-                <TextView
+                <ImageButton
                     android:id="@+id/backButton"
                     android:layout_width="34dp"
                     android:layout_height="34dp"
-                    android:background="@drawable/bg_control_button"
-                    android:gravity="center"
-                    android:text="@string/back"
-                    android:textColor="@color/text_primary"
-                    android:textSize="16sp" />
+                    android:background="@drawable/bg_icon_borderless"
+                    android:contentDescription="@string/settings_back"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_nav_back" />
 
                 <TextView
                     android:id="@+id/playerTitle"
@@ -373,7 +385,7 @@
                     android:layout_width="32dp"
                     android:layout_height="32dp"
                     android:layout_marginStart="2dp"
-                    android:background="@drawable/bg_control_button"
+                    android:background="@drawable/bg_icon_borderless"
                     android:clickable="true"
                     android:contentDescription="@string/cd_danmaku_toggle"
                     android:focusable="true">
@@ -408,7 +420,7 @@
                     android:layout_width="32dp"
                     android:layout_height="32dp"
                     android:layout_marginStart="2dp"
-                    android:background="@drawable/bg_control_button"
+                    android:background="@drawable/bg_icon_borderless"
                     android:contentDescription="@string/cd_comments"
                     android:padding="6dp"
                     android:scaleType="centerInside"
@@ -428,7 +440,7 @@
                     android:layout_width="32dp"
                     android:layout_height="32dp"
                     android:layout_marginStart="2dp"
-                    android:background="@drawable/bg_control_button"
+                    android:background="@drawable/bg_icon_borderless"
                     android:contentDescription="@string/cd_more"
                     android:padding="6dp"
                     android:scaleType="centerInside"
@@ -496,46 +508,57 @@
                 android:textSize="@dimen/watch_meta"
                 android:visibility="gone" />
 
-            <SeekBar
-                android:id="@+id/seekBar"
-                android:layout_width="match_parent"
-                android:layout_height="@dimen/watch_seek_h"
-                android:max="1000"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:progressDrawable="@drawable/seek_progress"
-                android:splitTrack="false"
-                android:thumb="@drawable/seek_thumb"
-                android:thumbOffset="7dp" />
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
-                android:paddingTop="2dp">
+                android:paddingHorizontal="10dp">
 
                 <TextView
                     android:id="@+id/timeCurrent"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
+                    android:minWidth="28dp"
+                    android:shadowColor="#CC000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="2"
                     android:text="0:00"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta" />
+
+                <SeekBar
+                    android:id="@+id/seekBar"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:max="1000"
+                    android:maxHeight="3dp"
+                    android:minHeight="3dp"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:progressDrawable="@drawable/seek_progress"
+                    android:splitTrack="false"
+                    android:thumb="@drawable/seek_thumb"
+                    android:thumbOffset="5dp" />
 
                 <TextView
                     android:id="@+id/timeTotal"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:gravity="end"
+                    android:minWidth="28dp"
+                    android:shadowColor="#CC000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="2"
                     android:text="0:00"
                     android:textColor="@color/text_secondary"
                     android:textSize="@dimen/watch_meta" />
             </LinearLayout>
 
-            <!-- 稿面：选集 · 上集 · 红圆播放 · 下集 · 横屏（右下角）；倍速在中区右侧 -->
+            <!-- 两种屏形都保留选集、播放/暂停和下集，方屏另有上集和横屏。 -->
             <LinearLayout
                 android:id="@+id/bottomButtons"
                 android:layout_width="match_parent"
@@ -744,55 +767,437 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 顶栏更多：手表精简列表，首项缩放/画面；后续功能往这里加 -->
-        <LinearLayout
+        <!-- 圆屏把额外动作收进可滚动的更多菜单，方屏保留画面和弹幕设置。 -->
+        <ScrollView
             android:id="@+id/moreSheet"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:layout_marginHorizontal="18dp"
+            android:layout_marginVertical="12dp"
             android:background="@drawable/bg_panel"
+            android:scrollbars="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="8dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:paddingStart="6dp"
+                        android:text="@string/more_sheet_title"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/watch_body"
+                        android:textStyle="bold" />
+
+                    <ImageButton
+                        android:id="@+id/moreCloseButton"
+                        android:layout_width="38dp"
+                        android:layout_height="38dp"
+                        android:background="@drawable/bg_icon_borderless"
+                        android:contentDescription="@string/player_more_close"
+                        android:padding="9dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_close" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/PlayerMenuRow">
+                    <TextView
+                        android:id="@+id/moreQualityButton"
+                        style="@style/PlayerMenuAction"
+                        android:text="@string/quality" />
+
+                    <TextView
+                        android:id="@+id/moreAspectRow"
+                        style="@style/PlayerMenuAction"
+                        android:layout_marginStart="4dp"
+                        android:text="@string/more_aspect" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/moreDanmakuActions"
+                    style="@style/PlayerMenuRow">
+                    <TextView
+                        android:id="@+id/moreCommentsButton"
+                        style="@style/PlayerMenuAction"
+                        android:text="@string/comments" />
+
+                    <TextView
+                        android:id="@+id/moreDanmakuRow"
+                        style="@style/PlayerMenuAction"
+                        android:layout_marginStart="4dp"
+                        android:text="@string/player_more_danmaku_active" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/morePlaybackActions"
+                    style="@style/PlayerMenuRow">
+                    <TextView
+                        android:id="@+id/moreSpeedButton"
+                        style="@style/PlayerMenuAction"
+                        android:text="@string/speed_sheet_title" />
+
+                    <TextView
+                        android:id="@+id/moreRotateButton"
+                        style="@style/PlayerMenuAction"
+                        android:layout_marginStart="4dp"
+                        android:text="@string/rotate_landscape" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/moreEpisodeActions"
+                    style="@style/PlayerMenuRow">
+                    <TextView
+                        android:id="@+id/morePreviousButton"
+                        style="@style/PlayerMenuAction"
+                        android:text="@string/cd_prev" />
+
+                    <TextView
+                        android:id="@+id/moreLockButton"
+                        style="@style/PlayerMenuAction"
+                        android:layout_marginStart="4dp"
+                        android:text="@string/cd_lock" />
+                </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
+
+        <!-- 播放内弹幕设置：底栏自适应高度，边播边实时预览效果 -->
+        <LinearLayout
+            android:id="@+id/danmakuSheet"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginHorizontal="6dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_panel"
+            android:clickable="true"
+            android:focusable="true"
             android:orientation="vertical"
             android:padding="10dp"
             android:visibility="gone">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="@string/more_sheet_title"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:id="@+id/moreAspectRow"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/bg_control_button"
-                android:clickable="true"
-                android:focusable="true"
                 android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="10dp">
-
-                <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="@null"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_aspect" />
+                android:orientation="horizontal">
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
                     android:layout_weight="1"
-                    android:text="@string/more_aspect"
+                    android:text="@string/danmaku_sheet_title"
                     android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_body" />
+                    android:textSize="@dimen/watch_body"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/danmakuSwitchChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_quality_chip"
+                    android:gravity="center"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="@string/danmaku_state_on"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_meta"
+                    android:textStyle="bold" />
+
+                <ImageButton
+                    android:id="@+id/danmakuSheetClose"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_icon_borderless"
+                    android:contentDescription="@string/cd_danmaku_sheet_close"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_close"
+                    android:tint="@color/text_primary" />
             </LinearLayout>
+
+            <ScrollView
+                android:id="@+id/danmakuSettingsScroll"
+                android:layout_width="match_parent"
+                android:layout_height="200dp"
+                android:layout_marginTop="8dp"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/danmakuOptionsGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingBottom="4dp">
+
+                    <!-- 显示区域 -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/danmaku_area"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/watch_meta" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/danmakuAreaSingle"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginEnd="3dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="@string/danmaku_area_single"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/danmakuAreaTop"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginHorizontal="2dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="@string/danmaku_area_top"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/danmakuAreaFull"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="3dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="@string/danmaku_area_full"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- 不透明度 -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/danmaku_opacity"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/watch_meta" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/danmakuOpacity60"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginEnd="3dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="60%"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/danmakuOpacity85"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginHorizontal="2dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="85%"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/danmakuOpacity100"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="3dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="100%"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- 字号 -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/danmaku_text_scale"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/watch_meta" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/danmakuSizeSmall"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginEnd="3dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="@string/danmaku_size_small"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/danmakuSizeNormal"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginHorizontal="2dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="@string/danmaku_size_normal"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/danmakuSizeLarge"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="3dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="@string/danmaku_size_large"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- 速度 -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/danmaku_speed"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/watch_meta" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/danmakuSpeedSlow"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginEnd="3dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="@string/danmaku_speed_slow"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/danmakuSpeedNormal"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginHorizontal="2dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="@string/danmaku_speed_normal"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/danmakuSpeedFast"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="3dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:text="@string/danmaku_speed_fast"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- 合并重复 -->
+                    <LinearLayout
+                        android:id="@+id/danmakuMergeRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_control_button"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="10dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/danmaku_merge"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta" />
+
+                        <TextView
+                            android:id="@+id/danmakuMergeChip"
+                            android:layout_width="wrap_content"
+                            android:layout_height="24dp"
+                            android:background="@drawable/bg_quality_chip"
+                            android:gravity="center"
+                            android:minWidth="42dp"
+                            android:paddingHorizontal="8dp"
+                            android:text="@string/danmaku_state_on"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_meta"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
         </LinearLayout>
 
         <LinearLayout
@@ -1005,7 +1410,7 @@
                 android:paddingBottom="2dp" />
         </LinearLayout>
 
-        <!-- 分集评论 sheet：底栏半高；打开不暂停播放 -->
+        <!-- 分集评论 sheet：底栏自适应高度；打开不暂停播放；内部拦截点击防误触关闭 -->
         <LinearLayout
             android:id="@+id/commentsSheet"
             android:layout_width="match_parent"
@@ -1014,6 +1419,8 @@
             android:layout_marginHorizontal="6dp"
             android:layout_marginBottom="8dp"
             android:background="@drawable/bg_panel"
+            android:clickable="true"
+            android:focusable="true"
             android:orientation="vertical"
             android:padding="8dp"
             android:visibility="gone">
@@ -1029,6 +1436,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="@string/comments"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
@@ -1038,7 +1447,7 @@
                     android:id="@+id/commentsSheetClose"
                     android:layout_width="36dp"
                     android:layout_height="36dp"
-                    android:background="@drawable/bg_control_button"
+                    android:background="@drawable/bg_icon_borderless"
                     android:contentDescription="@string/cd_comments_close"
                     android:padding="8dp"
                     android:scaleType="centerInside"
@@ -1047,6 +1456,7 @@
             </LinearLayout>
 
             <FrameLayout
+                android:id="@+id/commentsListContainer"
                 android:layout_width="match_parent"
                 android:layout_height="220dp"
                 android:layout_marginTop="6dp">

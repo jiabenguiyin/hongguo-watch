@@ -155,7 +155,7 @@ class TimedComments(
          * 渲官方贴图；不再提前展开成系统 Unicode（避免默认表情脸）。
          */
         fun sanitizeText(raw: String): String =
-            raw.replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " ")
+            raw.replace(Regex("[\\p{Cc}\\u2028\\u2029\\uFFFC]"), " ")
                 .replace(Regex("\\s{2,}"), " ")
                 .trim()
                 .take(MAX_TEXT_LEN)
@@ -178,9 +178,12 @@ fun interface CommentListTransport {
 
 /** 按服务端实际覆盖区间补齐缺口，不假定固定 30s。 */
 object TimedCommentWindows {
+    /** 提前预取下一时间窗的余量（25s），减少切窗/弱网时弹幕迟到半路刷出。 */
+    const val PREFETCH_AHEAD_MS = 25_000L
+
     fun next(pages: List<DanmakuWindow>, position: Long, duration: Long): Long? {
         var cursor = ((position - 12_000).coerceAtLeast(0) / 30_000) * 30_000
-        val until = minOf(duration, position + 10_000)
+        val until = minOf(duration, position + PREFETCH_AHEAD_MS)
         val ranges = pages.map { it.startMs to it.nextMs }
         while (cursor < until) {
             val coveredUntil = ranges.filter { it.first <= cursor && it.second > cursor }

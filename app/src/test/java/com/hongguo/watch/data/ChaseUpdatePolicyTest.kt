@@ -25,7 +25,9 @@ class ChaseUpdatePolicyTest {
     fun progressLabelMatchesOfficialStyle() {
         assertEquals("7集/130集", ChaseUpdatePolicy.progressLabel(7, 130))
         assertEquals("全80集", ChaseUpdatePolicy.progressLabel(null, 80))
+        assertEquals("全80集", ChaseUpdatePolicy.progressLabel(0, 80))
         assertEquals("看到第3集", ChaseUpdatePolicy.progressLabel(3, 0))
+        assertEquals("看到第427集", ChaseUpdatePolicy.progressLabel(427, 25))
         assertEquals("", ChaseUpdatePolicy.progressLabel(null, 0))
     }
 

@@ -39,7 +39,10 @@ class DanmakuSession(
 
     fun bindEpisode(seriesId: String, episodeId: String, durationMs: Long) {
         val dur = durationMs.coerceIn(1_000L, 86_400_000L)
-        if (this.seriesId == seriesId && this.episodeId == episodeId && this.durationMs == dur) {
+        if (this.seriesId == seriesId && this.episodeId == episodeId) {
+            // 同一集片长从默认估算(90s)更新为播放器实测时长时，仅更新上限，
+            // 绝不清掉已拉取的窗口/正在进行的请求，避免开播后再重新拉导致弹幕半路刷出。
+            this.durationMs = dur
             return
         }
         clear()
@@ -75,14 +78,23 @@ class DanmakuSession(
         val now = System.currentTimeMillis()
         if (now - lastFetchErrorAt < 4_000L) return
         // MVP：按覆盖缺口拉窗；窗内 hasMore 翻页留稳健里程碑。首拉用空 cursor。
+        val requestSeries = seriesId
+        val requestEpisode = episodeId
+        val requestDuration = durationMs
         val requestCursor = ""
         fetchJob = scope.launch {
             try {
                 val window = withContext(Dispatchers.IO) {
-                    fetch(seriesId, episodeId, need, durationMs, requestCursor)
+                    fetch(requestSeries, requestEpisode, need, requestDuration, requestCursor)
                 }
                 mutex.withLock {
-                    if (!enabled || this@DanmakuSession.episodeId != episodeId) return@withLock
+                    if (
+                        !enabled ||
+                        this@DanmakuSession.seriesId != requestSeries ||
+                        this@DanmakuSession.episodeId != requestEpisode
+                    ) {
+                        return@withLock
+                    }
                     // 同起点覆盖：替换；否则追加
                     val idx = windows.indexOfFirst { it.startMs == window.startMs && it.nextMs == window.nextMs }
                     if (idx >= 0) windows[idx] = window else windows += window

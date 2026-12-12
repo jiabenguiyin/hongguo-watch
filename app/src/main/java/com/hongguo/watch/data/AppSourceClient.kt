@@ -421,27 +421,58 @@ class AppSourceClient(
                 }
             }
         }
-        if (!BookapiDirectoryDetailParser.needsFullDirectory(detail)) return detail
-
-        val directory = try {
-            RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(4)) {
-                fetchDetailFromBookapiDirectory(id, knownSeries = detail.series)
+        val resolved = if (!BookapiDirectoryDetailParser.needsFullDirectory(detail)) {
+            detail
+        } else {
+            val directory = try {
+                RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(4)) {
+                    fetchDetailFromBookapiDirectory(id, knownSeries = detail.series)
+                }
+            } catch (error: Exception) {
+                if (error is java.util.concurrent.CancellationException) throw error
+                PlayerDiagLog.w(
+                    "episode directory unavailable seriesId=$id " +
+                        "episodes=${detail.episodes.size} expected=${detail.series.episodeCount}",
+                )
+                null
             }
-        } catch (error: Exception) {
-            if (error is java.util.concurrent.CancellationException) throw error
-            PlayerDiagLog.w(
-                "episode directory unavailable seriesId=$id " +
-                    "episodes=${detail.episodes.size} expected=${detail.series.episodeCount}",
-            )
-            return detail
+            if (directory != null) {
+                val merged = BookapiDirectoryDetailParser.preferFullDirectory(detail, directory)
+                PlayerDiagLog.i(
+                    "episode directory check seriesId=$id primary=${detail.episodes.size} " +
+                        "first=${detail.episodes.firstOrNull()?.number} " +
+                        "directory=${directory.episodes.size} adopted=${merged !== detail}",
+                )
+                merged
+            } else {
+                detail
+            }
         }
-        val result = BookapiDirectoryDetailParser.preferFullDirectory(detail, directory)
-        PlayerDiagLog.i(
-            "episode directory check seriesId=$id primary=${detail.episodes.size} " +
-                "first=${detail.episodes.firstOrNull()?.number} " +
-                "directory=${directory.episodes.size} adopted=${result !== detail}",
+        return enrichRatingIfNeeded(resolved, id)
+    }
+
+    /**
+     * `video_detail/v1` 通常不带官方评分（`score` / `final_score_v2`），
+     * 用轻量 `multi-detail/v` 补齐评分与缺失次级信息；失败不阻塞详情展示。
+     */
+    private fun enrichRatingIfNeeded(detail: SeriesDetail, id: String): SeriesDetail {
+        if (detail.series.ratingText.isNotBlank()) return detail
+        val meta = try {
+            RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(2)) {
+                fetchBookapiMultiDetailMeta(id, registerCookies())
+            }
+        } catch (e: Exception) {
+            if (e is java.util.concurrent.CancellationException) throw e
+            null
+        } ?: return detail
+        val s = detail.series
+        val updated = s.copy(
+            ratingText = s.ratingText.ifBlank { meta.ratingText },
+            heatText = s.heatText.ifBlank { meta.heatText },
+            description = s.description.ifBlank { meta.description },
+            collectCount = if (s.collectCount > 0L) s.collectCount else meta.collectCount,
         )
-        return result
+        return if (updated == s) detail else detail.copy(series = updated)
     }
 
     /**
@@ -602,22 +633,26 @@ class AppSourceClient(
         cookies: Map<String, String>,
     ): BookapiDirectoryDetailParser.Meta? {
         var last: Exception? = null
+        val paths = listOf("/reading/bookapi/multi-detail/v", "/reading/bookapi/multi-detail/v1/")
         for (host in FEED_HOSTS) {
-            try {
-                val values = identityQuery().toMutableMap()
-                values["book_id"] = id
-                val signed = signer.sign(
-                    "https://$host/reading/bookapi/multi-detail/v1/",
-                    values,
-                )
-                val root = JSONObject(execute(signed, cookies))
-                if (root.optInt("code", -1) != 0) {
-                    throw IllegalStateException("multi-detail code=${root.optInt("code")}")
+            for (path in paths) {
+                try {
+                    val values = identityQuery().toMutableMap()
+                    values["book_id"] = id
+                    val signed = signer.sign(
+                        "https://$host$path",
+                        values,
+                    )
+                    val root = JSONObject(execute(signed, cookies))
+                    if (root.optInt("code", -1) != 0) {
+                        throw IllegalStateException("multi-detail code=${root.optInt("code")}")
+                    }
+                    return BookapiDirectoryDetailParser.parseMeta(root, id)
+                        ?: throw IllegalStateException("multi-detail 无匹配剧集")
+                } catch (e: Exception) {
+                    if (e is java.util.concurrent.CancellationException) throw e
+                    last = e
                 }
-                return BookapiDirectoryDetailParser.parseMeta(root, id)
-                    ?: throw IllegalStateException("multi-detail 无匹配剧集")
-            } catch (e: Exception) {
-                last = e
             }
         }
         if (last != null) {

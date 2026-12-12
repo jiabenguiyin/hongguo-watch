@@ -485,6 +485,52 @@ class RedfruitCloudLibraryTest {
         assertEquals(1, requests.size)
     }
 
+    @Test
+    fun deleteHistoryPostsOfficialReadHistoryUpdateBody() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(
+            requests,
+            responseBody = """{"code":0,"data":{"update_fail_datas":[]}}""",
+        )
+
+        cloud.deleteHistory(
+            credentials,
+            mapOf("7318247498772674083" to 1_792_500_000_000L),
+        )
+
+        assertEquals(1, requests.size)
+        val request = requests.single()
+        assertEquals("POST", request.method)
+        assertEquals("/reading/bookapi/read_history/update/v1/", request.url.encodedPath)
+        val body = JSONObject(request.bodyText())
+        val items = body.getJSONArray("update_datas")
+        assertEquals(1, items.length())
+        val entry = items.getJSONObject(0)
+        assertEquals(7318247498772674083L, entry.getLong("book_id"))
+        assertEquals(2, entry.getInt("book_type"))
+        assertTrue(entry.getBoolean("is_delete"))
+        assertEquals(0L, entry.getLong("read_timestamp_ms"))
+        assertEquals(1_792_500_000_000L, entry.getLong("update_timestamp_ms"))
+        assertTrue(request.header("x-ss-stub").orEmpty().isNotBlank())
+    }
+
+    @Test
+    fun deleteHistoryThrowsWhenServerReportsUpdateFailDatas() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(
+            requests,
+            responseBody = """{"code":0,"data":{"update_fail_datas":[{"book_id":7318247498772674083}]}}""",
+        )
+
+        val error = try {
+            cloud.deleteHistory(credentials, mapOf("7318247498772674083" to 1_792_500_000_000L))
+            null
+        } catch (caught: IOException) {
+            caught
+        }
+        assertTrue(error is RedfruitCloudException)
+    }
+
     private fun cloud(
         requests: MutableList<okhttp3.Request>,
         responseCode: Int = 200,

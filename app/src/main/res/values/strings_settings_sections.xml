@@ -4,6 +4,11 @@
     <string name="settings_section_playback">播放</string>
     <string name="settings_section_experimental">实验性</string>
     <string name="settings_section_danmaku">弹幕</string>
+    <string name="settings_danmaku_title">弹幕设置</string>
+    <string name="settings_danmaku_on">开启</string>
+    <string name="settings_danmaku_off">关闭</string>
+    <string name="settings_playback_proxy">播放代理</string>
+    <string name="settings_metasec_experimental">MetaSec 真签</string>
     <string name="settings_section_time">时间管理</string>
     <string name="settings_section_compatibility">播放兼容性</string>
     <string name="settings_section_storage">存储与记录</string>
@@ -14,6 +19,7 @@
     <string name="settings_episode_wheel">指纹滑动切集</string>
     <string name="settings_clear_watch_history">清空本机观看历史</string>
     <string name="settings_clear_watch_history_confirm">清空本机观看历史？</string>
+    <string name="settings_clear_watch_history_logged_in_message">仅清空手表本地历史，不会删除手机红果云端记录。</string>
     <string name="settings_clear_temporary_cache">清除临时缓存</string>
     <string name="about_title">关于</string>
     <string name="about_blurb">手表轻量客户端 · 免费软件</string>

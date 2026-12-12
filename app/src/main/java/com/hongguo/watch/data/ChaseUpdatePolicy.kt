@@ -22,14 +22,15 @@ object ChaseUpdatePolicy {
 
     /**
      * 官方收藏卡进度：`currentPlayIndex` / `episodeCnt` → `7集/130集`。
+     * 当上游总集数陈旧小于已看集数时，不展示倒挂的「427集/25集」，回退为「看到第427集」。
      */
     fun progressLabel(watchedEpisode: Int?, totalEpisodes: Int): String {
         val total = totalEpisodes.coerceAtLeast(0)
-        val watched = watchedEpisode?.coerceAtLeast(0)
+        val watched = watchedEpisode?.takeIf { it > 0 }
         return when {
-            total > 0 && watched != null -> "${watched}集/${total}集"
+            watched != null && total > 0 && watched <= total -> "${watched}集/${total}集"
+            watched != null -> "看到第${watched}集"
             total > 0 -> "全${total}集"
-            watched != null && watched > 0 -> "看到第${watched}集"
             else -> ""
         }
     }

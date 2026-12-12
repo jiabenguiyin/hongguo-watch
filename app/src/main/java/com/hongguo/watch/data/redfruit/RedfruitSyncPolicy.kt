@@ -5,7 +5,60 @@ import com.hongguo.watch.data.db.FavoriteEntity
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import kotlin.math.abs
 
+/**
+ * 本机删除单条观看历史时的云端水位：
+ * 只要云端未推进到更后集数（或同集更新时间戳），刷新时不再让已删条目复活。
+ */
+internal data class DismissedHistoryMark(
+    val episodeNumber: Int,
+    val updatedAt: Long,
+)
+
 internal object RedfruitSyncPolicy {
+    fun filterDismissedHistory(
+        remote: List<WatchHistoryEntity>,
+        dismissed: Map<String, DismissedHistoryMark>,
+        clearedAtMs: Long = 0L,
+        restoredIds: Set<String> = emptySet(),
+    ): List<WatchHistoryEntity> {
+        if (dismissed.isEmpty() && clearedAtMs <= 0L) return remote
+        return remote.filter { row ->
+            if (row.seriesId in restoredIds) return@filter true
+            val mark = dismissed[row.seriesId]
+            if (mark != null) {
+                hasAdvancedBeyond(row, mark)
+            } else if (clearedAtMs > 0L) {
+                row.updatedAt > clearedAtMs
+            } else {
+                true
+            }
+        }
+    }
+
+    /** 清理已不在云端或云端已有新观看进度的隐藏记录，避免标记无限累积。 */
+    fun pruneDismissedHistory(
+        remote: List<WatchHistoryEntity>,
+        dismissed: Map<String, DismissedHistoryMark>,
+    ): Map<String, DismissedHistoryMark> {
+        if (dismissed.isEmpty()) return emptyMap()
+        val remoteBySeries = latestBySeries(remote).associateBy { it.seriesId }
+        val kept = linkedMapOf<String, DismissedHistoryMark>()
+        for ((seriesId, mark) in dismissed) {
+            val remoteRow = remoteBySeries[seriesId] ?: continue
+            if (!hasAdvancedBeyond(remoteRow, mark)) {
+                kept[seriesId] = mark
+            }
+        }
+        return kept
+    }
+
+    private fun hasAdvancedBeyond(
+        remote: WatchHistoryEntity,
+        mark: DismissedHistoryMark,
+    ): Boolean =
+        remote.episodeNumber > mark.episodeNumber ||
+            (remote.episodeNumber == mark.episodeNumber && remote.updatedAt > mark.updatedAt)
+
     fun favoritesForLibrary(
         local: List<FavoriteEntity>,
         remote: List<FavoriteEntity>?,
@@ -41,9 +94,23 @@ internal object RedfruitSyncPolicy {
         local: List<WatchHistoryEntity>,
         remote: List<WatchHistoryEntity>,
         replaceLocal: Boolean = false,
-    ): List<WatchHistoryEntity> = latestBySeries(
-        if (replaceLocal) remote else local + remote,
-    )
+        preserveLocalIds: Set<String> = emptySet(),
+    ): List<WatchHistoryEntity> {
+        val localBySeries = local.associateBy { it.seriesId }
+        val candidates = if (replaceLocal) {
+            remote + local.filter { it.seriesId in preserveLocalIds }
+        } else {
+            local + remote
+        }
+        return latestBySeries(candidates).map { row ->
+            val fallbackCover = localBySeries[row.seriesId]?.cover.orEmpty()
+            if (row.cover.isBlank() && fallbackCover.isNotBlank()) {
+                row.copy(cover = fallbackCover)
+            } else {
+                row
+            }
+        }
+    }
 
     fun latestBySeries(rows: List<WatchHistoryEntity>): List<WatchHistoryEntity> =
         rows
@@ -87,11 +154,18 @@ internal object RedfruitSyncPolicy {
     fun progressToUpload(
         local: List<WatchHistoryEntity>,
         remote: List<WatchHistoryEntity>,
+        includeLocalOnly: Boolean = true,
+        pendingIds: Set<String> = emptySet(),
     ): List<WatchHistoryEntity> {
         val remoteBySeries = latestBySeries(remote).associateBy { it.seriesId }
         return local
             .filter { row ->
-                remoteBySeries[row.seriesId]?.let { compareProgress(row, it) > 0 } ?: true
+                val remoteRow = remoteBySeries[row.seriesId]
+                if (remoteRow != null) {
+                    compareProgress(row, remoteRow) > 0
+                } else {
+                    includeLocalOnly || row.seriesId in pendingIds
+                }
             }
             .sortedBy { it.updatedAt }
     }
@@ -99,9 +173,13 @@ internal object RedfruitSyncPolicy {
     fun favoritesToAdd(
         local: List<FavoriteEntity>,
         remote: List<FavoriteEntity>,
+        includeLocalOnly: Boolean = true,
+        pendingAddIds: Set<String> = emptySet(),
     ): List<FavoriteEntity> {
         val remoteIds = remote.mapTo(mutableSetOf()) { it.seriesId }
-        return local.filter { it.seriesId !in remoteIds }
+        return local.filter { fav ->
+            fav.seriesId !in remoteIds && (includeLocalOnly || fav.seriesId in pendingAddIds)
+        }
     }
 
     fun confirmsAtLeastAsNew(

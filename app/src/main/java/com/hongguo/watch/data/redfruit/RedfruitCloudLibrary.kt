@@ -441,6 +441,69 @@ internal class RedfruitCloudLibrary(
     }
 
     /**
+     * 删除红果云端观看历史。
+     * SoT：官方 DEX `VideoRecordImpl.deleteRemoteRecordAsync` / `doUploadVideoRecord` →
+     * `POST /reading/bookapi/read_history/update/v1/`（404/405 退 `/v`），
+     * `update_datas` 每条携带 `book_id`、`book_type=2`、`is_delete=true`、`update_timestamp_ms`，
+     * 按 50 条分批；响应 `data.update_fail_datas` 命中本次剧集时抛错。
+     */
+    suspend fun deleteHistory(
+        credentials: RedfruitCredentials,
+        seriesDeletes: Map<String, Long>,
+    ) {
+        require(seriesDeletes.isNotEmpty()) { "未选择要删除的观看历史" }
+        val normalized = seriesDeletes.entries.map { (id, deletedAtMs) ->
+            require(id.isSeriesId()) { "红果历史剧集编号无效" }
+            val bookIdLong = id.toLongOrNull()
+                ?: throw RedfruitCloudException("红果历史剧集编号超出范围")
+            Triple(id, bookIdLong, deletedAtMs.coerceAtLeast(1L))
+        }
+        for (chunk in normalized.chunked(HISTORY_UPDATE_BATCH_SIZE)) {
+            val updateDatas = JSONArray()
+            for ((_, bookIdLong, deletedAtMs) in chunk) {
+                updateDatas.put(
+                    JSONObject()
+                        .put("book_id", bookIdLong)
+                        .put("book_type", 2)
+                        .put("is_delete", true)
+                        .put("read_timestamp_ms", 0L)
+                        .put("update_timestamp_ms", deletedAtMs),
+                )
+            }
+            val body = JSONObject()
+                .put("update_datas", updateDatas)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+            val response = try {
+                request(
+                    credentials,
+                    HISTORY_UPDATE_PATH_V1,
+                    params = emptyMap(),
+                    body = body,
+                )
+            } catch (error: RedfruitCloudException) {
+                if (error.httpStatus != 404 && error.httpStatus != 405) throw error
+                request(
+                    credentials,
+                    HISTORY_UPDATE_PATH_V,
+                    params = emptyMap(),
+                    body = body,
+                )
+            }
+            val failed = response.optJSONObject("data")?.optJSONArray("update_fail_datas")
+            if (failed != null && failed.length() > 0) {
+                val sentIds = chunk.mapTo(mutableSetOf()) { it.first }
+                for (index in 0 until failed.length()) {
+                    val failId = failed.optJSONObject(index)?.validSeriesId("book_id_str", "book_id")
+                    if (failId != null && failId in sentIds) {
+                        throw RedfruitCloudException("红果云端未确认删除全部观看历史")
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * 分集评论点赞/取消。SoT：官方 7.4.9.32 DEX `UgcApi_novelCommentDigg` /
      * `DiggRequest` + 调用点 `z37.c0.t(NovelComment, isDigg)` →
      * `POST /reading/ugc/novel_comment/digg/v1/`（account host sinfonlinea）。
@@ -1073,6 +1136,9 @@ internal class RedfruitCloudLibrary(
         const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
         const val MAX_HISTORY_PAGES = 24
         const val HISTORY_PAGE_STRIDE = 500
+        const val HISTORY_UPDATE_BATCH_SIZE = 50
+        const val HISTORY_UPDATE_PATH_V1 = "/reading/bookapi/read_history/update/v1/"
+        const val HISTORY_UPDATE_PATH_V = "/reading/bookapi/read_history/update/v"
         const val PAGE_ROWS_LIMIT = 1000
         const val MAX_FAVORITE_ROWS = 12_000
         const val MAX_FAVORITE_DETAILS = 200

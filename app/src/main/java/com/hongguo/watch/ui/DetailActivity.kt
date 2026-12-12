@@ -5,12 +5,15 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -52,6 +55,7 @@ class DetailActivity : WatchDisplayActivity() {
     private val container get() = (application as HongguoWatchApp).container
     private val repo get() = container.repository
     private val videoCache get() = container.videoCache
+    private var compactDetail = false
 
     private var seriesId: String = ""
     private var seriesTitle: String = ""
@@ -86,6 +90,9 @@ class DetailActivity : WatchDisplayActivity() {
     private var reviewsLoading: Boolean = false
     private var reviewsLoadedOnce: Boolean = false
     private var reviewsSheetWasOpen: Boolean = false
+    private var reviewsTotalCount: Long = 0L
+    private var reviewsFromEpisodeFallback: Boolean = false
+    private var reviewsLoadedWithoutEpisodes: Boolean = false
     private var detailRatingText: String = ""
     private var detailHeatText: String = ""
     private val redfruitAccount get() = container.redfruitAccount
@@ -96,6 +103,8 @@ class DetailActivity : WatchDisplayActivity() {
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.detailRoot, topChrome = binding.detailToolbar)
+        compactDetail = WatchUi.useRoundLayout(this) || WatchUi.availableWidthDp(this) < 256
+        if (compactDetail) configureCompactDetail()
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
 
         seriesId = intent.getStringExtra(EXTRA_SERIES_ID).orEmpty()
@@ -115,7 +124,7 @@ class DetailActivity : WatchDisplayActivity() {
         collectCount = collectCountFromTags(incomingTags)
         binding.cover.contentDescription = getString(R.string.cover_preview_action)
         binding.cover.setOnClickListener { showCoverPreview() }
-        binding.synopsisExpandToggle.setOnClickListener { toggleSynopsisExpansion() }
+        binding.seriesIntro.setOnClickListener { toggleSynopsisExpansion() }
 
         binding.backButton.setOnClickListener {
             when {
@@ -129,6 +138,7 @@ class DetailActivity : WatchDisplayActivity() {
         binding.favoriteButton.setOnClickListener { toggleFavorite() }
         binding.reviewsAction.setOnClickListener { openReviewsSheet() }
         binding.reviewsAction.contentDescription = getString(R.string.cd_series_reviews)
+        binding.reviewsScrim.setOnClickListener { closeReviewsSheet() }
         binding.reviewsSheetClose.setOnClickListener { closeReviewsSheet() }
         binding.reviewsError.setOnClickListener { loadReviews(append = false, force = true) }
         binding.reviewImageClose.setOnClickListener { closeReviewImageViewer() }
@@ -196,6 +206,7 @@ class DetailActivity : WatchDisplayActivity() {
             onImageClick = ::openReviewImageViewer,
             onLikeClick = { comment -> toggleReviewDigg(comment, like = true) },
             onDislikeClick = { comment -> toggleReviewDigg(comment, like = false) },
+            onFooterRetry = { loadReviews(append = true) },
         )
         binding.reviewsList.layoutManager = LinearLayoutManager(this)
         binding.reviewsList.adapter = reviewAdapter
@@ -206,7 +217,7 @@ class DetailActivity : WatchDisplayActivity() {
                     if (dy <= 0 || !reviewsHasMore || reviewsLoading) return
                     val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
                     val last = lm.findLastVisibleItemPosition()
-                    if (last >= reviewAdapter.itemCount - 3) {
+                    if (last >= reviewAdapter.commentCount() - 3) {
                         loadReviews(append = true)
                     }
                 }
@@ -214,6 +225,65 @@ class DetailActivity : WatchDisplayActivity() {
         )
 
         loadDetail()
+    }
+
+    private fun configureCompactDetail() {
+        binding.toolbarClock.visibility = View.GONE
+        binding.backButton.layoutParams = LinearLayout.LayoutParams(WatchUi.dp(this, 36f), WatchUi.dp(this, 34f))
+        binding.detailScroll.layoutParams = (binding.detailScroll.layoutParams as LinearLayout.LayoutParams).apply {
+            topMargin = 0
+        }
+        binding.cover.layoutParams = LinearLayout.LayoutParams(WatchUi.dp(this, 32f), WatchUi.dp(this, 42f))
+        binding.detailHero.gravity = Gravity.CENTER_VERTICAL
+        binding.seriesTitle.textSize = 13f
+        binding.episodesMeta.apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+            textSize = 10f
+            val params = layoutParams as LinearLayout.LayoutParams
+            params.topMargin = WatchUi.dp(this@DetailActivity, 2f)
+            layoutParams = params
+        }
+
+        val content = binding.detailContent
+        content.setPadding(content.paddingLeft, 0, content.paddingRight, content.paddingBottom)
+        val actions = binding.detailActions
+        val primary = binding.playNowButton
+        actions.removeView(primary)
+        primary.setBackgroundResource(R.drawable.bg_detail_primary)
+        primary.maxLines = 1
+        primary.ellipsize = TextUtils.TruncateAt.END
+        val primaryParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, WatchUi.dp(this, 44f)).apply {
+            marginStart = WatchUi.dp(this@DetailActivity, 4f)
+            marginEnd = WatchUi.dp(this@DetailActivity, 4f)
+        }
+        primaryParams.topMargin = WatchUi.dp(this, 4f)
+        content.addView(primary, content.indexOfChild(binding.detailHero) + 1, primaryParams)
+        content.removeView(actions)
+        (actions.layoutParams as? LinearLayout.LayoutParams)?.let { params ->
+            params.marginStart = WatchUi.dp(this, 4f)
+            params.marginEnd = WatchUi.dp(this, 4f)
+            actions.layoutParams = params
+        }
+        content.addView(actions, content.indexOfChild(primary) + 1)
+        listOf(binding.cacheAction, binding.reviewsAction, binding.favoriteAction).forEachIndexed { index, action ->
+            action.minimumWidth = 0
+            action.setPadding(0, 0, 0, 0)
+            action.maxLines = 1
+            action.ellipsize = TextUtils.TruncateAt.END
+            action.setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.watch_meta))
+            action.layoutParams = LinearLayout.LayoutParams(0, WatchUi.dp(this, 44f), 1f).apply {
+                marginStart = if (index == 0) 0 else WatchUi.dp(this@DetailActivity, 4f)
+            }
+        }
+        // 元信息移到按钮下方，给窄屏首屏的剧名和播放按钮留足空间。
+        val summaryRows = listOf(binding.tagRow, binding.detailStats, binding.detailFavoriteCount)
+        var index = content.indexOfChild(actions) + 1
+        summaryRows.forEach { row ->
+            (row.parent as ViewGroup).removeView(row)
+            content.addView(row, index++)
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -277,10 +347,25 @@ class DetailActivity : WatchDisplayActivity() {
                 bindTags(tags)
                 bindHeatAndRating(tags)
                 episodes = detail.episodes
-                // 换剧后清剧评缓存，避免串页。
-                repo.clearSeriesReviewsFor(seriesId)
-                resetReviewsState()
-                binding.episodesLabel.text = getString(R.string.episodes_with_total, episodes.size)
+                // 若用户在剧集尚未加载完时抢先点开了剧评且结果为空，待拿到首集 ID 后再补一次兜底集评；
+                // 正常情况下不打断已打开的剧评。
+                val reopenReviewsForFallback =
+                    binding.reviewsSheet.visibility == View.VISIBLE &&
+                        reviewsLoadedWithoutEpisodes &&
+                        reviewAdapter.commentCount() == 0 &&
+                        episodes.isNotEmpty()
+                if (!reopenReviewsForFallback && binding.reviewsSheet.visibility != View.VISIBLE) {
+                    repo.clearSeriesReviewsFor(seriesId)
+                    resetReviewsState()
+                } else if (reopenReviewsForFallback) {
+                    repo.clearSeriesReviewsFor(seriesId)
+                    reviewsLoadedOnce = false
+                    loadReviews(append = false, force = true)
+                }
+                binding.episodesLabel.text = getString(
+                    if (compactDetail) R.string.detail_episodes_count_compact else R.string.episodes_with_total,
+                    episodes.size,
+                )
                 binding.episodesMeta.text = getString(
                     if (episodes.size >= 20) R.string.detail_meta_done else R.string.detail_meta_ongoing,
                     episodes.size.coerceAtLeast(episodeCount),
@@ -341,16 +426,25 @@ class DetailActivity : WatchDisplayActivity() {
         resumeEpisodeId = history?.episodeId
         resumePositionMs = repo.resumePositionMs(history)
         if (history != null && episodes.isNotEmpty()) {
-            binding.continueButton.visibility = View.VISIBLE
-            binding.continueButton.text = DetailResumePolicy.continueButtonText(
-                continueLabel = getString(R.string.continue_watch),
-                episodeNumber = history.episodeNumber,
-                percent = HistoryFilterPolicy.coverProgressPercent(
-                    history,
-                    ContentRepository.episodeTotal(episodeCount, episodes.size).takeIf { it > 0 },
-                ),
-                progressMeta = { ep, pct -> getString(R.string.progress_meta, ep, pct) },
-            )
+            if (compactDetail) {
+                val resumeEpisode = episodes.firstOrNull { it.id == history.episodeId }
+                binding.playNowButton.text = if (resumeEpisode != null && resumeEpisode.number > 0) {
+                    getString(R.string.detail_resume_episode, resumeEpisode.number)
+                } else {
+                    getString(R.string.play_now)
+                }
+            } else {
+                binding.continueButton.visibility = View.VISIBLE
+                binding.continueButton.text = DetailResumePolicy.continueButtonText(
+                    continueLabel = getString(R.string.continue_watch),
+                    episodeNumber = history.episodeNumber,
+                    percent = HistoryFilterPolicy.coverProgressPercent(
+                        history,
+                        ContentRepository.episodeTotal(episodeCount, episodes.size).takeIf { it > 0 },
+                    )?.takeIf { it > 0 },
+                    progressMeta = { ep, pct -> getString(R.string.progress_meta, ep, pct) },
+                )
+            }
             if (updateRange && episodePages.isNotEmpty()) {
                 selectedRangeIndex = EpisodeExpandPolicy.pageIndexForEpisode(
                     history.episodeNumber,
@@ -359,6 +453,7 @@ class DetailActivity : WatchDisplayActivity() {
                 if (episodesExpanded) renderEpisodeRanges()
             }
         } else {
+            binding.playNowButton.setText(R.string.play_now)
             binding.continueButton.visibility = View.GONE
             binding.continueButton.text = getString(R.string.continue_watch)
         }
@@ -803,7 +898,9 @@ class DetailActivity : WatchDisplayActivity() {
     }
 
     private fun renderSynopsis(value: String) {
-        synopsisText = value.trim()
+        val next = value.trim()
+        if (next == synopsisText && next.isNotBlank()) return
+        synopsisText = next
         synopsisExpanded = false
         synopsisExpandable = false
         binding.seriesIntro.maxLines = SYNOPSIS_COLLAPSED_LINES
@@ -814,41 +911,47 @@ class DetailActivity : WatchDisplayActivity() {
             getString(R.string.synopsis_label, synopsisText)
         }
         binding.seriesIntro.visibility = if (synopsisText.isBlank()) View.GONE else View.VISIBLE
-        binding.synopsisExpandToggle.visibility = View.GONE
-        binding.synopsisExpandToggle.setText(R.string.synopsis_expand)
+        binding.seriesIntro.isClickable = synopsisText.isNotBlank()
         if (synopsisText.isNotBlank()) {
             binding.seriesIntro.post { updateSynopsisExpansionControl() }
         }
     }
 
     private fun toggleSynopsisExpansion() {
+        if (synopsisText.isBlank()) return
+        if (synopsisExpanded) {
+            synopsisExpanded = false
+            binding.seriesIntro.maxLines = SYNOPSIS_COLLAPSED_LINES
+            binding.seriesIntro.ellipsize = android.text.TextUtils.TruncateAt.END
+            binding.seriesIntro.contentDescription = getString(R.string.synopsis_expand)
+            binding.seriesIntro.post { updateSynopsisExpansionControl() }
+            return
+        }
+        updateSynopsisExpansionControl()
         if (!synopsisExpandable) return
-        synopsisExpanded = !synopsisExpanded
-        binding.seriesIntro.maxLines =
-            if (synopsisExpanded) Integer.MAX_VALUE else SYNOPSIS_COLLAPSED_LINES
-        binding.seriesIntro.ellipsize =
-            if (synopsisExpanded) null else android.text.TextUtils.TruncateAt.END
-        binding.synopsisExpandToggle.setText(
-            if (synopsisExpanded) R.string.synopsis_collapse else R.string.synopsis_expand,
-        )
-        binding.synopsisExpandToggle.contentDescription = getString(
-            if (synopsisExpanded) R.string.synopsis_collapse else R.string.synopsis_expand,
-        )
-        binding.synopsisExpandToggle.visibility = View.VISIBLE
-        if (!synopsisExpanded) binding.seriesIntro.post { updateSynopsisExpansionControl() }
+        synopsisExpanded = true
+        binding.seriesIntro.maxLines = Integer.MAX_VALUE
+        binding.seriesIntro.ellipsize = null
+        binding.seriesIntro.contentDescription = getString(R.string.synopsis_collapse)
     }
 
     private fun updateSynopsisExpansionControl() {
         if (synopsisExpanded) {
-            binding.synopsisExpandToggle.visibility = View.VISIBLE
+            binding.seriesIntro.contentDescription = getString(R.string.synopsis_collapse)
             return
         }
         val layout = binding.seriesIntro.layout
-        val lastLine = (layout?.lineCount ?: 0) - 1
-        synopsisExpandable = lastLine >= SYNOPSIS_COLLAPSED_LINES - 1 &&
-            layout?.getEllipsisCount(lastLine)?.let { it > 0 } == true
-        binding.synopsisExpandToggle.visibility =
-            if (synopsisExpandable) View.VISIBLE else View.GONE
+        val lineCount = layout?.lineCount ?: 0
+        val lastLine = lineCount - 1
+        synopsisExpandable = lineCount > SYNOPSIS_COLLAPSED_LINES || (
+            lastLine >= SYNOPSIS_COLLAPSED_LINES - 1 &&
+                layout?.getEllipsisCount(lastLine)?.let { it > 0 } == true
+            )
+        binding.seriesIntro.contentDescription = if (synopsisExpandable) {
+            getString(R.string.synopsis_expand)
+        } else {
+            null
+        }
     }
 
     private fun showCoverPreview() {
@@ -919,15 +1022,18 @@ class DetailActivity : WatchDisplayActivity() {
         display.forEachIndexed { index, label ->
             val chip = TextView(this).apply {
                 text = label
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                 setTextColor(ContextCompat.getColor(this@DetailActivity, R.color.accent))
                 background = ContextCompat.getDrawable(this@DetailActivity, R.drawable.bg_detail_tag)
                 setPadding(padH, padV, padH, padV)
                 includeFontPadding = false
             }
-            val lp = android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                if (compactDetail) 1f else 0f,
             )
             if (index > 0) lp.marginStart = gap
             binding.tagRow.addView(chip, lp)
@@ -971,7 +1077,9 @@ class DetailActivity : WatchDisplayActivity() {
             return
         }
         closeReviewImageViewer(restoreSheet = false)
+        updateReviewsSheetHeight()
         reviewsSheetWasOpen = true
+        binding.reviewsScrim.visibility = View.VISIBLE
         binding.reviewsSheet.visibility = View.VISIBLE
         if (!reviewsLoadedOnce) {
             loadReviews(append = false)
@@ -980,10 +1088,41 @@ class DetailActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun updateReviewsSheetHeight() {
+        val viewportH = binding.detailRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val isLandscape =
+            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val targetH = CommentUiFormat.sheetListHeightPx(
+            viewportHeightPx = viewportH,
+            isLandscape = isLandscape,
+            density = resources.displayMetrics.density,
+        )
+        val lp = binding.reviewsListContainer.layoutParams
+        if (lp != null && lp.height != targetH) {
+            lp.height = targetH
+            binding.reviewsListContainer.layoutParams = lp
+        }
+    }
+
+    private fun updateReviewsSheetTitle() {
+        val countLabel = CommentUiFormat.formatCount(reviewsTotalCount)
+        binding.reviewsSheetTitle.text = when {
+            reviewsFromEpisodeFallback && countLabel.isNotEmpty() ->
+                getString(R.string.series_reviews_fallback_with_count, countLabel)
+            reviewsFromEpisodeFallback ->
+                getString(R.string.series_reviews_fallback)
+            countLabel.isNotEmpty() ->
+                getString(R.string.series_reviews_with_count, countLabel)
+            else ->
+                getString(R.string.series_reviews)
+        }
+    }
+
     private fun closeReviewsSheet() {
         closeReviewImageViewer(restoreSheet = false)
         reviewsSheetWasOpen = false
         binding.reviewsSheet.visibility = View.GONE
+        binding.reviewsScrim.visibility = View.GONE
     }
 
     private fun resetReviewsState() {
@@ -993,6 +1132,10 @@ class DetailActivity : WatchDisplayActivity() {
         reviewsHasMore = false
         reviewsLoading = false
         reviewsLoadedOnce = false
+        reviewsTotalCount = 0L
+        reviewsFromEpisodeFallback = false
+        reviewsLoadedWithoutEpisodes = false
+        updateReviewsSheetTitle()
         reviewAdapter.clear()
         binding.reviewsList.scrollToPosition(0)
         closeReviewsSheet()
@@ -1000,47 +1143,46 @@ class DetailActivity : WatchDisplayActivity() {
 
     /** 剧评附图全屏：盖住 sheet；关闭后若仍在剧评流程则恢复 sheet。 */
     private fun openReviewImageViewer(image: com.hongguo.watch.upstream.EpisodeCommentImage) {
-        val full =
-            CoverUrls.normalize(image.fullUrl)
-                .ifBlank { CoverUrls.normalize(image.thumbUrl) }
-                .ifBlank { null }
-        val thumb = CoverUrls.normalize(image.thumbUrl).ifBlank { null }
+        val candidates = CoverUrls.candidates(image.fullUrl, image.thumbUrl)
         reviewsSheetWasOpen = binding.reviewsSheet.visibility == View.VISIBLE || reviewsSheetWasOpen
         binding.reviewsSheet.visibility = View.GONE
+        binding.reviewsScrim.visibility = View.GONE
         binding.reviewImageViewer.visibility = View.VISIBLE
         binding.reviewImageViewer.bringToFront()
         binding.reviewImageViewer.elevation = 48f
         binding.reviewImageError.visibility = View.GONE
         binding.reviewImageLoading.visibility = View.VISIBLE
         binding.reviewImageFull.setImageDrawable(null)
-        val primary = full ?: thumb
-        if (primary == null) {
+        if (candidates.isEmpty()) {
             binding.reviewImageLoading.visibility = View.GONE
             binding.reviewImageError.visibility = View.VISIBLE
             return
         }
-        binding.reviewImageFull.load(primary) {
+        loadReviewFullImage(candidates, 0)
+    }
+
+    private fun loadReviewFullImage(candidates: List<String>, index: Int) {
+        val url = candidates.getOrNull(index)
+        if (url == null) {
+            binding.reviewImageLoading.visibility = View.GONE
+            binding.reviewImageError.visibility = View.VISIBLE
+            return
+        }
+        binding.reviewImageFull.load(url) {
             crossfade(false)
             listener(
                 onSuccess = { _, _ ->
                     binding.reviewImageLoading.visibility = View.GONE
                     binding.reviewImageError.visibility = View.GONE
                 },
-                onError = { _, _ ->
-                    if (thumb != null && thumb != primary) {
-                        binding.reviewImageFull.load(thumb) {
-                            crossfade(false)
-                            listener(
-                                onSuccess = { _, _ ->
-                                    binding.reviewImageLoading.visibility = View.GONE
-                                    binding.reviewImageError.visibility = View.GONE
-                                },
-                                onError = { _, _ ->
-                                    binding.reviewImageLoading.visibility = View.GONE
-                                    binding.reviewImageError.visibility = View.VISIBLE
-                                },
-                            )
-                        }
+                onError = { _, result ->
+                    android.util.Log.w(
+                        "CommentImage",
+                        "review full failed [$index/${candidates.size}] host=${runCatching { java.net.URI(url).host }.getOrNull()} " +
+                            "path=${runCatching { java.net.URI(url).path }.getOrNull()} err=${result.throwable}",
+                    )
+                    if (index + 1 < candidates.size) {
+                        loadReviewFullImage(candidates, index + 1)
                     } else {
                         binding.reviewImageLoading.visibility = View.GONE
                         binding.reviewImageError.visibility = View.VISIBLE
@@ -1057,6 +1199,7 @@ class DetailActivity : WatchDisplayActivity() {
         binding.reviewImageError.visibility = View.GONE
         binding.reviewImageFull.setImageDrawable(null)
         if (restoreSheet && reviewsSheetWasOpen) {
+            binding.reviewsScrim.visibility = View.VISIBLE
             binding.reviewsSheet.visibility = View.VISIBLE
         }
     }
@@ -1067,6 +1210,8 @@ class DetailActivity : WatchDisplayActivity() {
 
     /**
      * @param like true=点赞/取消赞；false=点踩（已赞则先取消赞，并切换本地踩态）。
+     * 采用乐观更新：点击瞬间反馈图标与计数，接口失败再回滚。
+     * 兜底展示分集评论（fromEpisodeFallback=true）时走 agreeVideoComment，避免 comment_type 不匹配。
      */
     private fun toggleReviewDigg(comment: com.hongguo.watch.upstream.EpisodeComment, like: Boolean) {
         if (!redfruitAccount.hasCloudSession()) {
@@ -1076,51 +1221,39 @@ class DetailActivity : WatchDisplayActivity() {
         if (seriesId.isBlank() || comment.id.isBlank()) return
         if (!reviewDiggInFlight.add(comment.id)) return
         val snapshot = reviewAdapter.find(comment.id) ?: comment
+        val transition = CommentUiFormat.computeDiggTransition(snapshot, like)
+        val useVideoCommentApi = reviewsFromEpisodeFallback
+        val fallbackEpisodeId = episodes.firstOrNull()?.id.orEmpty()
+        // 乐观立即反馈
+        reviewAdapter.patch(snapshot.id) { transition.optimisticRow }
+        val remoteAgree = transition.remoteAgree
+        if (remoteAgree == null) {
+            reviewDiggInFlight.remove(comment.id)
+            return
+        }
         lifecycleScope.launch {
             try {
-                if (like) {
-                    val nextDigged = !snapshot.userDigged
-                    redfruitAccount.agreePlayletComment(
+                if (useVideoCommentApi) {
+                    redfruitAccount.agreeVideoComment(
                         commentId = snapshot.id,
-                        agree = nextDigged,
+                        agree = remoteAgree,
                     )
-                    reviewDiggOverrides[snapshot.id] = nextDigged
-                    repo.clearSeriesReviewsFor(seriesId)
-                    reviewAdapter.patch(snapshot.id) { row ->
-                        val count =
-                            when {
-                                nextDigged && !row.userDigged -> row.diggCount + 1
-                                !nextDigged && row.userDigged -> (row.diggCount - 1).coerceAtLeast(0)
-                                else -> row.diggCount
-                            }
-                        row.copy(
-                            userDigged = nextDigged,
-                            userDisliked = if (nextDigged) false else row.userDisliked,
-                            diggCount = count,
-                        )
+                    if (fallbackEpisodeId.isNotBlank()) {
+                        repo.clearEpisodeCommentsFor(seriesId, fallbackEpisodeId)
                     }
                 } else {
-                    if (snapshot.userDigged) {
-                        redfruitAccount.agreePlayletComment(
-                            commentId = snapshot.id,
-                            agree = false,
-                        )
-                        reviewDiggOverrides[snapshot.id] = false
-                        repo.clearSeriesReviewsFor(seriesId)
-                    }
-                    reviewAdapter.patch(snapshot.id) { row ->
-                        val undigged = row.userDigged
-                        row.copy(
-                            userDigged = false,
-                            userDisliked = !row.userDisliked,
-                            diggCount =
-                                if (undigged) (row.diggCount - 1).coerceAtLeast(0) else row.diggCount,
-                        )
-                    }
+                    redfruitAccount.agreePlayletComment(
+                        commentId = snapshot.id,
+                        agree = remoteAgree,
+                    )
                 }
+                reviewDiggOverrides[snapshot.id] = remoteAgree
+                repo.clearSeriesReviewsFor(seriesId)
             } catch (error: Exception) {
+                // 回滚到请求前快照
+                reviewAdapter.patch(snapshot.id) { snapshot }
                 com.hongguo.watch.player.PlayerDiagLog.e(
-                    "review digg failed id=${snapshot.id} book=$seriesId like=$like",
+                    "review digg failed id=${snapshot.id} book=$seriesId like=$like fallback=$useVideoCommentApi",
                     error,
                 )
                 Toast.makeText(this@DetailActivity, R.string.comment_digg_failed, Toast.LENGTH_SHORT)
@@ -1143,6 +1276,8 @@ class DetailActivity : WatchDisplayActivity() {
             binding.reviewsEmpty.visibility = View.GONE
             binding.reviewsError.visibility = View.GONE
             if (force) reviewAdapter.clear()
+        } else {
+            reviewAdapter.setFooterState(EpisodeCommentAdapter.FooterState.LOADING)
         }
         val fallbackEpisode = episodes.firstOrNull()?.id.orEmpty()
         reviewsJob?.cancel()
@@ -1153,7 +1288,16 @@ class DetailActivity : WatchDisplayActivity() {
                     cursor = cursor,
                     fallbackEpisodeId = if (append) "" else fallbackEpisode,
                 )
-                if (!append) reviewAdapter.clear()
+                if (!append) {
+                    reviewAdapter.clear()
+                    reviewsTotalCount = page.total
+                    reviewsFromEpisodeFallback = page.fromEpisodeFallback
+                    reviewsLoadedWithoutEpisodes = fallbackEpisode.isBlank()
+                    updateReviewsSheetTitle()
+                } else if (page.total > reviewsTotalCount) {
+                    reviewsTotalCount = page.total
+                    updateReviewsSheetTitle()
+                }
                 reviewsNextCursor = page.nextCursor
                 reviewsHasMore = page.hasMore
                 reviewsLoadedOnce = true
@@ -1162,10 +1306,21 @@ class DetailActivity : WatchDisplayActivity() {
                     append = append,
                     diggOverrides = reviewDiggOverrides,
                 )
+                reviewAdapter.setFooterState(
+                    if (reviewsHasMore) {
+                        EpisodeCommentAdapter.FooterState.HIDDEN
+                    } else if (reviewAdapter.commentCount() > 0) {
+                        EpisodeCommentAdapter.FooterState.END
+                    } else {
+                        EpisodeCommentAdapter.FooterState.HIDDEN
+                    },
+                )
                 showReviewsContentState()
             } catch (_: Exception) {
-                if (!append && reviewAdapter.itemCount == 0) {
+                if (!append && reviewAdapter.commentCount() == 0) {
                     showReviewsError()
+                } else if (append) {
+                    reviewAdapter.setFooterState(EpisodeCommentAdapter.FooterState.ERROR)
                 }
             } finally {
                 reviewsLoading = false
@@ -1177,7 +1332,7 @@ class DetailActivity : WatchDisplayActivity() {
     private fun showReviewsContentState() {
         binding.reviewsLoading.visibility = View.GONE
         binding.reviewsError.visibility = View.GONE
-        if (reviewAdapter.itemCount == 0) {
+        if (reviewAdapter.commentCount() == 0) {
             binding.reviewsEmpty.visibility = View.VISIBLE
             binding.reviewsList.visibility = View.INVISIBLE
         } else {
@@ -1220,9 +1375,9 @@ class DetailActivity : WatchDisplayActivity() {
         binding.favoriteButton.setImageResource(
             if (favorited) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
         )
-        // 有数必显：未收藏「199万收藏」/ 已收藏「已收藏·199万」；无数才退回「收藏」/「已收藏」。
         val countLabel = ChaseUpdatePolicy.formatCollectCount(collectCount)
         binding.favoriteAction.text = when {
+            compactDetail -> getString(if (favorited) R.string.favorite_added else R.string.favorite)
             countLabel.isNotEmpty() && favorited ->
                 getString(R.string.favorite_added_with_count, countLabel)
             countLabel.isNotEmpty() -> getString(R.string.favorite_with_count, countLabel)
@@ -1236,6 +1391,11 @@ class DetailActivity : WatchDisplayActivity() {
             ),
         )
         binding.favoriteAction.contentDescription = binding.favoriteAction.text
+        binding.detailFavoriteCount.visibility =
+            if (compactDetail && countLabel.isNotEmpty()) View.VISIBLE else View.GONE
+        if (compactDetail && countLabel.isNotEmpty()) {
+            binding.detailFavoriteCount.text = getString(R.string.favorite_with_count, countLabel)
+        }
     }
 
     private fun collectCountFromTags(tags: List<String>): Long {

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_episode_compact">第 %1$d 集</string>
+    <string name="player_more_danmaku_active">弹幕设置 · 开</string>
+    <string name="player_more_danmaku_inactive">弹幕设置 · 关</string>
+    <string name="player_more_danmaku_compact_active">弹幕 · 开</string>
+    <string name="player_more_danmaku_compact_inactive">弹幕 · 关</string>
+    <string name="player_more_close">关闭更多选项</string>
+
+    <style name="PlayerMenuAction">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minHeight">38dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:paddingLeft">4dp</item>
+        <item name="android:paddingRight">4dp</item>
+        <item name="android:paddingTop">6dp</item>
+        <item name="android:paddingBottom">6dp</item>
+        <item name="android:background">@drawable/bg_player_menu_action</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">@dimen/watch_meta</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <style name="PlayerMenuRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:baselineAligned">false</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+</resources>

@@ -1,0 +1,8 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:gravity="bottom|center_horizontal" android:height="2dp" android:width="16dp">
+        <shape>
+            <solid android:color="@color/accent" />
+            <corners android:radius="1dp" />
+        </shape>
+    </item>
+</layer-list>

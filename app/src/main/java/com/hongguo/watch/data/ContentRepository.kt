@@ -26,6 +26,8 @@ class ContentRepository internal constructor(
     private val settings: SettingsStore,
     private val onProgressSaved: (WatchHistoryEntity, Int, Boolean) -> Unit = { _, _, _ -> },
     private val onFavoriteChanged: (FavoriteEntity, Boolean) -> Unit = { _, _ -> },
+    private val onHistoryDeleted: (String, WatchHistoryEntity?) -> Unit = { _, _ -> },
+    private val onHistoryCleared: (List<WatchHistoryEntity>) -> Unit = {},
 ) {
     suspend fun search(query: String, page: Int = 1): SearchPage = withContext(Dispatchers.IO) {
         appSource.search(query, page)
@@ -361,9 +363,21 @@ class ContentRepository internal constructor(
         return position
     }
 
-    suspend fun clearHistory() = currentLibrary().clearHistory()
+    suspend fun clearHistory() {
+        val library = currentLibrary()
+        val existing = library.history.allForSync()
+        library.clearHistory()
+        onHistoryCleared(existing)
+    }
 
-    suspend fun deleteHistory(seriesId: String) = currentLibrary().deleteHistory(seriesId)
+    suspend fun deleteHistory(seriesId: String) {
+        val id = seriesId.trim()
+        if (id.isEmpty()) return
+        val library = currentLibrary()
+        val existing = library.history.find(id)
+        library.deleteHistory(id)
+        onHistoryDeleted(id, existing)
+    }
 
     suspend fun favorites(): List<FavoriteEntity> = currentLibrary().favorites.list()
 

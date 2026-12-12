@@ -144,6 +144,129 @@ class RedfruitSyncPolicyTest {
         assertFalse(RedfruitSyncPolicy.confirmsAtLeastAsNew(local, null))
     }
 
+    @Test
+    fun cloudHistoryRefreshRemovesCloudDeletedItemsButPreservesPendingWatchProgressAndCovers() {
+        val local = listOf(
+            history("deleted-on-phone", updatedAt = 500, episodeNumber = 12),
+            history("pending-watch", updatedAt = 600, episodeNumber = 3),
+            history("shared", updatedAt = 400, episodeNumber = 10).copy(cover = "https://img/local.jpg"),
+        )
+        val remote = listOf(
+            history("shared", updatedAt = 450, episodeNumber = 11).copy(cover = ""),
+            history("cloud-only", updatedAt = 700, episodeNumber = 5),
+        )
+
+        val merged = RedfruitSyncPolicy.mergedHistory(
+            local = local,
+            remote = remote,
+            replaceLocal = true,
+            preserveLocalIds = setOf("pending-watch"),
+        )
+        assertEquals(
+            setOf("pending-watch", "shared", "cloud-only"),
+            merged.map { it.seriesId }.toSet(),
+        )
+        assertEquals(
+            "https://img/local.jpg",
+            merged.first { it.seriesId == "shared" }.cover,
+        )
+    }
+
+    @Test
+    fun routineSyncDoesNotReuploadCloudDeletedHistoryOrFavorites() {
+        val localHistory = listOf(
+            history("deleted-on-phone", updatedAt = 500, episodeNumber = 12),
+            history("pending-watch", updatedAt = 600, episodeNumber = 3),
+            history("further-on-watch", updatedAt = 700, episodeNumber = 20),
+            history("behind-on-watch", updatedAt = 800, episodeNumber = 5),
+        )
+        val remoteHistory = listOf(
+            history("further-on-watch", updatedAt = 650, episodeNumber = 18),
+            history("behind-on-watch", updatedAt = 600, episodeNumber = 10),
+        )
+
+        assertEquals(
+            listOf("pending-watch", "further-on-watch"),
+            RedfruitSyncPolicy.progressToUpload(
+                local = localHistory,
+                remote = remoteHistory,
+                includeLocalOnly = false,
+                pendingIds = setOf("pending-watch"),
+            ).map { it.seriesId },
+        )
+
+        val localFavorites = listOf(
+            favorite("deleted-on-phone"),
+            favorite("pending-add"),
+            favorite("shared"),
+        )
+        val remoteFavorites = listOf(favorite("shared"))
+
+        assertEquals(
+            listOf("pending-add"),
+            RedfruitSyncPolicy.favoritesToAdd(
+                local = localFavorites,
+                remote = remoteFavorites,
+                includeLocalOnly = false,
+                pendingAddIds = setOf("pending-add"),
+            ).map { it.seriesId },
+        )
+    }
+
+    @Test
+    fun dismissedHistoryStaysHiddenUntilCloudAdvancesOrWatchReplays() {
+        val remote = listOf(
+            history("still-same", updatedAt = 500, episodeNumber = 12),
+            history("advanced-ep", updatedAt = 400, episodeNumber = 13),
+            history("advanced-time", updatedAt = 600, episodeNumber = 12),
+            history("rewatched-on-watch", updatedAt = 500, episodeNumber = 12),
+            history("untouched", updatedAt = 500, episodeNumber = 5),
+        )
+        val dismissed = mapOf(
+            "still-same" to DismissedHistoryMark(episodeNumber = 12, updatedAt = 500),
+            "advanced-ep" to DismissedHistoryMark(episodeNumber = 12, updatedAt = 500),
+            "advanced-time" to DismissedHistoryMark(episodeNumber = 12, updatedAt = 500),
+            "rewatched-on-watch" to DismissedHistoryMark(episodeNumber = 12, updatedAt = 500),
+        )
+
+        val visible = RedfruitSyncPolicy.filterDismissedHistory(
+            remote = remote,
+            dismissed = dismissed,
+            restoredIds = setOf("rewatched-on-watch"),
+        )
+
+        assertEquals(
+            listOf("advanced-ep", "advanced-time", "rewatched-on-watch", "untouched"),
+            visible.map { it.seriesId },
+        )
+        assertEquals(
+            setOf("still-same", "rewatched-on-watch"),
+            RedfruitSyncPolicy.pruneDismissedHistory(remote, dismissed).keys,
+        )
+    }
+
+    @Test
+    fun clearedHistoryWatermarkHidesOlderCloudRowsButAllowsNewActivity() {
+        val remote = listOf(
+            history("old-before-clear", updatedAt = 1_000, episodeNumber = 20),
+            history("at-clear-time", updatedAt = 2_000, episodeNumber = 8),
+            history("watched-after-clear", updatedAt = 2_001, episodeNumber = 3),
+            history("replayed-on-watch", updatedAt = 1_500, episodeNumber = 5),
+        )
+
+        val visible = RedfruitSyncPolicy.filterDismissedHistory(
+            remote = remote,
+            dismissed = emptyMap(),
+            clearedAtMs = 2_000L,
+            restoredIds = setOf("replayed-on-watch"),
+        )
+
+        assertEquals(
+            listOf("watched-after-clear", "replayed-on-watch"),
+            visible.map { it.seriesId },
+        )
+    }
+
     private fun history(
         seriesId: String,
         updatedAt: Long,

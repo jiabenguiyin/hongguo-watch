@@ -7,6 +7,17 @@
     <string name="mine_account_signed_out">登录后查看云端历史和收藏</string>
     <string name="mine_account_signed_in">已登录 %1$s · 云端收藏 %2$d · 历史 %3$d</string>
     <string name="mine_account_loading">正在读取账号信息…</string>
+    <string name="mine_account_syncing">正在同步…</string>
+    <string name="mine_account_sync_failed">同步失败，点此查看</string>
+    <string name="mine_account_compact_sign_in">登录同步历史收藏</string>
+    <string name="mine_account_compact_connected">云端收藏与历史</string>
+    <string name="mine_account_compact_syncing">正在同步</string>
+    <string name="mine_account_compact_failed">同步失败</string>
+    <string name="mine_account_compact_auto_sync">云端同步已开</string>
+    <string name="mine_account_compact_loading">读取账号</string>
+    <string name="mine_resume">继续观看</string>
+    <string name="mine_resume_episode_progress">第 %1$d 集 · %2$d%%</string>
+    <string name="mine_resume_play_mark" translatable="false">▶</string>
     <string name="mine_favorites">我的收藏</string>
     <string name="mine_history">观看历史</string>
     <string name="mine_offline">离线缓存</string>

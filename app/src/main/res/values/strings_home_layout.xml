@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_options">库操作</string>
+    <string name="library_select_section">切换库分类</string>
+    <string name="library_switch_section">%1$s，点击切换库分类</string>
+    <string name="history_compact_empty">暂无观看历史</string>
+    <string name="favorites_compact_empty">暂无收藏</string>
+    <string name="history_compact_progress">第 %1$d 集 · %2$s</string>
+    <string name="history_compact_episode">第 %1$d 集</string>
+</resources>

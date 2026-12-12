@@ -195,6 +195,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var cover = ""
     private var source = SeriesSource.APP
     private var offlineOnly = false
+    private var compactPlayerControls = false
     private var episodeIds: List<String> = emptyList()
     private var episodeNumbers: List<Int> = emptyList()
     private var episodeIndex = 0
@@ -693,6 +694,19 @@ class PlayerActivity : WatchDisplayActivity() {
             if (locked) return@setOnClickListener
             openMoreSheet()
         }
+        binding.moreCloseButton.setOnClickListener { closeSheets() }
+        binding.moreQualityButton.setOnClickListener { openQualitySheet() }
+        binding.moreCommentsButton.setOnClickListener { openCommentsSheet() }
+        binding.moreSpeedButton.setOnClickListener { openSpeedSheet() }
+        binding.moreRotateButton.setOnClickListener {
+            closeSheets()
+            rotatePlayer()
+        }
+        binding.morePreviousButton.setOnClickListener {
+            closeSheets()
+            switchEpisode(episodeIndex - 1)
+        }
+        binding.moreLockButton.setOnClickListener { setLocked(true) }
         binding.moreAspectRow.setOnClickListener {
             if (locked) return@setOnClickListener
             openAspectSheet()
@@ -716,12 +730,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.danmakuSpeedNormal.setOnClickListener { updateDanmakuSpeedInPlayer("normal") }
         binding.danmakuSpeedFast.setOnClickListener { updateDanmakuSpeedInPlayer("fast") }
         binding.danmakuMergeRow.setOnClickListener { toggleDanmakuMergeInPlayer() }
-        binding.rotateButton.setOnClickListener {
-            if (locked) return@setOnClickListener
-            landscapePreferred = !landscapePreferred
-            applyRequestedOrientation(announce = true)
-            scheduleHideControls()
-        }
+        binding.rotateButton.setOnClickListener { rotatePlayer() }
         binding.prevButton.setOnClickListener {
             switchEpisode(episodeIndex - 1)
             scheduleHideControls()
@@ -908,6 +917,17 @@ class PlayerActivity : WatchDisplayActivity() {
         val sidePad = safe?.let { maxOf(it.left, it.right) } ?: preferred.horizontal
         val topSafe = safe?.top ?: preferred.top
         val bottomSafe = safe?.bottom ?: preferred.vertical
+        // 方形或圆角矩形屏保留老布局的直达入口，只有圆屏用精简控件。
+        compactPlayerControls = round
+        val quickActionsVisible = if (compactPlayerControls) View.GONE else View.VISIBLE
+        binding.qualityButton.visibility = quickActionsVisible
+        binding.danmakuButton.visibility = quickActionsVisible
+        binding.commentsButton.visibility = if (offlineOnly) View.GONE else quickActionsVisible
+        binding.rotateButton.visibility = quickActionsVisible
+        binding.prevButton.visibility = quickActionsVisible
+        binding.lockButton.visibility = quickActionsVisible
+        binding.speedButton.visibility = quickActionsVisible
+        refreshMoreActionVisibility()
         // 横屏底栏左右：清圆角即可，勿把角弧全量内收（0.5.6 过大留白）
         val landscape = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE || landscapePreferred
@@ -945,8 +965,27 @@ class PlayerActivity : WatchDisplayActivity() {
         applyBottomRoundControlsFit(bottomSidePad)
         val timeRow = binding.timeCurrent.parent as? android.view.View
         timeRow?.setPadding(sidePad, timeRow.paddingTop, sidePad, timeRow.paddingBottom)
-        binding.seekBar.setPadding(sidePad, binding.seekBar.paddingTop, sidePad, binding.seekBar.paddingBottom)
         binding.playerNotice.setPadding(sidePad, binding.playerNotice.paddingTop, sidePad, binding.playerNotice.paddingBottom)
+        (binding.moreSheet.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val verticalMargin = if (round) maxOf(topSafe, bottomSafe) else WatchUi.dp(this, 12f)
+            val horizontalMargin = maxOf(sidePad, WatchUi.dp(this, if (round) 12f else 18f))
+            val targetWidth = if (!round) {
+                minOf(
+                    resources.displayMetrics.widthPixels - horizontalMargin * 2,
+                    WatchUi.dp(this, 240f),
+                ).coerceAtLeast(WatchUi.dp(this, 180f))
+            } else {
+                FrameLayout.LayoutParams.MATCH_PARENT
+            }
+            if (lp.width != targetWidth ||
+                lp.leftMargin != horizontalMargin || lp.rightMargin != horizontalMargin ||
+                lp.topMargin != verticalMargin || lp.bottomMargin != verticalMargin
+            ) {
+                lp.width = targetWidth
+                lp.setMargins(horizontalMargin, verticalMargin, horizontalMargin, verticalMargin)
+                binding.moreSheet.layoutParams = lp
+            }
+        }
         val seasonLp = binding.seasonBanner.layoutParams as? android.widget.FrameLayout.LayoutParams
         if (seasonLp != null) {
             val h = when {
@@ -981,6 +1020,7 @@ class PlayerActivity : WatchDisplayActivity() {
             binding.topBar.paddingBottom,
         )
         applyTopChromeFit(topSidePad)
+        refreshPlayerTitle()
         // 解锁芯片靠左：与 midControls 左 padding 对齐
         (binding.unlockButton.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
             lp.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
@@ -1014,26 +1054,47 @@ class PlayerActivity : WatchDisplayActivity() {
             view.setPadding(pad, pad, pad, pad)
         }
 
-        setSquareNoWeight(binding.playPauseButton, spec.playSizePx, spec.playPadPx)
-        setSquareNoWeight(binding.episodesButton, spec.pillSizePx, spec.pillPadHPx)
-        setSquareNoWeight(binding.rotateButton, spec.pillSizePx, spec.iconPadPx)
-
-        // 上/下集：可吃剩余宽，高度与最小宽同档，避免压扁
-        listOf(binding.prevButton, binding.nextButton).forEach { button ->
+        val playSize = if (compactPlayerControls) WatchUi.dp(this, 42f) else spec.playSizePx
+        val playPad = if (compactPlayerControls) WatchUi.dp(this, 10f) else spec.playPadPx
+        setSquareNoWeight(binding.playPauseButton, playSize, playPad)
+        if (!compactPlayerControls) {
+            setSquareNoWeight(binding.episodesButton, spec.pillSizePx, spec.pillPadHPx)
+            setSquareNoWeight(binding.rotateButton, spec.pillSizePx, spec.iconPadPx)
+        }
+        val weightedButtons = if (compactPlayerControls) {
+            listOf(binding.episodesButton, binding.nextButton)
+        } else {
+            listOf(binding.prevButton, binding.nextButton)
+        }
+        val touchHeight = if (compactPlayerControls) WatchUi.dp(this, 42f) else spec.prevNextMinPx
+        weightedButtons.forEach { button ->
             val lp = button.layoutParams as? LinearLayout.LayoutParams ?: return@forEach
-            if (lp.height != spec.prevNextMinPx || lp.weight != 1f) {
-                lp.height = spec.prevNextMinPx
+            if (lp.height != touchHeight || lp.weight != 1f) {
+                lp.height = touchHeight
                 lp.width = 0
                 lp.weight = 1f
                 button.layoutParams = lp
             }
-            button.minimumWidth = spec.prevNextMinPx
-            button.minimumHeight = spec.prevNextMinPx
-            button.setPadding(spec.iconPadPx, spec.iconPadPx, spec.iconPadPx, spec.iconPadPx)
+            button.minimumWidth = if (compactPlayerControls) 0 else spec.prevNextMinPx
+            button.minimumHeight = touchHeight
+            val pad = if (compactPlayerControls) WatchUi.dp(this, 4f) else spec.iconPadPx
+            button.setPadding(pad, pad, pad, pad)
+        }
+        if (compactPlayerControls) {
+            applyBorderlessCompactBackground(binding.episodesButton)
+            binding.episodesButton.setShadowLayer(2f * density, 0f, density, 0xCC000000.toInt())
+        } else {
+            binding.episodesButton.setBackgroundResource(R.drawable.bg_player_pill)
+            binding.episodesButton.setShadowLayer(0f, 0f, 0f, 0)
         }
 
         // 中区侧控（锁/倍速）+ 解锁：偏小正方形，不抢画面
         applyMidSideControlsFit()
+    }
+
+    /** 圆屏精简播放器去掉按钮底框，保留圆形无边界点击反馈。 */
+    private fun applyBorderlessCompactBackground(view: View) {
+        view.setBackgroundResource(R.drawable.bg_icon_borderless)
     }
 
     /** 左锁 / 右倍速 / 解锁：紧凑 34dp 方控（低于旧 48dp）。 */
@@ -1083,8 +1144,35 @@ class PlayerActivity : WatchDisplayActivity() {
             }
         }
 
+        if (compactPlayerControls) {
+            val size = WatchUi.dp(this, 36f)
+            val iconPad = WatchUi.dp(this, 7f)
+            sizeSquare(binding.backButton, size)
+            sizeSquare(binding.moreButton, size)
+            applyBorderlessCompactBackground(binding.backButton)
+            applyBorderlessCompactBackground(binding.moreButton)
+            binding.backButton.setPadding(iconPad, iconPad, iconPad, iconPad)
+            binding.moreButton.setPadding(WatchUi.dp(this, 8f), WatchUi.dp(this, 8f), WatchUi.dp(this, 8f), WatchUi.dp(this, 8f))
+            binding.playerTitle.minimumWidth = 0
+            binding.playerTitle.visibility = View.VISIBLE
+            binding.playerTitle.gravity = android.view.Gravity.CENTER
+            binding.playerTitle.ellipsize = android.text.TextUtils.TruncateAt.END
+            binding.topBar.setPadding(topSidePad, 0, topSidePad, WatchUi.dp(this, 3f))
+            binding.statusClock.textSize = 10f
+            binding.statusBatteryText.textSize = 10f
+            return
+        }
+
+        binding.backButton.setBackgroundResource(R.drawable.bg_icon_borderless)
+        binding.moreButton.setBackgroundResource(R.drawable.bg_icon_borderless)
+        binding.topBar.setPadding(topSidePad, WatchUi.dp(this, 2f), topSidePad, WatchUi.dp(this, 8f))
+        binding.statusClock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.watch_meta))
+        binding.statusBatteryText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.watch_meta))
+        binding.playerTitle.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+        binding.playerTitle.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
         sizeSquare(binding.backButton, spec.backSizePx)
-        binding.backButton.textSize = (spec.backSizePx / density) * 0.47f
+        val backPad = (spec.backSizePx * 0.22f).roundToInt().coerceAtLeast(WatchUi.dp(this, 5f))
+        binding.backButton.setPadding(backPad, backPad, backPad, backPad)
 
         val titleLp = binding.playerTitle.layoutParams as? LinearLayout.LayoutParams
         if (titleLp != null) {
@@ -1143,6 +1231,13 @@ class PlayerActivity : WatchDisplayActivity() {
             hideUnlockChip()
             showControls(autoHide = true)
         }
+    }
+
+    private fun rotatePlayer() {
+        if (locked) return
+        landscapePreferred = !landscapePreferred
+        applyRequestedOrientation(announce = true)
+        scheduleHideControls()
     }
 
     private fun applyRequestedOrientation(announce: Boolean) {
@@ -1621,7 +1716,11 @@ class PlayerActivity : WatchDisplayActivity() {
         if (locked) return
         binding.sheetScrim.visibility = View.VISIBLE
         binding.moreSheet.visibility = View.VISIBLE
-        binding.moreDanmakuRow.visibility = if (offlineOnly) View.GONE else View.VISIBLE
+        refreshMoreActionVisibility()
+        binding.morePreviousButton.isEnabled = episodeIndex > 0
+        binding.morePreviousButton.alpha = if (binding.morePreviousButton.isEnabled) 1f else 0.45f
+        binding.moreRotateButton.text = binding.rotateButton.contentDescription
+        binding.moreSheet.scrollTo(0, 0)
         refreshMoreDanmakuSummary()
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
@@ -1632,6 +1731,25 @@ class PlayerActivity : WatchDisplayActivity() {
         setCommentsSheetOpen(false)
         hideControlsJob?.cancel()
         showControls(autoHide = false)
+    }
+
+    private fun refreshMoreActionVisibility() = with(binding) {
+        val round = compactPlayerControls
+        val extraActions = if (round) View.VISIBLE else View.GONE
+        moreQualityButton.visibility = extraActions
+        moreCommentsButton.visibility = if (round && !offlineOnly) View.VISIBLE else View.GONE
+        moreDanmakuActions.visibility = if (offlineOnly) View.GONE else View.VISIBLE
+        morePlaybackActions.visibility = extraActions
+        moreEpisodeActions.visibility = extraActions
+
+        listOf(moreAspectRow, moreDanmakuRow).forEach { view ->
+            val params = view.layoutParams as LinearLayout.LayoutParams
+            val margin = if (round) WatchUi.dp(this@PlayerActivity, 4f) else 0
+            if (params.marginStart != margin) {
+                params.marginStart = margin
+                view.layoutParams = params
+            }
+        }
     }
 
     private fun openAspectSheet() {
@@ -1672,11 +1790,12 @@ class PlayerActivity : WatchDisplayActivity() {
         val viewportH = binding.playerRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         val isLandscape =
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val targetH = CommentUiFormat.sheetListHeightPx(
+        val defaultHeight = CommentUiFormat.sheetListHeightPx(
             viewportHeightPx = viewportH,
             isLandscape = isLandscape,
             density = resources.displayMetrics.density,
         )
+        val targetH = if (compactPlayerControls) minOf(defaultHeight, viewportH * 2 / 5) else defaultHeight
         val lp = binding.danmakuSettingsScroll.layoutParams
         if (lp != null && lp.height != targetH) {
             lp.height = targetH
@@ -1686,13 +1805,13 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun refreshMoreDanmakuSummary() {
         val active = danmakuActive()
-        binding.moreDanmakuSummary.text = getString(
-            if (active) R.string.danmaku_state_on else R.string.danmaku_state_off,
-        )
-        binding.moreDanmakuSummary.setTextColor(
-            getColor(
-                if (active) R.color.accent else R.color.text_secondary,
-            ),
+        binding.moreDanmakuRow.setText(
+            when {
+                compactPlayerControls && active -> R.string.player_more_danmaku_compact_active
+                compactPlayerControls -> R.string.player_more_danmaku_compact_inactive
+                active -> R.string.player_more_danmaku_active
+                else -> R.string.player_more_danmaku_inactive
+            },
         )
     }
 
@@ -2042,11 +2161,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
     /** 手表精简全屏：点缩略图看原图/大图，再点关闭；不暂停播放。 */
     private fun openCommentImageViewer(image: EpisodeCommentImage) {
-        val full =
-            CoverUrls.normalize(image.fullUrl)
-                .ifBlank { CoverUrls.normalize(image.thumbUrl) }
-                .ifBlank { null }
-        val thumb = CoverUrls.normalize(image.thumbUrl).ifBlank { null }
+        val candidates = CoverUrls.candidates(image.fullUrl, image.thumbUrl)
         // 全屏盖住评论 sheet，避免缩略图点开后仍被半高面板挡住
         binding.commentsSheet.visibility = View.GONE
         binding.commentImageViewer.visibility = View.VISIBLE
@@ -2055,34 +2170,36 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.commentImageError.visibility = View.GONE
         binding.commentImageLoading.visibility = View.VISIBLE
         binding.commentImageFull.setImageDrawable(null)
-        val primary = full ?: thumb
-        if (primary == null) {
+        if (candidates.isEmpty()) {
             binding.commentImageLoading.visibility = View.GONE
             binding.commentImageError.visibility = View.VISIBLE
             return
         }
-        binding.commentImageFull.load(primary) {
+        loadCommentFullImage(candidates, 0)
+    }
+
+    private fun loadCommentFullImage(candidates: List<String>, index: Int) {
+        val url = candidates.getOrNull(index)
+        if (url == null) {
+            binding.commentImageLoading.visibility = View.GONE
+            binding.commentImageError.visibility = View.VISIBLE
+            return
+        }
+        binding.commentImageFull.load(url) {
             crossfade(false)
             listener(
                 onSuccess = { _, _ ->
                     binding.commentImageLoading.visibility = View.GONE
                     binding.commentImageError.visibility = View.GONE
                 },
-                onError = { _, _ ->
-                    if (thumb != null && thumb != primary) {
-                        binding.commentImageFull.load(thumb) {
-                            crossfade(false)
-                            listener(
-                                onSuccess = { _, _ ->
-                                    binding.commentImageLoading.visibility = View.GONE
-                                    binding.commentImageError.visibility = View.GONE
-                                },
-                                onError = { _, _ ->
-                                    binding.commentImageLoading.visibility = View.GONE
-                                    binding.commentImageError.visibility = View.VISIBLE
-                                },
-                            )
-                        }
+                onError = { _, result ->
+                    android.util.Log.w(
+                        "CommentImage",
+                        "full failed [$index/${candidates.size}] host=${runCatching { java.net.URI(url).host }.getOrNull()} " +
+                            "path=${runCatching { java.net.URI(url).path }.getOrNull()} err=${result.throwable}",
+                    )
+                    if (index + 1 < candidates.size) {
+                        loadCommentFullImage(candidates, index + 1)
                     } else {
                         binding.commentImageLoading.visibility = View.GONE
                         binding.commentImageError.visibility = View.VISIBLE
@@ -2646,13 +2763,25 @@ class PlayerActivity : WatchDisplayActivity() {
         blackScreenRecoveryStage = 0
     }
 
+    private fun refreshPlayerTitle() {
+        if (episodeIndex !in episodeIds.indices) return
+        val episodeNumber = episodeNumbers.getOrNull(episodeIndex) ?: (episodeIndex + 1)
+        val fullTitle = getString(R.string.playing_now, seriesTitle, episodeNumber)
+        binding.playerTitle.text = if (compactPlayerControls) {
+            getString(R.string.player_episode_compact, episodeNumber)
+        } else {
+            fullTitle
+        }
+        binding.playerTitle.contentDescription = fullTitle
+        binding.playerTitle.isSelected = !compactPlayerControls
+    }
+
     private fun loadCurrent() {
         val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
         val episodeNumber = episodeNumbers.getOrNull(episodeIndex) ?: (episodeIndex + 1)
         val requestedSeriesId = seriesId
         val requestedIndex = episodeIndex
-        binding.playerTitle.text = getString(R.string.playing_now, seriesTitle, episodeNumber)
-        binding.playerTitle.isSelected = true
+        refreshPlayerTitle()
         binding.retryButton.visibility = View.GONE
         setLoadingIndicator(visible = true, immediate = true)
         if (!locked) showControls(autoHide = false)

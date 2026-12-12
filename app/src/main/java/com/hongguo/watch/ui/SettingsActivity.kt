@@ -10,9 +10,11 @@ import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.activity.addCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.core.text.buildSpannedString
 import androidx.core.text.color
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import coil.imageLoader
@@ -52,6 +54,7 @@ class SettingsActivity : WatchDisplayActivity() {
     private var currentDanmakuTextScale = 0.85f
     private var currentDanmakuSpeed = "normal"
     private var currentDanmakuMerge = true
+    private var showingDanmakuSettings = false
     private var updateChecking = false
     private val updateDialogs by lazy { UpdateDialogs(this) { showWatchDialog(it) } }
 
@@ -63,7 +66,12 @@ class SettingsActivity : WatchDisplayActivity() {
         WatchUi.applySafePadding(binding.settingsRoot, topChrome = binding.settingsToolbar)
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
 
-        binding.backButton.setOnClickListener { finish() }
+        onBackPressedDispatcher.addCallback(this) {
+            if (showingDanmakuSettings) displayDanmakuSettings(false) else finish()
+        }
+        binding.backButton.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
+        binding.danmakuSettingsButton.setOnClickListener { displayDanmakuSettings(true) }
+        displayDanmakuSettings(savedInstanceState?.getBoolean(STATE_DANMAKU_SETTINGS) == true)
         binding.displaySettingsButton.setOnClickListener {
             startActivity(Intent(this, DisplaySettingsActivity::class.java))
         }
@@ -86,7 +94,11 @@ class SettingsActivity : WatchDisplayActivity() {
                 lifecycleScope.launch { container.settings.setScreenOffContinue(checked) }
             }
             binding.libraryLayoutListSwitch.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch { container.settings.setLibraryLayoutList(checked) }
+                lifecycleScope.launch {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        container.settings.setLibraryLayoutList(checked)
+                    }
+                }
             }
             binding.wifiOnlySwitch.isEnabled = true
             binding.screenOffContinueSwitch.isEnabled = true
@@ -225,6 +237,19 @@ class SettingsActivity : WatchDisplayActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_DANMAKU_SETTINGS, showingDanmakuSettings)
+    }
+
+    private fun displayDanmakuSettings(show: Boolean) {
+        showingDanmakuSettings = show
+        binding.settingsScroll.isVisible = !show
+        binding.danmakuSettingsScroll.isVisible = show
+        binding.settingsTitle.setText(if (show) R.string.settings_danmaku_title else R.string.tab_settings)
+        binding.toolbarClock.isVisible = !show || WatchUi.availableWidthDp(this) >= 165
     }
 
     override fun onResume() {
@@ -558,8 +583,8 @@ class SettingsActivity : WatchDisplayActivity() {
         val summary = container.videoCache.spaceSummary()
         binding.videoCacheUsage.text = getString(
             R.string.video_cache_usage,
-            summary.usedLabel.replace(' ', '\u00A0'),
-            summary.budgetLabel.replace(' ', '\u00A0'),
+            summary.usedLabel.replace(" ", ""),
+            summary.budgetLabel.replace(" ", ""),
         )
     }
 
@@ -570,6 +595,9 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     private fun refreshDanmakuLabels() {
+        binding.danmakuSettingsStatus.setText(
+            if (currentDanmakuEnabled) R.string.settings_danmaku_on else R.string.settings_danmaku_off,
+        )
         binding.danmakuAreaStatus.setText(danmakuAreaLabel(currentDanmakuArea))
         binding.danmakuOpacityStatus.text = SettingsStore.formatDanmakuOpacity(currentDanmakuOpacity)
         binding.danmakuTextScaleStatus.text = SettingsStore.formatDanmakuTextScale(currentDanmakuTextScale)
@@ -660,5 +688,9 @@ class SettingsActivity : WatchDisplayActivity() {
         DecodePath.AUTO -> R.string.setting_decode_status_auto
         DecodePath.HARDWARE -> R.string.setting_decode_status_hw
         DecodePath.SOFTWARE -> R.string.setting_decode_status_sw
+    }
+
+    private companion object {
+        const val STATE_DANMAKU_SETTINGS = "settings_danmaku_page"
     }
 }

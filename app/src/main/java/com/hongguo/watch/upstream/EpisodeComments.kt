@@ -196,11 +196,7 @@ class EpisodeComments(
                     continue
                 }
                 val user = common.optJSONObject("user_info")?.optJSONObject("base_info")
-                val avatar =
-                    user?.optString("user_avatar").orEmpty()
-                        .take(4_096)
-                        .takeIf { it.startsWith("https://") }
-                        .orEmpty()
+                val avatar = parseAvatarUrl(user)
                 val digg =
                     row.optJSONObject("stat")?.optLong("digg_count", 0)?.coerceAtLeast(0) ?: 0L
                 val flags = parseUserDiggFlags(row, common)
@@ -344,6 +340,25 @@ class EpisodeComments(
         private fun looksHeic(url: String): Boolean =
             url.contains(".heic", ignoreCase = true) ||
                 url.contains(".heif", ignoreCase = true)
+
+        /** 评论/剧评头像常返回 http:// 或 .heic；优先非 heic，并把 http:// 升成 https://。 */
+        fun parseAvatarUrl(baseInfo: JSONObject?): String {
+            if (baseInfo == null) return ""
+            val candidates = listOf(
+                baseInfo.optString("expand_user_avatar"),
+                baseInfo.optString("user_avatar"),
+            ).mapNotNull { raw ->
+                val cleaned = cleanUrl(raw).take(4_096)
+                when {
+                    cleaned.startsWith("https://", ignoreCase = true) -> cleaned
+                    cleaned.startsWith("http://", ignoreCase = true) ->
+                        "https://" + cleaned.substring(7)
+                    else -> null
+                }
+            }
+            return candidates.firstOrNull { !looksHeic(it) }
+                ?: candidates.firstOrNull().orEmpty()
+        }
 
         data class UserDiggFlags(val digged: Boolean, val disliked: Boolean)
 

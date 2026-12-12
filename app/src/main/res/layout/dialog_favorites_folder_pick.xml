@@ -21,7 +21,7 @@
             android:id="@+id/pickClose"
             android:layout_width="@dimen/watch_control_h"
             android:layout_height="@dimen/watch_control_h"
-            android:background="@drawable/bg_control_button"
+            android:background="@drawable/bg_icon_borderless"
             android:gravity="center"
             android:text="@string/favorites_folder_pick_close"
             android:textColor="@color/text_primary"

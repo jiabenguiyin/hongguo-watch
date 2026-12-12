@@ -72,6 +72,9 @@ class StoredRedfruitSessionTest {
                 "123456" to DismissedHistoryMark(episodeNumber = 18, updatedAt = 1_700_000_000_000L),
             ),
             historyClearedAtMs = 1_700_000_005_000L,
+            pendingHistoryDeletes = mapOf(
+                "7318247498772674083" to 1_700_000_010_000L,
+            ),
         )
 
         val restored = StoredRedfruitSession.read(JSONObject(session.toJson().toString()))

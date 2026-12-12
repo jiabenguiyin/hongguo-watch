@@ -36,12 +36,16 @@ class AccountSyncActivity : WatchDisplayActivity() {
     private var visibleLoginMode: RedfruitLoginMode? = null
     private var shownQr: ByteArray? = null
     private var initialMergePromptShown = false
+    private var showingAccountManagement = false
+    private var dashboardScrollY = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityAccountSyncBinding.inflate(layoutInflater)
         setContentView(binding.root)
         cloudMode = CloudMode.entries.firstOrNull { it.name == savedInstanceState?.getString(STATE_CLOUD_MODE) }
+        showingAccountManagement = savedInstanceState?.getBoolean(STATE_MANAGE_ACCOUNT) == true
+        dashboardScrollY = savedInstanceState?.getInt(STATE_DASHBOARD_SCROLL_Y) ?: 0
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.accountSyncRoot, topChrome = binding.accountToolbar)
         binding.accountScroll.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -92,6 +96,12 @@ class AccountSyncActivity : WatchDisplayActivity() {
             }
         }
         binding.signOutButton.setOnClickListener { confirmSignOut() }
+        binding.manageAccountButton.setOnClickListener {
+            dashboardScrollY = binding.accountScroll.scrollY
+            showingAccountManagement = true
+            render(account.status.value)
+            binding.accountScroll.scrollTo(0, 0)
+        }
 
         render(account.status.value)
         lifecycleScope.launch {
@@ -117,6 +127,8 @@ class AccountSyncActivity : WatchDisplayActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_CLOUD_MODE, cloudMode?.name)
+        outState.putBoolean(STATE_MANAGE_ACCOUNT, showingAccountManagement)
+        outState.putInt(STATE_DASHBOARD_SCROLL_Y, dashboardScrollY)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -125,6 +137,12 @@ class AccountSyncActivity : WatchDisplayActivity() {
     }
 
     private fun navigateBack() {
+        if (showingAccountManagement) {
+            showingAccountManagement = false
+            render(account.status.value)
+            binding.accountScroll.post { binding.accountScroll.scrollTo(0, dashboardScrollY) }
+            return
+        }
         if (binding.cloudLibraryPanel.isVisible) {
             cloudMode = null
             render(account.status.value)
@@ -185,25 +203,37 @@ class AccountSyncActivity : WatchDisplayActivity() {
             binding.mfaMessage.text = getString(R.string.redfruit_sms_challenge, it.number, it.content)
         }
 
-        if (!signedIn && !state.restoring) cloudMode = null
+        if (!signedIn && !state.restoring) {
+            cloudMode = null
+            showingAccountManagement = false
+        }
         val section = cloudMode.takeIf { signedIn }
         val inCloud = section != null
+        val inManagement = signedIn && showingAccountManagement
         binding.accountScroll.isVisible = !inCloud
         binding.cloudLibraryPanel.isVisible = inCloud
-        binding.toolbarClock.isVisible = !inCloud
+        binding.toolbarClock.isVisible = !inCloud && WatchUi.availableWidthDp(this) >= 165
         binding.cloudRefreshButton.isVisible = inCloud
         binding.accountTitle.setText(
             when {
                 inCloud -> R.string.redfruit_cloud_title
+                inManagement -> R.string.redfruit_manage_account
                 qrMode -> R.string.redfruit_qr_login
                 phoneMode -> R.string.redfruit_phone_login
                 else -> R.string.account_sync_title
             },
         )
 
-        binding.accountDashboard.isVisible = signedIn && !inCloud
+        binding.accountDashboard.isVisible = signedIn && !inCloud && !inManagement
+        binding.manageAccountPanel.isVisible = inManagement
         if (!signedIn) cloudAdapter.submitList(emptyList())
         if (section != null) renderCloud(state, section)
+        else if (inManagement) {
+            binding.manageAccountName.text = state.accountName
+            val canSignOut = !state.busy && state.writeSyncStatus != RedfruitWriteSyncStatus.RUNNING
+            binding.signOutButton.isEnabled = canSignOut
+            binding.signOutButton.alpha = if (canSignOut) 1f else 0.55f
+        }
         else if (signedIn) renderDashboard(state)
     }
 
@@ -255,8 +285,6 @@ class AccountSyncActivity : WatchDisplayActivity() {
         binding.syncButton.paint.isFakeBoldText = state.autoSyncEnabled
         binding.syncButton.isEnabled = !state.busy && !syncBusy
         binding.syncButton.alpha = if (state.busy || syncBusy) 0.55f else 1f
-        binding.signOutButton.isEnabled = !state.busy && !syncBusy
-        binding.signOutButton.alpha = if (state.busy || syncBusy) 0.55f else 1f
 
         val recent = state.history.orEmpty().firstOrNull { it.episodeId.isNotBlank() || it.episodeNumber > 0 }
         binding.cloudResumeButton.isVisible = recent != null
@@ -525,5 +553,7 @@ class AccountSyncActivity : WatchDisplayActivity() {
 
     private companion object {
         const val STATE_CLOUD_MODE = "redfruit_cloud_mode"
+        const val STATE_MANAGE_ACCOUNT = "redfruit_manage_account"
+        const val STATE_DASHBOARD_SCROLL_Y = "redfruit_dashboard_scroll_y"
     }
 }

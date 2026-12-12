@@ -47,4 +47,23 @@ class CoverUrlsTest {
             out,
         )
     }
+
+    @Test
+    fun otherTosBucketPreservesOriginalSignedUrl() {
+        val raw =
+            "https://p3-reading-sign.fqnovelpic.com/tos-cn-i-otherbucket/" +
+                "abc123~tplv-otherbucket-origin.jpeg?lk3s=x&x-expires=123"
+        assertEquals(raw, CoverUrls.normalize(raw))
+    }
+
+    @Test
+    fun candidatesIncludeNormalizedThenOriginalFallback() {
+        val raw =
+            "https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/" +
+                "1ae804b5f4794b208bd50969b2450116~tplv-s85hriknmn-jpeg.heic?lk3s=x"
+        val list = CoverUrls.candidates(raw)
+        assertEquals(2, list.size)
+        assertTrue(list[0].endsWith("~tplv-1yzifmftcy-expand:800:0:0.webp"))
+        assertEquals(raw, list[1])
+    }
 }

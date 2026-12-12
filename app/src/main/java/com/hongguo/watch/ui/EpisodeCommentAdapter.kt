@@ -320,20 +320,12 @@ class EpisodeCommentAdapter(
                 return
             }
             view.visibility = View.VISIBLE
-            val display =
-                CoverUrls.normalize(sticker.thumbUrl)
-                    .ifBlank { CoverUrls.normalize(sticker.fullUrl) }
-                    .ifBlank { null }
-            if (display == null) {
-                view.setImageResource(R.drawable.bg_cover_placeholder)
-            } else {
-                view.load(display) {
-                    size(STICKER_W_PX, STICKER_H_PX)
-                    crossfade(false)
-                    placeholder(R.drawable.bg_cover_placeholder)
-                    error(R.drawable.bg_cover_failed)
-                }
-            }
+            loadWithFallback(
+                view = view,
+                urls = CoverUrls.candidates(sticker.thumbUrl, sticker.fullUrl),
+                widthPx = STICKER_W_PX,
+                heightPx = STICKER_H_PX,
+            )
             view.setOnClickListener { onImageClick(sticker) }
         }
 
@@ -357,22 +349,46 @@ class EpisodeCommentAdapter(
                 if (index > 0) lp.marginStart = gapPx
                 thumb.layoutParams = lp
                 thumb.contentDescription = row.context.getString(R.string.cd_comment_image)
-                val display =
-                    CoverUrls.normalize(image.thumbUrl)
-                        .ifBlank { CoverUrls.normalize(image.fullUrl) }
-                        .ifBlank { null }
-                if (display == null) {
-                    thumb.setImageResource(R.drawable.bg_cover_placeholder)
-                } else {
-                    thumb.load(display) {
-                        size(sizePx, sizePx)
-                        crossfade(false)
-                        placeholder(R.drawable.bg_cover_placeholder)
-                        error(R.drawable.bg_cover_failed)
-                    }
-                }
+                loadWithFallback(
+                    view = thumb,
+                    urls = CoverUrls.candidates(image.thumbUrl, image.fullUrl),
+                    widthPx = sizePx,
+                    heightPx = sizePx,
+                )
                 thumb.setOnClickListener { onImageClick(image) }
                 row.addView(thumb)
+            }
+        }
+
+        private fun loadWithFallback(
+            view: ImageView,
+            urls: List<String>,
+            widthPx: Int,
+            heightPx: Int,
+            index: Int = 0,
+        ) {
+            val url = urls.getOrNull(index)
+            if (url == null) {
+                view.setImageResource(R.drawable.bg_cover_failed)
+                return
+            }
+            view.load(url) {
+                size(widthPx, heightPx)
+                crossfade(false)
+                placeholder(R.drawable.bg_cover_placeholder)
+                error(R.drawable.bg_cover_failed)
+                listener(
+                    onError = { _, result ->
+                        android.util.Log.w(
+                            "CommentImage",
+                            "thumb failed [$index/${urls.size}] host=${runCatching { java.net.URI(url).host }.getOrNull()} " +
+                                "path=${runCatching { java.net.URI(url).path }.getOrNull()} err=${result.throwable}",
+                        )
+                        if (index + 1 < urls.size) {
+                            loadWithFallback(view, urls, widthPx, heightPx, index + 1)
+                        }
+                    },
+                )
             }
         }
     }

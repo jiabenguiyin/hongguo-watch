@@ -14,17 +14,16 @@
         android:orientation="horizontal"
         android:paddingBottom="@dimen/watch_pad_tight">
 
-        <TextView
+        <ImageButton
             android:id="@+id/backButton"
             android:layout_width="@dimen/watch_control_h"
             android:layout_height="@dimen/watch_control_h"
-            android:background="@drawable/bg_control_button"
+            android:background="@drawable/bg_icon_borderless"
             android:contentDescription="@string/account_sync_back"
             android:focusable="true"
-            android:gravity="center"
-            android:text="@string/back"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp" />
+            android:padding="10dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_nav_back" />
 
         <TextView
             android:id="@+id/accountTitle"
@@ -32,6 +31,8 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="@dimen/watch_pad"
             android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:text="@string/account_sync_title"
             android:textColor="@color/text_primary"
             android:textSize="@dimen/watch_title"
@@ -53,7 +54,7 @@
             android:layout_width="@dimen/watch_control_h"
             android:layout_height="@dimen/watch_control_h"
             android:layout_marginStart="@dimen/watch_pad_tight"
-            android:background="@drawable/bg_control_button"
+            android:background="@drawable/bg_icon_borderless"
             android:contentDescription="@string/redfruit_cloud_refresh"
             android:padding="10dp"
             android:scaleType="centerInside"
@@ -166,7 +167,6 @@
                     android:layout_marginTop="@dimen/watch_pad"
                     android:gravity="center"
                     android:includeFontPadding="false"
-                    android:maxLines="3"
                     android:text="@string/redfruit_qr_instructions"
                     android:textColor="@color/text_secondary"
                     android:textSize="@dimen/watch_meta" />
@@ -309,7 +309,7 @@
                             android:layout_marginTop="2dp"
                             android:accessibilityLiveRegion="polite"
                             android:ellipsize="end"
-                            android:maxLines="1"
+                            android:maxLines="2"
                             android:textColor="@color/text_secondary"
                             android:textSize="@dimen/watch_meta" />
                     </LinearLayout>
@@ -379,24 +379,13 @@
                     android:paddingHorizontal="10dp"
                     android:visibility="gone" />
 
-                <LinearLayout
+                <TextView
+                    android:id="@+id/syncButton"
+                    style="@style/Widget.HongguoWatch.AccountAction"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/watch_pad"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/syncButton"
-                        style="@style/Widget.HongguoWatch.AccountAction"
-                        android:layout_marginEnd="4dp"
-                        android:text="@string/account_sync_sync_now" />
-
-                    <TextView
-                        android:id="@+id/signOutButton"
-                        style="@style/Widget.HongguoWatch.AccountAction"
-                        android:textColor="@color/text_secondary"
-                        android:text="@string/account_sync_sign_out" />
-                </LinearLayout>
+                    android:layout_weight="0"
+                    android:text="@string/account_sync_sync_now" />
 
                 <TextView
                     android:layout_width="match_parent"
@@ -406,6 +395,42 @@
                     android:text="@string/redfruit_cloud_scope"
                     android:textColor="@color/text_secondary"
                     android:textSize="@dimen/watch_meta" />
+
+                <TextView
+                    android:id="@+id/manageAccountButton"
+                    style="@style/Widget.HongguoWatch.AccountAction"
+                    android:layout_width="match_parent"
+                    android:layout_marginTop="@dimen/watch_pad"
+                    android:layout_weight="0"
+                    android:text="@string/redfruit_manage_account" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/manageAccountPanel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/manageAccountName"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="8dp"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body" />
+
+                <TextView
+                    android:id="@+id/signOutButton"
+                    style="@style/Widget.HongguoWatch.AccountAction"
+                    android:layout_width="match_parent"
+                    android:layout_marginTop="@dimen/watch_pad"
+                    android:layout_weight="0"
+                    android:text="@string/account_sync_sign_out"
+                    android:textColor="@color/accent" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
@@ -435,7 +460,7 @@
                 android:layout_height="match_parent"
                 android:layout_marginEnd="2dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_quality_chip"
+                android:background="@drawable/bg_top_tab_item"
                 android:gravity="center"
                 android:paddingHorizontal="@dimen/watch_chip_pad_h"
                 android:text="@string/redfruit_cloud_history_tab"
@@ -449,7 +474,7 @@
                 android:layout_height="match_parent"
                 android:layout_marginStart="2dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_quality_chip"
+                android:background="@drawable/bg_top_tab_item"
                 android:gravity="center"
                 android:paddingHorizontal="@dimen/watch_chip_pad_h"
                 android:text="@string/redfruit_cloud_favorites_tab"

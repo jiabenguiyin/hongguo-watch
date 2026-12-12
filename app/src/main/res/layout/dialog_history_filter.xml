@@ -26,7 +26,7 @@
             android:id="@+id/historyFilterDismiss"
             android:layout_width="44dp"
             android:layout_height="44dp"
-            android:background="@drawable/bg_control_button"
+            android:background="@drawable/bg_icon_borderless"
             android:contentDescription="@string/history_filter_close"
             android:padding="10dp"
             android:scaleType="centerInside"

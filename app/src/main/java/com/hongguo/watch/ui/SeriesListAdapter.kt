@@ -378,6 +378,14 @@ class SeriesListAdapter(
     private inner class BannerHolder(
         private val binding: ItemBannerBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
+        init {
+            val context = binding.root.context
+            if (WatchUi.useCompactRoundLayout(context)) {
+                binding.root.layoutParams = binding.root.layoutParams.apply {
+                    height = WatchUi.dp(context, 82f)
+                }
+            }
+        }
         private var items: List<Series> = emptyList()
         private var pageIndex: Int = 0
         private var downX = 0f
@@ -574,10 +582,10 @@ class SeriesListAdapter(
                 binding.posterMeta.visibility = View.VISIBLE
                 binding.posterMeta.text = meta
             }
-            val percent = row.progressPercent
+            val percent = row.progressPercent?.takeIf { it > 0 }
             if (percent != null) {
                 binding.posterProgress.visibility = View.VISIBLE
-                binding.posterProgress.progress = percent.coerceIn(0, 100)
+                binding.posterProgress.progress = percent.coerceIn(1, 100)
             } else {
                 binding.posterProgress.visibility = View.GONE
             }
@@ -647,6 +655,22 @@ class SeriesListAdapter(
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(row: HomeRow.Item) {
             val series = row.series
+            val context = binding.root.context
+            if (WatchUi.useCompactRoundLayout(context)) {
+                val compactHistory = showResumeHint
+                val coverWidth = when {
+                    compactHistory -> 32f
+                    row.rank == null -> 36f
+                    else -> 40f
+                }
+                binding.cover.layoutParams = binding.cover.layoutParams.apply {
+                    width = WatchUi.dp(context, coverWidth)
+                    height = WatchUi.dp(context, coverWidth * 1.32f)
+                }
+                binding.rowContent.setBackgroundResource(
+                    if (compactHistory) R.drawable.bg_tab_bar else R.drawable.bg_swipe_row,
+                )
+            }
             val rank = row.rank
             binding.title.text = series.title
 
@@ -690,10 +714,10 @@ class SeriesListAdapter(
             binding.meta.text = meta
             binding.meta.visibility = if (meta.isBlank()) View.GONE else View.VISIBLE
 
-            val percent = row.progressPercent
+            val percent = row.progressPercent?.takeIf { it > 0 }
             if (percent != null) {
                 binding.watchProgress.visibility = View.VISIBLE
-                binding.watchProgress.progress = percent.coerceIn(0, 100)
+                binding.watchProgress.progress = percent.coerceIn(1, 100)
             } else {
                 binding.watchProgress.visibility = View.GONE
             }
@@ -742,8 +766,11 @@ class SeriesListAdapter(
                 else -> {
                     binding.actionHint.visibility = View.GONE
                     binding.actionHint.setOnClickListener(null)
-                    binding.playButton.visibility = View.VISIBLE
-                    binding.playButton.setOnClickListener { onClick(series) }
+                    val compactRound = WatchUi.useCompactRoundLayout(binding.root.context)
+                    binding.playButton.visibility = if (compactRound) View.GONE else View.VISIBLE
+                    binding.playButton.setOnClickListener(
+                        if (compactRound) null else View.OnClickListener { onClick(series) },
+                    )
                 }
             }
 
@@ -804,10 +831,12 @@ class SeriesListAdapter(
         fun progressMetaLine(context: android.content.Context, row: HomeRow.Item): String? {
             val watched = row.watchedEpisode
             val total = row.totalEpisodes
-            val percent = row.progressPercent
+            val percent = row.progressPercent?.takeIf { it > 0 }
             return when {
                 watched != null && total != null && total > 0 && watched <= total && percent != null ->
                     context.getString(R.string.progress_watched, watched, total, percent)
+                watched != null && total != null && total > 0 && watched <= total ->
+                    context.getString(R.string.redfruit_cloud_episode_progress, watched, total)
                 watched != null && percent != null ->
                     context.getString(R.string.progress_meta, watched, percent)
                 watched != null ->

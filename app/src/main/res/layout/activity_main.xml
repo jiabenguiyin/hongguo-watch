@@ -37,6 +37,35 @@
             android:textSize="@dimen/watch_title"
             android:textStyle="bold" />
 
+        <ImageView
+            android:id="@+id/mineToolbarSettings"
+            android:layout_width="34dp"
+            android:layout_height="match_parent"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/mine_settings"
+            android:padding="7dp"
+            android:src="@drawable/ic_settings_gear"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/compactLibrarySegment"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_library_segment_picker"
+            android:drawableEnd="@drawable/ic_library_expand"
+            android:drawablePadding="2dp"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:paddingStart="6dp"
+            android:paddingEnd="5dp"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <!-- 库内搜索：顶栏时钟左侧（官方截图位） -->
         <ImageView
             android:id="@+id/librarySearchToggle"
@@ -46,6 +75,16 @@
             android:contentDescription="@string/library_search"
             android:padding="5dp"
             android:src="@drawable/ic_search"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/compactLibraryOptions"
+            android:layout_width="32dp"
+            android:layout_height="match_parent"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/history_filter"
+            android:padding="8dp"
+            android:src="@drawable/ic_library_options"
             android:visibility="gone" />
 
         <!-- 手表顶栏时钟：首页 / 库页共用 -->
@@ -622,6 +661,78 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/mineResumeCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_setting_block"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:foreground="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:minHeight="60dp"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="6dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/mineResumeCover"
+                        android:layout_width="30dp"
+                        android:layout_height="40dp"
+                        android:contentDescription="@null"
+                        android:importantForAccessibility="no"
+                        android:scaleType="centerCrop"
+                        android:src="@drawable/bg_cover_placeholder" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/mineResumeLabel"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/mine_resume"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="@dimen/watch_meta" />
+
+                        <TextView
+                            android:id="@+id/mineResumeTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/watch_body"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/mineResumeEpisode"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="@dimen/watch_meta" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:layout_marginStart="4dp"
+                        android:background="@drawable/bg_top_tab_active"
+                        android:gravity="center"
+                        android:importantForAccessibility="no"
+                        android:text="@string/mine_resume_play_mark"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/watch_meta" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/mineSettingsButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -651,6 +762,7 @@
                         android:orientation="vertical">
 
                         <TextView
+                            android:id="@+id/mineSettingsSummary"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:text="@string/mine_settings"

@@ -376,6 +376,17 @@
     <string name="cd_more">更多</string>
     <string name="more_sheet_title">更多</string>
     <string name="more_aspect">缩放/画面</string>
+    <string name="more_danmaku_settings">弹幕设置</string>
+    <string name="danmaku_sheet_title">弹幕设置</string>
+    <string name="cd_danmaku_sheet_close">关闭弹幕设置</string>
+    <string name="danmaku_state_on">已开</string>
+    <string name="danmaku_state_off">已关</string>
+    <string name="danmaku_size_small">小</string>
+    <string name="danmaku_size_normal">标准</string>
+    <string name="danmaku_size_large">大</string>
+    <string name="danmaku_speed_slow">慢</string>
+    <string name="danmaku_speed_normal">标准</string>
+    <string name="danmaku_speed_fast">快</string>
     <string name="cd_toolbar_clock">当前时间</string>
     <string name="cd_battery">电量 %1$d%%</string>
     <string name="cd_battery_charging">充电中 %1$d%%</string>

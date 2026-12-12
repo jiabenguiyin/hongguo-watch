@@ -617,6 +617,7 @@ class PlayerActivity : WatchDisplayActivity() {
             binding.speedSheet.visibility == View.VISIBLE ||
             binding.moreSheet.visibility == View.VISIBLE ||
             binding.aspectSheet.visibility == View.VISIBLE ||
+            binding.danmakuSheet.visibility == View.VISIBLE ||
             binding.episodesSheet.visibility == View.VISIBLE ||
             binding.commentsSheet.visibility == View.VISIBLE
 
@@ -642,6 +643,7 @@ class PlayerActivity : WatchDisplayActivity() {
             applyVideoTransform()
             refreshEpisodeGridSpan()
             updateCommentsSheetHeight()
+            updateDanmakuSheetHeight()
         }
     }
 
@@ -679,6 +681,25 @@ class PlayerActivity : WatchDisplayActivity() {
             if (locked) return@setOnClickListener
             openAspectSheet()
         }
+        binding.moreDanmakuRow.setOnClickListener {
+            if (locked || offlineOnly) return@setOnClickListener
+            openDanmakuSheet()
+        }
+        binding.danmakuSheetClose.setOnClickListener { closeSheets() }
+        binding.danmakuSwitchChip.setOnClickListener { toggleDanmaku() }
+        binding.danmakuAreaSingle.setOnClickListener { updateDanmakuAreaInPlayer(DanmakuArea.SINGLE) }
+        binding.danmakuAreaTop.setOnClickListener { updateDanmakuAreaInPlayer(DanmakuArea.TOP) }
+        binding.danmakuAreaFull.setOnClickListener { updateDanmakuAreaInPlayer(DanmakuArea.FULL) }
+        binding.danmakuOpacity60.setOnClickListener { updateDanmakuOpacityInPlayer(0.60f) }
+        binding.danmakuOpacity85.setOnClickListener { updateDanmakuOpacityInPlayer(0.85f) }
+        binding.danmakuOpacity100.setOnClickListener { updateDanmakuOpacityInPlayer(1.0f) }
+        binding.danmakuSizeSmall.setOnClickListener { updateDanmakuTextScaleInPlayer(0.70f) }
+        binding.danmakuSizeNormal.setOnClickListener { updateDanmakuTextScaleInPlayer(0.85f) }
+        binding.danmakuSizeLarge.setOnClickListener { updateDanmakuTextScaleInPlayer(1.0f) }
+        binding.danmakuSpeedSlow.setOnClickListener { updateDanmakuSpeedInPlayer("slow") }
+        binding.danmakuSpeedNormal.setOnClickListener { updateDanmakuSpeedInPlayer("normal") }
+        binding.danmakuSpeedFast.setOnClickListener { updateDanmakuSpeedInPlayer("fast") }
+        binding.danmakuMergeRow.setOnClickListener { toggleDanmakuMergeInPlayer() }
         binding.rotateButton.setOnClickListener {
             if (locked) return@setOnClickListener
             landscapePreferred = !landscapePreferred
@@ -1554,6 +1575,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speedSheet.visibility = View.GONE
         binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -1570,6 +1592,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.qualitySheet.visibility = View.GONE
         binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -1582,9 +1605,12 @@ class PlayerActivity : WatchDisplayActivity() {
         if (locked) return
         binding.sheetScrim.visibility = View.VISIBLE
         binding.moreSheet.visibility = View.VISIBLE
+        binding.moreDanmakuRow.visibility = if (offlineOnly) View.GONE else View.VISIBLE
+        refreshMoreDanmakuSummary()
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -1597,6 +1623,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.sheetScrim.visibility = View.VISIBLE
         binding.aspectSheet.visibility = View.VISIBLE
         binding.moreSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
@@ -1605,6 +1632,149 @@ class PlayerActivity : WatchDisplayActivity() {
         refreshAspectUi()
         hideControlsJob?.cancel()
         showControls(autoHide = false)
+    }
+
+    /** 播放内弹幕设置面板：底栏半高，不暂停播放与弹幕，调参数可即时看到效果。 */
+    private fun openDanmakuSheet() {
+        if (locked || offlineOnly) return
+        updateDanmakuSheetHeight()
+        binding.sheetScrim.visibility = View.VISIBLE
+        binding.danmakuSheet.visibility = View.VISIBLE
+        binding.moreSheet.visibility = View.GONE
+        binding.aspectSheet.visibility = View.GONE
+        binding.qualitySheet.visibility = View.GONE
+        binding.speedSheet.visibility = View.GONE
+        binding.episodesSheet.visibility = View.GONE
+        binding.commentsSheet.visibility = View.GONE
+        setCommentsSheetOpen(false)
+        refreshDanmakuSheetUi()
+        hideControlsJob?.cancel()
+        showControls(autoHide = false)
+    }
+
+    private fun updateDanmakuSheetHeight() {
+        val viewportH = binding.playerRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val isLandscape =
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val targetH = CommentUiFormat.sheetListHeightPx(
+            viewportHeightPx = viewportH,
+            isLandscape = isLandscape,
+            density = resources.displayMetrics.density,
+        )
+        val lp = binding.danmakuSettingsScroll.layoutParams
+        if (lp != null && lp.height != targetH) {
+            lp.height = targetH
+            binding.danmakuSettingsScroll.layoutParams = lp
+        }
+    }
+
+    private fun refreshMoreDanmakuSummary() {
+        val active = danmakuActive()
+        binding.moreDanmakuSummary.text = getString(
+            if (active) R.string.danmaku_state_on else R.string.danmaku_state_off,
+        )
+        binding.moreDanmakuSummary.setTextColor(
+            getColor(
+                if (active) R.color.accent else R.color.text_secondary,
+            ),
+        )
+    }
+
+    private fun refreshDanmakuSheetUi() {
+        val active = danmakuActive()
+        binding.danmakuSwitchChip.isSelected = active
+        binding.danmakuSwitchChip.text = getString(
+            if (active) R.string.danmaku_state_on else R.string.danmaku_state_off,
+        )
+        binding.danmakuOptionsGroup.alpha = if (active) 1f else 0.55f
+
+        binding.danmakuAreaSingle.isSelected = danmakuArea == DanmakuArea.SINGLE
+        binding.danmakuAreaTop.isSelected = danmakuArea == DanmakuArea.TOP
+        binding.danmakuAreaFull.isSelected = danmakuArea == DanmakuArea.FULL
+
+        val normOpacity = SettingsStore.normalizeDanmakuOpacity(danmakuOpacity)
+        binding.danmakuOpacity60.isSelected = normOpacity == 0.60f
+        binding.danmakuOpacity85.isSelected = normOpacity == 0.85f
+        binding.danmakuOpacity100.isSelected = normOpacity == 1.0f
+
+        val normScale = SettingsStore.normalizeDanmakuTextScale(danmakuTextScale)
+        binding.danmakuSizeSmall.isSelected = normScale == 0.70f
+        binding.danmakuSizeNormal.isSelected = normScale == 0.85f
+        binding.danmakuSizeLarge.isSelected = normScale == 1.0f
+
+        val normSpeed = SettingsStore.normalizeDanmakuSpeed(danmakuSpeedKey)
+        binding.danmakuSpeedSlow.isSelected = normSpeed == "slow"
+        binding.danmakuSpeedNormal.isSelected = normSpeed == "normal"
+        binding.danmakuSpeedFast.isSelected = normSpeed == "fast"
+
+        binding.danmakuMergeChip.isSelected = danmakuMerge
+        binding.danmakuMergeChip.text = getString(
+            if (danmakuMerge) R.string.danmaku_state_on else R.string.danmaku_state_off,
+        )
+        refreshMoreDanmakuSummary()
+    }
+
+    private suspend fun ensureDanmakuOnForEdit() {
+        if (!danmakuEnabled) {
+            danmakuEnabled = true
+            settings.setDanmakuEnabled(true)
+        }
+        if (danmakuArea == DanmakuArea.OFF) {
+            danmakuArea = DanmakuArea.TOP
+            settings.setDanmakuArea(danmakuArea)
+        }
+    }
+
+    private fun updateDanmakuAreaInPlayer(area: DanmakuArea) {
+        lifecycleScope.launch {
+            danmakuArea = area
+            if (!danmakuEnabled) {
+                danmakuEnabled = true
+                settings.setDanmakuEnabled(true)
+            }
+            settings.setDanmakuArea(area)
+            applyDanmakuPreferences()
+            refreshDanmakuSheetUi()
+        }
+    }
+
+    private fun updateDanmakuOpacityInPlayer(opacity: Float) {
+        lifecycleScope.launch {
+            danmakuOpacity = SettingsStore.normalizeDanmakuOpacity(opacity)
+            ensureDanmakuOnForEdit()
+            settings.setDanmakuOpacity(danmakuOpacity)
+            applyDanmakuPreferences()
+            refreshDanmakuSheetUi()
+        }
+    }
+
+    private fun updateDanmakuTextScaleInPlayer(scale: Float) {
+        lifecycleScope.launch {
+            danmakuTextScale = SettingsStore.normalizeDanmakuTextScale(scale)
+            ensureDanmakuOnForEdit()
+            settings.setDanmakuTextScale(danmakuTextScale)
+            applyDanmakuPreferences()
+            refreshDanmakuSheetUi()
+        }
+    }
+
+    private fun updateDanmakuSpeedInPlayer(speedKey: String) {
+        lifecycleScope.launch {
+            danmakuSpeedKey = SettingsStore.normalizeDanmakuSpeed(speedKey)
+            ensureDanmakuOnForEdit()
+            settings.setDanmakuSpeed(danmakuSpeedKey)
+            applyDanmakuPreferences()
+            refreshDanmakuSheetUi()
+        }
+    }
+
+    private fun toggleDanmakuMergeInPlayer() {
+        lifecycleScope.launch {
+            danmakuMerge = !danmakuMerge
+            settings.setDanmakuMerge(danmakuMerge)
+            applyDanmakuPreferences()
+            refreshDanmakuSheetUi()
+        }
     }
 
     private fun openEpisodesSheet() {
@@ -1616,6 +1786,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speedSheet.visibility = View.GONE
         binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
         hideControlsJob?.cancel()
@@ -1635,6 +1806,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speedSheet.visibility = View.GONE
         binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         setCommentsSheetOpen(true)
         hideControlsJob?.cancel()
@@ -1844,6 +2016,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.speedSheet.visibility = View.GONE
         binding.moreSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
+        binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
         binding.commentsSheet.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -1915,6 +2088,7 @@ class PlayerActivity : WatchDisplayActivity() {
             binding.speedSheet.visibility != View.VISIBLE &&
             binding.moreSheet.visibility != View.VISIBLE &&
             binding.aspectSheet.visibility != View.VISIBLE &&
+            binding.danmakuSheet.visibility != View.VISIBLE &&
             binding.episodesSheet.visibility != View.VISIBLE
         ) {
             binding.commentsSheet.visibility = View.VISIBLE
@@ -3611,11 +3785,13 @@ class PlayerActivity : WatchDisplayActivity() {
         danmakuSession?.setEnabled(active)
         if (active) {
             ensureDanmakuEpisodeBound()
+            danmakuSession?.tick(activePosition().coerceAtLeast(0L))
             rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty())
         } else {
             danmakuSession?.clear()
             binding.danmakuOverlay.setScheduled(emptyList())
         }
+        refreshDanmakuSheetUi()
     }
 
     private fun updateDanmakuRegion() {
@@ -3718,8 +3894,13 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun toggleDanmaku() {
         lifecycleScope.launch {
-            danmakuEnabled = !danmakuEnabled
+            val nextEnabled = !danmakuActive()
+            danmakuEnabled = nextEnabled
             settings.setDanmakuEnabled(danmakuEnabled)
+            if (nextEnabled && danmakuArea == DanmakuArea.OFF) {
+                danmakuArea = DanmakuArea.TOP
+                settings.setDanmakuArea(danmakuArea)
+            }
             applyDanmakuPreferences()
             showGestureHint(getString(if (danmakuActive()) R.string.danmaku_on else R.string.danmaku_off))
         }

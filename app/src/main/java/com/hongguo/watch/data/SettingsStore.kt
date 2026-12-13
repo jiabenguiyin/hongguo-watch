@@ -22,6 +22,7 @@ private val Context.dataStore by preferencesDataStore("settings")
 class SettingsStore(private val context: Context) {
     internal val playbackQualityConsent = PlaybackQualityConsent()
     private val wifiOnlyKey = booleanPreferencesKey("wifi_only")
+    private val analyticsEnabledKey = booleanPreferencesKey("analytics_enabled")
     private val maxQualityKey = intPreferencesKey("max_quality")
     private val playbackSpeedKey = floatPreferencesKey("playback_speed")
     /** 0=跟随检测 · 1=强制开 · 2=强制关 */
@@ -60,6 +61,8 @@ class SettingsStore(private val context: Context) {
     private val downloadWithDanmakuKey = booleanPreferencesKey("download_with_danmaku")
 
     val wifiOnly: Flow<Boolean> = context.dataStore.data.map { it[wifiOnlyKey] ?: false }
+    /** 延续旧版的前台活跃心跳。此开关不控制手动上传诊断日志。 */
+    val analyticsEnabled: Flow<Boolean> = context.dataStore.data.map { it[analyticsEnabledKey] ?: true }
     val downloadWithDanmaku: Flow<Boolean> = context.dataStore.data.map {
         it[downloadWithDanmakuKey] ?: true
     }
@@ -130,6 +133,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setWifiOnly(enabled: Boolean) {
         context.dataStore.edit { it[wifiOnlyKey] = enabled }
+    }
+
+    suspend fun setAnalyticsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[analyticsEnabledKey] = enabled }
     }
 
     suspend fun setScreenOffContinue(enabled: Boolean) {

@@ -11,10 +11,10 @@
 [![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84)](#设备要求)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
-红果终端（hongguo-watch）是一款面向安卓手表与小屏 Android 设备的开源非官方**红果短剧手表版**客户端，支持圆屏 / 方屏手表看红果短剧与漫剧、**ByteVC2 低清（≤720p）流畅播放**、5 档清晰度切换、离线下载、弹幕评论与红果账号云端续播。<br>
+红果终端（hongguo-watch）是一款面向安卓手表与小屏 Android 设备的开源非官方**红果短剧手表版**客户端。圆屏和方屏都能用，支持 5 档清晰度、离线视频与弹幕、定时暂停和红果账号云端续播。<br>
 Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Android watches & small-screen devices, featuring ByteVC2 (≤720p) playback, 5 quality tiers, offline cache, danmaku, and cloud sync.
 
-**[项目官网](https://jiabenguiyin.github.io/hongguo-watch/)** · **[红果终端 APK 下载（最新版）](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)** · [安装指南](docs/install.md) · [更新记录](https://github.com/jiabenguiyin/hongguo-watch/releases) · [问题反馈](https://github.com/jiabenguiyin/hongguo-watch/issues/new/choose)
+**[项目官网](https://jiabenguiyin.github.io/hongguo-watch/)** · **[下载最新版 APK](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)** · [新手安装](docs/install.md) · [离线下载与播放](docs/video-cache.md) · [更新记录](https://github.com/jiabenguiyin/hongguo-watch/releases) · [问题反馈](https://github.com/jiabenguiyin/hongguo-watch/issues/new/choose)
 
 </div>
 
@@ -33,11 +33,17 @@ Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Andr
 | 推荐 Banner 轮播、榜单、分类、搜索（支持网格 / 列表实时切换） | Media3 / IJK + FFmpeg 双内核，**ARM64 支持 ByteVC2 低清（≤720p）软解** |
 | 详情页展示官方评分、整剧剧评、分集选择、自动下一集 | **360p / 480p / 540p / 720p / 1080p 五档清晰度**、软解/硬解选择、双击播停 |
 | 库（收藏 / 观看历史 / 离线下载）、断点续播、单行左滑与长按多选删除 | 适应/铺满/拉伸、双指缩放与放大后拖动、横竖屏、防误触锁定、圆屏精简播放器 |
-| 条件满足时自动接续下一季 | 0.75–2 倍速、长按临时 2x、顶栏播放来源 / 电量 / 时间状态、进度/亮度/音量手势 |
-| 圆屏与大圆角方屏全适配、纯黑 OLED 深色视觉统一 | 应用内检查更新、**17 节点内置镜像并发测速选优**、诊断反馈 |
+| 条件满足时自动接续下一季，也可设置播完本集暂停 | 0.75–3 倍速、长按临时加速、进度 / 亮度 / 音量手势 |
+| 圆屏与大圆角方屏适配、纯黑 OLED 深色界面 | 应用内检查更新、[16 个镜像与 GitHub 官方源测速选优](docs/apk-download-mirrors.md)、诊断反馈 |
 | 「我的」红果账号：扫码 / 手机号登录 | 查看云端观看历史与收藏，删除历史可同步官方云端，支持续播与收藏夹管理 |
-| 详情页多选分集 / 分段 / 全季离线下载，单集下完实时绿框反馈 | 只读时间轴弹幕（硬件分档流畅帧率、播内快捷弹幕设置）、分集图文评论与每日时长限制 |
+| 分集 / 分段 / 全季离线下载，可按剧停止下载、续播和更新弹幕 | 在线和离线弹幕、分集图文评论、定时暂停与每日时长限制 |
 | 显示设置：界面缩放、字体大小及安全边距 | 首页、库、我的统一圆角胶囊底栏 |
+
+## 常用操作
+
+- **断网看剧**　在详情页点「下载」，需要弹幕就选「含弹幕」。出门前到「库 → 离线」确认分集已下载完成。已有视频也可以联网后单独[补下弹幕](docs/video-cache.md#补下或更新弹幕)。
+- **定时暂停**　在播放器点「更多 → 定时关闭」，可选播完本集暂停，或在 15 分钟、30 分钟后暂停。
+- **长按加速**　低于 2 倍时长按画面加速到 2 倍，正在用 2 倍时加速到 3 倍，松手恢复。已经是 3 倍时保持原速。
 
 ## 红果账号与本机记录
 
@@ -47,7 +53,7 @@ Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Andr
 
 打开 [最新正式发布页](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)，下载 **`hongguo-watch-*-universal.apk`**（同时含 `armeabi-v7a` + `arm64-v8a`，无需区分架构）。
 
-支持 ADB 安装与应用内检查更新。有系统安装器的设备也可打开 APK 并按提示授权安装。Wear OS 无线安装步骤见 [安卓手表安装教程](docs/install.md)。
+首次安装可用手机传到手表，详见 [QQ、互传、蓝牙与 ADB 安装教程](docs/install.md)。已安装的用户打开「我的 → 设置 → 检查更新」即可。
 
 0.4.4 起的同证书安装包通常可覆盖升级。遇到签名冲突先查看 [安装指南](docs/install.md)，卸载会清除本地数据。当前测试发行签名的私钥公开，请只从本仓库 Releases 下载；详见 [安全说明](SECURITY.md)。
 
@@ -71,7 +77,7 @@ Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Andr
 
 有声无画、卡顿、封面异常？先查看 [常见问题](docs/install.md#常见问题)，再按 [兼容性测试指南](docs/compatibility.md) 提交设备与播放信息。项目交流群：QQ群 1130845653。
 
-诊断事件留在本机。需要反馈时，可在设置中确认并手动上传至项目诊断服务，详情见 [诊断与隐私](docs/compatibility.md#诊断与隐私)。
+诊断日志保存在本机，点「我的 → 设置 → 上传诊断日志」并确认后才会发送。应用在前台会另行发送活跃统计心跳，字段和用途见 [诊断与隐私](docs/compatibility.md#诊断与隐私)。
 
 ## 开发
 
@@ -95,7 +101,7 @@ cd hongguo-watch
 
 不提供后台连播或保活；跨季连播仅在同标题、连续季号、唯一可播候选成立时执行，只预取相关季元数据而非视频流。
 
-本仓采用 [GPL-3.0](LICENSE) 许可，第三方组件保留各自许可。来源及归因：[hongguoTV](third_party/hongguoTV-NOTICE.md)、[IJKPlayer](third_party/IJKPLAYER-NOTICE.md)、[其他上游说明](third_party/SIGNING_V5.md)。另参考 [hongguo-drama](https://github.com/jackotom/hongguo-drama) 和 [Media3](https://github.com/androidx/media)。
+本仓采用 [GPL-3.0](LICENSE) 许可，第三方组件保留各自许可。来源及归因：[hongguoTV](third_party/hongguoTV-NOTICE.md)、[IJKPlayer](third_party/IJKPLAYER-NOTICE.md)、[ByteVC2 解码库](third_party/LIBREMPEG-BVC2-NOTICE.md)、[其他上游说明](third_party/SIGNING_V5.md)。另参考 [hongguo-drama](https://github.com/jackotom/hongguo-drama) 和 [Media3](https://github.com/androidx/media)。
 
 ## Star History
 

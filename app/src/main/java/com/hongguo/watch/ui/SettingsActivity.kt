@@ -32,11 +32,9 @@ import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.WatchDecodePolicy
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
 import java.net.URI
 
 class SettingsActivity : WatchDisplayActivity() {
@@ -191,7 +189,6 @@ class SettingsActivity : WatchDisplayActivity() {
             startActivity(Intent(this, AboutActivity::class.java))
         }
         binding.checkUpdateButton.setOnClickListener { checkForUpdate() }
-        bindAnalyticsSetting()
         binding.uploadDiagButton.setOnClickListener { confirmUploadDiagnostics() }
 
         binding.clearHistoryButton.setOnClickListener {
@@ -323,50 +320,6 @@ class SettingsActivity : WatchDisplayActivity() {
                 updateChecking = false
                 binding.checkUpdateButton.isEnabled = true
             }
-        }
-    }
-
-    private fun bindAnalyticsSetting() {
-        if (BuildConfig.ANALYTICS_URL.isBlank()) return
-        binding.analyticsInfoButton.setOnClickListener {
-            val message = buildString {
-                append(getString(R.string.analytics_explanation))
-                if (BuildConfig.ANALYTICS_URL.trim().startsWith("http://", ignoreCase = true)) {
-                    append("\n\n").append(getString(R.string.analytics_http_notice))
-                }
-            }
-            showWatchDialog(
-                watchDialogBuilder()
-                    .setTitle(R.string.analytics_label)
-                    .setMessage(message)
-                    .setPositiveButton(android.R.string.ok, null)
-                    .create(),
-            )
-        }
-        lifecycleScope.launch {
-            val settings = container.settings
-            binding.analyticsSwitch.isChecked = try {
-                settings.analyticsEnabled.first()
-            } catch (_: IOException) {
-                // Match the tracker's fail-closed behavior when preferences are unavailable.
-                false
-            }
-            binding.analyticsSwitch.setOnCheckedChangeListener { button, checked ->
-                if (!button.isEnabled) return@setOnCheckedChangeListener
-                button.isEnabled = false
-                lifecycleScope.launch {
-                    try {
-                        // 用户切换后立刻返回，也要完成本次隐私偏好写入。
-                        withContext(NonCancellable) { settings.setAnalyticsEnabled(checked) }
-                    } catch (_: IOException) {
-                        button.isChecked = !checked
-                        Toast.makeText(this@SettingsActivity, R.string.analytics_save_failed, Toast.LENGTH_SHORT).show()
-                    } finally {
-                        button.isEnabled = true
-                    }
-                }
-            }
-            binding.analyticsRow.isVisible = true
         }
     }
 

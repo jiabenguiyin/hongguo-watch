@@ -61,8 +61,8 @@ class SettingsStore(private val context: Context) {
     private val downloadWithDanmakuKey = booleanPreferencesKey("download_with_danmaku")
 
     val wifiOnly: Flow<Boolean> = context.dataStore.data.map { it[wifiOnlyKey] ?: false }
-    /** 延续旧版的前台活跃心跳。此开关不控制手动上传诊断日志。 */
-    val analyticsEnabled: Flow<Boolean> = context.dataStore.data.map { it[analyticsEnabledKey] ?: true }
+    // 只读兼容早期测试包里明确关闭统计的安装。正式版沿用原有前台心跳。
+    internal val analyticsEnabled: Flow<Boolean> = context.dataStore.data.map { it[analyticsEnabledKey] ?: true }
     val downloadWithDanmaku: Flow<Boolean> = context.dataStore.data.map {
         it[downloadWithDanmakuKey] ?: true
     }
@@ -133,10 +133,6 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setWifiOnly(enabled: Boolean) {
         context.dataStore.edit { it[wifiOnlyKey] = enabled }
-    }
-
-    suspend fun setAnalyticsEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[analyticsEnabledKey] = enabled }
     }
 
     suspend fun setScreenOffContinue(enabled: Boolean) {

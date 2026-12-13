@@ -7,7 +7,7 @@
 - 只读 JSON 接口（HTTPS + Cookie 或 Basic Auth）：`GET https://<你的服务器>:18768/analytics/api/stats?days=30&online_minutes=5`（含 `activity` 时段统计）
 - 登录与退出入口：`/auth/login`（支持 30 天免密保持登录，覆盖 `/` 与 `/analytics/`）与 `/auth/logout`
 
-## 采集范围与用户选择
+## 采集范围与隐私
 
 手表端仅在前台活跃时上报（退后台立刻停止，零后台唤醒）：
 
@@ -18,7 +18,7 @@
 - `sdk` / `abi`：Android API 版本与主 ABI
 - `model`：设备品牌与型号（如 `CD_Watch_A`、`Xiaomi Watch S3`）
 
-心跳不包含原始 Android ID、IMEI、MAC、红果账号、手机号、Cookie、Token、剧名或观看历史。用户可关闭前台统计，详见 [诊断与隐私](../../docs/compatibility.md#诊断与隐私)。摘要可以关联多次安装，不能证明设备或用户身份。默认写入通道为明文 HTTP，建议使用 HTTPS，限制数据库与备份访问，避免记录请求正文。
+心跳不包含原始 Android ID、IMEI、MAC、红果账号、手机号、Cookie、Token、剧名或观看历史。摘要可以关联多次安装，不能证明设备或用户身份。默认写入通道为明文 HTTP，建议使用 HTTPS，限制数据库与备份访问，避免记录请求正文。详见 [诊断与隐私](../../docs/compatibility.md#诊断与隐私)。
 
 ## 设备去重与兼容性
 

@@ -483,11 +483,6 @@
     <string name="player_failover_stream">播放异常，正在切换至 %1$s…</string>
     <string name="player_stall_failed">缓冲超时，已尝试切换线路</string>
     <string name="player_no_picture">仍无画面，可以重试或换一集</string>
-    <string name="analytics_label">活跃统计</string>
-    <string name="analytics_info">统计与隐私说明 ›</string>
-    <string name="analytics_explanation">默认开启，仅在前台上报，用于统计设备数和使用时段。关闭后停止上报，不影响播放或手动上传诊断日志。\n\n上报与诊断共用的随机安装标识、机型、屏幕形态、系统版本、处理器架构和应用版本。\n\n为合并升级或重装前后的活跃记录，应用还会在本机用 Android ID 生成并发送专用摘要。不会上传原始 Android ID、账号或观看记录。</string>
-    <string name="analytics_http_notice">当前统计使用明文 HTTP，网络途中的第三方可能看到上报内容。</string>
-    <string name="analytics_save_failed">统计设置保存失败，请重试</string>
     <string name="upload_diagnostics">上传诊断日志</string>
     <string name="diag_upload_confirm_title">上传诊断日志？</string>
     <string name="diag_upload_confirm_body">将上传本机近期技术日志（含杀进程前记录）。\n\n不含账号、Cookie 或 Token。</string>

@@ -12,12 +12,10 @@ import com.hongguo.watch.player.PlayerDiagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -98,21 +96,16 @@ internal class ActiveHeartbeatTracker(
         val url = endpointUrl ?: return
         if (heartbeatJob?.isActive == true) return
         heartbeatJob = scope.launch(Dispatchers.IO) {
-            enabled.catch { emit(false) }.distinctUntilChanged().collectLatest { allowed ->
-                if (allowed) heartbeatLoop(url)
+            if (!enabled.catch { emit(false) }.first()) return@launch
+            while (isActive) {
+                val sinceLast = SystemClock.elapsedRealtime() - lastSuccessElapsedMs
+                if (sinceLast < MIN_FOREGROUND_INTERVAL_MS) {
+                    delay((MIN_FOREGROUND_INTERVAL_MS - sinceLast).coerceAtLeast(1_000L))
+                    continue
+                }
+                if (sendOnce(url)) lastSuccessElapsedMs = SystemClock.elapsedRealtime()
+                delay(HEARTBEAT_INTERVAL_MS)
             }
-        }
-    }
-
-    private suspend fun heartbeatLoop(url: String) {
-        while (currentCoroutineContext().isActive) {
-            val sinceLast = SystemClock.elapsedRealtime() - lastSuccessElapsedMs
-            if (sinceLast < MIN_FOREGROUND_INTERVAL_MS) {
-                delay((MIN_FOREGROUND_INTERVAL_MS - sinceLast).coerceAtLeast(1_000L))
-                continue
-            }
-            if (sendOnce(url)) lastSuccessElapsedMs = SystemClock.elapsedRealtime()
-            delay(HEARTBEAT_INTERVAL_MS)
         }
     }
 

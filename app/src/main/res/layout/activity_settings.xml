@@ -480,38 +480,6 @@
                 </LinearLayout>
 
                 <LinearLayout
-                    android:id="@+id/analyticsRow"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
-
-                    <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
-
-                        <ImageView
-                            style="@style/Widget.HongguoWatch.SettingsIcon"
-                            android:src="@drawable/ic_status_cellular" />
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/analyticsSwitch"
-                            style="@style/Widget.HongguoWatch.SettingsSwitch"
-                            android:saveEnabled="false"
-                            android:text="@string/analytics_label" />
-                    </LinearLayout>
-
-                    <TextView
-                        android:id="@+id/analyticsInfoButton"
-                        style="@style/Widget.HongguoWatch.SettingsHint"
-                        android:background="?attr/selectableItemBackground"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center_vertical"
-                        android:minHeight="@dimen/watch_control_h"
-                        android:paddingBottom="0dp"
-                        android:text="@string/analytics_info" />
-                </LinearLayout>
-
-                <LinearLayout
                     android:id="@+id/uploadDiagButton"
                     style="@style/Widget.HongguoWatch.SettingsAction">
 

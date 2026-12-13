@@ -410,7 +410,6 @@ class PlayerActivity : WatchDisplayActivity() {
             danmakuTextScale = settings.danmakuTextScaleNow()
             danmakuSpeedKey = settings.danmakuSpeedNow()
             danmakuMerge = settings.danmakuMergeNow()
-            applyDanmakuPreferences()
             powerController.setContinueEnabled(screenOffContinue)
             resetDecodePolicyForDevice()
             PlayerDiagLog.clearSession()
@@ -451,6 +450,10 @@ class PlayerActivity : WatchDisplayActivity() {
             }
             episodeIndex = initialEpisode.index
             startPositionMs = initialEpisode.positionMs
+            // 等目标集与续播位置确定后再预取，避免误拉第 1 集。
+            danmakuClock.reset(startPositionMs)
+            binding.danmakuOverlay.seekTo(startPositionMs)
+            applyDanmakuPreferences()
             refreshEpisodePicker()
             if (timeLock.isBlocked()) {
                 pauseActive()
@@ -3974,8 +3977,9 @@ class PlayerActivity : WatchDisplayActivity() {
         ijkEngine?.seekTo(target)
         player?.seekTo(target)
         applySeekWidgets(position = target, duration = duration, buffered = target)
+        danmakuClock.reset(target)
         danmakuClock.reconcile(target, isClockAdvancing(), effectivePlaybackSpeed())
-        binding.danmakuOverlay.setClockPosition(danmakuClock.current())
+        binding.danmakuOverlay.seekTo(target)
         if (target + 1_500L < prevPos && danmakuActive()) {
             // 往回拖进度时重排全量时间轴，找回起播迟到被跳过的历史弹幕
             rebuildDanmakuSchedule(currentDanmakuSourceItems(), incremental = false)
@@ -4048,7 +4052,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 if (items.isEmpty()) {
                     danmakuScheduledRevision++
                     danmakuScheduledSourceKeys.clear()
-                    binding.danmakuOverlay.setScheduled(emptyList())
+                    binding.danmakuOverlay.clearSchedule()
                 } else {
                     rebuildDanmakuSchedule(items, incremental = true)
                 }
@@ -4062,7 +4066,6 @@ class PlayerActivity : WatchDisplayActivity() {
                 incremental = firstLayout && !usingOfflineDanmaku(),
             )
         }
-        applyDanmakuPreferences()
     }
 
     private fun startDanmakuDrawLoop() {
@@ -4092,9 +4095,12 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun currentDanmakuSourceItems(): List<DanmakuItem> =
         if (usingOfflineDanmaku()) offlineDanmakuItems else danmakuSession?.currentItems().orEmpty()
 
+    private fun danmakuPositionMs(): Long =
+        if (hasActiveEngine()) effectivePositionMs() else startPositionMs
+
     private fun tickOnlineDanmakuIfNeeded(positionMs: Long) {
         if (offlineOnly || !offlineDanmakuLoaded || offlineDanmakuItems.isNotEmpty()) return
-        danmakuSession?.tick(positionMs)
+        danmakuSession?.tick(positionMs, effectivePlaybackSpeed())
     }
 
     private fun applyDanmakuPreferences() {
@@ -4104,7 +4110,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.danmakuButton.contentDescription = getString(
             if (active) R.string.danmaku_on else R.string.danmaku_off,
         )
-        binding.danmakuOverlay.setDrawingEnabled(active)
+        binding.danmakuOverlay.setDrawingEnabled(active && binding.commentsSheet.visibility != View.VISIBLE)
         val baseSp = resources.getDimension(R.dimen.watch_meta)
         val textPx = baseSp * danmakuTextScale * 1.15f
         binding.danmakuOverlay.setStyle(textPx, danmakuOpacity)
@@ -4112,7 +4118,7 @@ class PlayerActivity : WatchDisplayActivity() {
         danmakuSession?.setEnabled(active && !usingOfflineDanmaku())
         if (active) {
             ensureDanmakuEpisodeBound()
-            tickOnlineDanmakuIfNeeded(effectivePositionMs())
+            tickOnlineDanmakuIfNeeded(danmakuPositionMs())
             val items = currentDanmakuSourceItems()
             val sig = currentDanmakuLayoutSignature()
             if (items.isNotEmpty() && (regionChanged || sig != danmakuLayoutSignature || danmakuScheduledSourceKeys.isEmpty())) {
@@ -4128,7 +4134,7 @@ class PlayerActivity : WatchDisplayActivity() {
             danmakuScheduledSourceKeys.clear()
             danmakuLayoutSignature = ""
             danmakuSession?.clear()
-            binding.danmakuOverlay.setScheduled(emptyList())
+            binding.danmakuOverlay.clearSchedule()
         }
         refreshDanmakuSheetUi()
     }
@@ -4196,7 +4202,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     val dur = activeDuration().takeIf { it > 0 } ?: 90_000L
                     danmakuSession?.setEnabled(true)
                     danmakuSession?.bindEpisode(targetSeries, targetEpisode, dur)
-                    danmakuSession?.tick(effectivePositionMs())
+                    tickOnlineDanmakuIfNeeded(danmakuPositionMs())
                 }
             }
         } else if (!offlineOnly && offlineDanmakuLoaded && offlineDanmakuItems.isEmpty()) {
@@ -4216,7 +4222,8 @@ class PlayerActivity : WatchDisplayActivity() {
         offlineDanmakuItems = emptyList()
         danmakuSession?.clear()
         repo.clearDanmakuCache()
-        binding.danmakuOverlay.setScheduled(emptyList())
+        binding.danmakuOverlay.clearSchedule()
+        binding.danmakuOverlay.seekTo(0L)
         ensureDanmakuEpisodeBound()
         applyDanmakuPreferences()
     }
@@ -4247,7 +4254,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (!danmakuActive()) {
             danmakuScheduledRevision++
             danmakuScheduledSourceKeys.clear()
-            binding.danmakuOverlay.setScheduled(emptyList())
+            binding.danmakuOverlay.clearSchedule()
             return
         }
         updateDanmakuRegion()
@@ -4263,27 +4270,17 @@ class PlayerActivity : WatchDisplayActivity() {
             lineHeightPx = overlay.lineHeightPx(),
             maxRows = danmakuArea.maxLanes(WatchUi.useRoundLayout(this)),
         )
-        if (lanes <= 0) {
-            danmakuScheduledRevision++
-            danmakuScheduledSourceKeys.clear()
-            overlay.setScheduled(emptyList())
-            return
-        }
-        if (items.isEmpty()) {
-            danmakuScheduledRevision++
-            danmakuScheduledSourceKeys.clear()
-            overlay.setScheduled(emptyList())
-            return
-        }
+        if (lanes <= 0 || items.isEmpty()) return
         val layoutSig = currentDanmakuLayoutSignature()
         val existingSnapshot = overlay.currentScheduled()
         val useIncremental = incremental &&
             layoutSig == danmakuLayoutSignature &&
             existingSnapshot.isNotEmpty()
         val travel = SettingsStore.danmakuTravelMs(danmakuSpeedKey)
-        val gapPx = (8 * resources.displayMetrics.density).roundToInt()
+        val gapPx = overlay.gapPx
         val measureSnapshot = overlay.createMeasureSnapshot()
-        val nowMs = maxOf(danmakuClock.current(), effectivePositionMs())
+        val nowMs = maxOf(danmakuClock.current(), danmakuPositionMs())
+        val merge = danmakuMerge
 
         if (useIncremental) {
             val unseen = items.filter { DanmakuLayout.itemStableKey(it) !in danmakuScheduledSourceKeys }
@@ -4299,7 +4296,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     viewportWidthPx = width,
                     gapPx = gapPx,
                     nowMs = nowMs,
-                    merge = danmakuMerge,
+                    merge = merge,
                     allowOverlap = false,
                     measureText = measureSnapshot,
                 )
@@ -4308,7 +4305,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     danmakuScheduledSourceKeys.addAll(addedKeys)
                     danmakuLayoutSignature = layoutSig
                     overlay.setRegion(region, lanes)
-                    overlay.setScheduled(scheduled, suppressLatePopIn = false)
+                    overlay.setScheduled(scheduled)
                 }
             }
             return
@@ -4327,7 +4324,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     viewportWidthPx = width,
                     gapPx = gapPx,
                     nowMs = nowMs,
-                    merge = danmakuMerge,
+                    merge = merge,
                     allowOverlap = false,
                     measureText = measureSnapshot,
                 )
@@ -4338,7 +4335,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     travelMs = travel,
                     viewportWidthPx = width,
                     gapPx = gapPx,
-                    merge = danmakuMerge,
+                    merge = merge,
                     allowOverlap = false,
                     measureText = measureSnapshot,
                 )
@@ -4349,7 +4346,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 danmakuScheduledSourceKeys.addAll(allKeys)
                 danmakuLayoutSignature = layoutSig
                 overlay.setRegion(region, lanes)
-                overlay.setScheduled(scheduled, suppressLatePopIn = false)
+                overlay.setScheduled(scheduled)
             }
         }
     }

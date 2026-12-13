@@ -3,13 +3,49 @@ package com.hongguo.watch.player
 import com.hongguo.watch.upstream.DanmakuItem
 import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.TimedCommentWindows
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DanmakuSessionTest {
+    @Test
+    fun cancelledFetchDoesNotThrottleTheNextEpisode() = runBlocking {
+        val requested = CompletableDeferred<Unit>()
+        val loaded = CompletableDeferred<String>()
+        val session = DanmakuSession(this) { series, episode, start, _, _ ->
+            if (episode == "old") {
+                requested.complete(Unit)
+                awaitCancellation()
+            }
+            DanmakuWindow(series, episode, start, start + 30_000,
+                listOf(DanmakuItem(episode, "新一集", start)), "", false)
+        }
+        session.setOnItemsChanged { items -> items.firstOrNull()?.let { loaded.complete(it.id) } }
+        session.setEnabled(true)
+        session.bindEpisode("show", "old", 90_000)
+        session.tick(0)
+        withTimeout(2_000) { requested.await() }
+        session.bindEpisode("show", "new", 90_000)
+        yield()
+        session.tick(0)
+        assertEquals("new", withTimeout(2_000) { loaded.await() })
+    }
+
+    @Test
+    fun resumeFetchesCurrentWindowFirstAndHonorsIrregularBoundaries() {
+        assertEquals(60_000L, TimedCommentWindows.next(emptyList(), 62_000, 100_000))
+        val loaded = listOf(DanmakuWindow("1", "2", 60_000, 88_000, emptyList(), "", false))
+        assertEquals(null, TimedCommentWindows.next(loaded, 62_000, 100_000))
+        assertEquals(88_000L, TimedCommentWindows.next(loaded, 65_000, 100_000))
+        assertEquals(null, TimedCommentWindows.next(loaded, 100_000, 100_000))
+    }
+
     @Test
     fun bindEpisodeDurationUpdatePreservesLoadedWindowsAndItems() = runBlocking {
         var fetchCount = 0
@@ -58,5 +94,8 @@ class DanmakuSessionTest {
         assertEquals(30_000L, TimedCommentWindows.next(firstWindow, position = 6_000L, duration = 90_000L))
         // 播放到 2s 时距离 30s 还有 28s，暂不需要预取下一窗
         assertEquals(null, TimedCommentWindows.next(firstWindow, position = 2_000L, duration = 90_000L))
+        assertEquals(30_000L, TimedCommentWindows.next(firstWindow, 2_000, 90_000, speed = 2f))
+        val twoWindows = firstWindow + DanmakuWindow("1", "2", 30_000, 60_000, emptyList(), "", false)
+        assertEquals(null, TimedCommentWindows.next(twoWindows, 0, 90_000, speed = 3f))
     }
 }

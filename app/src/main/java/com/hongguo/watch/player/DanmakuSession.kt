@@ -4,9 +4,11 @@ package com.hongguo.watch.player
 import com.hongguo.watch.upstream.DanmakuItem
 import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.TimedCommentWindows
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,16 +56,13 @@ class DanmakuSession(
     fun setEnabled(enabled: Boolean) {
         if (this.enabled == enabled) return
         this.enabled = enabled
-        if (!enabled) {
-            fetchJob?.cancel()
-            fetchJob = null
-            clear()
-        }
+        if (!enabled) clear()
     }
 
     fun clear() {
         fetchJob?.cancel()
         fetchJob = null
+        lastFetchErrorAt = 0L
         windows.clear()
         items.clear()
         onItemsChanged?.invoke(emptyList())
@@ -71,10 +70,10 @@ class DanmakuSession(
 
     fun currentItems(): List<DanmakuItem> = items.toList()
 
-    fun tick(positionMs: Long) {
+    fun tick(positionMs: Long, speed: Float = 1f) {
         if (!enabled || seriesId.isBlank() || episodeId.isBlank()) return
-        val need = TimedCommentWindows.next(windows, positionMs, durationMs) ?: return
         if (fetchJob?.isActive == true) return
+        val need = TimedCommentWindows.next(windows, positionMs, durationMs, speed) ?: return
         val now = System.currentTimeMillis()
         if (now - lastFetchErrorAt < 4_000L) return
         // MVP：按覆盖缺口拉窗；窗内 hasMore 翻页留稳健里程碑。首拉用空 cursor。
@@ -99,29 +98,30 @@ class DanmakuSession(
                     val idx = windows.indexOfFirst { it.startMs == window.startMs && it.nextMs == window.nextMs }
                     if (idx >= 0) windows[idx] = window else windows += window
                     windows.sortBy { it.startMs }
-                    mergeItems(window.items)
-                    onItemsChanged?.invoke(items.toList())
+                    if (mergeItems(window.items)) onItemsChanged?.invoke(items.toList())
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                lastFetchErrorAt = System.currentTimeMillis()
+                // 切集撤销的旧请求也可能以普通 IO 异常结束，不能限流下一集。
+                if (isActive) lastFetchErrorAt = System.currentTimeMillis()
             }
         }
     }
 
-    private fun mergeItems(incoming: List<DanmakuItem>) {
-        if (incoming.isEmpty()) return
-        val seen = items.mapTo(HashSet()) { it.id }
+    private fun mergeItems(incoming: List<DanmakuItem>): Boolean {
+        if (incoming.isEmpty()) return false
+        val before = items.size
+        val seen = items.mapTo(HashSet(), DanmakuLayout::itemStableKey)
         for (item in incoming) {
-            if (!seen.add(item.id)) continue
+            if (!seen.add(DanmakuLayout.itemStableKey(item))) continue
             items += item
         }
+        if (items.size == before) return false
+        items.sortBy { it.timeMs }
         if (items.size > maxItems) {
-            // 低端限流：按时间排序后保留中段附近配额
-            items.sortBy { it.timeMs }
-            val drop = items.size - maxItems
-            repeat(drop) { items.removeAt(0) }
-        } else {
-            items.sortBy { it.timeMs }
+            items.subList(0, items.size - maxItems).clear()
         }
+        return true
     }
 }

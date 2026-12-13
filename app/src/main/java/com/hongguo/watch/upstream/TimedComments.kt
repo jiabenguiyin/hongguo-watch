@@ -181,14 +181,23 @@ object TimedCommentWindows {
     /** 提前预取下一时间窗的余量（25s），减少切窗/弱网时弹幕迟到半路刷出。 */
     const val PREFETCH_AHEAD_MS = 25_000L
 
-    fun next(pages: List<DanmakuWindow>, position: Long, duration: Long): Long? {
-        var cursor = ((position - 12_000).coerceAtLeast(0) / 30_000) * 30_000
-        val until = minOf(duration, position + PREFETCH_AHEAD_MS)
-        val ranges = pages.map { it.startMs to it.nextMs }
+    fun next(pages: List<DanmakuWindow>, position: Long, duration: Long, speed: Float = 1f): Long? {
+        // 续播或拖动时先覆盖当前进度，避免先等一个已经播完的窗口。
+        val current = position.coerceAtLeast(0L)
+        if (current >= duration) return null
+        var cursor = current / 30_000 * 30_000
+        for (page in pages) {
+            if (page.startMs <= current && page.nextMs > cursor) cursor = page.nextMs
+        }
+        // 高倍速时也给弱网留出加载时间，最多预取 60 秒的视频内容。
+        val ahead = (PREFETCH_AHEAD_MS * speed.coerceAtLeast(1f)).toLong().coerceAtMost(60_000L)
+        val until = minOf(duration, current + ahead)
         while (cursor < until) {
-            val coveredUntil = ranges.filter { it.first <= cursor && it.second > cursor }
-                .maxOfOrNull { it.second } ?: return cursor
-            cursor = coveredUntil
+            val start = cursor
+            for (page in pages) {
+                if (page.startMs <= cursor && page.nextMs > cursor) cursor = page.nextMs
+            }
+            if (start == cursor) return cursor
         }
         return null
     }

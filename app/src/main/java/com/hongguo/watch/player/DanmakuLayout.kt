@@ -12,6 +12,7 @@ data class ScheduledDanmaku(
     val endMs: Long,
     val count: Int,
     val widthPx: Float,
+    val sourceKey: String = "$startMs:$text",
 ) {
     fun xAt(timeMs: Long, viewportWidthPx: Int): Float =
         viewportWidthPx - (viewportWidthPx + widthPx) * (timeMs - startMs).toFloat() / (endMs - startMs)
@@ -65,6 +66,13 @@ object DanmakuLayout {
 
     fun itemStableKey(item: DanmakuItem): String =
         item.id.ifBlank { "${item.timeMs}:${item.text}" }
+
+    private data class Prepared(val item: DanmakuItem, val text: String, val at: Long, var count: Int = 1)
+
+    /** 同轨相邻两条取较大的净空时间，兼顾后一条更长、移动更快的情况。 */
+    internal fun clearanceMs(travelMs: Long, widthPx: Float, viewportPx: Int, gapPx: Int): Long =
+        ceil(travelMs * (widthPx.toDouble() + gapPx) / (viewportPx + widthPx))
+            .toLong().coerceAtLeast(MIN_GAP_MS)
 
     fun assign(
         items: List<DanmakuItem>,
@@ -145,8 +153,8 @@ object DanmakuLayout {
         if (items.isEmpty()) return keptExisting.sortedBy { it.startMs }
         val unique = items.distinctBy(::itemStableKey)
             .sortedWith(compareBy<DanmakuItem> { it.timeMs }.thenBy { it.id })
-        val prepared = mutableListOf<Triple<String, Long, Int>>()
-        val latest = mutableMapOf<String, Int>()
+        val prepared = mutableListOf<Prepared>()
+        val latest = mutableMapOf<String, Prepared>()
         for (item in unique) {
             val text = item.text.trim()
             if (text.isEmpty()) continue
@@ -156,35 +164,32 @@ object DanmakuLayout {
             } else {
                 item.timeMs
             }
-            val index = if (merge) latest[text] else null
-            val previous = index?.let { prepared.getOrNull(it) }
-            if (index != null && previous != null && effectiveTime - previous.second <= 5000L) {
-                prepared[index] = previous.copy(third = previous.third + 1)
+            val previous = if (merge) latest[text] else null
+            if (previous != null && effectiveTime - previous.at <= 5000L) {
+                previous.count++
             } else {
-                latest[text] = prepared.size
-                prepared += Triple(text, effectiveTime, 1)
+                val entry = Prepared(item, text, effectiveTime)
+                if (merge) latest[text] = entry
+                prepared += entry
             }
         }
 
         val lastOnLane = arrayOfNulls<ScheduledDanmaku>(lanes)
-        val clearanceMs = LongArray(lanes)
+        val laneClearance = LongArray(lanes)
         for (item in keptExisting) {
             val prev = lastOnLane[item.lane]
             if (prev == null || item.startMs >= prev.startMs) {
                 lastOnLane[item.lane] = item
                 val itemTravel = (item.endMs - item.startMs).coerceAtLeast(1L)
-                clearanceMs[item.lane] = ceil(
-                    itemTravel * (item.widthPx.toDouble() + gapPx) / (viewportWidthPx + item.widthPx),
-                ).toLong().coerceAtLeast(MIN_GAP_MS)
+                laneClearance[item.lane] = clearanceMs(itemTravel, item.widthPx, viewportWidthPx, gapPx)
             }
         }
         val output = ArrayList<ScheduledDanmaku>(keptExisting.size + prepared.size)
         output.addAll(keptExisting)
-        for ((text, at, count) in prepared) {
+        for ((item, text, at, count) in prepared) {
             val display = if (count > 1) "$text ×$count" else text
             val widthPx = measureText(display)
-            val clearance = ceil(travelMs * (widthPx.toDouble() + gapPx) / (viewportWidthPx + widthPx))
-                .toLong().coerceAtLeast(MIN_GAP_MS)
+            val clearance = clearanceMs(travelMs.toLong(), widthPx, viewportWidthPx, gapPx)
             var bestLane = 0
             var bestStart = Long.MAX_VALUE
             for (lane in 0 until lanes) {
@@ -192,7 +197,7 @@ object DanmakuLayout {
                 val earliest = if (previous == null) {
                     at
                 } else {
-                    maxOf(at, previous.startMs + maxOf(clearanceMs[lane], clearance))
+                    maxOf(at, previous.startMs + maxOf(laneClearance[lane], clearance))
                 }
                 if (earliest < bestStart) {
                     bestStart = earliest
@@ -211,9 +216,10 @@ object DanmakuLayout {
                 endMs = bestStart + travelMs,
                 count = count,
                 widthPx = widthPx,
+                sourceKey = itemStableKey(item),
             )
             lastOnLane[bestLane] = scheduled
-            clearanceMs[bestLane] = clearance
+            laneClearance[bestLane] = clearance
             output += scheduled
         }
         output.sortBy { it.startMs }

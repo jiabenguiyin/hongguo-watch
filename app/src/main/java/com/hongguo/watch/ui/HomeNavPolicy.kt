@@ -50,7 +50,7 @@ object HomeNavPolicy {
             HomeNav.SEARCH -> currentId
             HomeNav.RANK, HomeNav.CATEGORY -> {
                 if (chips.any { it.id == currentId }) currentId
-                else chips.firstOrNull()?.id ?: currentId
+                else chips.firstOrNull()?.id.orEmpty()
             }
         }
     }

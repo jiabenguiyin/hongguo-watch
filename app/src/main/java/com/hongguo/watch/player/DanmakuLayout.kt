@@ -58,8 +58,13 @@ enum class DanmakuArea(val preference: String, val labelResHint: String, private
 object DanmakuLayout {
     const val MIN_GAP_MS = 400L
     const val MAX_DELAY_MS = 3000L
+    /** 新批次迟到弹幕允许顺延到当前时间由右侧入场的最大宽限（ms），更陈旧的直接跳过。 */
+    const val LATE_JOIN_WINDOW_MS = 1_500L
     /** 手表屏上同时条数硬顶。 */
     const val MAX_ON_SCREEN = 16
+
+    fun itemStableKey(item: DanmakuItem): String =
+        item.id.ifBlank { "${item.timeMs}:${item.text}" }
 
     fun assign(
         items: List<DanmakuItem>,
@@ -71,28 +76,110 @@ object DanmakuLayout {
         allowOverlap: Boolean = false,
         maxDelayMs: Long = MAX_DELAY_MS,
         measureText: (String) -> Float,
+    ): List<ScheduledDanmaku> = assignInternal(
+        existing = emptyList(),
+        items = items,
+        lanes = lanes,
+        travelMs = travelMs,
+        viewportWidthPx = viewportWidthPx,
+        gapPx = gapPx,
+        clampNowMs = null,
+        lateJoinWindowMs = LATE_JOIN_WINDOW_MS,
+        merge = merge,
+        allowOverlap = allowOverlap,
+        maxDelayMs = maxDelayMs,
+        measureText = measureText,
+    )
+
+    /**
+     * 增量排布（新时间窗到达时调用）：
+     * - 已排好的 [existing] 条目完全保持原轨道、原文案与原起止时间，绝不中途消失或跳轨；
+     * - 仅对未处理过的新条目 [incoming] 排布，并从 [existing] 各轨道尾端继承防重叠约束；
+     * - 迟于 [nowMs] 到达的新条目：在 [lateJoinWindowMs] 内则从 [nowMs] 由右边缘平滑入场，
+     *   更早的陈旧条目直接忽略，杜绝在屏幕中间凭空刷出。
+     */
+    fun assignIncremental(
+        existing: List<ScheduledDanmaku>,
+        incoming: List<DanmakuItem>,
+        lanes: Int,
+        travelMs: Int,
+        viewportWidthPx: Int,
+        gapPx: Int,
+        nowMs: Long,
+        lateJoinWindowMs: Long = LATE_JOIN_WINDOW_MS,
+        merge: Boolean = true,
+        allowOverlap: Boolean = false,
+        maxDelayMs: Long = MAX_DELAY_MS,
+        measureText: (String) -> Float,
+    ): List<ScheduledDanmaku> = assignInternal(
+        existing = existing,
+        items = incoming,
+        lanes = lanes,
+        travelMs = travelMs,
+        viewportWidthPx = viewportWidthPx,
+        gapPx = gapPx,
+        clampNowMs = nowMs.takeIf { it > 0L },
+        lateJoinWindowMs = lateJoinWindowMs,
+        merge = merge,
+        allowOverlap = allowOverlap,
+        maxDelayMs = maxDelayMs,
+        measureText = measureText,
+    )
+
+    private fun assignInternal(
+        existing: List<ScheduledDanmaku>,
+        items: List<DanmakuItem>,
+        lanes: Int,
+        travelMs: Int,
+        viewportWidthPx: Int,
+        gapPx: Int,
+        clampNowMs: Long?,
+        lateJoinWindowMs: Long,
+        merge: Boolean,
+        allowOverlap: Boolean,
+        maxDelayMs: Long,
+        measureText: (String) -> Float,
     ): List<ScheduledDanmaku> {
-        if (items.isEmpty() || lanes <= 0 || travelMs <= 0 || viewportWidthPx <= 0) return emptyList()
-        val unique = items.distinctBy { it.id.ifBlank { "${it.timeMs}:${it.text}" } }
+        if (lanes <= 0 || travelMs <= 0 || viewportWidthPx <= 0) return emptyList()
+        val keptExisting = existing.filter { it.lane in 0 until lanes }
+        if (items.isEmpty()) return keptExisting.sortedBy { it.startMs }
+        val unique = items.distinctBy(::itemStableKey)
             .sortedWith(compareBy<DanmakuItem> { it.timeMs }.thenBy { it.id })
         val prepared = mutableListOf<Triple<String, Long, Int>>()
         val latest = mutableMapOf<String, Int>()
         for (item in unique) {
             val text = item.text.trim()
             if (text.isEmpty()) continue
+            val effectiveTime = if (clampNowMs != null) {
+                if (item.timeMs < clampNowMs - lateJoinWindowMs) continue
+                maxOf(item.timeMs, clampNowMs)
+            } else {
+                item.timeMs
+            }
             val index = if (merge) latest[text] else null
             val previous = index?.let { prepared.getOrNull(it) }
-            if (index != null && previous != null && item.timeMs - previous.second <= 5000L) {
+            if (index != null && previous != null && effectiveTime - previous.second <= 5000L) {
                 prepared[index] = previous.copy(third = previous.third + 1)
             } else {
                 latest[text] = prepared.size
-                prepared += Triple(text, item.timeMs, 1)
+                prepared += Triple(text, effectiveTime, 1)
             }
         }
 
         val lastOnLane = arrayOfNulls<ScheduledDanmaku>(lanes)
         val clearanceMs = LongArray(lanes)
-        val output = ArrayList<ScheduledDanmaku>(prepared.size)
+        for (item in keptExisting) {
+            val prev = lastOnLane[item.lane]
+            if (prev == null || item.startMs >= prev.startMs) {
+                lastOnLane[item.lane] = item
+                val itemTravel = (item.endMs - item.startMs).coerceAtLeast(1L)
+                clearanceMs[item.lane] = ceil(
+                    itemTravel * (item.widthPx.toDouble() + gapPx) / (viewportWidthPx + item.widthPx),
+                ).toLong().coerceAtLeast(MIN_GAP_MS)
+            }
+        }
+        val output = ArrayList<ScheduledDanmaku>(keptExisting.size + prepared.size)
+        output.addAll(keptExisting)
         for ((text, at, count) in prepared) {
             val display = if (count > 1) "$text ×$count" else text
             val widthPx = measureText(display)

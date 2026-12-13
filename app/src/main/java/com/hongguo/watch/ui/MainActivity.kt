@@ -431,6 +431,7 @@ class MainActivity : WatchDisplayActivity() {
         } else {
             showHome()
         }
+        warmGenresInBackground()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -787,12 +788,57 @@ class MainActivity : WatchDisplayActivity() {
         loadSelectedCategory(token)
     }
 
+    /**
+     * 启动后预热题材芯片（先读磁盘缓存 ~2ms 秒就绪，再在后台静默校验最新题材）。
+     * 让「分类」首次点击与「榜单」一样：立即出芯片 + 秒画上次缓存列表，无需先等一次网络来回。
+     */
+    private fun warmGenresInBackground() {
+        lifecycleScope.launch {
+            val cached = withContext(Dispatchers.IO) { container.homeFeedCache.readGenres() }
+            if (cached.isNotEmpty() && HomeNavPolicy.genreCategories(categories).isEmpty()) {
+                categories = listOf(HomeCategory.recommend()) + HomeCategory.ranks() + cached
+                categoriesReady = true
+                if (mode == Mode.HOME && homeNav == HomeNav.CATEGORY) {
+                    renderSubChips()
+                }
+            }
+            val loaded = runCatching { repo.homeCategories() }.getOrNull() ?: return@launch
+            val freshGenres = HomeNavPolicy.genreCategories(loaded)
+            if (freshGenres.isEmpty()) return@launch
+            withContext(Dispatchers.IO) { container.homeFeedCache.writeGenres(freshGenres) }
+            val changed = HomeNavPolicy.genreCategories(categories) != freshGenres
+            categories = loaded
+            categoriesReady = true
+            if (changed && mode == Mode.HOME && homeNav == HomeNav.CATEGORY) {
+                selectedCategoryId = HomeNavPolicy.resolveSelectedCategoryId(
+                    homeNav,
+                    selectedCategoryId,
+                    categories,
+                )
+                renderSubChips()
+            }
+        }
+    }
+
     private suspend fun ensureCategories(token: Int, force: Boolean = false) {
-        if (!force && categoriesReady) return
+        if (!force && categoriesReady && HomeNavPolicy.genreCategories(categories).isNotEmpty()) return
+        if (!force) {
+            val cached = withContext(Dispatchers.IO) { container.homeFeedCache.readGenres() }
+            if (token != listGeneration || mode != Mode.HOME) return
+            if (cached.isNotEmpty()) {
+                categories = listOf(HomeCategory.recommend()) + HomeCategory.ranks() + cached
+                categoriesReady = true
+                return
+            }
+        }
         val loaded = repo.homeCategories()
         if (token != listGeneration || mode != Mode.HOME) return
+        val freshGenres = HomeNavPolicy.genreCategories(loaded)
+        if (freshGenres.isNotEmpty()) {
+            withContext(Dispatchers.IO) { container.homeFeedCache.writeGenres(freshGenres) }
+        }
         categories = loaded
-        categoriesReady = true
+        categoriesReady = freshGenres.isNotEmpty()
         if (categories.none { it.id == selectedCategoryId }) {
             selectedCategoryId = HomeCategory.ID_RECOMMEND
         }
@@ -1177,8 +1223,12 @@ class MainActivity : WatchDisplayActivity() {
      */
     private fun restoreHomeFeedMemoryIfPresent(forceReload: Boolean): Boolean {
         if (forceReload || homeNav == HomeNav.SEARCH) return false
+        if (homeNav == HomeNav.CATEGORY && (!categoriesReady || HomeNavPolicy.genreCategories(categories).isEmpty())) {
+            return false
+        }
         val key = HomeFeedRetainPolicy.memoryKey(homeNav, selectedCategoryId) ?: return false
         val mem = homeFeedMemory[key] ?: return false
+        if (mem.nav != homeNav) return false
         if (mem.rows.isEmpty() && mem.feedItems.isEmpty()) return false
         if (!HomeFeedRetainPolicy.shouldRestore(forceReload = false, hasSnapshot = true)) return false
 

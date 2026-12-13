@@ -16,6 +16,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -129,13 +130,25 @@ class DetailActivity : WatchDisplayActivity() {
         binding.seriesIntro.setOnClickListener { toggleSynopsisExpansion() }
 
         binding.backButton.setOnClickListener {
-            when {
-                binding.reviewImageViewer.visibility == View.VISIBLE -> closeReviewImageViewer()
-                binding.reviewsSheet.visibility == View.VISIBLE -> closeReviewsSheet()
-                downloadSelectMode -> exitDownloadSelectMode()
-                else -> finish()
-            }
+            onBackPressedDispatcher.onBackPressed()
         }
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    when {
+                        binding.reviewImageViewer.visibility == View.VISIBLE -> closeReviewImageViewer()
+                        binding.reviewsSheet.visibility == View.VISIBLE -> closeReviewsSheet()
+                        downloadSelectMode -> exitDownloadSelectMode()
+                        else -> {
+                            isEnabled = false
+                            onBackPressedDispatcher.onBackPressed()
+                            isEnabled = true
+                        }
+                    }
+                }
+            },
+        )
         binding.favoriteAction.setOnClickListener { toggleFavorite() }
         binding.favoriteButton.setOnClickListener { toggleFavorite() }
         binding.reviewsAction.setOnClickListener { openReviewsSheet() }
@@ -155,6 +168,7 @@ class DetailActivity : WatchDisplayActivity() {
         binding.downloadSelectedButton.setOnClickListener { enqueueDownload(mode = DownloadEnqueueMode.CHECKED) }
         binding.downloadCancelButton.setOnClickListener { exitDownloadSelectMode() }
         binding.downloadDanmakuToggle.setOnClickListener { toggleDownloadWithDanmaku() }
+        binding.downloadActiveBanner.setOnClickListener { stopSeriesDownloads() }
         lifecycleScope.launch {
             downloadWithDanmaku = container.settings.downloadWithDanmakuNow()
             refreshDownloadDanmakuToggle()
@@ -292,16 +306,6 @@ class DetailActivity : WatchDisplayActivity() {
         summaryRows.forEach { row ->
             (row.parent as ViewGroup).removeView(row)
             content.addView(row, index++)
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        when {
-            binding.reviewImageViewer.visibility == View.VISIBLE -> closeReviewImageViewer()
-            binding.reviewsSheet.visibility == View.VISIBLE -> closeReviewsSheet()
-            downloadSelectMode -> exitDownloadSelectMode()
-            else -> super.onBackPressed()
         }
     }
 
@@ -658,6 +662,38 @@ class DetailActivity : WatchDisplayActivity() {
         }
         refreshDownloadSelectedLabel()
         refreshDownloadDanmakuToggle()
+        refreshActiveDownloadBanner()
+    }
+
+    private fun refreshActiveDownloadBanner() {
+        val active = videoCache.activeDownloadCountForSeries(seriesId)
+        val preparing = downloadEnqueueJob?.isActive == true
+        when {
+            active > 0 -> {
+                binding.downloadActiveBanner.visibility = View.VISIBLE
+                binding.downloadActiveBanner.isSelected = true
+                binding.downloadActiveBanner.text = getString(R.string.download_active_status, active)
+            }
+            preparing -> {
+                binding.downloadActiveBanner.visibility = View.VISIBLE
+                binding.downloadActiveBanner.isSelected = true
+                binding.downloadActiveBanner.text = getString(R.string.download_preparing_status)
+            }
+            else -> binding.downloadActiveBanner.visibility = View.GONE
+        }
+    }
+
+    private fun stopSeriesDownloads() {
+        val hadPreparing = downloadEnqueueJob?.isActive == true
+        downloadEnqueueJob?.cancel()
+        downloadEnqueueJob = null
+        val cancelled = videoCache.cancelSeriesDownloads(seriesId)
+        val stopped = cancelled + if (hadPreparing && cancelled == 0) 1 else 0
+        refreshActiveDownloadBanner()
+        submitEpisodes()
+        if (stopped > 0) {
+            Toast.makeText(this, getString(R.string.download_stopped, stopped), Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun toggleDownloadWithDanmaku() {
@@ -716,6 +752,7 @@ class DetailActivity : WatchDisplayActivity() {
                 if (episodes.isNotEmpty()) {
                     submitEpisodes()
                 }
+                refreshActiveDownloadBanner()
                 val anyCaching = episodes.any { videoCache.isCaching(seriesId, it.id) }
                 delay(if (anyCaching || downloadSelectMode) 900L else 2500L)
             }
@@ -776,6 +813,10 @@ class DetailActivity : WatchDisplayActivity() {
             return
         }
         downloadEnqueueJob = lifecycleScope.launch {
+            if (pending.size > LARGE_BATCH_CONFIRM_THRESHOLD && !confirmLargeBatchDownload(pending.size)) {
+                return@launch
+            }
+            refreshActiveDownloadBanner()
             val settings = container.settings
             if (settings.wifiOnlyNow() && !isWifi()) {
                 Toast.makeText(this@DetailActivity, R.string.error_wifi_only, Toast.LENGTH_LONG).show()
@@ -853,6 +894,7 @@ class DetailActivity : WatchDisplayActivity() {
                             episodeId = ep.id,
                             seriesTitle = seriesTitle,
                             episodeNumber = ep.number,
+                            cover = cover,
                         ),
                         stream = stream,
                         priority = VideoCachePriority.CURRENT,
@@ -915,9 +957,34 @@ class DetailActivity : WatchDisplayActivity() {
                 ).show()
             }
             submitEpisodes()
+            refreshActiveDownloadBanner()
             ensureDownloadStatusPolling()
         }
     }
+
+    private suspend fun confirmLargeBatchDownload(count: Int): Boolean =
+        suspendCancellableCoroutine { cont ->
+            val danmakuNote = getString(
+                if (downloadWithDanmaku) R.string.download_with_danmaku_short else R.string.download_video_only_short,
+            )
+            val dialog = WatchAlertDialogs.builder(this)
+                .setTitle(R.string.download_large_batch_title)
+                .setMessage(getString(R.string.download_large_batch_message, count, danmakuNote))
+                .setPositiveButton(R.string.download_large_batch_confirm) { _, _ ->
+                    if (cont.isActive) cont.resume(true)
+                }
+                .setNegativeButton(R.string.download_cancel) { _, _ ->
+                    if (cont.isActive) cont.resume(false)
+                }
+                .setOnCancelListener {
+                    if (cont.isActive) cont.resume(false)
+                }
+                .create()
+            WatchAlertDialogs.show(this, dialog)
+            cont.invokeOnCancellation {
+                runCatching { dialog.dismiss() }
+            }
+        }
 
     private suspend fun confirmDownloadAboveCap(targetQuality: Int, multipleEpisodes: Boolean): Boolean =
         suspendCancellableCoroutine { cont ->
@@ -1544,6 +1611,7 @@ class DetailActivity : WatchDisplayActivity() {
 
     companion object {
         private const val SYNOPSIS_COLLAPSED_LINES = 3
+        private const val LARGE_BATCH_CONFIRM_THRESHOLD = 30
         private const val COVER_PREVIEW_MAX_WIDTH_DP = 280f
         private const val COVER_PREVIEW_ASPECT_RATIO = 4f / 3f
         private const val COVER_PREVIEW_MAX_HEIGHT_FRACTION = 0.7f

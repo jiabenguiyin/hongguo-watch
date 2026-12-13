@@ -869,6 +869,15 @@
                         android:layout_marginStart="4dp"
                         android:text="@string/cd_lock" />
                 </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/moreSleepActions"
+                    style="@style/PlayerMenuRow">
+                    <TextView
+                        android:id="@+id/moreSleepTimerRow"
+                        style="@style/PlayerMenuAction"
+                        android:text="@string/player_sleep_timer" />
+                </LinearLayout>
             </LinearLayout>
         </ScrollView>
 

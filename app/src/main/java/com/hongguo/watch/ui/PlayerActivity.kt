@@ -187,6 +187,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private val repo get() = appContainer.repository
     private val settings get() = appContainer.settings
     private val videoCache get() = appContainer.videoCache
+    private val danmakuCache get() = appContainer.danmakuCache
     private val timeLock get() = appContainer.timeLock
     private val redfruitAccount get() = appContainer.redfruitAccount
     /** 当前是否走本地缓存文件（与网络流二选一）。 */
@@ -216,6 +217,11 @@ class PlayerActivity : WatchDisplayActivity() {
     /** 已排入当前轨道表的源弹幕 key，用于新时间窗到达时增量追加、绝不打扰在屏弹幕。 */
     private val danmakuScheduledSourceKeys = HashSet<String>()
     private var danmakuLayoutSignature = ""
+    /** 离线弹幕优先状态：有本地缓存弹幕时零网络延迟播放，离线模式同样可用。 */
+    private var offlineDanmakuEpisodeKey = ""
+    private var offlineDanmakuLoaded = false
+    private var offlineDanmakuItems: List<DanmakuItem> = emptyList()
+    private var offlineDanmakuLoadJob: Job? = null
     /** 画面比例：适应 / 铺满 / 拉伸。 */
     private var resizeMode: VideoResizeMode = VideoResizeMode.FIT
     private var videoTransform = VideoAspectHelper.Transform()
@@ -685,7 +691,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 applyRoundPlayerChrome()
                 if (::binding.isInitialized && updateDanmakuRegion()) {
                     rebuildDanmakuSchedule(
-                        danmakuSession?.currentItems().orEmpty(),
+                        currentDanmakuSourceItems(),
                         incremental = false,
                     )
                 }
@@ -722,7 +728,7 @@ class PlayerActivity : WatchDisplayActivity() {
             openAspectSheet()
         }
         binding.moreDanmakuRow.setOnClickListener {
-            if (locked || offlineOnly) return@setOnClickListener
+            if (locked) return@setOnClickListener
             openDanmakuSheet()
         }
         binding.danmakuSheetClose.setOnClickListener { closeSheets() }
@@ -1761,7 +1767,7 @@ class PlayerActivity : WatchDisplayActivity() {
         val extraActions = if (round) View.VISIBLE else View.GONE
         moreQualityButton.visibility = extraActions
         moreCommentsButton.visibility = if (round && !offlineOnly) View.VISIBLE else View.GONE
-        moreDanmakuActions.visibility = if (offlineOnly) View.GONE else View.VISIBLE
+        moreDanmakuActions.visibility = View.VISIBLE
         morePlaybackActions.visibility = extraActions
         moreEpisodeActions.visibility = extraActions
 
@@ -1793,7 +1799,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
     /** 播放内弹幕设置面板：底栏半高，不暂停播放与弹幕，调参数可即时看到效果。 */
     private fun openDanmakuSheet() {
-        if (locked || offlineOnly) return
+        if (locked) return
         updateDanmakuSheetHeight()
         binding.sheetScrim.visibility = View.VISIBLE
         binding.danmakuSheet.visibility = View.VISIBLE
@@ -2814,10 +2820,10 @@ class PlayerActivity : WatchDisplayActivity() {
         // 取消上一次取流，避免快速切集时旧结果覆盖当前集
         playJob?.cancel()
         firstFrameWatchJob?.cancel()
-        // 与取流/起播并行预拉首窗弹幕，避免等首帧后才请求导致开场弹幕滞后或半路刷出
+        // 与取流/起播并行预拉首窗弹幕（或加载离线弹幕），避免开场滞后
         if (danmakuActive()) {
             ensureDanmakuEpisodeBound()
-            danmakuSession?.tick(startPositionMs.coerceAtLeast(0L))
+            tickOnlineDanmakuIfNeeded(startPositionMs.coerceAtLeast(0L))
         }
         val token = ++playGeneration
         playJob = lifecycleScope.launch {
@@ -3894,7 +3900,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.danmakuOverlay.setClockPosition(danmakuClock.current())
         if (target + 1_500L < prevPos && danmakuActive()) {
             // 往回拖进度时重排全量时间轴，找回起播迟到被跳过的历史弹幕
-            rebuildDanmakuSchedule(danmakuSession?.currentItems().orEmpty(), incremental = false)
+            rebuildDanmakuSchedule(currentDanmakuSourceItems(), incremental = false)
         }
     }
 
@@ -3913,7 +3919,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 maybePrepareSeason()
                 ensureDanmakuEpisodeBound()
                 if (danmakuActive()) {
-                    danmakuSession?.tick(effectivePositionMs())
+                    tickOnlineDanmakuIfNeeded(effectivePositionMs())
                     if (!danmakuChoreographerActive && isClockAdvancing()) {
                         startDanmakuDrawLoop()
                     }
@@ -3956,6 +3962,7 @@ class PlayerActivity : WatchDisplayActivity() {
             repo.danmakuWindow(series, episode, start, duration, cursor)
         }.also { session ->
             session.setOnItemsChanged { items ->
+                if (usingOfflineDanmaku()) return@setOnItemsChanged
                 if (items.isEmpty()) {
                     danmakuScheduledRevision++
                     danmakuScheduledSourceKeys.clear()
@@ -3969,8 +3976,8 @@ class PlayerActivity : WatchDisplayActivity() {
             if (right - left == oldRight - oldLeft && bottom - top == oldBottom - oldTop) return@addOnLayoutChangeListener
             val firstLayout = oldRight - oldLeft <= 0
             rebuildDanmakuSchedule(
-                danmakuSession?.currentItems().orEmpty(),
-                incremental = firstLayout,
+                currentDanmakuSourceItems(),
+                incremental = firstLayout && !usingOfflineDanmaku(),
             )
         }
         applyDanmakuPreferences()
@@ -3995,7 +4002,18 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun danmakuActive(): Boolean =
-        danmakuEnabled && danmakuArea != DanmakuArea.OFF && !offlineOnly
+        danmakuEnabled && danmakuArea != DanmakuArea.OFF
+
+    private fun usingOfflineDanmaku(): Boolean =
+        offlineOnly || (offlineDanmakuLoaded && offlineDanmakuItems.isNotEmpty())
+
+    private fun currentDanmakuSourceItems(): List<DanmakuItem> =
+        if (usingOfflineDanmaku()) offlineDanmakuItems else danmakuSession?.currentItems().orEmpty()
+
+    private fun tickOnlineDanmakuIfNeeded(positionMs: Long) {
+        if (offlineOnly || !offlineDanmakuLoaded || offlineDanmakuItems.isNotEmpty()) return
+        danmakuSession?.tick(positionMs)
+    }
 
     private fun applyDanmakuPreferences() {
         val active = danmakuActive()
@@ -4009,16 +4027,16 @@ class PlayerActivity : WatchDisplayActivity() {
         val textPx = baseSp * danmakuTextScale * 1.15f
         binding.danmakuOverlay.setStyle(textPx, danmakuOpacity)
         val regionChanged = updateDanmakuRegion()
-        danmakuSession?.setEnabled(active)
+        danmakuSession?.setEnabled(active && !usingOfflineDanmaku())
         if (active) {
             ensureDanmakuEpisodeBound()
-            danmakuSession?.tick(effectivePositionMs())
-            val items = danmakuSession?.currentItems().orEmpty()
+            tickOnlineDanmakuIfNeeded(effectivePositionMs())
+            val items = currentDanmakuSourceItems()
             val sig = currentDanmakuLayoutSignature()
             if (items.isNotEmpty() && (regionChanged || sig != danmakuLayoutSignature || danmakuScheduledSourceKeys.isEmpty())) {
                 rebuildDanmakuSchedule(
                     items,
-                    incremental = danmakuScheduledSourceKeys.isEmpty(),
+                    incremental = danmakuScheduledSourceKeys.isEmpty() && !usingOfflineDanmaku(),
                 )
             }
             if (isClockAdvancing()) startDanmakuDrawLoop()
@@ -4070,7 +4088,38 @@ class PlayerActivity : WatchDisplayActivity() {
         if (!danmakuActive()) return
         val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
         val duration = activeDuration().takeIf { it > 0 } ?: 90_000L
-        danmakuSession?.bindEpisode(seriesId, episodeId, duration)
+        val key = "${seriesId}::${episodeId}"
+        if (offlineDanmakuEpisodeKey != key) {
+            offlineDanmakuEpisodeKey = key
+            offlineDanmakuLoaded = false
+            offlineDanmakuItems = emptyList()
+            offlineDanmakuLoadJob?.cancel()
+            val targetSeries = seriesId
+            val targetEpisode = episodeId
+            offlineDanmakuLoadJob = lifecycleScope.launch {
+                val cached = withContext(Dispatchers.IO) {
+                    danmakuCache.read(targetSeries, targetEpisode)
+                }
+                if (offlineDanmakuEpisodeKey != key) return@launch
+                offlineDanmakuLoaded = true
+                val cachedItems = cached?.items.orEmpty()
+                offlineDanmakuItems = cachedItems
+                if (cachedItems.isNotEmpty()) {
+                    danmakuSession?.setEnabled(false)
+                    if (danmakuActive()) {
+                        rebuildDanmakuSchedule(cachedItems, incremental = false)
+                        if (isClockAdvancing()) startDanmakuDrawLoop()
+                    }
+                } else if (!offlineOnly && danmakuActive()) {
+                    val dur = activeDuration().takeIf { it > 0 } ?: 90_000L
+                    danmakuSession?.setEnabled(true)
+                    danmakuSession?.bindEpisode(targetSeries, targetEpisode, dur)
+                    danmakuSession?.tick(effectivePositionMs())
+                }
+            }
+        } else if (!offlineOnly && offlineDanmakuLoaded && offlineDanmakuItems.isEmpty()) {
+            danmakuSession?.bindEpisode(seriesId, episodeId, duration)
+        }
     }
 
     private fun resetDanmakuForEpisode() {
@@ -4078,6 +4127,11 @@ class PlayerActivity : WatchDisplayActivity() {
         danmakuScheduledRevision++
         danmakuScheduledSourceKeys.clear()
         danmakuLayoutSignature = ""
+        offlineDanmakuLoadJob?.cancel()
+        offlineDanmakuLoadJob = null
+        offlineDanmakuEpisodeKey = ""
+        offlineDanmakuLoaded = false
+        offlineDanmakuItems = emptyList()
         danmakuSession?.clear()
         repo.clearDanmakuCache()
         binding.danmakuOverlay.setScheduled(emptyList())
@@ -4228,7 +4282,15 @@ class PlayerActivity : WatchDisplayActivity() {
                 settings.setDanmakuArea(danmakuArea)
             }
             applyDanmakuPreferences()
-            showGestureHint(getString(if (danmakuActive()) R.string.danmaku_on else R.string.danmaku_off))
+            if (offlineOnly && danmakuActive() && offlineDanmakuLoaded && offlineDanmakuItems.isEmpty()) {
+                Toast.makeText(
+                    this@PlayerActivity,
+                    R.string.offline_danmaku_missing_hint,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                showGestureHint(getString(if (danmakuActive()) R.string.danmaku_on else R.string.danmaku_off))
+            }
         }
     }
 
@@ -4516,6 +4578,7 @@ class PlayerActivity : WatchDisplayActivity() {
         hideUnlockJob?.cancel()
         hintJob?.cancel()
         seasonJob?.cancel()
+        offlineDanmakuLoadJob?.cancel()
         loadingShowJob?.cancel()
         loadingProlongedJob?.cancel()
         if (::powerController.isInitialized) powerController.release()

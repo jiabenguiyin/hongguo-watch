@@ -39,6 +39,9 @@ class VideoCacheManager(
     private val http: OkHttpClient = defaultHttp,
     /** 测试可注入；默认按本机 StatFs + 已用缓存动态计算。 */
     private val budgetProvider: (() -> Long)? = null,
+    private val onEpisodeRemoved: ((seriesId: String, episodeId: String) -> Unit)? = null,
+    private val onSeriesRemoved: ((seriesId: String) -> Unit)? = null,
+    private val onAllCleared: (() -> Unit)? = null,
 ) {
     private val appContext = context.applicationContext
     private val rootDir: File = File(appContext.filesDir, DIR_NAME).also { it.mkdirs() }
@@ -157,6 +160,7 @@ class VideoCacheManager(
             runCatching { File(rootDir, "${entry.fileName}.part").delete() }
             memoryIndex.removeAll { it.id == id }
             persistIndexUnlocked()
+            runCatching { onEpisodeRemoved?.invoke(entry.seriesId, entry.episodeId) }
             true
         }
     }
@@ -175,6 +179,7 @@ class VideoCacheManager(
             }
             memoryIndex.removeAll { it.seriesId == id }
             persistIndexUnlocked()
+            runCatching { onSeriesRemoved?.invoke(id) }
             victims.size
         }
     }
@@ -209,6 +214,7 @@ class VideoCacheManager(
             rootDir.listFiles()?.forEach { child ->
                 if (child.name != INDEX_NAME) runCatching { child.deleteRecursively() }
             }
+            runCatching { onAllCleared?.invoke() }
         }
     }
 
@@ -362,6 +368,7 @@ class VideoCacheManager(
             for (victim in victims) {
                 runCatching { File(rootDir, victim.fileName).delete() }
                 runCatching { File(rootDir, "${victim.fileName}.part").delete() }
+                runCatching { onEpisodeRemoved?.invoke(victim.seriesId, victim.episodeId) }
                 memoryIndex.removeAll { it.id == victim.id }
                 used -= victim.sizeBytes
             }

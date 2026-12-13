@@ -56,8 +56,13 @@ class SettingsStore(private val context: Context) {
     private val danmakuTextScaleKey = floatPreferencesKey("danmaku_text_scale")
     private val danmakuSpeedKey = stringPreferencesKey("danmaku_speed")
     private val danmakuMergeKey = booleanPreferencesKey("danmaku_merge")
+    /** 详情页下载分集时是否同步下载离线弹幕（默认开）。 */
+    private val downloadWithDanmakuKey = booleanPreferencesKey("download_with_danmaku")
 
     val wifiOnly: Flow<Boolean> = context.dataStore.data.map { it[wifiOnlyKey] ?: false }
+    val downloadWithDanmaku: Flow<Boolean> = context.dataStore.data.map {
+        it[downloadWithDanmakuKey] ?: true
+    }
     /** 首页+库共用：true = 列表模式；false = 三列模式（默认）。 */
     val libraryLayoutList: Flow<Boolean> = context.dataStore.data.map {
         it[libraryLayoutListKey] ?: false
@@ -223,6 +228,10 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[danmakuMergeKey] = merge }
     }
 
+    suspend fun setDownloadWithDanmaku(enabled: Boolean) {
+        context.dataStore.edit { it[downloadWithDanmakuKey] = enabled }
+    }
+
     suspend fun wifiOnlyNow(): Boolean = wifiOnly.first()
     suspend fun screenOffContinueNow(): Boolean = screenOffContinue.first()
     suspend fun libraryLayoutListNow(): Boolean = libraryLayoutList.first()
@@ -249,6 +258,7 @@ class SettingsStore(private val context: Context) {
     suspend fun danmakuTextScaleNow(): Float = danmakuTextScale.first()
     suspend fun danmakuSpeedNow(): String = danmakuSpeed.first()
     suspend fun danmakuMergeNow(): Boolean = danmakuMerge.first()
+    suspend fun downloadWithDanmakuNow(): Boolean = downloadWithDanmaku.first()
 
     /** 供 WatchUi 缓存：AUTO→null，ON→true，OFF→false。 */
     suspend fun roundAdaptOverrideNow(): Boolean? = when (roundAdaptModeNow()) {

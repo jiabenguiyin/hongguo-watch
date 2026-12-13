@@ -3,7 +3,7 @@
 """
 红果终端 0.7.1+ 匿名活跃统计与在线人数 / DAU / MAU 实时面板。
 
-仅接收匿名随机 install_id、版本号、屏幕形态（round/rect）、Android SDK 与 ABI，
+接收随机 install_id、可选的应用专用统计摘要、版本号、机型、屏幕形态、Android SDK 与 ABI，
 不采集也不存储任何红果账号、手机号、Cookie、剧名或观看历史。
 """
 
@@ -36,6 +36,7 @@ else:
 
 TZ_SHANGHAI = dt.timezone(dt.timedelta(hours=8))
 INSTALL_ID_RE = re.compile(r"^[A-Za-z0-9._-]{6,80}$")
+DEVICE_ID_RE = re.compile(r"v1:[0-9a-f]{64}")
 VERSION_RE = re.compile(r"^[A-Za-z0-9._+-]{1,32}$")
 ABI_RE = re.compile(r"^[A-Za-z0-9._-]{0,24}$")
 MODEL_MAX_LEN = 64
@@ -85,6 +86,11 @@ class RateLimiter:
             return True
 
 
+def valid_device_id(value: Any) -> str | None:
+    # An invalid optional field must not drop a legacy heartbeat or store arbitrary input.
+    return value if isinstance(value, str) and DEVICE_ID_RE.fullmatch(value) else None
+
+
 class AnalyticsStore:
     SAMPLE_SECONDS = 5 * 60
 
@@ -92,15 +98,28 @@ class AnalyticsStore:
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         self._db_path = db_path
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(db_path, check_same_thread=False)
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA synchronous=NORMAL")
-        self._init_schema()
+        self._conn = sqlite3.connect(db_path, timeout=5, check_same_thread=False)
+        try:
+            # SQLite can return BUSY immediately if two fresh connections enable WAL together.
+            for attempt in range(6):
+                try:
+                    self._conn.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError as exc:
+                    if "locked" not in str(exc) or attempt == 5:
+                        raise
+                    time.sleep(0.02 * (attempt + 1))
+            self._conn.execute("PRAGMA synchronous=NORMAL")
+            self._init_schema()
+        except Exception:
+            self._conn.close()
+            raise
 
     def _init_schema(self) -> None:
         with self._lock, self._conn:
             self._conn.executescript(
                 """
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS devices (
                     install_id TEXT PRIMARY KEY,
                     first_seen INTEGER NOT NULL,
@@ -130,11 +149,32 @@ class AnalyticsStore:
                     slot INTEGER PRIMARY KEY,
                     online INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS analytics_links (
+                    install_id TEXT PRIMARY KEY REFERENCES devices(install_id),
+                    analytics_device_id TEXT NOT NULL,
+                    conflicted INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_links_device ON analytics_links(analytics_device_id);
                 """
             )
             cols = {row[1] for row in self._conn.execute("PRAGMA table_info(devices)").fetchall()}
             if "model" not in cols:
                 self._conn.execute("ALTER TABLE devices ADD COLUMN model TEXT NOT NULL DEFAULT ''")
+            # Views live on this connection only. Old servers can keep using the original tables.
+            self._conn.execute(
+                """CREATE TEMP VIEW IF NOT EXISTS resolved_installs AS
+                   SELECT d.*, COALESCE(l.analytics_device_id, 'install:' || d.install_id) AS device_key
+                   FROM devices d LEFT JOIN analytics_links l USING(install_id)"""
+            )
+            self._conn.execute(
+                """CREATE TEMP VIEW IF NOT EXISTS resolved_devices AS
+                   SELECT * FROM (
+                       SELECT *, MIN(first_day) OVER (PARTITION BY device_key) AS first_active_day,
+                              ROW_NUMBER() OVER (PARTITION BY device_key
+                                  ORDER BY last_seen DESC, version_code DESC, install_id DESC) AS rn
+                       FROM resolved_installs
+                   ) WHERE rn = 1"""
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -147,15 +187,20 @@ class AnalyticsStore:
             slot = ts - ts % self.SAMPLE_SECONDS
             self._conn.execute(
                 """INSERT OR IGNORE INTO online_samples (slot, online)
-                   SELECT ?, COUNT(*) FROM devices WHERE last_seen BETWEEN ? AND ?""",
+                   SELECT ?, COUNT(DISTINCT device_key) FROM resolved_installs
+                   WHERE last_seen BETWEEN ? AND ?""",
                 (slot, ts - self.SAMPLE_SECONDS, ts),
             )
             self._conn.execute("DELETE FROM online_samples WHERE slot <= ?", (slot - 90 * 86400,))
 
     def run_sampler(self, stop: threading.Event) -> None:
-        # Wait a full heartbeat window after startup; a cold start isn't evidence of zero users.
-        first = time.time() + self.SAMPLE_SECONDS
-        deadline = first + (-first % self.SAMPLE_SECONDS)
+        # A rolling update in an already sampled slot can keep the next regular sample.
+        # On a cold start still wait a whole window. Never invent missing samples.
+        now = time.time()
+        slot = int(now) // self.SAMPLE_SECONDS * self.SAMPLE_SECONDS
+        with self._lock:
+            recent = self._conn.execute("SELECT 1 FROM online_samples WHERE slot = ?", (slot,)).fetchone()
+        deadline = slot + self.SAMPLE_SECONDS * (1 if recent else 2)
         while not stop.wait(max(0.0, deadline - time.time())):
             try:
                 self.sample_online()
@@ -225,6 +270,7 @@ class AnalyticsStore:
         abi: str,
         model: str = "",
         now_ts: float | None = None,
+        analytics_device_id: str | None = None,
     ) -> None:
         ts = int(time.time() if now_ts is None else now_ts)
         day = shanghai_day(ts)
@@ -235,16 +281,29 @@ class AnalyticsStore:
                 INSERT INTO devices (install_id, first_seen, last_seen, first_day, app_version, version_code, shape, sdk, abi, model)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(install_id) DO UPDATE SET
+                    first_seen = MIN(devices.first_seen, excluded.first_seen),
+                    first_day = MIN(devices.first_day, excluded.first_day),
                     last_seen = MAX(devices.last_seen, excluded.last_seen),
-                    app_version = excluded.app_version,
-                    version_code = excluded.version_code,
-                    shape = excluded.shape,
-                    sdk = excluded.sdk,
-                    abi = excluded.abi,
-                    model = CASE WHEN excluded.model != '' THEN excluded.model ELSE devices.model END
+                    app_version = CASE WHEN excluded.last_seen >= last_seen THEN excluded.app_version ELSE app_version END,
+                    version_code = CASE WHEN excluded.last_seen >= last_seen THEN excluded.version_code ELSE version_code END,
+                    shape = CASE WHEN excluded.last_seen >= last_seen THEN excluded.shape ELSE shape END,
+                    sdk = CASE WHEN excluded.last_seen >= last_seen THEN excluded.sdk ELSE sdk END,
+                    abi = CASE WHEN excluded.last_seen >= last_seen THEN excluded.abi ELSE abi END,
+                    model = CASE WHEN excluded.last_seen >= last_seen AND excluded.model != ''
+                                 THEN excluded.model ELSE devices.model END
                 """,
                 (install_id, ts, ts, day, version, version_code, shape, sdk, abi, clean_model),
             )
+            device_id = valid_device_id(analytics_device_id)
+            if device_id:
+                # First binding wins. Flag conflicting installs without exposing IDs in logs or HTTP.
+                self._conn.execute(
+                    """INSERT INTO analytics_links(install_id, analytics_device_id) VALUES (?, ?)
+                       ON CONFLICT(install_id) DO UPDATE SET conflicted = 1
+                       WHERE analytics_links.analytics_device_id != excluded.analytics_device_id
+                       AND analytics_links.conflicted = 0""",
+                    (install_id, device_id),
+                )
             self._conn.execute(
                 """
                 INSERT INTO daily_active (day, install_id, app_version, shape, last_seen)
@@ -252,7 +311,8 @@ class AnalyticsStore:
                 ON CONFLICT(day, install_id) DO UPDATE SET
                     app_version = excluded.app_version,
                     shape = excluded.shape,
-                    last_seen = MAX(daily_active.last_seen, excluded.last_seen)
+                    last_seen = excluded.last_seen
+                    WHERE excluded.last_seen >= daily_active.last_seen
                 """,
                 (day, install_id, version, shape, ts),
             )
@@ -269,7 +329,7 @@ class AnalyticsStore:
         now_dt = dt.datetime.fromtimestamp(ts, tz=TZ_SHANGHAI)
         today = now_dt.strftime("%Y-%m-%d")
         yesterday = (now_dt - dt.timedelta(days=1)).strftime("%Y-%m-%d")
-        month_prefix = now_dt.strftime("%Y-%m")
+        month_start = now_dt.strftime("%Y-%m-01")
         day_7_ago = (now_dt - dt.timedelta(days=6)).strftime("%Y-%m-%d")
         day_30_ago = (now_dt - dt.timedelta(days=29)).strftime("%Y-%m-%d")
         first_day = now_dt.replace(hour=0, minute=0, second=0) - dt.timedelta(days=days - 1)
@@ -277,10 +337,12 @@ class AnalyticsStore:
         start_ts = int(first_day.timestamp())
         online_cutoff = ts - online_minutes * 60
 
-        with self._lock:
+        with self._lock, self._conn:
             cur = self._conn.cursor()
+            cur.execute("BEGIN")
             online_now = cur.execute(
-                "SELECT COUNT(*) FROM devices WHERE last_seen >= ?", (online_cutoff,)
+                "SELECT COUNT(DISTINCT device_key) FROM resolved_installs WHERE last_seen BETWEEN ? AND ?",
+                (online_cutoff, ts),
             ).fetchone()[0]
             hourly = cur.execute(
                 """SELECT (slot - ?) / 3600 AS hour_offset, SUM(online), COUNT(*)
@@ -288,47 +350,37 @@ class AnalyticsStore:
                    GROUP BY hour_offset ORDER BY hour_offset""",
                 (start_ts, start_ts, ts),
             ).fetchall()
-            total_installs = cur.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
-            new_today = cur.execute(
-                "SELECT COUNT(*) FROM devices WHERE first_day = ?", (today,)
-            ).fetchone()[0]
-            dau_today = cur.execute(
-                "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day = ?", (today,)
-            ).fetchone()[0]
-            dau_yesterday = cur.execute(
-                "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day = ?", (yesterday,)
-            ).fetchone()[0]
-            wau_7d = cur.execute(
-                "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day >= ? AND day <= ?",
-                (day_7_ago, today),
-            ).fetchone()[0]
-            mau_month = cur.execute(
-                "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day LIKE ?",
-                (f"{month_prefix}-%",),
-            ).fetchone()[0]
-            mau_30d = cur.execute(
-                "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day >= ? AND day <= ?",
-                (day_30_ago, today),
-            ).fetchone()[0]
+            total_installs = cur.execute("SELECT COUNT(DISTINCT device_key) FROM resolved_installs").fetchone()[0]
+            linked, conflicts = cur.execute(
+                "SELECT COUNT(*), COUNT(CASE WHEN conflicted = 1 THEN 1 END) FROM analytics_links"
+            ).fetchone()
+            wau_7d, mau_month, mau_30d = cur.execute(
+                """SELECT COUNT(DISTINCT CASE WHEN day >= ? THEN device_key END),
+                          COUNT(DISTINCT CASE WHEN day >= ? THEN device_key END),
+                          COUNT(DISTINCT CASE WHEN day >= ? THEN device_key END)
+                   FROM daily_active JOIN resolved_installs USING(install_id)
+                   WHERE day BETWEEN ? AND ?""",
+                (day_7_ago, month_start, day_30_ago, min(month_start, day_30_ago), today),
+            ).fetchone()
 
             raw_daily = dict(
                 cur.execute(
                     """
-                    SELECT day, COUNT(DISTINCT install_id)
-                    FROM daily_active
+                    SELECT day, COUNT(DISTINCT device_key)
+                    FROM daily_active JOIN resolved_installs USING(install_id)
                     WHERE day >= ? AND day <= ?
                     GROUP BY day
                     """,
-                    (series_start, today),
+                    (min(series_start, yesterday), today),
                 ).fetchall()
             )
             raw_new = dict(
                 cur.execute(
                     """
-                    SELECT first_day, COUNT(*)
-                    FROM devices
-                    WHERE first_day >= ? AND first_day <= ?
-                    GROUP BY first_day
+                    SELECT first_active_day, COUNT(*)
+                    FROM resolved_devices
+                    WHERE first_active_day BETWEEN ? AND ?
+                    GROUP BY first_active_day
                     """,
                     (series_start, today),
                 ).fetchall()
@@ -336,19 +388,19 @@ class AnalyticsStore:
             versions = [
                 {"version": row[0], "devices": row[1]}
                 for row in cur.execute(
-                    "SELECT app_version, COUNT(*) AS c FROM devices GROUP BY app_version ORDER BY c DESC, app_version DESC LIMIT 12"
+                    "SELECT app_version, COUNT(*) AS c FROM resolved_devices GROUP BY app_version ORDER BY c DESC, app_version DESC LIMIT 12"
                 ).fetchall()
             ]
             shapes = [
                 {"shape": row[0], "devices": row[1]}
                 for row in cur.execute(
-                    "SELECT shape, COUNT(*) AS c FROM devices GROUP BY shape ORDER BY c DESC"
+                    "SELECT shape, COUNT(*) AS c FROM resolved_devices GROUP BY shape ORDER BY c DESC, shape"
                 ).fetchall()
             ]
             sdks = [
                 {"sdk": row[0], "devices": row[1]}
                 for row in cur.execute(
-                    "SELECT sdk, COUNT(*) AS c FROM devices GROUP BY sdk ORDER BY c DESC, sdk DESC LIMIT 10"
+                    "SELECT sdk, COUNT(*) AS c FROM resolved_devices GROUP BY sdk ORDER BY c DESC, sdk DESC LIMIT 10"
                 ).fetchall()
             ]
             models = [
@@ -358,14 +410,14 @@ class AnalyticsStore:
                     SELECT
                         CASE WHEN TRIM(model) = '' THEN '未上报（0.7.1 初版）' ELSE model END AS m,
                         COUNT(*) AS total_c,
-                        SUM(CASE WHEN last_seen >= ? THEN 1 ELSE 0 END) AS online_c,
+                        SUM(CASE WHEN last_seen BETWEEN ? AND ? THEN 1 ELSE 0 END) AS online_c,
                         CASE WHEN TRIM(model) = '' THEN 1 ELSE 0 END AS is_unknown
-                    FROM devices
+                    FROM resolved_devices
                     GROUP BY m, is_unknown
                     ORDER BY is_unknown ASC, online_c DESC, total_c DESC, m ASC
                     LIMIT 20
                     """,
-                    (online_cutoff,),
+                    (online_cutoff, ts),
                 ).fetchall()
             ]
 
@@ -386,13 +438,15 @@ class AnalyticsStore:
             "online_window_minutes": online_minutes,
             "online_now": online_now,
             "activity": self._activity(hourly, days, first_day),
-            "dau_today": dau_today,
-            "dau_yesterday": dau_yesterday,
+            "dau_today": raw_daily.get(today, 0),
+            "dau_yesterday": raw_daily.get(yesterday, 0),
             "wau_7d": wau_7d,
             "mau_month": mau_month,
             "mau_30d": mau_30d,
             "total_installs": total_installs,
-            "new_today": new_today,
+            "new_today": raw_new.get(today, 0),
+            "linked_installs": linked,
+            "identity_conflicts": conflicts,
             "daily_series": daily_series,
             "versions": versions,
             "shapes": shapes,
@@ -437,6 +491,7 @@ def parse_heartbeat_payload(raw: bytes) -> dict[str, Any]:
     model = sanitize_model(data.get("model", ""))
     return {
         "install_id": install_id,
+        "analytics_device_id": valid_device_id(data.get("analytics_device_id")),
         "version": version,
         "version_code": version_code,
         "shape": shape,
@@ -715,7 +770,11 @@ def make_handler(
                 except ValueError:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"code": 400, "error": "invalid query"})
                     return
-                data = store.stats(days=days, online_minutes=online_minutes)
+                try:
+                    data = store.stats(days=days, online_minutes=online_minutes)
+                except sqlite3.Error:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"code": 503, "error": "storage unavailable"})
+                    return
                 if parsed.path == "/api/stats":
                     self._send_json(HTTPStatus.OK, data)
                     return
@@ -783,7 +842,11 @@ def make_handler(
             except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"code": 400, "error": "invalid payload"})
                 return
-            store.record_heartbeat(**hb)
+            try:
+                store.record_heartbeat(**hb)
+            except sqlite3.Error:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"code": 503, "error": "storage unavailable"})
+                return
             self._send_json(HTTPStatus.OK, {"code": 200, "ok": True})
 
     return Handler

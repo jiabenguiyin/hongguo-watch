@@ -485,7 +485,7 @@ def render_dashboard_html(stats: dict[str, Any], show_auth_nav: bool = False) ->
         {metric("今日日活（DAU）", stats["dau_today"], f'昨日 {stats["dau_yesterday"]} · 今日新增 {stats["new_today"]}', "users", "blue")}
         {metric("近 7 日活跃（WAU）", stats["wau_7d"], "最近 7 天去重设备", "trend", "purple")}
         {metric("本月月活（MAU）", stats["mau_month"], f'近 30 日 {stats["mau_30d"]}', "clock", "amber")}
-        {metric("累计独立设备", stats["total_installs"], "0.7.1+ 匿名安装 ID", "watch", "red")}
+        {metric("累计独立设备", stats["total_installs"], f'已关联 {stats.get("linked_installs", 0)} 个安装 · 冲突 {stats.get("identity_conflicts", 0)} 个', "watch", "red")}
       </div>
       {activity_html}
       <section class="card">

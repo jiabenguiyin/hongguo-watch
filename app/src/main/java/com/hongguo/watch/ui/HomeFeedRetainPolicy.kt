@@ -7,10 +7,16 @@ import com.hongguo.watch.data.model.HomeCategory
  * 对标手表端常见做法：内存保留实例态，返回时 restore；仅下拉/强制刷新才 blank。
  */
 object HomeFeedRetainPolicy {
-    fun memoryKey(nav: HomeNav, categoryId: String): String? = when (nav) {
-        HomeNav.RECOMMEND -> HomeCategory.ID_RECOMMEND
-        HomeNav.RANK, HomeNav.CATEGORY -> categoryId.trim().takeIf { it.isNotEmpty() }
-        HomeNav.SEARCH -> null
+    fun memoryKey(nav: HomeNav, categoryId: String): String? {
+        val id = categoryId.trim()
+        return when (nav) {
+            HomeNav.RECOMMEND -> HomeCategory.ID_RECOMMEND
+            HomeNav.RANK -> id.takeIf { it.startsWith("rank:") }
+            HomeNav.CATEGORY -> id.takeIf {
+                it.isNotEmpty() && it != HomeCategory.ID_RECOMMEND && !it.startsWith("rank:")
+            }
+            HomeNav.SEARCH -> null
+        }
     }
 
     /** 有内存快照且非强制刷新 → 恢复，不 clear adapter。 */

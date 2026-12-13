@@ -1,6 +1,7 @@
 package com.hongguo.watch.data
 
 import com.hongguo.watch.data.model.CatalogPage
+import com.hongguo.watch.data.model.HomeCategory
 import com.hongguo.watch.data.model.Series
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -43,5 +44,17 @@ class HomeFeedCacheTest {
         val cache = HomeFeedCache(tmp.newFolder("home_feed_empty"))
         cache.write("rank:hot-drama", CatalogPage(items = emptyList(), hasMore = true))
         assertNull(cache.read("rank:hot-drama"))
+    }
+
+    @Test
+    fun roundTripPersistsGenresWithFilters() {
+        val cache = HomeFeedCache(tmp.newFolder("home_genres"))
+        assertTrue(cache.readGenres().isEmpty())
+        val genres = listOf(
+            HomeCategory(id = "cat:真人剧", label = "真人剧", filters = mapOf("category" to "1")),
+            HomeCategory(id = "cat:漫剧", label = "漫剧", filters = mapOf("category" to "2", "tag" to "hot")),
+        )
+        cache.writeGenres(genres)
+        assertEquals(genres, cache.readGenres())
     }
 }

@@ -51,6 +51,16 @@ class HomeNavPolicyTest {
             "genre:都市",
             HomeNavPolicy.resolveSelectedCategoryId(HomeNav.CATEGORY, id, all),
         )
+        // 题材尚未加载时，不把 recommend / rank 泄漏给分类页
+        val withoutGenres = listOf(HomeCategory.recommend()) + HomeCategory.ranks()
+        assertEquals(
+            "",
+            HomeNavPolicy.resolveSelectedCategoryId(HomeNav.CATEGORY, HomeCategory.ID_RECOMMEND, withoutGenres),
+        )
+        assertEquals(
+            "",
+            HomeNavPolicy.resolveSelectedCategoryId(HomeNav.CATEGORY, id, withoutGenres),
+        )
     }
 
     @Test

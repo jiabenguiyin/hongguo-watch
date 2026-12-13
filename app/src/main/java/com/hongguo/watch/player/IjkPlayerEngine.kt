@@ -39,6 +39,8 @@ class IjkPlayerEngine(
     private var remote: RemoteVideo? = null
     private val released = AtomicBoolean(false)
     private var firstFrameNotified = false
+    @Volatile
+    private var buffering = false
     private var videoWidth = 0
     private var videoHeight = 0
     private var sarNum = 1
@@ -55,6 +57,7 @@ class IjkPlayerEngine(
         release()
         released.set(false)
         firstFrameNotified = false
+        buffering = false
         videoWidth = 0
         videoHeight = 0
         sarNum = 1
@@ -66,6 +69,7 @@ class IjkPlayerEngine(
         applyOptions(ijk, softDecode, lightSoftLoad, stream.quality)
         ijk.setOnPreparedListener {
             if (released.get()) return@setOnPreparedListener
+            buffering = false
             if (positionMs > 0) ijk.seekTo(positionMs)
             ijk.setSpeed(speed.coerceIn(0.5f, 3.0f))
             // 先 start 再回调：否则 Activity 读 isPlaying 仍为 false，播放键会卡在「播放」态
@@ -74,9 +78,16 @@ class IjkPlayerEngine(
         }
         ijk.setOnInfoListener { _, what, _ ->
             when (what) {
-                IMediaPlayer.MEDIA_INFO_BUFFERING_START -> listener.onBuffering(true)
-                IMediaPlayer.MEDIA_INFO_BUFFERING_END -> listener.onBuffering(false)
+                IMediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                    buffering = true
+                    listener.onBuffering(true)
+                }
+                IMediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                    buffering = false
+                    listener.onBuffering(false)
+                }
                 IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+                    buffering = false
                     if (!firstFrameNotified) {
                         firstFrameNotified = true
                         listener.onFirstFrame()
@@ -85,8 +96,12 @@ class IjkPlayerEngine(
             }
             false
         }
-        ijk.setOnCompletionListener { listener.onCompletion() }
+        ijk.setOnCompletionListener {
+            buffering = false
+            listener.onCompletion()
+        }
         ijk.setOnErrorListener { _, what, extra ->
+            buffering = false
             listener.onError(what, extra, "ijk error what=$what extra=$extra")
             true
         }
@@ -165,6 +180,8 @@ class IjkPlayerEngine(
 
     fun isPlaying(): Boolean = player?.isPlaying == true
 
+    fun isBuffering(): Boolean = buffering
+
     fun currentPosition(): Long = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
 
     fun duration(): Long = player?.duration?.coerceAtLeast(0L) ?: 0L
@@ -185,6 +202,7 @@ class IjkPlayerEngine(
 
     fun release() {
         released.set(true)
+        buffering = false
         // Cancel outstanding HTTP reads before native player teardown waits for the reader.
         remote?.close()
         remote = null

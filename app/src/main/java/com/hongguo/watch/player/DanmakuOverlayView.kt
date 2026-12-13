@@ -80,13 +80,16 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setRegion(region: DanmakuRegion, lanes: Int) {
+    fun setRegion(region: DanmakuRegion, lanes: Int): Boolean {
         val clampedLanes = lanes.coerceAtLeast(0)
-        if (this.region == region && this.laneCount == clampedLanes) return
+        if (this.region == region && this.laneCount == clampedLanes) return false
         this.region = region
         this.laneCount = clampedLanes
         invalidate()
+        return true
     }
+
+    fun currentScheduled(): List<ScheduledDanmaku> = scheduled
 
     fun setScheduled(items: List<ScheduledDanmaku>, suppressLatePopIn: Boolean = true) {
         if (items.isEmpty()) {
@@ -235,7 +238,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     companion object {
         /** 超过此宽限才到达的新批次弹幕不半路凭空刷出（ms）。 */
-        private const val LATE_POP_IN_GRACE_MS = 1_200L
+        private const val LATE_POP_IN_GRACE_MS = 150L
         private const val SEEK_BACK_RESET_MS = 1_500L
         /** 兼容慢速弹幕叠加高倍速（如 10s × 2x = 20s，留足裕量至 45s）。 */
         private const val LOOKBACK_WINDOW_MS = 45_000L

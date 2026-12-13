@@ -2,6 +2,7 @@ package com.hongguo.watch.data
 
 import android.content.Context
 import com.hongguo.watch.data.model.CatalogPage
+import com.hongguo.watch.data.model.HomeCategory
 import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.model.SeriesSource
 import java.io.File
@@ -57,6 +58,64 @@ class HomeFeedCache(dir: File) {
             tmp.writeText(payload.toString(), StandardCharsets.UTF_8)
             if (!tmp.renameTo(target)) {
                 // 跨文件系统 rename 失败时直接覆盖
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
+    /** 读取最近一次成功拉取的题材分类列表，冷启动点击「分类」时即可秒出标签与缓存首屏（对齐榜单）。 */
+    fun readGenres(): List<HomeCategory> = runCatching {
+        val file = File(dir, GENRES_FILE)
+        if (!file.isFile || file.length() <= 0L) return@runCatching emptyList()
+        val json = JSONObject(file.readText(StandardCharsets.UTF_8))
+        if (json.optInt("v") != VERSION) return@runCatching emptyList()
+        val arr = json.optJSONArray("genres") ?: return@runCatching emptyList()
+        buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val label = obj.optString("label").trim()
+                if (id.isEmpty() || label.isEmpty()) continue
+                val filtersObj = obj.optJSONObject("filters")
+                val filters = buildMap<String, String> {
+                    if (filtersObj != null) {
+                        val keys = filtersObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            put(k, filtersObj.optString(k))
+                        }
+                    }
+                }
+                add(HomeCategory(id = id, label = label, filters = filters))
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    fun writeGenres(genres: List<HomeCategory>) {
+        if (genres.isEmpty()) return
+        val payload = JSONObject()
+            .put("v", VERSION)
+            .put(
+                "genres",
+                JSONArray().also { arr ->
+                    genres.forEach { cat ->
+                        val filtersObj = JSONObject()
+                        cat.filters.forEach { (k, v) -> filtersObj.put(k, v) }
+                        arr.put(
+                            JSONObject()
+                                .put("id", cat.id)
+                                .put("label", cat.label)
+                                .put("filters", filtersObj),
+                        )
+                    }
+                },
+            )
+        runCatching {
+            val target = File(dir, GENRES_FILE)
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeText(payload.toString(), StandardCharsets.UTF_8)
+            if (!tmp.renameTo(target)) {
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
             }
@@ -127,6 +186,7 @@ class HomeFeedCache(dir: File) {
 
     companion object {
         private const val DIR = "home_feed_cache"
+        private const val GENRES_FILE = "_genres.json"
         private const val VERSION = 1
         private const val MAX_ITEMS = 48
     }

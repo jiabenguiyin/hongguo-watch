@@ -34,6 +34,16 @@ class HomeFeedRetainPolicyTest {
     }
 
     @Test
+    fun crossNavCategoryIdDoesNotCollideWithMemoryKey() {
+        // 首次从推荐/榜单切到分类时，题材列表尚未拉回，绝不能命中推荐或榜单的内存快照
+        assertNull(HomeFeedRetainPolicy.memoryKey(HomeNav.CATEGORY, HomeCategory.ID_RECOMMEND))
+        assertNull(HomeFeedRetainPolicy.memoryKey(HomeNav.CATEGORY, "rank:hot-drama"))
+        assertNull(HomeFeedRetainPolicy.memoryKey(HomeNav.CATEGORY, ""))
+        assertNull(HomeFeedRetainPolicy.memoryKey(HomeNav.RANK, HomeCategory.ID_RECOMMEND))
+        assertNull(HomeFeedRetainPolicy.memoryKey(HomeNav.RANK, "genre:都市"))
+    }
+
+    @Test
     fun restoreWhenSnapshotExistsAndNotForced() {
         assertTrue(HomeFeedRetainPolicy.shouldRestore(forceReload = false, hasSnapshot = true))
         assertFalse(HomeFeedRetainPolicy.shouldRestore(forceReload = true, hasSnapshot = true))

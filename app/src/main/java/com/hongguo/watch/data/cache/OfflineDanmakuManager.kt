@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -83,19 +84,10 @@ class OfflineDanmakuManager(
         val seen = HashSet<String>()
         var cursorMs = 0L
         var windows = 0
-        var succeededAtLeastOne = false
-        var lastError: Throwable? = null
 
         while (cursorMs < durationMs && windows < MAX_WINDOWS && merged.size < DanmakuCacheStore.MAX_ITEMS) {
-            val window = try {
-                fetchWindow(seriesId, episodeId, cursorMs, durationMs)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (err: Throwable) {
-                lastError = err
-                break
-            }
-            succeededAtLeastOne = true
+            // 任一窗口失败都交给调用方统计，避免用半集弹幕覆盖已有缓存。
+            val window = fetchWindow(seriesId, episodeId, cursorMs, durationMs)
             windows++
             for (item in window.items) {
                 val key = item.id.ifBlank { "${item.timeMs}:${item.text}" }
@@ -110,9 +102,7 @@ class OfflineDanmakuManager(
             cursorMs = next
         }
 
-        if (!succeededAtLeastOne && lastError != null) {
-            throw lastError
-        }
+        ensureActive()
         store.write(seriesId = seriesId, episodeId = episodeId, items = merged)
     }
 

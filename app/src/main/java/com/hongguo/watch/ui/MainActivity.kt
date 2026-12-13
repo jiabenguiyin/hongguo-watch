@@ -100,6 +100,8 @@ class MainActivity : WatchDisplayActivity() {
 
     /** 离线三列模式下暂存分组，点海报钻入分集。 */
     private var offlineGroupsSnapshot: List<VideoCacheSeriesGroup> = emptyList()
+    private var offlineDanmakuRefreshJob: Job? = null
+    private var offlineDanmakuStatusText: String? = null
     /** 收藏/历史/离线三列海报共用批量编辑；列表模式与离线钻入不启用。 */
     private var libraryEditMode = false
     private val librarySelectedIds = linkedSetOf<String>()
@@ -185,6 +187,8 @@ class MainActivity : WatchDisplayActivity() {
             onDeleteEpisode = { confirmDeleteOfflineEntry(it) },
             onDeleteSeries = { confirmDeleteOfflineSeries(it) },
             onClearAll = { confirmClearOfflineCache() },
+            onUpdateSeriesDanmaku = { refreshOfflineSeriesDanmaku(it) },
+            onUpdateAllDanmaku = { refreshAllOfflineDanmaku() },
             onLongPressSeries = { group ->
                 if (mode != Mode.LIBRARY ||
                     librarySegment != LibrarySegmentPolicy.Segment.OFFLINE ||
@@ -2182,7 +2186,16 @@ class MainActivity : WatchDisplayActivity() {
                         offlineAdapter.selectedSeriesIds = librarySelectedIds
                         offlineAdapter.selectedEpisodeIds = emptySet()
                     }
-                    offlineAdapter.submit(summary, groups, resumeTargets)
+                    val danmakuMeta = withContext(Dispatchers.IO) {
+                        container.danmakuCache.snapshotMeta()
+                    }
+                    offlineAdapter.submit(
+                        summary = summary,
+                        groups = groups,
+                        resumeTargets = resumeTargets,
+                        danmakuMeta = danmakuMeta,
+                        danmakuRefreshStatus = offlineDanmakuStatusText,
+                    )
                     if (!offlineAdapter.isDrilledIn()) {
                         binding.pageSubtitle.text = getString(R.string.offline_subtitle)
                         if (libraryEditMode && drilled) {
@@ -2364,6 +2377,70 @@ class MainActivity : WatchDisplayActivity() {
             .setNegativeButton(R.string.update_cancel, null)
             .create()
         showWatchDialog(dialog)
+    }
+
+    private fun refreshOfflineSeriesDanmaku(group: VideoCacheSeriesGroup) {
+        val targets = group.episodes.map { it.seriesId to it.episodeId }
+        startOfflineDanmakuRefresh(targets)
+    }
+
+    private fun refreshAllOfflineDanmaku() {
+        val targets = container.videoCache.listReady().map { it.seriesId to it.episodeId }
+        startOfflineDanmakuRefresh(targets)
+    }
+
+    private fun startOfflineDanmakuRefresh(targets: List<Pair<String, String>>) {
+        if (offlineDanmakuRefreshJob?.isActive == true) {
+            offlineDanmakuRefreshJob?.cancel()
+            offlineDanmakuRefreshJob = null
+            offlineDanmakuStatusText = null
+            offlineAdapter.setDanmakuRefreshStatus(null)
+            Toast.makeText(this, R.string.offline_danmaku_update_cancelled, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (targets.isEmpty()) {
+            Toast.makeText(this, R.string.offline_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        offlineDanmakuStatusText = getString(R.string.offline_danmaku_updating, 0, targets.size)
+        offlineAdapter.setDanmakuRefreshStatus(offlineDanmakuStatusText)
+        offlineDanmakuRefreshJob = lifecycleScope.launch {
+            try {
+                val result = container.offlineDanmaku.refreshBatch(targets) { done, total, _ ->
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        offlineDanmakuStatusText = getString(R.string.offline_danmaku_updating, done, total)
+                        offlineAdapter.setDanmakuRefreshStatus(offlineDanmakuStatusText)
+                    }
+                }
+                offlineDanmakuStatusText = null
+                offlineAdapter.setDanmakuRefreshStatus(null)
+                val msg = when {
+                    result.succeeded == 0 -> getString(R.string.offline_danmaku_update_failed)
+                    result.failed > 0 -> getString(
+                        R.string.offline_danmaku_updated_partial,
+                        result.succeeded,
+                        result.total,
+                        result.failed,
+                    )
+                    else -> getString(R.string.offline_danmaku_updated, result.succeeded, result.totalItems)
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    msg,
+                    if (result.failed > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
+                ).show()
+                if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+                    loadOfflineCacheList(fromSwipe = false, preserveScroll = true)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                offlineDanmakuRefreshJob = null
+                offlineDanmakuStatusText = null
+                offlineAdapter.setDanmakuRefreshStatus(null)
+            }
+        }
     }
 
     private fun confirmClearOfflineCache() {

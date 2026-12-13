@@ -55,6 +55,7 @@ class DetailActivity : WatchDisplayActivity() {
     private val container get() = (application as HongguoWatchApp).container
     private val repo get() = container.repository
     private val videoCache get() = container.videoCache
+    private val offlineDanmaku get() = container.offlineDanmaku
     private var compactDetail = false
 
     private var seriesId: String = ""
@@ -79,6 +80,7 @@ class DetailActivity : WatchDisplayActivity() {
 
     /** 详情页手动下载：多选模式。 */
     private var downloadSelectMode = false
+    private var downloadWithDanmaku = true
     private val downloadChecked = linkedSetOf<String>()
     private var downloadStatusJob: Job? = null
     private var downloadEnqueueJob: Job? = null
@@ -144,12 +146,19 @@ class DetailActivity : WatchDisplayActivity() {
         binding.reviewImageClose.setOnClickListener { closeReviewImageViewer() }
         binding.reviewImageViewer.setOnClickListener { closeReviewImageViewer() }
         binding.reviewImageFull.setOnClickListener { closeReviewImageViewer() }
-        binding.cacheAction.setOnClickListener { enterDownloadSelectMode() }
+        binding.cacheAction.setOnClickListener {
+            if (downloadSelectMode) exitDownloadSelectMode() else enterDownloadSelectMode()
+        }
         binding.downloadRangeButton.setOnClickListener { enqueueDownload(mode = DownloadEnqueueMode.CURRENT_RANGE) }
         binding.downloadSelectRangeButton.setOnClickListener { toggleCurrentRangeSelection() }
         binding.downloadSeasonButton.setOnClickListener { enqueueDownload(mode = DownloadEnqueueMode.FULL_SEASON) }
         binding.downloadSelectedButton.setOnClickListener { enqueueDownload(mode = DownloadEnqueueMode.CHECKED) }
         binding.downloadCancelButton.setOnClickListener { exitDownloadSelectMode() }
+        binding.downloadDanmakuToggle.setOnClickListener { toggleDownloadWithDanmaku() }
+        lifecycleScope.launch {
+            downloadWithDanmaku = container.settings.downloadWithDanmakuNow()
+            refreshDownloadDanmakuToggle()
+        }
         binding.playNowButton.setOnClickListener {
             if (downloadSelectMode) {
                 Toast.makeText(this, R.string.download_hint, Toast.LENGTH_SHORT).show()
@@ -628,7 +637,7 @@ class DetailActivity : WatchDisplayActivity() {
 
     private fun refreshDownloadChrome() {
         binding.downloadBar.visibility = if (downloadSelectMode) View.VISIBLE else View.GONE
-        binding.downloadHint.visibility = if (downloadSelectMode) View.VISIBLE else View.GONE
+        binding.downloadHint.visibility = View.GONE
         binding.cacheAction.setTextColor(
             ContextCompat.getColor(
                 this,
@@ -636,7 +645,7 @@ class DetailActivity : WatchDisplayActivity() {
             ),
         )
         binding.cacheAction.text = getString(R.string.download_action)
-        // 至少两段时才显示「本段」（单段与全季等价）
+        // 至少两段时才显示「选本段 / 下本段」（单段与下全季等价）
         val showRangeBatch = downloadSelectMode &&
             episodesExpanded &&
             episodePages.size > 1
@@ -647,22 +656,47 @@ class DetailActivity : WatchDisplayActivity() {
             seasonLp.marginStart = if (showRangeBatch) WatchUi.dp(this, 6f) else 0
             binding.downloadSeasonButton.layoutParams = seasonLp
         }
-        val selectedLp = binding.downloadSelectedButton.layoutParams
-        if (selectedLp is android.widget.LinearLayout.LayoutParams) {
-            selectedLp.marginStart = if (showRangeBatch) WatchUi.dp(this, 6f) else 0
-            binding.downloadSelectedButton.layoutParams = selectedLp
-        }
         refreshDownloadSelectedLabel()
+        refreshDownloadDanmakuToggle()
+    }
+
+    private fun toggleDownloadWithDanmaku() {
+        downloadWithDanmaku = !downloadWithDanmaku
+        refreshDownloadDanmakuToggle()
+        lifecycleScope.launch {
+            container.settings.setDownloadWithDanmaku(downloadWithDanmaku)
+        }
+    }
+
+    private fun refreshDownloadDanmakuToggle() {
+        binding.downloadDanmakuToggle.isSelected = downloadWithDanmaku
+        binding.downloadDanmakuToggle.setText(
+            if (downloadWithDanmaku) R.string.download_danmaku_chip_on else R.string.download_danmaku_chip_off,
+        )
+        binding.downloadDanmakuToggle.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (downloadWithDanmaku) R.color.accent else R.color.text_secondary,
+            ),
+        )
+        binding.downloadDanmakuToggle.paint.isFakeBoldText = downloadWithDanmaku
+        binding.downloadDanmakuToggle.invalidate()
     }
 
     private fun refreshDownloadSelectedLabel() {
         if (!downloadSelectMode) return
         val n = downloadChecked.size
+        binding.downloadPanelTitle.text = if (n > 0) {
+            getString(R.string.download_panel_selected, n)
+        } else {
+            getString(R.string.download_panel_title)
+        }
         binding.downloadSelectedButton.text = if (n > 0) {
             getString(R.string.download_selected_count, n)
         } else {
             getString(R.string.download_selected)
         }
+        binding.downloadSelectedButton.alpha = if (n > 0) 1f else 0.55f
         val page = currentEpisodePage()
         if (page != null && binding.downloadRangeButton.visibility == View.VISIBLE) {
             binding.downloadRangeButton.text =
@@ -714,8 +748,26 @@ class DetailActivity : WatchDisplayActivity() {
         val pending = targets.filterNot {
             videoCache.isReady(seriesId, it.id) || videoCache.isCaching(seriesId, it.id)
         }
+        val missingDanmakuForCached = if (downloadWithDanmaku) {
+            targets.filter {
+                videoCache.isReady(seriesId, it.id) && !offlineDanmaku.store.has(seriesId, it.id)
+            }
+        } else {
+            emptyList()
+        }
         if (pending.isEmpty()) {
-            Toast.makeText(this, R.string.download_all_ready, Toast.LENGTH_SHORT).show()
+            if (missingDanmakuForCached.isNotEmpty()) {
+                missingDanmakuForCached.forEach { ep ->
+                    offlineDanmaku.enqueue(seriesId, ep.id)
+                }
+                Toast.makeText(
+                    this,
+                    getString(R.string.download_backfill_danmaku, missingDanmakuForCached.size),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                Toast.makeText(this, R.string.download_all_ready, Toast.LENGTH_SHORT).show()
+            }
             submitEpisodes()
             return
         }
@@ -805,6 +857,9 @@ class DetailActivity : WatchDisplayActivity() {
                         stream = stream,
                         priority = VideoCachePriority.CURRENT,
                     )
+                    if (downloadWithDanmaku) {
+                        offlineDanmaku.enqueue(seriesId, ep.id)
+                    }
                     queuedIds += ep.id
                     if (mode != DownloadEnqueueMode.FULL_SEASON) {
                         downloadChecked.remove(ep.id)
@@ -819,6 +874,11 @@ class DetailActivity : WatchDisplayActivity() {
                     }
                 }
             }
+            if (missingDanmakuForCached.isNotEmpty()) {
+                missingDanmakuForCached.forEach { ep ->
+                    offlineDanmaku.enqueue(seriesId, ep.id)
+                }
+            }
             val queued = queuedIds.size
             if (queued > 0 && mode != DownloadEnqueueMode.FULL_SEASON) {
                 downloadChecked.removeAll(queuedIds.toSet())
@@ -831,12 +891,18 @@ class DetailActivity : WatchDisplayActivity() {
                 skippedHighQuality > 0 ->
                     getString(R.string.download_high_quality_skipped, skippedHighQuality)
                 queued > 0 -> when (mode) {
-                    DownloadEnqueueMode.FULL_SEASON ->
-                        getString(R.string.download_season_queued, queued)
-                    DownloadEnqueueMode.CURRENT_RANGE ->
-                        getString(R.string.download_range_queued, queued)
-                    DownloadEnqueueMode.CHECKED ->
-                        getString(R.string.download_queued, queued)
+                    DownloadEnqueueMode.FULL_SEASON -> getString(
+                        if (downloadWithDanmaku) R.string.download_season_queued_with_danmaku else R.string.download_season_queued,
+                        queued,
+                    )
+                    DownloadEnqueueMode.CURRENT_RANGE -> getString(
+                        if (downloadWithDanmaku) R.string.download_range_queued_with_danmaku else R.string.download_range_queued,
+                        queued,
+                    )
+                    DownloadEnqueueMode.CHECKED -> getString(
+                        if (downloadWithDanmaku) R.string.download_queued_with_danmaku else R.string.download_queued,
+                        queued,
+                    )
                 }
                 lastError != null -> getString(R.string.cache_failed, lastError)
                 else -> null

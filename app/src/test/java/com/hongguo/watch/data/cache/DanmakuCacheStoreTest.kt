@@ -9,10 +9,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.IOException
 
 class DanmakuCacheStoreTest {
     @get:Rule
     val tmp: TemporaryFolder = TemporaryFolder()
+
+    @Test
+    fun writeFailurePreservesPreviousRecordAndMetadata() {
+        val dir = tmp.newFolder("danmaku_write_failure")
+        val store = DanmakuCacheStore(dir)
+        val old = store.write("1001", "2001", listOf(DanmakuItem("old", "原弹幕", 500L)), 1L)
+        // 占用临时路径，跨平台模拟无法落盘，无需依赖文件系统权限。
+        assertTrue(dir.resolve("1001__2001.json.tmp").mkdir())
+        val failure = runCatching {
+            store.write("1001", "2001", emptyList(), 2L)
+        }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals(old.toMeta(), store.readMeta("1001", "2001"))
+        assertEquals(old, DanmakuCacheStore(dir).read("1001", "2001"))
+    }
 
     @Test
     fun writeReadAndCleanupRoundTrip() {

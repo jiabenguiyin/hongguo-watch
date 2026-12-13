@@ -11,10 +11,14 @@ import com.hongguo.watch.upstream.StreamInfo as UpstreamStreamInfo
 import com.hongguo.watch.upstream.VendorConstants
 import com.hongguo.watch.upstream.forCdnBackup
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -29,6 +33,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 /**
  * 短剧集本地缓存：解密落盘 → 本地文件播放；LRU + 磁盘预算；空间不足时软失败。
@@ -36,17 +41,34 @@ import java.util.concurrent.TimeUnit
  * 目录：`filesDir/video_cache/`（与 Coil / 更新包隔离）。
  * 写入由详情页用户发起（多选 / 全季）；[listReady] 供库·离线管理。
  */
-class VideoCacheManager(
-    context: Context,
+class VideoCacheManager internal constructor(
+    private val rootDir: File,
     private val http: OkHttpClient = defaultHttp,
     /** 测试可注入；默认按本机 StatFs + 已用缓存动态计算。 */
     private val budgetProvider: (() -> Long)? = null,
     private val onEpisodeRemoved: ((seriesId: String, episodeId: String) -> Unit)? = null,
     private val onSeriesRemoved: ((seriesId: String) -> Unit)? = null,
     private val onAllCleared: (() -> Unit)? = null,
+    private val freeSpaceProvider: () -> Long = { availableBytes(rootDir) },
 ) {
-    private val appContext = context.applicationContext
-    private val rootDir: File = File(appContext.filesDir, DIR_NAME).also { it.mkdirs() }
+    constructor(
+        context: Context,
+        http: OkHttpClient = defaultHttp,
+        budgetProvider: (() -> Long)? = null,
+        onEpisodeRemoved: ((String, String) -> Unit)? = null,
+        onSeriesRemoved: ((String) -> Unit)? = null,
+        onAllCleared: (() -> Unit)? = null,
+    ) : this(
+        File(context.applicationContext.filesDir, DIR_NAME), http, budgetProvider,
+        onEpisodeRemoved, onSeriesRemoved, onAllCleared,
+    )
+
+    init {
+        rootDir.mkdirs()
+        // 只在启动、还没有任务时清理上次进程退出遗留的临时文件。
+        rootDir.listFiles { file -> file.name.endsWith(".part") }?.forEach { it.delete() }
+    }
+
     private val indexFile = File(rootDir, INDEX_NAME)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val indexMutex = Mutex()
@@ -69,7 +91,7 @@ class VideoCacheManager(
 
     fun usedBytes(): Long = VideoCacheLru.totalReadyBytes(snapshot())
 
-    fun freeSpaceBytes(): Long = runCatching { availableBytes(rootDir) }.getOrDefault(0L)
+    fun freeSpaceBytes(): Long = runCatching { freeSpaceProvider() }.getOrDefault(0L)
 
     fun totalSpaceBytes(): Long = runCatching { totalBytes(rootDir) }.getOrDefault(0L)
 
@@ -103,22 +125,13 @@ class VideoCacheManager(
         return jobs.entries.count { it.key.startsWith(prefix) && it.value.isActive }
     }
 
-    /** 取消全部进行中/排队中的视频下载并清理残留 .part 文件，返回取消数。 */
-    fun cancelAllDownloads(): Int {
-        val snapshot = jobs.entries.toList()
-        var cancelled = 0
-        for ((id, job) in snapshot) {
-            if (jobs.remove(id, job) && job.isActive) {
-                job.cancel()
-                cancelled++
-            }
-        }
-        scope.launch { cleanupOrphanPartFiles() }
-        return cancelled
-    }
+    /** 临时文件由各自的任务清理，不能在下载过程中清扫整个缓存目录。 */
+    fun cancelAllDownloads(): Int = cancelDownloads("")
 
-    fun cancelSeriesDownloads(seriesId: String): Int {
-        val prefix = "${seriesId.trim()}::"
+    fun cancelSeriesDownloads(seriesId: String): Int = cancelDownloads("${seriesId.trim()}::")
+
+    @Synchronized
+    private fun cancelDownloads(prefix: String): Int {
         val snapshot = jobs.entries.filter { it.key.startsWith(prefix) }
         var cancelled = 0
         for ((id, job) in snapshot) {
@@ -127,16 +140,7 @@ class VideoCacheManager(
                 cancelled++
             }
         }
-        scope.launch { cleanupOrphanPartFiles() }
         return cancelled
-    }
-
-    private fun cleanupOrphanPartFiles() {
-        runCatching {
-            rootDir.listFiles()?.forEach { file ->
-                if (file.name.endsWith(".part")) runCatching { file.delete() }
-            }
-        }
     }
 
     /**
@@ -167,21 +171,17 @@ class VideoCacheManager(
      * 后台缓存选中流。已就绪则跳过；同集进行中不重复。
      * 空间不足 / 写盘失败只记日志，不抛到调用方。
      */
+    @Synchronized
     fun enqueue(
         request: VideoCacheRequest,
         stream: StreamInfo,
+        @Suppress("UNUSED_PARAMETER")
         priority: VideoCachePriority = VideoCachePriority.CURRENT,
-    ) {
+    ): Job? {
         val id = VideoCacheEntry.cacheId(request.seriesId, request.episodeId)
-        if (isReady(request.seriesId, request.episodeId)) return
-        val existing = jobs[id]
-        if (existing?.isActive == true) {
-            if (priority == VideoCachePriority.CURRENT) {
-                // 已有任务；CURRENT 不取消重开，避免抖
-            }
-            return
-        }
-        val job = scope.launch {
+        if (isReady(request.seriesId, request.episodeId)) return null
+        jobs[id]?.takeIf { it.isActive }?.let { return it }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 downloadSemaphore.withPermit {
                     materialize(request, stream)
@@ -191,11 +191,13 @@ class VideoCacheManager(
             } catch (err: Throwable) {
                 if (err is kotlinx.coroutines.CancellationException) throw err
                 runCatching { Log.w(TAG, "cache failed $id: ${err.message}") }
-            } finally {
-                jobs.remove(id)
             }
         }
         jobs[id] = job
+        // 先登记再启动，防止快速结束的旧任务移除刚重试的同一集。
+        job.invokeOnCompletion { jobs.remove(id, job) }
+        job.start()
+        return job
     }
 
     /** 删除单集缓存；不存在则 no-op。 */
@@ -217,6 +219,7 @@ class VideoCacheManager(
     suspend fun removeSeries(seriesId: String): Int = withContext(Dispatchers.IO) {
         val id = seriesId.trim()
         if (id.isEmpty()) return@withContext 0
+        cancelSeriesDownloads(id)
         indexMutex.withLock {
             val victims = memoryIndex.filter { it.seriesId == id }
             if (victims.isEmpty()) return@withLock 0
@@ -251,8 +254,7 @@ class VideoCacheManager(
     }
 
     suspend fun clearAll() = withContext(Dispatchers.IO) {
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
+        cancelAllDownloads()
         indexMutex.withLock {
             memoryIndex.toList().forEach { entry ->
                 runCatching { File(rootDir, entry.fileName).delete() }
@@ -261,7 +263,7 @@ class VideoCacheManager(
             memoryIndex.clear()
             persistIndexUnlocked()
             rootDir.listFiles()?.forEach { child ->
-                if (child.name != INDEX_NAME) runCatching { child.deleteRecursively() }
+                if (child.name != INDEX_NAME && !child.name.endsWith(".part")) runCatching { child.deleteRecursively() }
             }
             runCatching { onAllCleared?.invoke() }
         }
@@ -284,86 +286,84 @@ class VideoCacheManager(
         val id = VideoCacheEntry.cacheId(request.seriesId, request.episodeId)
         val fileName = sanitizeFileName("${id.hashCode().toUInt().toString(16)}.mp4")
         val target = File(rootDir, fileName)
-        val part = File(rootDir, "$fileName.part")
-        if (part.exists()) runCatching { part.delete() }
-
-        val key = stream.decryptionKey
-        if (key != null) {
-            writeEncryptedStream(stream, key, part)
-        } else {
-            writePlainHttp(stream, part)
-        }
-
-        if (!part.isFile || part.length() <= 0L) {
-            runCatching { part.delete() }
-            throw IOException("缓存文件为空")
-        }
-
-        val size = part.length()
-        ensureRoomFor(size, keepId = id)
-        if (target.exists()) runCatching { target.delete() }
-        if (!part.renameTo(target)) {
-            part.copyTo(target, overwrite = true)
+        // 取消后可以立刻重试同一集。旧任务只清理自己创建的文件。
+        val part = File.createTempFile("$fileName-", ".part", rootDir)
+        try {
+            val key = stream.decryptionKey
+            if (key != null) {
+                writeEncryptedStream(stream, key, part)
+            } else {
+                writePlainHttp(stream, part)
+            }
+            val size = part.length()
+            if (size <= 0L) throw IOException("缓存文件为空")
+            val entry = VideoCacheEntry(
+                seriesId = request.seriesId,
+                episodeId = request.episodeId,
+                seriesTitle = request.seriesTitle,
+                episodeNumber = request.episodeNumber,
+                quality = CacheQualityLabel.sanitize(stream.quality),
+                codec = stream.codec,
+                fileName = fileName,
+                sizeBytes = size,
+                lastAccessMs = System.currentTimeMillis(),
+                ready = true,
+                cover = request.cover.trim(),
+            )
+            indexMutex.withLock {
+                currentCoroutineContext().ensureActive()
+                ensureRoomForUnlocked(size, keepId = id)
+                currentCoroutineContext().ensureActive()
+                if (!part.renameTo(target)) throw IOException("无法保存缓存文件")
+                memoryIndex.removeAll { it.id == id }
+                memoryIndex.add(entry)
+                persistIndexUnlocked()
+                ensureRoomForUnlocked(0L, keepId = id)
+            }
+            Log.i(TAG, "cached $id size=${formatBytes(size)} q=${stream.quality}")
+        } catch (err: IOException) {
+            if (isNoSpace(err)) throw IOException(ERR_LOW_STORAGE, err)
+            throw err
+        } finally {
             part.delete()
         }
-
-        val entry = VideoCacheEntry(
-            seriesId = request.seriesId,
-            episodeId = request.episodeId,
-            seriesTitle = request.seriesTitle,
-            episodeNumber = request.episodeNumber,
-            quality = CacheQualityLabel.sanitize(stream.quality),
-            codec = stream.codec,
-            fileName = fileName,
-            sizeBytes = size,
-            lastAccessMs = System.currentTimeMillis(),
-            ready = true,
-            cover = request.cover.trim(),
-        )
-        indexMutex.withLock {
-            memoryIndex.removeAll { it.id == id }
-            memoryIndex.add(entry)
-            persistIndexUnlocked()
-        }
-        // 落盘后再压一次预算（替换旧集时）
-        ensureRoomFor(0L, keepId = id)
-        Log.i(TAG, "cached $id size=${formatBytes(size)} q=${stream.quality}")
     }
 
-    private fun writeEncryptedStream(stream: StreamInfo, key: ByteArray, part: File) {
+    // 在 IO 线程同步读写期间，取消任务也要能打断卡住的网络读取。
+    private suspend fun transfer(cancel: () -> Unit, write: CoroutineContext.() -> Unit) {
+        suspendCancellableCoroutine<Unit> { continuation ->
+            continuation.invokeOnCancellation { cancel() }
+            continuation.resumeWith(runCatching {
+                continuation.context.ensureActive()
+                continuation.context.write()
+            })
+        }
+    }
+
+    private suspend fun writeEncryptedStream(stream: StreamInfo, key: ByteArray, part: File) {
         val info = UpstreamStreamInfo(stream.url, key, stream.quality, stream.isCdnBackup)
         RemoteVideo(http, info).use { remote ->
-            remote.prepare()
-            val total = remote.total
-            if (total <= 0L) throw IOException("视频长度为 0")
-            if (!canFit(total)) throw IOException(ERR_LOW_STORAGE)
-            FileOutputStream(part).use { out ->
-                var offset = 0L
-                while (offset < total) {
-                    val chunk = minOf(CHUNK_BYTES.toLong(), total - offset).toInt()
-                    val bytes = try {
-                        remote.read(offset, chunk)
-                    } catch (err: IOException) {
-                        runCatching { part.delete() }
-                        if (isNoSpace(err)) throw IOException(ERR_LOW_STORAGE, err)
-                        throw err
-                    }
-                    if (bytes.isEmpty()) break
-                    try {
+            transfer(remote::close) {
+                remote.prepare()
+                val total = remote.total
+                if (total <= 0L) throw IOException("视频长度为 0")
+                if (!canFit(total)) throw IOException(ERR_LOW_STORAGE)
+                FileOutputStream(part).use { out ->
+                    var offset = 0L
+                    while (offset < total) {
+                        ensureActive()
+                        val chunk = minOf(CHUNK_BYTES.toLong(), total - offset).toInt()
+                        val bytes = remote.read(offset, chunk)
+                        if (bytes.isEmpty()) throw IOException("视频下载不完整")
                         out.write(bytes)
-                    } catch (err: IOException) {
-                        runCatching { part.delete() }
-                        if (isNoSpace(err)) throw IOException(ERR_LOW_STORAGE, err)
-                        throw err
+                        offset += bytes.size
                     }
-                    offset += bytes.size
                 }
-                out.flush()
             }
         }
     }
 
-    private fun writePlainHttp(stream: StreamInfo, part: File) {
+    private suspend fun writePlainHttp(stream: StreamInfo, part: File) {
         val transport = if (stream.isCdnBackup) {
             if (!PlaybackModels.isOfficialBackup(stream.url)) throw IOException("备用视频地址无效")
             http.forCdnBackup()
@@ -379,62 +379,57 @@ class VideoCacheManager(
             .header("Accept-Encoding", "identity")
             .get()
             .build()
-        transport.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body ?: throw IOException("空响应")
-            val declared = body.contentLength()
-            if (declared > 0 && !canFit(declared)) throw IOException(ERR_LOW_STORAGE)
-            FileOutputStream(part).use { out ->
-                try {
+        val call = transport.newCall(request)
+        transfer(call::cancel) {
+            call.execute().use { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                val body = response.body ?: throw IOException("空响应")
+                val declared = body.contentLength()
+                if (declared > 0 && !canFit(declared)) throw IOException(ERR_LOW_STORAGE)
+                FileOutputStream(part).use { out ->
                     body.byteStream().use { input ->
                         val buf = ByteArray(CHUNK_BYTES)
                         while (true) {
+                            ensureActive()
                             val n = input.read(buf)
                             if (n <= 0) break
                             out.write(buf, 0, n)
                         }
                     }
-                    out.flush()
-                } catch (err: IOException) {
-                    runCatching { part.delete() }
-                    if (isNoSpace(err)) throw IOException(ERR_LOW_STORAGE, err)
-                    throw err
                 }
+                if (declared >= 0 && declared != part.length()) throw IOException("视频下载不完整")
             }
         }
-        if (part.length() <= 0L) throw IOException("缓存文件为空")
     }
 
-    private suspend fun ensureRoomFor(neededBytes: Long, keepId: String) {
-        indexMutex.withLock {
-            val budget = budgetBytes()
-            var used = VideoCacheLru.totalReadyBytes(memoryIndex)
-            val victims = VideoCacheLru.pickVictims(
-                entries = memoryIndex.filter { it.id != keepId },
-                usedBytes = used,
-                budgetBytes = budget,
-                neededBytes = neededBytes,
-            )
-            for (victim in victims) {
-                runCatching { File(rootDir, victim.fileName).delete() }
-                runCatching { File(rootDir, "${victim.fileName}.part").delete() }
-                runCatching { onEpisodeRemoved?.invoke(victim.seriesId, victim.episodeId) }
-                memoryIndex.removeAll { it.id == victim.id }
-                used -= victim.sizeBytes
-            }
-            if (victims.isNotEmpty()) persistIndexUnlocked()
-            if (neededBytes > 0L && used + neededBytes > budget) {
-                throw IOException(ERR_LOW_STORAGE)
-            }
-            if (neededBytes > 0L && !canFit(neededBytes)) {
-                throw IOException(ERR_LOW_STORAGE)
-            }
+    private fun ensureRoomForUnlocked(neededBytes: Long, keepId: String) {
+        val budget = budgetBytes()
+        var used = VideoCacheLru.totalReadyBytes(memoryIndex)
+        val victims = VideoCacheLru.pickVictims(
+            entries = memoryIndex.filter { it.id != keepId },
+            usedBytes = used,
+            budgetBytes = budget,
+            neededBytes = neededBytes,
+        )
+        for (victim in victims) {
+            runCatching { File(rootDir, victim.fileName).delete() }
+            runCatching { File(rootDir, "${victim.fileName}.part").delete() }
+            runCatching { onEpisodeRemoved?.invoke(victim.seriesId, victim.episodeId) }
+            memoryIndex.removeAll { it.id == victim.id }
+            used -= victim.sizeBytes
+        }
+        if (victims.isNotEmpty()) persistIndexUnlocked()
+        if (neededBytes > 0L && used + neededBytes > budget) {
+            throw IOException(ERR_LOW_STORAGE)
+        }
+        if (neededBytes > 0L && !canFit(neededBytes)) {
+            throw IOException(ERR_LOW_STORAGE)
         }
     }
 
     private fun canFit(neededBytes: Long): Boolean {
         if (neededBytes <= 0L) return true
-        val free = runCatching { availableBytes(rootDir) }.getOrDefault(0L)
+        val free = freeSpaceBytes()
         return free >= neededBytes + STORAGE_HEADROOM_BYTES
     }
 

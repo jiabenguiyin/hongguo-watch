@@ -3,6 +3,8 @@ package com.hongguo.watch.data.cache
 
 import android.content.Context
 import com.hongguo.watch.upstream.DanmakuItem
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -71,6 +73,7 @@ class DanmakuCacheStore(dir: File) {
         return record
     }
 
+    @Synchronized
     fun write(
         seriesId: String,
         episodeId: String,
@@ -106,12 +109,12 @@ class DanmakuCacheStore(dir: File) {
             )
         val target = fileFor(sId, eId)
         val tmp = File(target.parentFile, "${target.name}.tmp")
-        runCatching {
+        try {
             tmp.writeText(payload.toString(), StandardCharsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
+            // 只允许同目录重命名，避免复制中断时截断上次成功的文件。
+            FileSystem.SYSTEM.atomicMove(tmp.toOkioPath(), target.toOkioPath())
+        } finally {
+            if (tmp.isFile) tmp.delete()
         }
         val record = CachedDanmakuRecord(
             seriesId = sId,

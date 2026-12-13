@@ -15,6 +15,7 @@ data class VideoCacheEntry(
     val sizeBytes: Long,
     val lastAccessMs: Long,
     val ready: Boolean,
+    val cover: String = "",
 ) {
     val id: String get() = cacheId(seriesId, episodeId)
 
@@ -30,6 +31,7 @@ data class VideoCacheRequest(
     val episodeId: String,
     val seriesTitle: String,
     val episodeNumber: Int,
+    val cover: String = "",
 )
 
 enum class VideoCachePriority {
@@ -62,6 +64,7 @@ data class VideoCacheSeriesGroup(
     val episodeCount: Int,
     val totalBytes: Long,
     val episodes: List<VideoCacheEntry>,
+    val cover: String = "",
 ) {
     val sizeLabel: String get() = VideoCacheManager.formatBytes(totalBytes)
 }

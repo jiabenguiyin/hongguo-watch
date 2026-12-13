@@ -79,6 +79,8 @@ import com.hongguo.watch.player.PlayerGestureArbiter
 import com.hongguo.watch.player.PlayerGestureZones
 import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.PlayerSeekTracker
+import com.hongguo.watch.player.PlayerSleepTimer
+import com.hongguo.watch.player.PlayerSpeedBoostPolicy
 import com.hongguo.watch.player.PlayerStatusHud
 import com.hongguo.watch.player.PlayerRoundControlsFit
 import com.hongguo.watch.player.PlayerTopChromeFit
@@ -205,6 +207,8 @@ class PlayerActivity : WatchDisplayActivity() {
     private var startPositionMs = 0L
     private var currentQuality = 480
     private var currentSpeed = 1.0f
+    private var activeBoostSpeed = LONG_PRESS_BOOST_SPEED
+    private val sleepTimer = PlayerSleepTimer()
     private var danmakuEnabled = true
     private var danmakuArea: DanmakuArea = DanmakuArea.TOP
     private var danmakuOpacity = 0.85f
@@ -468,11 +472,11 @@ class PlayerActivity : WatchDisplayActivity() {
                 binding.root.postDelayed({
                     if (isFinishing || isDestroyed) return@postDelayed
                     openCommentsSheet()
-                    lifecycleScope.launch {
+                    lifecycleScope.launch debugComments@{
                         // 等首屏评论就绪；若首屏无图则继续翻页直到找到附图/贴纸
                         repeat(24) { step ->
                             delay(500L)
-                            if (isFinishing || isDestroyed) return@launch
+                            if (isFinishing || isDestroyed) return@debugComments
                             val media = commentAdapter.firstImageOrSticker()
                             if (media != null) {
                                 val idx = commentAdapter.firstImageOrStickerIndex()
@@ -483,7 +487,7 @@ class PlayerActivity : WatchDisplayActivity() {
                                 if (openImage) {
                                     openCommentImageViewer(media)
                                 }
-                                return@launch
+                                return@debugComments
                             }
                             if (!commentsLoading && commentsHasMore && step >= 2) {
                                 loadComments(append = true)
@@ -730,6 +734,10 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.moreDanmakuRow.setOnClickListener {
             if (locked) return@setOnClickListener
             openDanmakuSheet()
+        }
+        binding.moreSleepTimerRow.setOnClickListener {
+            if (locked) return@setOnClickListener
+            openSleepTimerDialog()
         }
         binding.danmakuSheetClose.setOnClickListener { closeSheets() }
         binding.danmakuSwitchChip.setOnClickListener { toggleDanmaku() }
@@ -1751,6 +1759,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.moreRotateButton.text = binding.rotateButton.contentDescription
         binding.moreSheet.scrollTo(0, 0)
         refreshMoreDanmakuSummary()
+        refreshMoreSleepTimerSummary()
         binding.qualitySheet.visibility = View.GONE
         binding.speedSheet.visibility = View.GONE
         binding.aspectSheet.visibility = View.GONE
@@ -1842,6 +1851,63 @@ class PlayerActivity : WatchDisplayActivity() {
                 else -> R.string.player_more_danmaku_inactive
             },
         )
+    }
+
+    private fun refreshMoreSleepTimerSummary() {
+        binding.moreSleepTimerRow.text = when (sleepTimer.mode()) {
+            PlayerSleepTimer.Mode.OFF -> getString(R.string.player_sleep_timer)
+            PlayerSleepTimer.Mode.AFTER_EPISODE -> getString(R.string.player_sleep_timer_episode)
+            PlayerSleepTimer.Mode.MINUTES_15, PlayerSleepTimer.Mode.MINUTES_30 ->
+                getString(R.string.player_sleep_timer_minutes, sleepTimer.remainingMinutes())
+        }
+        binding.moreSleepTimerRow.isSelected = sleepTimer.mode() != PlayerSleepTimer.Mode.OFF
+    }
+
+    private fun openSleepTimerDialog() {
+        closeSheets()
+        val modes = listOf(
+            PlayerSleepTimer.Mode.OFF,
+            PlayerSleepTimer.Mode.AFTER_EPISODE,
+            PlayerSleepTimer.Mode.MINUTES_15,
+            PlayerSleepTimer.Mode.MINUTES_30,
+        )
+        val labels = arrayOf(
+            getString(R.string.sleep_timer_option_off),
+            getString(R.string.sleep_timer_option_episode),
+            getString(R.string.sleep_timer_option_15),
+            getString(R.string.sleep_timer_option_30),
+        )
+        val checked = modes.indexOf(sleepTimer.mode()).coerceAtLeast(0)
+        val dialog = WatchAlertDialogs.builder(this)
+            .setTitle(R.string.player_sleep_timer)
+            .setSingleChoiceItems(labels, checked) { dlg, which ->
+                val chosen = modes.getOrElse(which) { PlayerSleepTimer.Mode.OFF }
+                sleepTimer.setMode(chosen)
+                refreshMoreSleepTimerSummary()
+                val msg = when (chosen) {
+                    PlayerSleepTimer.Mode.OFF -> getString(R.string.sleep_timer_set_off)
+                    PlayerSleepTimer.Mode.AFTER_EPISODE -> getString(R.string.sleep_timer_set_episode)
+                    PlayerSleepTimer.Mode.MINUTES_15 -> getString(R.string.sleep_timer_set_minutes, 15)
+                    PlayerSleepTimer.Mode.MINUTES_30 -> getString(R.string.sleep_timer_set_minutes, 30)
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                dlg.dismiss()
+                if (controlsVisible) scheduleHideControls()
+            }
+            .setNegativeButton(R.string.update_cancel, null)
+            .create()
+        WatchAlertDialogs.show(this, dialog)
+    }
+
+    private fun triggerSleepTimerPause(markCompleted: Boolean) {
+        sleepTimer.clear()
+        refreshMoreSleepTimerSummary()
+        pauseActive()
+        updatePlayPause()
+        if (markCompleted) markSeekCompleted()
+        saveProgress(force = true)
+        if (!locked) showControls(autoHide = false)
+        Toast.makeText(this, R.string.sleep_timer_triggered, Toast.LENGTH_LONG).show()
     }
 
     private fun refreshDanmakuSheetUi() {
@@ -2630,20 +2696,25 @@ class PlayerActivity : WatchDisplayActivity() {
         scheduleHideControls()
     }
 
-    /** 长按临时 2x；不改用户倍速偏好，松手恢复 [currentSpeed]。 */
+    /** 长按临时加速：低于 2.0x 升至 2.0x，2.0x 时升至 3.0x，3.0x 时不降速；松手恢复 [currentSpeed]。 */
     private fun startSpeedBoost() {
         if (locked || !isActivelyPlaying()) return
+        val target = PlayerSpeedBoostPolicy.boostTarget(currentSpeed)
+        if (target <= currentSpeed + 0.01f) return
         cancelTap()
         gestureMode = GestureMode.BOOST
+        activeBoostSpeed = target
         hideControls()
-        setActiveSpeed(LONG_PRESS_BOOST_SPEED)
-        binding.speedButton.text = SettingsStore.formatSpeed(LONG_PRESS_BOOST_SPEED)
-        showGestureHint(getString(R.string.speed_boost_hint, binding.speedButton.text), autoHide = false)
+        setActiveSpeed(target)
+        val label = SettingsStore.formatSpeed(target)
+        binding.speedButton.text = label
+        showGestureHint(getString(R.string.speed_boost_hint, label), autoHide = false)
     }
 
     private fun endSpeedBoost() {
         if (gestureMode != GestureMode.BOOST) return
         gestureMode = GestureMode.NONE
+        activeBoostSpeed = currentSpeed
         setActiveSpeed(currentSpeed)
         refreshSpeedUi()
         hideGestureHint()
@@ -2809,7 +2880,6 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun loadCurrent() {
         val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
-        val episodeNumber = episodeNumbers.getOrNull(episodeIndex) ?: (episodeIndex + 1)
         val requestedSeriesId = seriesId
         val requestedIndex = episodeIndex
         refreshPlayerTitle()
@@ -3241,6 +3311,10 @@ class PlayerActivity : WatchDisplayActivity() {
                 override fun onCompletion() {
                     if (ijkEngine !== engine || token != playGeneration) return
                     saveProgress(force = true)
+                    if (sleepTimer.consumeEpisodeCompletionStop()) {
+                        triggerSleepTimerPause(markCompleted = true)
+                        return
+                    }
                     if (episodeIndex < episodeIds.lastIndex) {
                         switchEpisode(episodeIndex + 1)
                     } else {
@@ -3447,6 +3521,10 @@ class PlayerActivity : WatchDisplayActivity() {
                 }
                 if (playbackState == Player.STATE_ENDED) {
                     saveProgress(force = true)
+                    if (sleepTimer.consumeEpisodeCompletionStop()) {
+                        triggerSleepTimerPause(markCompleted = true)
+                        return
+                    }
                     if (episodeIndex < episodeIds.lastIndex) {
                         switchEpisode(episodeIndex + 1)
                     } else {
@@ -3884,7 +3962,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun effectivePlaybackSpeed(): Float =
-        if (gestureMode == GestureMode.BOOST) LONG_PRESS_BOOST_SPEED else currentSpeed
+        if (gestureMode == GestureMode.BOOST) activeBoostSpeed else currentSpeed
 
     private fun effectivePositionMs(durationMs: Long = activeDuration()): Long =
         seekTracker.resolvePosition(activePosition(), durationMs, SystemClock.elapsedRealtime())
@@ -3930,8 +4008,12 @@ class PlayerActivity : WatchDisplayActivity() {
                 ticks++
                 // ~8s 写一次历史（200ms×40）；暂停/退出另有 force 落盘
                 if (ticks % 40 == 0 && isActive) saveProgress(force = false)
-                // 时间锁：播放中累计观看时长；超额后整应用锁死至 PIN
+                // 时间锁 & 睡眠定时：播放中累计观看时长；到期自动暂停并落盘
                 if (isActivelyPlaying()) {
+                    if (sleepTimer.isTimeExpired()) {
+                        triggerSleepTimerPause(markCompleted = false)
+                        continue
+                    }
                     timeLock.addUsage(PROGRESS_TICK_MS)
                     if (ticks % 10 == 0 && timeLock.isBlocked()) {
                         pauseActive()

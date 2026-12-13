@@ -37,6 +37,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -102,6 +103,7 @@ class MainActivity : WatchDisplayActivity() {
     private var offlineGroupsSnapshot: List<VideoCacheSeriesGroup> = emptyList()
     private var offlineDanmakuRefreshJob: Job? = null
     private var offlineDanmakuStatusText: String? = null
+    private var offlineDownloadPollJob: Job? = null
     /** 收藏/历史/离线三列海报共用批量编辑；列表模式与离线钻入不启用。 */
     private var libraryEditMode = false
     private val librarySelectedIds = linkedSetOf<String>()
@@ -137,6 +139,9 @@ class MainActivity : WatchDisplayActivity() {
             onHeaderAction = {
                 when {
                     mode == Mode.HOME -> refreshHotBatch()
+                    mode == Mode.LIBRARY &&
+                        librarySegment == LibrarySegmentPolicy.Segment.OFFLINE &&
+                        !libraryLayoutList -> showOfflinePosterActionsSheet()
                     mode == Mode.LIBRARY &&
                         librarySegmentSupportsBatchEdit() &&
                         !libraryLayoutList -> enterLibraryEditMode()
@@ -189,6 +194,7 @@ class MainActivity : WatchDisplayActivity() {
             onClearAll = { confirmClearOfflineCache() },
             onUpdateSeriesDanmaku = { refreshOfflineSeriesDanmaku(it) },
             onUpdateAllDanmaku = { refreshAllOfflineDanmaku() },
+            onCancelDownloads = { cancelAllOfflineDownloads() },
             onLongPressSeries = { group ->
                 if (mode != Mode.LIBRARY ||
                     librarySegment != LibrarySegmentPolicy.Segment.OFFLINE ||
@@ -519,6 +525,12 @@ class MainActivity : WatchDisplayActivity() {
                 showMine()
             }
         }
+    }
+
+    override fun onPause() {
+        offlineDownloadPollJob?.cancel()
+        offlineDownloadPollJob = null
+        super.onPause()
     }
 
     /** 从设置返回时：同步列表/三列偏好；若当前在首页且偏好变化则立刻重绘。 */
@@ -2108,6 +2120,7 @@ class MainActivity : WatchDisplayActivity() {
                     return@launch
                 }
                 offlineGroupsSnapshot = groups
+                val activeDownloads = container.videoCache.activeDownloadCount()
                 val drilled = offlineAdapter.isDrilledIn()
                 val usePoster = !libraryLayoutList && !drilled
                 if (usePoster) {
@@ -2138,7 +2151,7 @@ class MainActivity : WatchDisplayActivity() {
                                 id = group.seriesId,
                                 title = group.seriesTitle,
                                 cover = com.hongguo.watch.data.CoverUrls.normalize(
-                                    coverById[group.seriesId].orEmpty(),
+                                    group.cover.ifBlank { coverById[group.seriesId].orEmpty() },
                                 ),
                                 episodeCount = group.episodeCount,
                                 source = SeriesSource.APP,
@@ -2149,15 +2162,19 @@ class MainActivity : WatchDisplayActivity() {
                         )
                     }
                     libraryPosterSnapshot = posters
+                    val usageText = getString(
+                        R.string.library_cache_hook,
+                        "${summary.usedLabel}/${summary.budgetLabel}",
+                    )
                     val header = HomeRow.Header(
                         title = getString(R.string.segment_offline),
-                        subtitle = if (libraryEditMode) {
-                            getString(R.string.library_selected_count, librarySelectedIds.size)
-                        } else {
-                            getString(
-                                R.string.library_cache_hook,
-                                "${summary.usedLabel}/${summary.budgetLabel}",
-                            )
+                        subtitle = when {
+                            libraryEditMode ->
+                                getString(R.string.library_selected_count, librarySelectedIds.size)
+                            offlineDanmakuStatusText != null -> offlineDanmakuStatusText.orEmpty()
+                            activeDownloads > 0 ->
+                                getString(R.string.offline_downloading_subtitle, usageText, activeDownloads)
+                            else -> usageText
                         },
                         actionLabel = if (libraryEditMode) {
                             ""
@@ -2167,7 +2184,7 @@ class MainActivity : WatchDisplayActivity() {
                     )
                     adapter.submit(listOf(header) + posters)
                     binding.emptyView.visibility =
-                        if (posters.isEmpty()) View.VISIBLE else View.GONE
+                        if (posters.isEmpty() && activeDownloads == 0) View.VISIBLE else View.GONE
                     binding.emptyView.text = libraryEmptyText(R.string.offline_empty)
                     refreshLibraryEditChrome()
                 } else {
@@ -2195,6 +2212,7 @@ class MainActivity : WatchDisplayActivity() {
                         resumeTargets = resumeTargets,
                         danmakuMeta = danmakuMeta,
                         danmakuRefreshStatus = offlineDanmakuStatusText,
+                        activeDownloadCount = activeDownloads,
                     )
                     if (!offlineAdapter.isDrilledIn()) {
                         binding.pageSubtitle.text = getString(R.string.offline_subtitle)
@@ -2212,6 +2230,7 @@ class MainActivity : WatchDisplayActivity() {
                     binding.emptyView.visibility = View.GONE
                     refreshLibraryEditChrome()
                 }
+                ensureOfflineDownloadPollingIfNeeded(activeDownloads)
             } finally {
                 if (token == listGeneration) {
                     applyListLoading(ListLoadingPolicy.Indicator.NONE)
@@ -2440,6 +2459,73 @@ class MainActivity : WatchDisplayActivity() {
                 offlineDanmakuStatusText = null
                 offlineAdapter.setDanmakuRefreshStatus(null)
             }
+        }
+    }
+
+    private fun cancelAllOfflineDownloads() {
+        val stopped = container.videoCache.cancelAllDownloads()
+        offlineAdapter.setActiveDownloadCount(0)
+        if (stopped > 0) {
+            Toast.makeText(this, getString(R.string.download_stopped, stopped), Toast.LENGTH_SHORT).show()
+        }
+        if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+            loadOfflineCacheList(fromSwipe = false, preserveScroll = true)
+        }
+    }
+
+    private fun ensureOfflineDownloadPollingIfNeeded(initialActive: Int) {
+        if (initialActive <= 0 || mode != Mode.LIBRARY || librarySegment != LibrarySegmentPolicy.Segment.OFFLINE) {
+            offlineDownloadPollJob?.cancel()
+            offlineDownloadPollJob = null
+            return
+        }
+        if (offlineDownloadPollJob?.isActive == true) return
+        offlineDownloadPollJob = lifecycleScope.launch {
+            var lastActive = initialActive
+            var lastReadyCount = container.videoCache.listReady().size
+            while (isActive && mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+                delay(1_500L)
+                val nowActive = container.videoCache.activeDownloadCount()
+                val nowReadyCount = container.videoCache.listReady().size
+                if (nowActive != lastActive || nowReadyCount != lastReadyCount) {
+                    lastActive = nowActive
+                    lastReadyCount = nowReadyCount
+                    loadOfflineCacheList(fromSwipe = false, preserveScroll = true)
+                }
+                if (nowActive <= 0) break
+            }
+            offlineDownloadPollJob = null
+        }
+    }
+
+    private fun showOfflinePosterActionsSheet() {
+        val activeDownloads = container.videoCache.activeDownloadCount()
+        val hasCached = container.videoCache.listReady().isNotEmpty()
+        if (!hasCached && activeDownloads == 0) {
+            Toast.makeText(this, R.string.offline_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        RoundWatchPanel(this, getString(R.string.offline_actions_title)).apply {
+            if (hasCached) {
+                option(
+                    getString(
+                        if (offlineDanmakuRefreshJob?.isActive == true) {
+                            R.string.offline_action_cancel_danmaku_refresh
+                        } else {
+                            R.string.offline_danmaku_update_all
+                        },
+                    ),
+                ) { refreshAllOfflineDanmaku() }
+            }
+            if (activeDownloads > 0) {
+                option(getString(R.string.offline_action_stop_downloads, activeDownloads)) {
+                    cancelAllOfflineDownloads()
+                }
+            }
+            if (hasCached) {
+                option(getString(R.string.library_edit)) { enterLibraryEditMode() }
+            }
+            show()
         }
     }
 
@@ -3109,13 +3195,16 @@ class MainActivity : WatchDisplayActivity() {
                             option(getString(R.string.redfruit_cloud_action_resume)) {
                                 resumeOfflineSeries(drilledGroup)
                             }
+                            option(getString(R.string.offline_danmaku_update_series)) {
+                                refreshOfflineSeriesDanmaku(drilledGroup)
+                            }
                         }
                         option(getString(R.string.offline_multi_select)) { enterLibraryEditMode() }
                         option(getString(R.string.offline_back_series)) { closeOfflineSeriesDrillIn() }
                         show()
                     }
                 } else {
-                    enterLibraryEditMode()
+                    showOfflinePosterActionsSheet()
                 }
             }
         }

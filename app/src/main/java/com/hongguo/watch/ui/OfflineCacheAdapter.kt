@@ -28,6 +28,7 @@ class OfflineCacheAdapter(
     private val onClearAll: () -> Unit,
     private val onUpdateSeriesDanmaku: (VideoCacheSeriesGroup) -> Unit = {},
     private val onUpdateAllDanmaku: () -> Unit = {},
+    private val onCancelDownloads: () -> Unit = {},
     private val onLongPressSeries: (VideoCacheSeriesGroup) -> Boolean = { false },
     private val onLongPressEpisode: (VideoCacheEntry) -> Boolean = { false },
     private val onSelectionToggleSeries: (VideoCacheSeriesGroup) -> Unit = {},
@@ -38,6 +39,7 @@ class OfflineCacheAdapter(
     private var resumeTargets: Map<String, OfflineResumeTarget> = emptyMap()
     private var danmakuMeta: Map<String, CachedDanmakuMeta> = emptyMap()
     private var danmakuRefreshStatus: String? = null
+    private var activeDownloadCount: Int = 0
     private var drillIn: VideoCacheSeriesGroup? = null
     var selectionMode: Boolean = false
         set(value) {
@@ -69,15 +71,23 @@ class OfflineCacheAdapter(
         resumeTargets: Map<String, OfflineResumeTarget> = this.resumeTargets,
         danmakuMeta: Map<String, CachedDanmakuMeta> = this.danmakuMeta,
         danmakuRefreshStatus: String? = this.danmakuRefreshStatus,
+        activeDownloadCount: Int = this.activeDownloadCount,
     ) {
         this.summary = summary
         this.groups = groups
         this.resumeTargets = resumeTargets
         this.danmakuMeta = danmakuMeta
         this.danmakuRefreshStatus = danmakuRefreshStatus
+        this.activeDownloadCount = activeDownloadCount
         val openId = drillIn?.seriesId
         drillIn = openId?.let { id -> groups.firstOrNull { it.seriesId == id } }
         notifyDataSetChanged()
+    }
+
+    fun setActiveDownloadCount(count: Int) {
+        if (activeDownloadCount == count) return
+        activeDownloadCount = count
+        if (itemCount > 0) notifyItemChanged(0)
     }
 
     fun setDanmakuRefreshStatus(status: String?) {
@@ -130,6 +140,7 @@ class OfflineCacheAdapter(
                 drillResumeTarget = drillIn?.let { resumeTargets[it.seriesId] },
                 danmakuMeta = danmakuMeta,
                 danmakuRefreshStatus = danmakuRefreshStatus,
+                activeDownloadCount = activeDownloadCount,
                 selectionMode = selectionMode,
                 onClearAll = onClearAll,
                 onBackToSeries = onBackToSeries,
@@ -137,6 +148,7 @@ class OfflineCacheAdapter(
                 onEnterEpisodeMultiSelect = onEnterEpisodeMultiSelect,
                 onUpdateSeriesDanmaku = onUpdateSeriesDanmaku,
                 onUpdateAllDanmaku = onUpdateAllDanmaku,
+                onCancelDownloads = onCancelDownloads,
             )
             is SeriesHolder -> {
                 val group = groups[position - 1]
@@ -184,6 +196,7 @@ class OfflineCacheAdapter(
             drillResumeTarget: OfflineResumeTarget?,
             danmakuMeta: Map<String, CachedDanmakuMeta>,
             danmakuRefreshStatus: String?,
+            activeDownloadCount: Int,
             selectionMode: Boolean,
             onClearAll: () -> Unit,
             onBackToSeries: () -> Unit,
@@ -191,6 +204,7 @@ class OfflineCacheAdapter(
             onEnterEpisodeMultiSelect: () -> Unit,
             onUpdateSeriesDanmaku: (VideoCacheSeriesGroup) -> Unit,
             onUpdateAllDanmaku: () -> Unit,
+            onCancelDownloads: () -> Unit,
         ) {
             val ctx = binding.root.context
             binding.usageLabel.text = ctx.getString(
@@ -200,6 +214,15 @@ class OfflineCacheAdapter(
             )
             binding.usageBar.progress = summary.usedPercentOfBudget
             binding.freeLabel.text = ctx.getString(R.string.offline_free_space, summary.freeLabel)
+            if (activeDownloadCount > 0 && !selectionMode) {
+                binding.downloadingStatusButton.visibility = View.VISIBLE
+                binding.downloadingStatusButton.isSelected = true
+                binding.downloadingStatusButton.text =
+                    ctx.getString(R.string.offline_downloading_banner, activeDownloadCount)
+                binding.downloadingStatusButton.setOnClickListener { onCancelDownloads() }
+            } else {
+                binding.downloadingStatusButton.visibility = View.GONE
+            }
             if (drillIn != null) {
                 val cachedDanmakuCount = drillIn.episodes.count { danmakuMeta[it.id] != null }
                 val baseCount = ctx.getString(

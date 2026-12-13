@@ -16,7 +16,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -48,6 +50,7 @@ class VideoCacheManager(
     private val indexFile = File(rootDir, INDEX_NAME)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val indexMutex = Mutex()
+    private val downloadSemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
     private val jobs = ConcurrentHashMap<String, Job>()
 
     @Volatile
@@ -91,6 +94,49 @@ class VideoCacheManager(
     fun isCaching(seriesId: String, episodeId: String): Boolean {
         val id = VideoCacheEntry.cacheId(seriesId, episodeId)
         return jobs[id]?.isActive == true
+    }
+
+    fun activeDownloadCount(): Int = jobs.values.count { it.isActive }
+
+    fun activeDownloadCountForSeries(seriesId: String): Int {
+        val prefix = "${seriesId.trim()}::"
+        return jobs.entries.count { it.key.startsWith(prefix) && it.value.isActive }
+    }
+
+    /** 取消全部进行中/排队中的视频下载并清理残留 .part 文件，返回取消数。 */
+    fun cancelAllDownloads(): Int {
+        val snapshot = jobs.entries.toList()
+        var cancelled = 0
+        for ((id, job) in snapshot) {
+            if (jobs.remove(id, job) && job.isActive) {
+                job.cancel()
+                cancelled++
+            }
+        }
+        scope.launch { cleanupOrphanPartFiles() }
+        return cancelled
+    }
+
+    fun cancelSeriesDownloads(seriesId: String): Int {
+        val prefix = "${seriesId.trim()}::"
+        val snapshot = jobs.entries.filter { it.key.startsWith(prefix) }
+        var cancelled = 0
+        for ((id, job) in snapshot) {
+            if (jobs.remove(id, job) && job.isActive) {
+                job.cancel()
+                cancelled++
+            }
+        }
+        scope.launch { cleanupOrphanPartFiles() }
+        return cancelled
+    }
+
+    private fun cleanupOrphanPartFiles() {
+        runCatching {
+            rootDir.listFiles()?.forEach { file ->
+                if (file.name.endsWith(".part")) runCatching { file.delete() }
+            }
+        }
     }
 
     /**
@@ -137,12 +183,14 @@ class VideoCacheManager(
         }
         val job = scope.launch {
             try {
-                materialize(request, stream)
+                downloadSemaphore.withPermit {
+                    materialize(request, stream)
+                }
             } catch (oom: OutOfMemoryError) {
-                Log.w(TAG, "cache OOM $id", oom)
+                runCatching { Log.w(TAG, "cache OOM $id", oom) }
             } catch (err: Throwable) {
                 if (err is kotlinx.coroutines.CancellationException) throw err
-                Log.w(TAG, "cache failed $id: ${err.message}")
+                runCatching { Log.w(TAG, "cache failed $id: ${err.message}") }
             } finally {
                 jobs.remove(id)
             }
@@ -196,6 +244,7 @@ class VideoCacheManager(
                     episodeCount = ordered.size,
                     totalBytes = ordered.sumOf { it.sizeBytes },
                     episodes = ordered,
+                    cover = ordered.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty(),
                 )
             }
             .sortedByDescending { group -> group.episodes.maxOfOrNull { it.lastAccessMs } ?: 0L }
@@ -269,6 +318,7 @@ class VideoCacheManager(
             sizeBytes = size,
             lastAccessMs = System.currentTimeMillis(),
             ready = true,
+            cover = request.cover.trim(),
         )
         indexMutex.withLock {
             memoryIndex.removeAll { it.id == id }
@@ -406,6 +456,7 @@ class VideoCacheManager(
                     sizeBytes = o.optLong("sizeBytes"),
                     lastAccessMs = o.optLong("lastAccessMs"),
                     ready = o.optBoolean("ready", true),
+                    cover = o.optString("cover"),
                 )
                 if (entry.seriesId.isBlank() || entry.episodeId.isBlank() || entry.fileName.isBlank()) {
                     continue
@@ -435,7 +486,8 @@ class VideoCacheManager(
                     .put("fileName", entry.fileName)
                     .put("sizeBytes", entry.sizeBytes)
                     .put("lastAccessMs", entry.lastAccessMs)
-                    .put("ready", entry.ready),
+                    .put("ready", entry.ready)
+                    .put("cover", entry.cover),
             )
         }
         val tmp = File(rootDir, "$INDEX_NAME.tmp")
@@ -448,6 +500,7 @@ class VideoCacheManager(
 
     companion object {
         private const val TAG = "HgVideoCache"
+        private const val MAX_CONCURRENT_DOWNLOADS = 2
         const val DIR_NAME = "video_cache"
         private const val INDEX_NAME = "index.json"
         /** @deprecated 保留兼容旧引用；实际预算见 [VideoCacheBudget]。 */

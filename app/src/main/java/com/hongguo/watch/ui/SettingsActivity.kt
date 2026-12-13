@@ -390,8 +390,9 @@ class SettingsActivity : WatchDisplayActivity() {
             }.onFailure { err ->
                 // 仅展示中文提示，不把英文服务端正文 / 通道细节甩给用户
                 val message = when (err) {
-                    is DiagUploader.UploadFailedException -> err.message
-                        ?: getString(R.string.diag_upload_failed)
+                    is DiagUploader.UploadFailedException -> err.message.ifBlank {
+                        getString(R.string.diag_upload_failed)
+                    }
                     else -> getString(R.string.diag_upload_failed)
                 }
                 Toast.makeText(this@SettingsActivity, message, Toast.LENGTH_LONG).show()

@@ -1,0 +1,150 @@
+package com.hongguo.watch.ui
+
+import android.content.res.Configuration
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
+import coil.load
+import com.hongguo.watch.R
+import com.hongguo.watch.data.CoverUrls
+import com.hongguo.watch.databinding.PanelDiscussionBinding
+import com.hongguo.watch.databinding.ViewDiscussionImageBinding
+import com.hongguo.watch.upstream.EpisodeCommentImage
+
+/** 两个入口共享展示和交互，分页、点赞及数据来源仍由对应的页面处理。 */
+internal class DiscussionPanel(
+    private val ui: PanelDiscussionBinding,
+    private val preview: ViewDiscussionImageBinding,
+) {
+    private val context = ui.root.context
+    private var imageGeneration = 0
+    private var candidates = emptyList<String>()
+
+    init {
+        WatchUi.fitButtonLabel(ui.threadTitle)
+        WatchUi.fitButtonLabel(ui.threadCount)
+        preview.root.setOnClickListener { closeImage() }
+        preview.photoFull.setOnClickListener { closeImage() }
+        preview.photoClose.setOnClickListener { closeImage() }
+        preview.photoRetry.setOnClickListener { loadImage(0, ++imageGeneration) }
+        ui.root.addOnLayoutChangeListener { _, left, top, right, bottom, oldL, oldT, oldR, oldB ->
+            if (right - left != oldR - oldL || bottom - top != oldB - oldT) fit()
+        }
+    }
+
+    fun bind(
+        adapter: EpisodeCommentAdapter,
+        closeLabel: Int,
+        emptyLabel: Int,
+        onClose: () -> Unit,
+        retry: () -> Unit,
+        nextPage: () -> Unit,
+    ) {
+        ui.threadClose.contentDescription = context.getString(closeLabel)
+        ui.threadClose.setOnClickListener { onClose() }
+        ui.threadEmpty.setText(emptyLabel)
+        ui.threadEmpty.setCompoundDrawablesRelativeWithIntrinsicBounds(0, R.drawable.ic_comment, 0, 0)
+        ui.threadRetry.setOnClickListener { retry() }
+        ui.threadList.layoutManager = LinearLayoutManager(context)
+        ui.threadList.adapter = adapter
+        ui.threadList.itemAnimator = null
+        ui.threadList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dy <= 0) return
+                val manager = recyclerView.layoutManager as? LinearLayoutManager ?: return
+                if (manager.findLastVisibleItemPosition() >= adapter.commentCount() - 3) nextPage()
+            }
+        })
+    }
+
+    fun fit() {
+        val window = WatchUi.windowSize(context)
+        val round = WatchUi.useRoundLayout(context)
+        val inset = WatchUi.preferredInsets(context)
+        val side = if (round) maxOf(inset.horizontal, dp(8)) else dp(6)
+        val bottom = if (round) 0 else maxOf(dp(6), inset.vertical)
+        val height = if (round) {
+            window.y - 2 * maxOf(inset.vertical, dp(10))
+        } else {
+            val listHeight = CommentUiFormat.sheetListHeightPx(
+                window.y,
+                context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
+                context.resources.displayMetrics.density,
+            )
+            minOf(listHeight + dp(40), window.y - bottom - dp(12))
+        }.coerceAtLeast(1)
+        val lp = ui.root.layoutParams as FrameLayout.LayoutParams
+        val gravity = if (round) Gravity.CENTER else Gravity.BOTTOM
+        if (lp.leftMargin != side || lp.bottomMargin != bottom || lp.height != height || lp.gravity != gravity) {
+            lp.gravity = gravity
+            lp.setMargins(side, 0, side, bottom)
+            lp.height = height
+            ui.root.layoutParams = lp
+        }
+        preview.photoRetry.maxWidth = (window.x - 2 * side).coerceAtLeast(1)
+        preview.photoClose.updateLayoutParams<FrameLayout.LayoutParams> {
+            topMargin = maxOf(inset.top, dp(7))
+            marginEnd = maxOf(inset.horizontal, dp(7))
+        }
+    }
+
+    fun title(label: Int, total: Long) {
+        ui.threadTitle.setText(label)
+        ui.threadCount.text = CommentUiFormat.formatCount(total)
+        ui.threadCount.isVisible = ui.threadCount.text.isNotBlank()
+    }
+
+    fun loading() = render(loading = true)
+    fun error() = render(error = true)
+    fun content(size: Int) = render(empty = size == 0)
+
+    private fun render(loading: Boolean = false, empty: Boolean = false, error: Boolean = false) {
+        ui.threadLoading.isVisible = loading
+        ui.threadRetry.isVisible = error
+        ui.threadEmpty.isVisible = empty
+        ui.threadList.isVisible = !loading && !empty && !error
+    }
+
+    fun openImage(image: EpisodeCommentImage) {
+        if (!ui.root.isVisible) return
+        candidates = CoverUrls.candidates(image.fullUrl, image.thumbUrl)
+        preview.root.isVisible = true
+        preview.root.bringToFront()
+        loadImage(0, ++imageGeneration)
+    }
+
+    private fun loadImage(index: Int, generation: Int) {
+        if (generation != imageGeneration || !preview.root.isVisible) return
+        val url = candidates.getOrNull(index)
+        preview.photoRetry.isVisible = url == null
+        preview.photoLoading.isVisible = url != null
+        if (url == null) return
+        preview.photoFull.load(url) {
+            crossfade(false)
+            listener(
+                onSuccess = { _, _ ->
+                    if (generation == imageGeneration) preview.photoLoading.isVisible = false
+                },
+                onError = { _, _ ->
+                    preview.photoFull.post { loadImage(index + 1, generation) }
+                },
+            )
+        }
+    }
+
+    fun closeImage() {
+        if (!preview.root.isVisible) return
+        imageGeneration++
+        preview.root.isVisible = false
+        preview.photoFull.dispose()
+        preview.photoFull.setImageDrawable(null)
+        candidates = emptyList()
+    }
+
+    private fun dp(value: Int) = WatchUi.dp(context, value.toFloat())
+}

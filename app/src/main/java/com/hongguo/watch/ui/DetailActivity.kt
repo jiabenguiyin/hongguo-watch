@@ -48,8 +48,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
 
 class DetailActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityDetailBinding
@@ -96,7 +94,7 @@ class DetailActivity : WatchDisplayActivity() {
     private var reviewsHasMore: Boolean = false
     private var reviewsLoading: Boolean = false
     private var reviewsLoadedOnce: Boolean = false
-    private var reviewsSheetWasOpen: Boolean = false
+    private val discussion by lazy { DiscussionPanel(binding.discussion, binding.discussionImage) }
     private var reviewsTotalCount: Long = 0L
     private var reviewsFromEpisodeFallback: Boolean = false
     private var reviewsLoadedWithoutEpisodes: Boolean = false
@@ -141,8 +139,8 @@ class DetailActivity : WatchDisplayActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     when {
-                        binding.reviewImageViewer.visibility == View.VISIBLE -> closeReviewImageViewer()
-                        binding.reviewsSheet.visibility == View.VISIBLE -> closeReviewsSheet()
+                        binding.discussionImage.root.visibility == View.VISIBLE -> discussion.closeImage()
+                        binding.discussion.root.visibility == View.VISIBLE -> closeReviewsSheet()
                         downloadSelectMode -> exitDownloadSelectMode()
                         else -> {
                             isEnabled = false
@@ -161,11 +159,6 @@ class DetailActivity : WatchDisplayActivity() {
         binding.reviewsAction.setOnClickListener { openReviewsSheet() }
         binding.reviewsAction.contentDescription = getString(R.string.cd_series_reviews)
         binding.reviewsScrim.setOnClickListener { closeReviewsSheet() }
-        binding.reviewsSheetClose.setOnClickListener { closeReviewsSheet() }
-        binding.reviewsError.setOnClickListener { loadReviews(append = false, force = true) }
-        binding.reviewImageClose.setOnClickListener { closeReviewImageViewer() }
-        binding.reviewImageViewer.setOnClickListener { closeReviewImageViewer() }
-        binding.reviewImageFull.setOnClickListener { closeReviewImageViewer() }
         binding.cacheAction.setOnClickListener {
             if (downloadSelectMode) exitDownloadSelectMode() else enterDownloadSelectMode()
         }
@@ -233,27 +226,18 @@ class DetailActivity : WatchDisplayActivity() {
         binding.relatedList.itemAnimator = null
 
         reviewAdapter = EpisodeCommentAdapter(
-            onImageClick = ::openReviewImageViewer,
+            onImageClick = discussion::openImage,
             onLikeClick = { comment -> toggleReviewDigg(comment, like = true) },
             onDislikeClick = { comment -> toggleReviewDigg(comment, like = false) },
             onFooterRetry = { loadReviews(append = true) },
         )
-        binding.reviewsList.layoutManager = LinearLayoutManager(this)
-        binding.reviewsList.adapter = reviewAdapter
-        binding.reviewsList.itemAnimator = null
-        binding.reviewsList.addOnScrollListener(
-            object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
-                override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
-                    if (dy <= 0 || !reviewsHasMore || reviewsLoading) return
-                    val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
-                    val last = lm.findLastVisibleItemPosition()
-                    if (last >= reviewAdapter.commentCount() - 3) {
-                        loadReviews(append = true)
-                    }
-                }
-            },
+        discussion.bind(
+            reviewAdapter, R.string.cd_series_reviews_close, R.string.series_reviews_empty,
+            onClose = ::closeReviewsSheet,
+            retry = { loadReviews(append = false, force = true) },
+            nextPage = { if (reviewsHasMore && !reviewsLoading) loadReviews(append = true) },
         )
-
+        updateReviewsSheetTitle()
         loadDetail()
     }
 
@@ -371,11 +355,11 @@ class DetailActivity : WatchDisplayActivity() {
                 // 若用户在剧集尚未加载完时抢先点开了剧评且结果为空，待拿到首集 ID 后再补一次兜底集评；
                 // 正常情况下不打断已打开的剧评。
                 val reopenReviewsForFallback =
-                    binding.reviewsSheet.visibility == View.VISIBLE &&
+                    binding.discussion.root.visibility == View.VISIBLE &&
                         reviewsLoadedWithoutEpisodes &&
                         reviewAdapter.commentCount() == 0 &&
                         episodes.isNotEmpty()
-                if (!reopenReviewsForFallback && binding.reviewsSheet.visibility != View.VISIBLE) {
+                if (!reopenReviewsForFallback && binding.discussion.root.visibility != View.VISIBLE) {
                     repo.clearSeriesReviewsFor(seriesId)
                     resetReviewsState()
                 } else if (reopenReviewsForFallback) {
@@ -986,61 +970,34 @@ class DetailActivity : WatchDisplayActivity() {
         }
     }
 
-    private suspend fun confirmLargeBatchDownload(count: Int): Boolean =
-        suspendCancellableCoroutine { cont ->
-            val danmakuNote = getString(
-                if (downloadWithDanmaku) R.string.download_with_danmaku_short else R.string.download_video_only_short,
-            )
-            val dialog = WatchAlertDialogs.builder(this)
-                .setTitle(R.string.download_large_batch_title)
-                .setMessage(getString(R.string.download_large_batch_message, count, danmakuNote))
-                .setPositiveButton(R.string.download_large_batch_confirm) { _, _ ->
-                    if (cont.isActive) cont.resume(true)
-                }
-                .setNegativeButton(R.string.download_cancel) { _, _ ->
-                    if (cont.isActive) cont.resume(false)
-                }
-                .setOnCancelListener {
-                    if (cont.isActive) cont.resume(false)
-                }
-                .create()
-            WatchAlertDialogs.show(this, dialog)
-            cont.invokeOnCancellation {
-                runCatching { dialog.dismiss() }
-            }
-        }
+    private suspend fun confirmLargeBatchDownload(count: Int): Boolean {
+        val note = getString(
+            if (downloadWithDanmaku) R.string.download_with_danmaku_short else R.string.download_video_only_short,
+        )
+        return awaitWatchApproval(
+            R.string.download_large_batch_title,
+            getString(R.string.download_large_batch_message, count, note),
+            R.string.download_large_batch_confirm,
+            R.string.download_cancel,
+        )
+    }
 
-    private suspend fun confirmDownloadAboveCap(targetQuality: Int, multipleEpisodes: Boolean): Boolean =
-        suspendCancellableCoroutine { cont ->
-            val message = if (multipleEpisodes) {
-                getString(
-                    R.string.download_high_quality_batch_message,
-                    targetQuality,
-                    DownloadStreamSelector.MAX_FALLBACK_QUALITY,
-                )
-            } else {
-                getString(R.string.download_high_quality_single_message, targetQuality)
-            }
-            val dialog = WatchAlertDialogs.builder(this)
-                .setTitle(R.string.download_high_quality_title)
-                .setMessage(message)
-                .setPositiveButton(
-                    if (multipleEpisodes) R.string.download_high_quality_batch_allow else R.string.download_action,
-                ) { _, _ ->
-                    if (cont.isActive) cont.resume(true)
-                }
-                .setNegativeButton(R.string.download_high_quality_skip) { _, _ ->
-                    if (cont.isActive) cont.resume(false)
-                }
-                .setOnCancelListener {
-                    if (cont.isActive) cont.resume(false)
-                }
-                .create()
-            WatchAlertDialogs.show(this, dialog)
-            cont.invokeOnCancellation {
-                runCatching { dialog.dismiss() }
-            }
+    private suspend fun confirmDownloadAboveCap(targetQuality: Int, multipleEpisodes: Boolean): Boolean {
+        val message = if (multipleEpisodes) {
+            getString(
+                R.string.download_high_quality_batch_message,
+                targetQuality,
+                DownloadStreamSelector.MAX_FALLBACK_QUALITY,
+            )
+        } else {
+            getString(R.string.download_high_quality_single_message, targetQuality)
         }
+        return awaitWatchApproval(
+            R.string.download_high_quality_title, message,
+            if (multipleEpisodes) R.string.download_high_quality_batch_allow else R.string.download_action,
+            R.string.download_high_quality_skip,
+        )
+    }
 
     private fun bindCover(url: String) {
         val radius = resources.displayMetrics.density * 8f
@@ -1230,52 +1187,27 @@ class DetailActivity : WatchDisplayActivity() {
             Toast.makeText(this, R.string.download_hint, Toast.LENGTH_SHORT).show()
             return
         }
-        closeReviewImageViewer(restoreSheet = false)
-        updateReviewsSheetHeight()
-        reviewsSheetWasOpen = true
+        discussion.closeImage()
+        discussion.fit()
         binding.reviewsScrim.visibility = View.VISIBLE
-        binding.reviewsSheet.visibility = View.VISIBLE
+        binding.discussion.root.visibility = View.VISIBLE
         if (!reviewsLoadedOnce) {
             loadReviews(append = false)
         } else {
-            showReviewsContentState()
-        }
-    }
-
-    private fun updateReviewsSheetHeight() {
-        val viewportH = binding.detailRoot.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-        val isLandscape =
-            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val targetH = CommentUiFormat.sheetListHeightPx(
-            viewportHeightPx = viewportH,
-            isLandscape = isLandscape,
-            density = resources.displayMetrics.density,
-        )
-        val lp = binding.reviewsListContainer.layoutParams
-        if (lp != null && lp.height != targetH) {
-            lp.height = targetH
-            binding.reviewsListContainer.layoutParams = lp
+            discussion.content(reviewAdapter.commentCount())
         }
     }
 
     private fun updateReviewsSheetTitle() {
-        val countLabel = CommentUiFormat.formatCount(reviewsTotalCount)
-        binding.reviewsSheetTitle.text = when {
-            reviewsFromEpisodeFallback && countLabel.isNotEmpty() ->
-                getString(R.string.series_reviews_fallback_with_count, countLabel)
-            reviewsFromEpisodeFallback ->
-                getString(R.string.series_reviews_fallback)
-            countLabel.isNotEmpty() ->
-                getString(R.string.series_reviews_with_count, countLabel)
-            else ->
-                getString(R.string.series_reviews)
-        }
+        discussion.title(
+            if (reviewsFromEpisodeFallback) R.string.menu_fallback_reviews else R.string.menu_series_reviews,
+            reviewsTotalCount,
+        )
     }
 
     private fun closeReviewsSheet() {
-        closeReviewImageViewer(restoreSheet = false)
-        reviewsSheetWasOpen = false
-        binding.reviewsSheet.visibility = View.GONE
+        discussion.closeImage()
+        binding.discussion.root.visibility = View.GONE
         binding.reviewsScrim.visibility = View.GONE
     }
 
@@ -1291,73 +1223,11 @@ class DetailActivity : WatchDisplayActivity() {
         reviewsLoadedWithoutEpisodes = false
         updateReviewsSheetTitle()
         reviewAdapter.clear()
-        binding.reviewsList.scrollToPosition(0)
+        binding.discussion.threadList.scrollToPosition(0)
         closeReviewsSheet()
     }
 
     /** 剧评附图全屏：盖住 sheet；关闭后若仍在剧评流程则恢复 sheet。 */
-    private fun openReviewImageViewer(image: com.hongguo.watch.upstream.EpisodeCommentImage) {
-        val candidates = CoverUrls.candidates(image.fullUrl, image.thumbUrl)
-        reviewsSheetWasOpen = binding.reviewsSheet.visibility == View.VISIBLE || reviewsSheetWasOpen
-        binding.reviewsSheet.visibility = View.GONE
-        binding.reviewsScrim.visibility = View.GONE
-        binding.reviewImageViewer.visibility = View.VISIBLE
-        binding.reviewImageViewer.bringToFront()
-        binding.reviewImageViewer.elevation = 48f
-        binding.reviewImageError.visibility = View.GONE
-        binding.reviewImageLoading.visibility = View.VISIBLE
-        binding.reviewImageFull.setImageDrawable(null)
-        if (candidates.isEmpty()) {
-            binding.reviewImageLoading.visibility = View.GONE
-            binding.reviewImageError.visibility = View.VISIBLE
-            return
-        }
-        loadReviewFullImage(candidates, 0)
-    }
-
-    private fun loadReviewFullImage(candidates: List<String>, index: Int) {
-        val url = candidates.getOrNull(index)
-        if (url == null) {
-            binding.reviewImageLoading.visibility = View.GONE
-            binding.reviewImageError.visibility = View.VISIBLE
-            return
-        }
-        binding.reviewImageFull.load(url) {
-            crossfade(false)
-            listener(
-                onSuccess = { _, _ ->
-                    binding.reviewImageLoading.visibility = View.GONE
-                    binding.reviewImageError.visibility = View.GONE
-                },
-                onError = { _, result ->
-                    android.util.Log.w(
-                        "CommentImage",
-                        "review full failed [$index/${candidates.size}] host=${runCatching { java.net.URI(url).host }.getOrNull()} " +
-                            "path=${runCatching { java.net.URI(url).path }.getOrNull()} err=${result.throwable}",
-                    )
-                    if (index + 1 < candidates.size) {
-                        loadReviewFullImage(candidates, index + 1)
-                    } else {
-                        binding.reviewImageLoading.visibility = View.GONE
-                        binding.reviewImageError.visibility = View.VISIBLE
-                    }
-                },
-            )
-        }
-    }
-
-    private fun closeReviewImageViewer(restoreSheet: Boolean = true) {
-        if (binding.reviewImageViewer.visibility != View.VISIBLE) return
-        binding.reviewImageViewer.visibility = View.GONE
-        binding.reviewImageLoading.visibility = View.GONE
-        binding.reviewImageError.visibility = View.GONE
-        binding.reviewImageFull.setImageDrawable(null)
-        if (restoreSheet && reviewsSheetWasOpen) {
-            binding.reviewsScrim.visibility = View.VISIBLE
-            binding.reviewsSheet.visibility = View.VISIBLE
-        }
-    }
-
     private val reviewDiggInFlight = mutableSetOf<String>()
     /** 本会话成功点赞态；刷新剧评时盖过服务端/缓存。 */
     private val reviewDiggOverrides = mutableMapOf<String, Boolean>()
@@ -1426,9 +1296,7 @@ class DetailActivity : WatchDisplayActivity() {
         val cursor = if (append) reviewsNextCursor else ""
         reviewsLoading = true
         if (!append) {
-            binding.reviewsLoading.visibility = View.VISIBLE
-            binding.reviewsEmpty.visibility = View.GONE
-            binding.reviewsError.visibility = View.GONE
+            discussion.loading()
             if (force) reviewAdapter.clear()
         } else {
             reviewAdapter.setFooterState(EpisodeCommentAdapter.FooterState.LOADING)
@@ -1469,37 +1337,19 @@ class DetailActivity : WatchDisplayActivity() {
                         EpisodeCommentAdapter.FooterState.HIDDEN
                     },
                 )
-                showReviewsContentState()
+                discussion.content(reviewAdapter.commentCount())
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 if (!append && reviewAdapter.commentCount() == 0) {
-                    showReviewsError()
+                    discussion.error()
                 } else if (append) {
                     reviewAdapter.setFooterState(EpisodeCommentAdapter.FooterState.ERROR)
                 }
             } finally {
                 reviewsLoading = false
-                binding.reviewsLoading.visibility = View.GONE
             }
         }
-    }
-
-    private fun showReviewsContentState() {
-        binding.reviewsLoading.visibility = View.GONE
-        binding.reviewsError.visibility = View.GONE
-        if (reviewAdapter.commentCount() == 0) {
-            binding.reviewsEmpty.visibility = View.VISIBLE
-            binding.reviewsList.visibility = View.INVISIBLE
-        } else {
-            binding.reviewsEmpty.visibility = View.GONE
-            binding.reviewsList.visibility = View.VISIBLE
-        }
-    }
-
-    private fun showReviewsError() {
-        binding.reviewsLoading.visibility = View.GONE
-        binding.reviewsEmpty.visibility = View.GONE
-        binding.reviewsError.visibility = View.VISIBLE
-        binding.reviewsList.visibility = View.INVISIBLE
     }
 
     private suspend fun loadRelated() {

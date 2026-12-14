@@ -457,6 +457,7 @@
                         android:src="@drawable/ic_settings_update" />
 
                     <TextView
+                        android:id="@+id/checkUpdateLabel"
                         style="@style/Widget.HongguoWatch.SettingsRowTitle"
                         android:text="@string/check_update" />
 

@@ -1,114 +1,123 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 官方式评论行：头像 | 昵称/正文/展开提示/贴纸/附图/日期 | 点赞/点踩；底部细分割线 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical">
+    android:layout_marginBottom="5dp"
+    android:background="@drawable/bg_watch_surface"
+    android:orientation="vertical"
+    android:paddingStart="9dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="9dp"
+    android:paddingBottom="3dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="top"
-        android:orientation="horizontal"
-        android:paddingHorizontal="2dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
         <ImageView
             android:id="@+id/commentAvatar"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:layout_marginTop="1dp"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
             android:background="@drawable/bg_avatar_placeholder"
-            android:contentDescription="@string/cd_comment_avatar"
+            android:contentDescription="@null"
             android:scaleType="centerCrop"
-            android:src="@drawable/ic_brand_mark" />
+            android:src="@drawable/ic_watch_avatar" />
 
-        <LinearLayout
+        <TextView
+            android:id="@+id/commentAuthor"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="1"
-            android:orientation="vertical">
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/commentAuthor"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/watch_meta" />
+        <TextView
+            android:id="@+id/commentMeta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:maxWidth="66dp"
+            android:textColor="@color/watch_label"
+            android:textSize="@dimen/watch_meta" />
+    </LinearLayout>
 
-            <TextView
-                android:id="@+id/commentBody"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:ellipsize="end"
-                android:lineSpacingExtra="1dp"
-                android:maxLines="5"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body" />
+    <TextView
+        android:id="@+id/commentBody"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:lineSpacingExtra="2dp"
+        android:maxLines="5"
+        android:textColor="@color/text_primary"
+        android:textSize="@dimen/watch_body" />
 
-            <TextView
-                android:id="@+id/commentExpandToggle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingTop="2dp"
-                android:paddingEnd="8dp"
-                android:paddingBottom="2dp"
-                android:text="@string/comment_expand"
-                android:textColor="@color/accent"
-                android:textSize="@dimen/watch_meta"
-                android:visibility="gone" />
+    <ImageView
+        android:id="@+id/commentSticker"
+        android:layout_width="96dp"
+        android:layout_height="72dp"
+        android:layout_marginTop="4dp"
+        android:adjustViewBounds="true"
+        android:background="@drawable/bg_cover_placeholder"
+        android:contentDescription="@string/cd_comment_sticker"
+        android:scaleType="fitCenter"
+        android:visibility="gone" />
 
-            <ImageView
-                android:id="@+id/commentSticker"
-                android:layout_width="96dp"
-                android:layout_height="72dp"
-                android:layout_marginTop="4dp"
-                android:adjustViewBounds="true"
-                android:background="@drawable/bg_cover_placeholder"
-                android:contentDescription="@string/cd_comment_sticker"
-                android:scaleType="fitCenter"
-                android:visibility="gone" />
+    <HorizontalScrollView
+        android:id="@+id/commentImagesScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:overScrollMode="never"
+        android:scrollbars="none"
+        android:visibility="gone">
 
-            <HorizontalScrollView
-                android:id="@+id/commentImagesScroll"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:overScrollMode="never"
-                android:scrollbars="none"
-                android:visibility="gone">
+        <LinearLayout
+            android:id="@+id/commentImages"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
 
-                <LinearLayout
-                    android:id="@+id/commentImages"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal" />
-            </HorizontalScrollView>
+    <LinearLayout
+        android:id="@+id/commentBottom"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/commentMeta"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/watch_meta" />
-        </LinearLayout>
+        <TextView
+            android:id="@+id/commentExpandToggle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:minHeight="34dp"
+            android:text="@string/comment_expand"
+            android:textColor="@color/watch_rose"
+            android:textSize="@dimen/watch_meta"
+            android:visibility="invisible" />
 
         <LinearLayout
             android:id="@+id/commentActions"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_gravity="end|center_vertical"
             android:layout_marginStart="2dp"
             android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingTop="0dp"
-            android:paddingEnd="2dp">
+            android:orientation="horizontal">
 
             <LinearLayout
                 android:id="@+id/commentLikeHit"
@@ -126,6 +135,7 @@
                     android:id="@+id/commentLikeIcon"
                     android:layout_width="14dp"
                     android:layout_height="14dp"
+                    android:contentDescription="@null"
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_comment_like"
                     app:tint="@color/text_secondary" />
@@ -159,17 +169,11 @@
                     android:layout_width="14dp"
                     android:layout_height="14dp"
                     android:layout_gravity="center"
+                    android:contentDescription="@null"
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_comment_dislike"
                     app:tint="@color/text_secondary" />
             </FrameLayout>
         </LinearLayout>
     </LinearLayout>
-
-    <View
-        android:id="@+id/commentDivider"
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginStart="36dp"
-        android:background="#18FFFFFF" />
 </LinearLayout>

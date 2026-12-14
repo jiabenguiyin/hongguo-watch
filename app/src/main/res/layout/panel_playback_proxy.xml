@@ -1,0 +1,48 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        style="@style/WatchMenuLabel"
+        android:labelFor="@id/proxyUrl"
+        android:text="@string/playback_proxy_url_title" />
+
+    <androidx.appcompat.widget.AppCompatEditText
+        android:id="@+id/proxyUrl"
+        style="@style/WatchPanelField"
+        android:hint="@string/menu_proxy_hint"
+        android:imeOptions="actionNext|flagNoPersonalizedLearning"
+        android:inputType="textUri" />
+
+    <TextView
+        android:id="@+id/proxyError"
+        style="@style/WatchMenuError"
+        android:text="@string/menu_proxy_error" />
+
+    <TextView
+        style="@style/WatchMenuLabel"
+        android:layout_marginTop="4dp"
+        android:labelFor="@id/proxyToken"
+        android:text="@string/playback_proxy_token_title" />
+
+    <androidx.appcompat.widget.AppCompatEditText
+        android:id="@+id/proxyToken"
+        style="@style/WatchPanelField"
+        android:hint="@string/menu_token_hint"
+        android:imeOptions="actionDone|flagNoPersonalizedLearning"
+        android:inputType="textPassword" />
+
+    <TextView
+        android:id="@+id/proxyClear"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="7dp"
+        android:background="@drawable/bg_watch_quiet"
+        android:focusable="true"
+        android:gravity="center"
+        android:minHeight="35dp"
+        android:text="@string/menu_proxy_clear"
+        android:textColor="@color/watch_rose"
+        android:textSize="12sp" />
+</LinearLayout>

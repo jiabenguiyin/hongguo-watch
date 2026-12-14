@@ -1,6 +1,7 @@
 package com.hongguo.watch.ui
 
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** 续播卡展示本集时间；库里海报仍使用整剧进度。 */
 internal object WatchPresentation {
@@ -22,6 +23,18 @@ internal object WatchPresentation {
 
     fun posterColumns(round: Boolean, widthDp: Int): Int =
         if (round || widthDp < 190) 2 else 3
+
+    data class MenuRow(val height: Int, val gap: Int, val icon: Int)
+
+    /** 已扣除表圈和标题的可用高度。三行优先同屏，极小窗口保留触控高度并允许滚动。 */
+    fun roundMenuRow(viewportPx: Int, density: Float): MenuRow {
+        fun dp(n: Int) = (n * density).roundToInt().coerceAtLeast(1)
+        val lane = viewportPx / 3
+        val gap = if (lane < dp(42)) dp(2) else dp(4)
+        val height = (lane - gap).coerceIn(dp(30), dp(48))
+        val icon = (height - dp(20)).coerceIn(dp(10), dp(16))
+        return MenuRow(height, gap, icon)
+    }
 
     /** 圆盘首尾的短导航条可更靠外，但必须给四个页签留足可见弦长。 */
     fun roundNavInset(diameter: Int, minWidth: Int, defaultInset: Int): Int {

@@ -13,11 +13,13 @@ import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.TextView
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.widget.TextViewCompat
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -116,6 +118,18 @@ object WatchUi {
             value,
             context.resources.displayMetrics,
         ).roundToInt()
+    }
+
+    /** 仅供固定尺寸的短按钮使用。保留当前字号上限与点击范围，空间不够时才缩字。 */
+    fun fitButtonLabel(button: TextView) {
+        val preferred = button.textSize.roundToInt()
+        val minimum = dp(button.context, 8f).coerceAtLeast(1)
+        button.maxLines = 1
+        if (preferred > minimum) {
+            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                button, minimum, preferred, 1, TypedValue.COMPLEX_UNIT_PX,
+            )
+        }
     }
 
     /**

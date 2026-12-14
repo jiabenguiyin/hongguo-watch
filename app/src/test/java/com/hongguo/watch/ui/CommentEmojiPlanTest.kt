@@ -14,6 +14,16 @@ class CommentEmojiPlanTest {
         )
 
     @Test
+    fun preservesCompositeUnicodeWhenOnlyTheBaseHasAnImage() {
+        val input = "👍🏻👩‍💻👍"
+        val runs = CommentEmoji.planRuns(input, official, mapOf("👍" to "like", "👩" to "woman", "💻" to "laptop"))
+        assertEquals(
+            listOf(CommentEmoji.PlannedRun.Text("👍🏻👩‍💻"), CommentEmoji.PlannedRun.Sticker("like")),
+            runs,
+        )
+    }
+
+    @Test
     fun plansOfficialTagsAsStickers() {
         val runs =
             CommentEmoji.planRuns(

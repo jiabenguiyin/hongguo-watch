@@ -179,12 +179,17 @@ class SettingsStore(private val context: Context) {
         setPlaybackSetting(playbackRouteKey, preference.name)
     }
 
-    suspend fun setPlaybackProxyUrl(url: String) {
-        setPlaybackSetting(playbackProxyUrlKey, normalizeProxyUrl(url))
-    }
-
-    suspend fun setPlaybackProxyToken(token: String) {
-        setPlaybackSetting(playbackProxyTokenKey, token.trim())
+    /** 在同一次写入中更新地址和令牌，避免切换代理时短暂混用两个配置。 */
+    suspend fun setPlaybackProxy(url: String, token: String) {
+        val normalized = normalizeProxyUrl(url)
+        val value = token.trim()
+        context.dataStore.edit { preferences ->
+            if (preferences[playbackProxyUrlKey] != normalized || preferences[playbackProxyTokenKey] != value) {
+                preferences[playbackProxyUrlKey] = normalized
+                preferences[playbackProxyTokenKey] = value
+                playbackQualityConsent.clear()
+            }
+        }
     }
 
     suspend fun setMetasecExperimental(enabled: Boolean) {

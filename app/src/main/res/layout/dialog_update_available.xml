@@ -1,109 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/updateDialogRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:paddingHorizontal="12dp"
-    android:paddingTop="8dp"
-    android:paddingBottom="6dp">
+    android:orientation="vertical">
 
-    <ScrollView
-        android:id="@+id/updateNotesScroll"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:fadeScrollbars="false"
-        android:overScrollMode="ifContentScrolls"
-        android:scrollbars="vertical">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/updateTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_title"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/updateMeta"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/watch_pad_tight"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/watch_meta" />
-
-            <TextView
-                android:id="@+id/updateNotes"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/watch_pad"
-                android:lineSpacingMultiplier="1.15"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body" />
-        </LinearLayout>
-    </ScrollView>
-
-    <Button
-        android:id="@+id/updatePrimaryButton"
-        android:layout_width="match_parent"
-        android:layout_height="@dimen/watch_control_h"
-        android:layout_marginTop="@dimen/watch_pad"
-        android:backgroundTint="@color/accent"
-        android:text="@string/update_download_apk"
-        android:textAllCaps="false"
-        android:textColor="@color/text_primary"
-        android:textSize="@dimen/watch_body"
-        android:textStyle="bold" />
+    <TextView
+        android:id="@+id/updateMeta"
+        style="@style/WatchMenuLabel"
+        android:textColor="@color/watch_label" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="@dimen/watch_control_h"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:layout_marginBottom="5dp"
         android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/updateSecondaryButton"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="@dimen/watch_pad_tight"
-            android:layout_weight="1"
-            android:backgroundTint="@color/episode_normal"
-            android:minWidth="0dp"
-            android:paddingHorizontal="@dimen/watch_pad_tight"
-            android:text="@string/update_later"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_meta" />
-
-        <Button
+        <TextView
             android:id="@+id/updateMirrorButton"
-            style="@style/Widget.MaterialComponents.Button.TextButton"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:minWidth="0dp"
-            android:paddingHorizontal="@dimen/watch_pad_tight"
+            style="@style/WatchEmptyAction"
+            android:layout_marginEnd="5dp"
             android:text="@string/update_mirror_pick_short"
-            android:textAllCaps="false"
-            android:textColor="@color/text_secondary"
-            android:textSize="@dimen/watch_meta"
             android:visibility="gone" />
 
-        <Button
+        <TextView
             android:id="@+id/updateTertiaryButton"
-            style="@style/Widget.MaterialComponents.Button.TextButton"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:minWidth="0dp"
-            android:paddingHorizontal="@dimen/watch_pad_tight"
+            style="@style/WatchEmptyAction"
             android:text="@string/update_release_page_short"
-            android:textAllCaps="false"
-            android:textColor="@color/text_secondary"
-            android:textSize="@dimen/watch_meta" />
+            android:visibility="gone" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/updateNotes"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_watch_surface"
+        android:padding="8dp"
+        android:textColor="@color/text_primary"
+        android:textSize="12sp" />
 </LinearLayout>

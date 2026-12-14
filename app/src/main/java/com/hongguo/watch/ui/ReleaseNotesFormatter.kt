@@ -15,6 +15,7 @@ import android.text.style.StyleSpan
  */
 object ReleaseNotesFormatter {
     private const val MAX_CHARS = 6_000
+    private val inlineMark = Regex("""\*\*([^*\n]+)\*\*|`([^`\n]+)`""")
 
     data class Colors(
         val heading: Int,
@@ -59,15 +60,15 @@ object ReleaseNotesFormatter {
                 is Block.Blank -> appendBlank(out)
                 is Block.Heading -> {
                     appendBlockBreak(out)
-                    out.append(block.text)
+                    out.append(plainInline(block.text))
                 }
                 is Block.Bullet -> {
                     appendBlockBreak(out)
-                    out.append("· ").append(block.text)
+                    out.append("· ").append(plainInline(block.text))
                 }
                 is Block.Body -> {
                     appendBlockBreak(out)
-                    out.append(block.text)
+                    out.append(plainInline(block.text))
                 }
             }
         }
@@ -168,6 +169,24 @@ object ReleaseNotesFormatter {
         if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
     }
 
+    private fun plainInline(text: String) =
+        inlineMark.replace(text) { it.groupValues[1].ifEmpty { it.groupValues[2] } }
+
+    private fun appendInline(out: SpannableStringBuilder, text: String) {
+        var cursor = 0
+        for (match in inlineMark.findAll(text)) {
+            out.append(text, cursor, match.range.first)
+            val start = out.length
+            val bold = match.groupValues[1]
+            out.append(bold.ifEmpty { match.groupValues[2] })
+            if (bold.isNotEmpty()) {
+                out.setSpan(StyleSpan(Typeface.BOLD), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            cursor = match.range.last + 1
+        }
+        out.append(text, cursor, text.length)
+    }
+
     private fun appendHeading(
         out: SpannableStringBuilder,
         text: String,
@@ -177,7 +196,7 @@ object ReleaseNotesFormatter {
         if (text.isEmpty()) return
         appendBlockBreak(out)
         val start = out.length
-        out.append(text)
+        appendInline(out, text)
         out.setSpan(StyleSpan(Typeface.BOLD), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         out.setSpan(RelativeSizeSpan(scale), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         out.setSpan(ForegroundColorSpan(color), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -186,7 +205,8 @@ object ReleaseNotesFormatter {
     private fun appendBullet(out: SpannableStringBuilder, text: String, color: Int) {
         appendBlockBreak(out)
         val start = out.length
-        out.append("· ").append(text)
+        out.append("· ")
+        appendInline(out, text)
         out.setSpan(
             LeadingMarginSpan.Standard(0, 0),
             start,
@@ -199,7 +219,7 @@ object ReleaseNotesFormatter {
     private fun appendBody(out: SpannableStringBuilder, text: String, color: Int) {
         appendBlockBreak(out)
         val start = out.length
-        out.append(text)
+        appendInline(out, text)
         out.setSpan(ForegroundColorSpan(color), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 

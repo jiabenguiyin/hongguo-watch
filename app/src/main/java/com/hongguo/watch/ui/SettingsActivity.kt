@@ -5,17 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.addCallback
-import androidx.appcompat.app.AlertDialog
-import androidx.core.text.buildSpannedString
-import androidx.core.text.color
 import androidx.core.view.children
 import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
@@ -30,6 +24,7 @@ import com.hongguo.watch.data.PlaybackRoutePreference
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.UpdateMirrorPolicy
 import com.hongguo.watch.databinding.ActivitySettingsBinding
+import com.hongguo.watch.databinding.PanelPlaybackProxyBinding
 import com.hongguo.watch.player.DanmakuArea
 import com.hongguo.watch.player.DecodePath
 import com.hongguo.watch.player.PlayerDiagLog
@@ -39,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 
 class SettingsActivity : WatchDisplayActivity() {
@@ -61,7 +57,7 @@ class SettingsActivity : WatchDisplayActivity() {
     private var showingDanmakuSettings = false
     private var updateChecking = false
     private val roundLayout by lazy { WatchUi.useRoundLayout(this) }
-    private val updateDialogs by lazy { UpdateDialogs(this) { showWatchDialog(it) } }
+    private val updateDialogs by lazy { UpdateDialogs(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -203,32 +199,32 @@ class SettingsActivity : WatchDisplayActivity() {
         binding.uploadDiagButton.setOnClickListener { confirmUploadDiagnostics() }
 
         binding.clearHistoryButton.setOnClickListener {
-            val builder = watchDialogBuilder()
-                .setTitle(R.string.settings_clear_watch_history_confirm)
-                .setNegativeButton(R.string.update_cancel, null)
-                .setPositiveButton(R.string.clear_history) { _, _ ->
-                    lifecycleScope.launch {
-                        container.repository.clearHistory()
-                        Toast.makeText(this@SettingsActivity, R.string.history_cleared, Toast.LENGTH_SHORT).show()
-                    }
+            val detail = if (container.redfruitAccount.isLoggedIn()) {
+                R.string.settings_clear_watch_history_logged_in_message
+            } else R.string.menu_history_detail
+            confirmWatchAction(
+                R.string.settings_clear_watch_history_confirm, getText(detail), R.string.clear_history,
+            ) {
+                lifecycleScope.launch {
+                    container.repository.clearHistory()
+                    Toast.makeText(this@SettingsActivity, R.string.history_cleared, Toast.LENGTH_SHORT).show()
                 }
-            if (container.redfruitAccount.isLoggedIn()) {
-                builder.setMessage(R.string.settings_clear_watch_history_logged_in_message)
             }
-            showWatchDialog(builder.create())
         }
         binding.clearCacheButton.setOnClickListener {
-            imageLoader.memoryCache?.clear()
-            lifecycleScope.launch {
-                @Suppress("OPT_IN_USAGE")
-                imageLoader.diskCache?.clear()
-                // 仅清应用 cacheDir（封面等）；视频缓存在 filesDir/video_cache，由上方单独清除
-                cacheDir.listFiles()?.forEach { child ->
-                    if (child.name != "hongguo_watch.db" && !child.name.startsWith("hongguo_watch.db")) {
-                        child.deleteRecursively()
+            confirmWatchAction(R.string.menu_cache_confirm, getText(R.string.menu_cache_detail), R.string.menu_clear) {
+                imageLoader.memoryCache?.clear()
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        @Suppress("OPT_IN_USAGE")
+                        imageLoader.diskCache?.clear()
+                        // 只清临时缓存。视频和离线弹幕在 filesDir 中。
+                        cacheDir.listFiles()?.forEach { child ->
+                            if (!child.name.startsWith("hongguo_watch.db")) child.deleteRecursively()
+                        }
                     }
+                    Toast.makeText(this@SettingsActivity, R.string.cache_cleared, Toast.LENGTH_SHORT).show()
                 }
-                Toast.makeText(this@SettingsActivity, R.string.cache_cleared, Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -277,7 +273,7 @@ class SettingsActivity : WatchDisplayActivity() {
         val labels = if (resources.configuration.fontScale > 1.1f || WatchUi.availableWidthDp(this@SettingsActivity) < 150) {
             resources.getStringArray(R.array.watch_short_sections).toList()
         } else headings.map { it.text }
-        RoundWatchPanel(this@SettingsActivity, getString(R.string.watch_settings_jump)).apply {
+        WatchPanel(this@SettingsActivity, getString(R.string.watch_settings_jump)).apply {
             optionsGrid(labels) { index -> settingsScroll.smoothScrollTo(0, headings[index].top) }
             show()
         }
@@ -331,17 +327,12 @@ class SettingsActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun watchDialogBuilder(): AlertDialog.Builder = WatchAlertDialogs.builder(this)
-
-    /** 弹窗近全宽（减圆角安全边），避免两侧黑边过大、底栏被裁；列表项强制浅色字。 */
-    private fun showWatchDialog(dialog: AlertDialog): AlertDialog =
-        WatchAlertDialogs.show(this, dialog)
 
     private fun checkForUpdate() {
         if (updateChecking) return
         updateChecking = true
         binding.checkUpdateButton.isEnabled = false
-        Toast.makeText(this, R.string.checking_update, Toast.LENGTH_SHORT).show()
+        binding.checkUpdateLabel.setText(R.string.checking_update)
         val updates = (application as HongguoWatchApp).appUpdates
         lifecycleScope.launch {
             try {
@@ -351,33 +342,26 @@ class SettingsActivity : WatchDisplayActivity() {
                         outcome.onSuccess { result ->
                             updates.markManualResultShown()
                             if (result.isNewer) updateDialogs.showAvailable(result) else updateDialogs.showLatest()
-                        }.onFailure { error ->
-                            val message = getString(
-                                R.string.update_check_failed,
-                                error.message ?: getString(R.string.error_network),
-                            )
-                            Toast.makeText(this@SettingsActivity, message, Toast.LENGTH_LONG).show()
+                        }.onFailure {
+                            confirmWatchAction(
+                                R.string.menu_check_failed, getText(R.string.error_network), R.string.watch_try_again,
+                            ) { checkForUpdate() }
                         }
                     }
                 }
             } finally {
                 updateChecking = false
                 binding.checkUpdateButton.isEnabled = true
+                binding.checkUpdateLabel.setText(R.string.check_update)
             }
         }
     }
 
     private fun confirmUploadDiagnostics() {
-        showWatchDialog(
-            watchDialogBuilder()
-                .setTitle(R.string.diag_upload_confirm_title)
-                .setMessage(R.string.diag_upload_confirm_body)
-                .setNegativeButton(R.string.update_cancel, null)
-                .setPositiveButton(R.string.diag_upload_confirm_action) { _, _ ->
-                    uploadDiagnostics()
-                }
-                .create(),
-        )
+        confirmWatchAction(
+            R.string.diag_upload_confirm_title, getText(R.string.diag_upload_confirm_body),
+            R.string.diag_upload_confirm_action,
+        ) { uploadDiagnostics() }
     }
 
     private fun uploadDiagnostics() {
@@ -406,30 +390,20 @@ class SettingsActivity : WatchDisplayActivity() {
                     } else {
                         getString(R.string.diag_uploaded_submitted)
                     }
-                    showWatchDialog(
-                        watchDialogBuilder()
-                            .setTitle(R.string.diag_uploaded_title)
-                            .setMessage(body)
-                            .setPositiveButton(R.string.update_ok, null)
-                            .create(),
-                    )
+                    WatchPanel(this@SettingsActivity, getText(R.string.diag_uploaded_title)).apply {
+                        message(body)
+                        confirm(context.getText(R.string.update_ok)) {}
+                        show()
+                    }
                 } else {
-                    showWatchDialog(
-                        watchDialogBuilder()
-                            .setTitle(R.string.diag_uploaded_title)
-                            .setMessage(getString(R.string.diag_uploaded_body, result.url))
-                            .setNegativeButton(R.string.update_ok, null)
-                            .setPositiveButton(R.string.diag_copy_link) { _, _ ->
-                                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("diag", result.url))
-                                Toast.makeText(
-                                    this@SettingsActivity,
-                                    R.string.update_ok,
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                            .create(),
-                    )
+                    confirmWatchAction(
+                        R.string.diag_uploaded_title, getString(R.string.diag_uploaded_body, result.url),
+                        R.string.diag_copy_link, R.string.update_ok,
+                    ) {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("diag", result.url))
+                        Toast.makeText(this@SettingsActivity, R.string.update_ok, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }.onFailure { err ->
                 // 仅展示中文提示，不把英文服务端正文 / 通道细节甩给用户
@@ -446,31 +420,25 @@ class SettingsActivity : WatchDisplayActivity() {
 
     private fun showQualityDialog() {
         val options = SettingsStore.QUALITY_OPTIONS
-        showChoiceDialog(R.string.max_quality, options.map(::qualityLabel), options.indexOf(currentQuality)) { index ->
+        showWatchChoice(
+            R.string.max_quality, options.map(::qualityLabel), options.indexOf(currentQuality), allowPairs = true,
+        ) { index ->
             val chosen = options[index]
             if (chosen != currentQuality &&
                 WatchDecodePolicy.needsAboveCapConfirm(this, chosen)
             ) {
-                showWatchDialog(
-                    watchDialogBuilder()
-                        .setTitle(R.string.quality_above_cap_title)
-                        .setMessage(
-                            getString(
-                                R.string.quality_above_cap_message,
-                                WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY,
-                                chosen,
-                            ),
-                        )
-                        .setPositiveButton(R.string.quality_above_cap_continue) { _, _ ->
-                            PlayerDiagLog.i(
-                                "settings quality above-cap confirmed user=${chosen}p " +
-                                    "defaultCap=${WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY}p",
-                            )
-                            commitMaxQuality(chosen)
-                        }
-                        .setNegativeButton(R.string.quality_above_cap_cancel, null)
-                        .create(),
-                )
+                confirmWatchAction(
+                    R.string.quality_above_cap_title,
+                    getString(R.string.quality_above_cap_message, WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY, chosen),
+                    R.string.quality_above_cap_continue,
+                    R.string.quality_above_cap_cancel,
+                ) {
+                    PlayerDiagLog.i(
+                        "settings quality above-cap confirmed user=${chosen}p " +
+                            "defaultCap=${WatchDecodePolicy.FRAGILE_DEFAULT_MAX_QUALITY}p",
+                    )
+                    commitMaxQuality(chosen)
+                }
             } else {
                 commitMaxQuality(chosen)
             }
@@ -488,7 +456,7 @@ class SettingsActivity : WatchDisplayActivity() {
     private fun showKernelDialog() {
         val options = PlayerKernel.entries
         val labels = options.map { getText(kernelLabel(it)) }
-        showChoiceDialog(R.string.player_kernel_label, labels, options.indexOf(currentKernel)) { index ->
+        showWatchChoice(R.string.player_kernel_label, labels, options.indexOf(currentKernel)) { index ->
             lifecycleScope.launch {
                 currentKernel = options[index]
                 container.settings.setPlayerKernel(currentKernel)
@@ -500,7 +468,7 @@ class SettingsActivity : WatchDisplayActivity() {
     private fun showDecodeDialog() {
         val options = DecodePath.entries
         val labels = options.map { getText(decodeLabel(it)) }
-        showChoiceDialog(R.string.decode_path_label, labels, options.indexOf(currentDecode)) { index ->
+        showWatchChoice(R.string.decode_path_label, labels, options.indexOf(currentDecode)) { index ->
             lifecycleScope.launch {
                 currentDecode = options[index]
                 container.settings.setDecodePath(currentDecode)
@@ -512,7 +480,7 @@ class SettingsActivity : WatchDisplayActivity() {
     private fun showPlaybackRouteDialog() {
         val options = PlaybackRoutePreference.entries
         val labels = options.map { getText(playbackRouteLabel(it)) }
-        showChoiceDialog(R.string.playback_route_label, labels, options.indexOf(currentRoute)) { index ->
+        showWatchChoice(R.string.playback_route_label, labels, options.indexOf(currentRoute)) { index ->
             lifecycleScope.launch {
                 currentRoute = options[index]
                 container.settings.setPlaybackRoute(currentRoute)
@@ -522,82 +490,52 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     private fun showPlaybackProxyDialog() {
-        val pad = (12 * resources.displayMetrics.density).toInt()
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
-        }
-        val urlInput = EditText(this).apply {
-            hint = getString(R.string.playback_proxy_url_hint)
-            setText(currentProxyUrl)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setTextColor(getColor(R.color.text_primary))
-            setHintTextColor(getColor(R.color.text_secondary))
-        }
-        val tokenInput = EditText(this).apply {
-            hint = getString(R.string.playback_proxy_token_hint)
-            setText(currentProxyToken)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setTextColor(getColor(R.color.text_primary))
-            setHintTextColor(getColor(R.color.text_secondary))
-        }
-        column.addView(urlInput)
-        column.addView(tokenInput)
-        val dialog = watchDialogBuilder()
-            .setTitle(R.string.playback_proxy_label)
-            .setView(column)
-            .setNegativeButton(R.string.update_cancel, null)
-            .setNeutralButton(R.string.playback_proxy_clear) { _, _ ->
-                lifecycleScope.launch {
-                    currentProxyUrl = ""
-                    currentProxyToken = ""
-                    container.settings.setPlaybackProxyUrl("")
-                    container.settings.setPlaybackProxyToken("")
-                    refreshPlaybackProxyLabel()
-                    Toast.makeText(this@SettingsActivity, R.string.playback_proxy_saved, Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val rawUrl = urlInput.text?.toString().orEmpty()
-                val token = tokenInput.text?.toString().orEmpty()
-                val normalized = SettingsStore.normalizeProxyUrl(rawUrl)
-                if (rawUrl.isNotBlank() && normalized.isEmpty()) {
-                    Toast.makeText(this, R.string.playback_proxy_invalid, Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                lifecycleScope.launch {
-                    currentProxyUrl = normalized
-                    currentProxyToken = token.trim()
-                    container.settings.setPlaybackProxyUrl(normalized)
-                    container.settings.setPlaybackProxyToken(currentProxyToken)
-                    refreshPlaybackProxyLabel()
-                    Toast.makeText(this@SettingsActivity, R.string.playback_proxy_saved, Toast.LENGTH_SHORT).show()
-                }
-            }
-            .create()
-        showWatchDialog(dialog)
-    }
+        val fields = PanelPlaybackProxyBinding.inflate(layoutInflater)
+        val panel = WatchPanel(this, getText(R.string.playback_proxy_label))
+        panel.body(fields.root)
+        fields.proxyUrl.setText(currentProxyUrl)
+        fields.proxyToken.setText(currentProxyToken)
+        fields.proxyClear.isVisible = currentProxyUrl.isNotEmpty() || currentProxyToken.isNotEmpty()
+        var saving = false
 
-    private fun showChoiceDialog(
-        title: Int,
-        options: List<CharSequence>,
-        checked: Int,
-        onSelect: (Int) -> Unit,
-    ) {
-        val textColor = getColor(R.color.text_primary)
-        // The default single-choice row may use a light theme even on our dark dialog.
-        fun lightLabel(label: CharSequence): CharSequence = buildSpannedString {
-            color(textColor) { append(label) }
-        }
-        val dialog = watchDialogBuilder()
-            .setTitle(lightLabel(getText(title)))
-            .setSingleChoiceItems(options.map(::lightLabel).toTypedArray(), checked) { chooser, index ->
-                chooser.dismiss()
-                onSelect(index)
+        fun save(url: String, token: String) {
+            if (saving) return
+            saving = true
+            lifecycleScope.launch {
+                try {
+                    container.settings.setPlaybackProxy(url, token)
+                    currentProxyUrl = url
+                    currentProxyToken = token
+                    refreshPlaybackProxyLabel()
+                    panel.dismiss()
+                    Toast.makeText(this@SettingsActivity, R.string.playback_proxy_saved, Toast.LENGTH_SHORT).show()
+                } catch (_: java.io.IOException) {
+                    fields.proxyError.setText(R.string.menu_save_failed)
+                    fields.proxyError.isVisible = true
+                } finally {
+                    saving = false
+                }
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
+
+        fields.proxyClear.setOnClickListener {
+            confirmWatchAction(
+                R.string.menu_proxy_clear_title, getText(R.string.menu_proxy_clear_detail), R.string.menu_clear,
+            ) { save("", "") }
+        }
+        panel.actions(getText(R.string.display_apply)) {
+            val raw = fields.proxyUrl.text?.toString().orEmpty().trim()
+            val url = SettingsStore.normalizeProxyUrl(raw)
+            val token = fields.proxyToken.text?.toString().orEmpty().trim()
+            if ((raw.isNotBlank() && url.toHttpUrlOrNull() == null) || (url.isEmpty() && token.isNotBlank())) {
+                fields.proxyError.setText(R.string.menu_proxy_error)
+                fields.proxyError.isVisible = true
+                fields.proxyUrl.requestFocus()
+            } else {
+                save(url, token)
+            }
+        }
+        panel.show()
     }
 
     private fun refreshPlaybackRouteLabel() {
@@ -675,7 +613,7 @@ class SettingsActivity : WatchDisplayActivity() {
     private fun showDanmakuAreaDialog() {
         val options = listOf(DanmakuArea.SINGLE, DanmakuArea.TOP, DanmakuArea.FULL)
         val labels = options.map { getString(danmakuAreaLabel(it)) }
-        showChoiceDialog(R.string.danmaku_area, labels, options.indexOf(currentDanmakuArea).coerceAtLeast(0)) { index ->
+        showWatchChoice(R.string.danmaku_area, labels, options.indexOf(currentDanmakuArea).coerceAtLeast(0)) { index ->
             lifecycleScope.launch {
                 currentDanmakuArea = options[index]
                 container.settings.setDanmakuArea(currentDanmakuArea)
@@ -688,7 +626,7 @@ class SettingsActivity : WatchDisplayActivity() {
         val options = SettingsStore.DANMAKU_OPACITY_OPTIONS
         val labels = options.map { SettingsStore.formatDanmakuOpacity(it) }
         val checked = options.indexOf(SettingsStore.normalizeDanmakuOpacity(currentDanmakuOpacity)).coerceAtLeast(0)
-        showChoiceDialog(R.string.danmaku_opacity, labels, checked) { index ->
+        showWatchChoice(R.string.danmaku_opacity, labels, checked) { index ->
             lifecycleScope.launch {
                 currentDanmakuOpacity = options[index]
                 container.settings.setDanmakuOpacity(currentDanmakuOpacity)
@@ -701,7 +639,7 @@ class SettingsActivity : WatchDisplayActivity() {
         val options = SettingsStore.DANMAKU_TEXT_SCALE_OPTIONS
         val labels = options.map { SettingsStore.formatDanmakuTextScale(it) }
         val checked = options.indexOf(SettingsStore.normalizeDanmakuTextScale(currentDanmakuTextScale)).coerceAtLeast(0)
-        showChoiceDialog(R.string.danmaku_text_scale, labels, checked) { index ->
+        showWatchChoice(R.string.danmaku_text_scale, labels, checked) { index ->
             lifecycleScope.launch {
                 currentDanmakuTextScale = options[index]
                 container.settings.setDanmakuTextScale(currentDanmakuTextScale)
@@ -714,7 +652,7 @@ class SettingsActivity : WatchDisplayActivity() {
         val options = SettingsStore.DANMAKU_SPEED_OPTIONS
         val labels = options.map { SettingsStore.formatDanmakuSpeed(it) }
         val checked = options.indexOf(SettingsStore.normalizeDanmakuSpeed(currentDanmakuSpeed)).coerceAtLeast(0)
-        showChoiceDialog(R.string.danmaku_speed, labels, checked) { index ->
+        showWatchChoice(R.string.danmaku_speed, labels, checked) { index ->
             lifecycleScope.launch {
                 currentDanmakuSpeed = options[index]
                 container.settings.setDanmakuSpeed(currentDanmakuSpeed)

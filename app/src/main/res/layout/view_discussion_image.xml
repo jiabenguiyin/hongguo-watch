@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F8000000"
+    android:clickable="true"
+    android:elevation="18dp"
+    android:focusable="true"
+    android:visibility="gone">
+
+    <ImageView
+        android:id="@+id/photoFull"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/cd_comment_image"
+        android:scaleType="fitCenter" />
+
+    <ProgressBar
+        android:id="@+id/photoLoading"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="@color/accent" />
+
+    <TextView
+        android:id="@+id/photoRetry"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_watch_quiet"
+        android:focusable="true"
+        android:gravity="center"
+        android:minHeight="38dp"
+        android:paddingHorizontal="12dp"
+        android:text="@string/menu_image_retry"
+        android:textColor="@color/text_primary"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+    <ImageButton
+        android:id="@+id/photoClose"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="top|end"
+        android:background="@drawable/bg_watch_circle"
+        android:contentDescription="@string/cd_comment_image_close"
+        android:padding="8dp"
+        android:src="@drawable/ic_close" />
+</FrameLayout>

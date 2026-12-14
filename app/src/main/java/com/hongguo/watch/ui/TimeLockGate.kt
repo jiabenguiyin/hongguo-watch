@@ -1,29 +1,24 @@
 package com.hongguo.watch.ui
 
 import android.app.Activity
-import android.text.InputFilter
-import android.text.InputType
-import android.view.WindowManager
-import android.widget.EditText
-import android.widget.LinearLayout
 import android.widget.Toast
-import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.hongguo.watch.R
 import com.hongguo.watch.data.TimeLockStore
+import com.hongguo.watch.databinding.PanelTimePinBinding
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.launch
 
 /**
  * 时间锁门禁（防沉迷）：每日观看额度用尽后锁定应用，直到输入 4 位 PIN。
  */
 object TimeLockGate {
-    @Volatile
-    private var dialogShowing = false
-
-    fun resetDialogFlag() {
-        dialogShowing = false
-    }
+    // 页面重建、读设置协程被取消时，旧窗口不能阻止新页面显示密码框。
+    private var current = WeakReference<WatchPanel>(null)
+    private fun showingOn(activity: Activity) =
+        current.get()?.let { it.ownerActivity === activity && it.isShowing } == true
 
     /** 若已超额则弹出锁定对话框。 */
     fun enforceIfBlocked(
@@ -32,11 +27,10 @@ object TimeLockGate {
         onUnlocked: (() -> Unit)? = null,
         finishIfCancel: Boolean = false,
     ) {
-        if (dialogShowing) return
+        if (showingOn(activity)) return
         val owner = activity as? LifecycleOwner ?: return
         owner.lifecycleScope.launch {
             if (!timeLock.isBlocked()) return@launch
-            if (dialogShowing) return@launch
             showLockDialog(
                 activity = activity,
                 timeLock = timeLock,
@@ -54,58 +48,49 @@ object TimeLockGate {
         onUnlocked: (() -> Unit)? = null,
         onCancel: (() -> Unit)? = null,
     ) {
-        if (dialogShowing) return
+        if (showingOn(activity)) return
         val owner = activity as? LifecycleOwner ?: return
-        dialogShowing = true
         owner.lifecycleScope.launch {
             val limitLabel = TimeLockStore.formatLimitLabel(timeLock.dailyLimitMinutesNow())
-            if (activity.isFinishing) {
-                dialogShowing = false
-                return@launch
-            }
-            val pad = (12 * activity.resources.displayMetrics.density).toInt()
-            val input = EditText(activity).apply {
-                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-                filters = arrayOf(InputFilter.LengthFilter(4))
-                setHint(R.string.time_lock_set_pin_hint)
-                setTextColor(ContextCompat.getColor(activity, R.color.text_primary))
-                setHintTextColor(ContextCompat.getColor(activity, R.color.text_secondary))
-                setPadding(pad, pad, pad, pad)
-            }
-            val column = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(input)
-            }
-            val dialog = WatchAlertDialogs.builder(activity)
-                .setTitle(R.string.time_lock_limit_reached_title)
-                .setMessage(activity.getString(R.string.time_lock_limit_reached_body, limitLabel))
-                .setView(column)
-                .setCancelable(false)
-                .setNegativeButton(R.string.update_later) { _, _ ->
-                    dialogShowing = false
-                    onCancel?.invoke()
+            if (activity.isFinishing || activity.isDestroyed || showingOn(activity)) return@launch
+            val fields = PanelTimePinBinding.inflate(activity.layoutInflater)
+            fields.pinHint.text = activity.getString(R.string.time_lock_limit_reached_body, limitLabel)
+            val dialog = WatchPanel(
+                activity, activity.getText(R.string.time_lock_limit_reached_title), showBack = false,
+            )
+            dialog.body(fields.root)
+            dialog.setCancelable(false)
+            dialog.setOnCancelListener { onCancel?.invoke() }
+            var checking = false
+            dialog.actions(activity.getText(R.string.cd_unlock), activity.getText(R.string.update_later)) {
+                if (checking) return@actions
+                val pin = fields.pinInput.text?.toString().orEmpty()
+                if (!TimeLockStore.isValidPin(pin)) {
+                    fields.pinError.setText(R.string.time_lock_set_pin_hint)
+                    fields.pinError.isVisible = true
+                    return@actions
                 }
-                .setPositiveButton(R.string.time_lock_unlock_today) { _, _ ->
-                    val pin = input.text?.toString().orEmpty()
-                    owner.lifecycleScope.launch {
+                checking = true
+                owner.lifecycleScope.launch checkPin@{
+                    try {
                         if (timeLock.unlockToday(pin)) {
-                            dialogShowing = false
+                            if (!dialog.isShowing) return@checkPin
+                            dialog.dismiss()
                             Toast.makeText(activity, R.string.time_lock_unlocked_toast, Toast.LENGTH_SHORT).show()
                             onUnlocked?.invoke()
                         } else {
-                            Toast.makeText(activity, R.string.time_lock_pin_wrong, Toast.LENGTH_SHORT).show()
-                            dialogShowing = false
-                            showLockDialog(activity, timeLock, onUnlocked, onCancel)
+                            fields.pinInput.text?.clear()
+                            fields.pinError.setText(R.string.time_lock_pin_wrong)
+                            fields.pinError.isVisible = true
                         }
+                    } finally {
+                        checking = false
                     }
                 }
-                .create()
-            dialog.setOnDismissListener {
-                // 仅当未通过 PIN 解锁时，允许下次再弹
             }
-            WatchAlertDialogs.show(activity, dialog)
-            dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-            input.requestFocus()
+            dialog.show()
+            current = WeakReference(dialog)
+            fields.pinInput.requestFocus()
         }
     }
 }

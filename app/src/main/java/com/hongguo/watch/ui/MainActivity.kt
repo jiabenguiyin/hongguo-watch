@@ -128,7 +128,7 @@ class MainActivity : WatchDisplayActivity() {
 
     private val container get() = (application as HongguoWatchApp).container
     private val repo get() = container.repository
-    private val updateDialogs by lazy { UpdateDialogs(this) { showWatchDialog(it) } }
+    private val updateDialogs by lazy { UpdateDialogs(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -2363,63 +2363,55 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun confirmDeleteOfflineEntry(entry: VideoCacheEntry) {
         val size = VideoCacheManager.formatBytes(entry.sizeBytes)
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.offline_delete_confirm_title)
-            .setMessage(
-                getString(
-                    R.string.offline_delete_confirm_body,
-                    entry.seriesTitle.ifBlank { entry.seriesId },
-                    entry.episodeNumber,
-                    size,
-                ),
-            )
-            .setPositiveButton(R.string.offline_delete) { _, _ ->
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) {
-                        container.videoCache.remove(entry.seriesId, entry.episodeId)
-                    }
-                    Toast.makeText(this@MainActivity, R.string.offline_deleted, Toast.LENGTH_SHORT)
-                        .show()
-                    if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
-                        loadOfflineCacheList(fromSwipe = false)
-                    }
+        confirmWatchAction(
+            R.string.offline_delete_confirm_title,
+            getString(
+                R.string.offline_delete_confirm_body,
+                entry.seriesTitle.ifBlank { entry.seriesId },
+                entry.episodeNumber,
+                size,
+            ),
+            R.string.offline_delete,
+        ) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    container.videoCache.remove(entry.seriesId, entry.episodeId)
+                }
+                Toast.makeText(this@MainActivity, R.string.offline_deleted, Toast.LENGTH_SHORT)
+                    .show()
+                if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+                    loadOfflineCacheList(fromSwipe = false)
                 }
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun confirmDeleteOfflineSeries(group: VideoCacheSeriesGroup) {
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.offline_delete_series_confirm_title)
-            .setMessage(
-                getString(
-                    R.string.offline_delete_series_confirm_body,
-                    group.seriesTitle,
-                    group.episodeCount,
-                    group.sizeLabel,
-                ),
-            )
-            .setPositiveButton(R.string.offline_delete_series) { _, _ ->
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) {
-                        container.videoCache.removeSeries(group.seriesId)
-                    }
-                    Toast.makeText(
-                        this@MainActivity,
-                        R.string.offline_series_deleted,
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    offlineAdapter.closeSeries()
-                    if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
-                        loadOfflineCacheList(fromSwipe = false)
-                    }
+        confirmWatchAction(
+            R.string.offline_delete_series_confirm_title,
+            getString(
+                R.string.offline_delete_series_confirm_body,
+                group.seriesTitle,
+                group.episodeCount,
+                group.sizeLabel,
+            ),
+            R.string.offline_delete_series,
+        ) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    container.videoCache.removeSeries(group.seriesId)
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.offline_series_deleted,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                offlineAdapter.closeSeries()
+                if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+                    loadOfflineCacheList(fromSwipe = false)
                 }
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun refreshOfflineSeriesDanmaku(group: VideoCacheSeriesGroup) {
@@ -2543,7 +2535,7 @@ class MainActivity : WatchDisplayActivity() {
             ) return@launch
             val active = container.videoCache.activeDownloadCount()
             val refreshing = offlineDanmakuRefreshJob?.isActive == true
-            RoundWatchPanel(this@MainActivity, group?.seriesTitle ?: getString(R.string.watch_offline_title)).apply {
+            WatchPanel(this@MainActivity, group?.seriesTitle ?: getString(R.string.watch_offline_title)).apply {
                 if (group == null) {
                     message(getString(R.string.video_cache_usage, summary.usedLabel, summary.budgetLabel))
                     message(getString(R.string.offline_free_space, summary.freeLabel))
@@ -2590,22 +2582,20 @@ class MainActivity : WatchDisplayActivity() {
             Toast.makeText(this, R.string.offline_empty, Toast.LENGTH_SHORT).show()
             return
         }
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.offline_clear_confirm_title)
-            .setMessage(getString(R.string.offline_clear_confirm_body, used))
-            .setPositiveButton(R.string.clear_video_cache) { _, _ ->
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { container.videoCache.clearAll() }
-                    Toast.makeText(this@MainActivity, R.string.video_cache_cleared, Toast.LENGTH_SHORT)
-                        .show()
-                    if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
-                        loadOfflineCacheList(fromSwipe = false)
-                    }
+        confirmWatchAction(
+            R.string.offline_clear_confirm_title,
+            getString(R.string.offline_clear_confirm_body, used),
+            R.string.clear_video_cache,
+        ) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { container.videoCache.clearAll() }
+                Toast.makeText(this@MainActivity, R.string.video_cache_cleared, Toast.LENGTH_SHORT)
+                    .show()
+                if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+                    loadOfflineCacheList(fromSwipe = false)
                 }
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun showWatchDialog(dialog: AlertDialog) {
@@ -2623,7 +2613,7 @@ class MainActivity : WatchDisplayActivity() {
         }
 
         if (WatchUi.useRoundLayout(this)) {
-            RoundWatchPanel(this, getString(R.string.first_run_notice_title), showBack = false).apply {
+            WatchPanel(this, getString(R.string.first_run_notice_title), showBack = false).apply {
                 setCancelable(false)
                 message(
                     getString(
@@ -2890,27 +2880,26 @@ class MainActivity : WatchDisplayActivity() {
             else ->
                 R.string.history_delete_confirm_body
         }
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.history_delete_confirm_title)
-            .setMessage(getString(bodyRes, series.title))
-            .setPositiveButton(R.string.history_delete) { _, _ ->
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { repo.deleteHistory(series.id) }
-                    if (mode == Mode.LIBRARY &&
-                        librarySegment == LibrarySegmentPolicy.Segment.HISTORY
-                    ) {
-                        loadHistoryList(fromSwipe = false, preserveScroll = true)
-                    }
-                    Toast.makeText(
-                        this@MainActivity,
-                        R.string.history_deleted,
-                        Toast.LENGTH_SHORT,
-                    ).show()
+        confirmWatchAction(
+            R.string.history_delete_confirm_title,
+            getString(bodyRes, series.title),
+            R.string.history_delete,
+            R.string.download_cancel,
+        ) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { repo.deleteHistory(series.id) }
+                if (mode == Mode.LIBRARY &&
+                    librarySegment == LibrarySegmentPolicy.Segment.HISTORY
+                ) {
+                    loadHistoryList(fromSwipe = false, preserveScroll = true)
                 }
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.history_deleted,
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
-            .setNegativeButton(R.string.download_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun handleLibrarySwipeDelete(series: Series) {
@@ -2926,28 +2915,26 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun confirmRemoveFavoriteItem(series: Series) {
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.favorite_remove_confirm_title)
-            .setMessage(getString(R.string.favorite_remove_confirm_body, series.title))
-            .setPositiveButton(R.string.favorite_remove_action) { _, _ ->
-                lifecycleScope.launch {
-                    repo.removeFavorite(series.id)
-                    container.chaseUpdates.clear(series.id)
-                    if (mode == Mode.LIBRARY &&
-                        librarySegment == LibrarySegmentPolicy.Segment.FAVORITES
-                    ) {
-                        loadFavoritesList(fromSwipe = false, preserveScroll = true)
-                    }
-                    Toast.makeText(
-                        this@MainActivity,
-                        R.string.favorite_removed,
-                        Toast.LENGTH_SHORT,
-                    ).show()
+        confirmWatchAction(
+            R.string.favorite_remove_confirm_title,
+            getString(R.string.favorite_remove_confirm_body, series.title),
+            R.string.favorite_remove_action,
+        ) {
+            lifecycleScope.launch {
+                repo.removeFavorite(series.id)
+                container.chaseUpdates.clear(series.id)
+                if (mode == Mode.LIBRARY &&
+                    librarySegment == LibrarySegmentPolicy.Segment.FAVORITES
+                ) {
+                    loadFavoritesList(fromSwipe = false, preserveScroll = true)
                 }
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.favorite_removed,
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     /** 历史行 ♡：一键收藏/取消，不打断续播入口。总集数走详情接口，不用进度集号。 */
@@ -3227,7 +3214,7 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun showCompactLibrarySegments() {
-        RoundWatchPanel(this, getString(R.string.library_select_section)).apply {
+        WatchPanel(this, getString(R.string.library_select_section)).apply {
             LibrarySegmentPolicy.Segment.entries.forEach { segment ->
                 option(getString(librarySegmentLabel(segment)), selected = segment == librarySegment) {
                     showLibrary(segment = segment)
@@ -3241,7 +3228,7 @@ class MainActivity : WatchDisplayActivity() {
         when (librarySegment) {
             LibrarySegmentPolicy.Segment.OFFLINE -> showOfflineActions()
             else -> {
-                RoundWatchPanel(this, getString(librarySegmentLabel(librarySegment))).apply {
+                WatchPanel(this, getString(librarySegmentLabel(librarySegment))).apply {
                     if (librarySegment == LibrarySegmentPolicy.Segment.HISTORY) {
                         option(getString(R.string.history_filter), selected = !historyFilterCriteria.isDefault) {
                             showHistoryFilterSheet()
@@ -3484,54 +3471,52 @@ class MainActivity : WatchDisplayActivity() {
             segment == LibrarySegmentPolicy.Segment.OFFLINE -> R.string.offline_batch_delete_confirm_body
             else -> R.string.library_delete_confirm_body
         }
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(titleRes)
-            .setMessage(getString(bodyRes, ids.size))
-            .setPositiveButton(R.string.library_delete) { _, _ ->
-                lifecycleScope.launch {
-                    when {
-                        drilledOffline != null -> {
-                            ids.forEach { epId ->
-                                withContext(Dispatchers.IO) {
-                                    container.videoCache.remove(drilledOffline.seriesId, epId)
-                                }
-                            }
-                        }
-                        segment == LibrarySegmentPolicy.Segment.HISTORY -> {
-                            ids.forEach { id ->
-                                withContext(Dispatchers.IO) { repo.deleteHistory(id) }
-                            }
-                        }
-                        segment == LibrarySegmentPolicy.Segment.OFFLINE -> {
-                            ids.forEach { id ->
-                                withContext(Dispatchers.IO) {
-                                    container.videoCache.removeSeries(id)
-                                }
-                            }
-                        }
-                        else -> {
-                            ids.forEach { id ->
-                                repo.removeFavorite(id)
-                                container.chaseUpdates.clear(id)
+        confirmWatchAction(
+            titleRes,
+            getString(bodyRes, ids.size),
+            R.string.library_delete,
+        ) {
+            lifecycleScope.launch {
+                when {
+                    drilledOffline != null -> {
+                        ids.forEach { epId ->
+                            withContext(Dispatchers.IO) {
+                                container.videoCache.remove(drilledOffline.seriesId, epId)
                             }
                         }
                     }
-                    val toastRes = if (drilledOffline != null) {
-                        R.string.offline_episode_deleted_count
-                    } else {
-                        R.string.library_deleted_count
+                    segment == LibrarySegmentPolicy.Segment.HISTORY -> {
+                        ids.forEach { id ->
+                            withContext(Dispatchers.IO) { repo.deleteHistory(id) }
+                        }
                     }
-                    Toast.makeText(
-                        this@MainActivity,
-                        getString(toastRes, ids.size),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    exitLibraryEditMode(reload = true)
+                    segment == LibrarySegmentPolicy.Segment.OFFLINE -> {
+                        ids.forEach { id ->
+                            withContext(Dispatchers.IO) {
+                                container.videoCache.removeSeries(id)
+                            }
+                        }
+                    }
+                    else -> {
+                        ids.forEach { id ->
+                            repo.removeFavorite(id)
+                            container.chaseUpdates.clear(id)
+                        }
+                    }
                 }
+                val toastRes = if (drilledOffline != null) {
+                    R.string.offline_episode_deleted_count
+                } else {
+                    R.string.library_deleted_count
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(toastRes, ids.size),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                exitLibraryEditMode(reload = true)
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun openSeries(series: Series) {

@@ -43,10 +43,12 @@ class ReleaseHistoryActivity : WatchDisplayActivity() {
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.releaseHistoryRoot, topChrome = binding.releaseHistoryToolbar)
         WatchToolbarClock(this, binding.toolbarClock)
+        if (WatchUi.useRoundLayout(this)) binding.toolbarClock.visibility = View.GONE
 
         binding.backButton.setOnClickListener { finish() }
         binding.releaseHistoryList.layoutManager = LinearLayoutManager(this)
         binding.releaseHistoryList.adapter = adapter
+        binding.releaseHistoryEmpty.setOnClickListener { loadReleases() }
         loadReleases()
     }
 
@@ -86,10 +88,11 @@ class ReleaseHistoryActivity : WatchDisplayActivity() {
                 } else {
                     binding.releaseHistoryEmpty.visibility = View.GONE
                 }
-            }.onFailure {
+            }.onFailure { failure ->
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
                 adapter.submit(emptyList())
                 binding.releaseHistoryEmpty.visibility = View.VISIBLE
-                binding.releaseHistoryEmpty.text = getString(R.string.about_notes_load_failed)
+                binding.releaseHistoryEmpty.text = getString(R.string.menu_release_retry)
             }
         }
     }

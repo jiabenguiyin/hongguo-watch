@@ -338,54 +338,38 @@ class AccountSyncActivity : WatchDisplayActivity() {
             state.localHistoryCount,
             state.localFavoriteCount,
         )
-        val dialog = WatchAlertDialogs.builder(this)
-            .setTitle(R.string.redfruit_initial_merge_title)
-            .setMessage(message)
-            .setPositiveButton(R.string.redfruit_initial_merge) { _, _ ->
+        WatchPanel(this, getText(R.string.redfruit_initial_merge_title)).apply {
+            message(message)
+            option(context.getText(R.string.redfruit_initial_merge)) {
                 account.resolveInitialMerge(RedfruitInitialMergeChoice.MERGE)
             }
-            .setNegativeButton(R.string.redfruit_cloud_only) { _, _ ->
+            option(context.getText(R.string.redfruit_cloud_only)) {
                 account.resolveInitialMerge(RedfruitInitialMergeChoice.CLOUD_ONLY)
             }
-            .setNeutralButton(R.string.redfruit_initial_merge_later, null)
-            .create()
-        WatchAlertDialogs.show(this, dialog)
+            option(context.getText(R.string.redfruit_initial_merge_later)) {}
+            show()
+        }
     }
 
     private fun confirmSignOut() {
-        WatchAlertDialogs.show(
-            this,
-            WatchAlertDialogs.builder(this)
-                .setTitle(R.string.redfruit_cloud_sign_out_confirm)
-                .setMessage(R.string.redfruit_cloud_sign_out_message)
-                .setNegativeButton(R.string.update_cancel, null)
-                .setPositiveButton(R.string.account_sync_sign_out) { _, _ -> account.signOut() }
-                .create(),
-        )
+        confirmWatchAction(
+            R.string.redfruit_cloud_sign_out_confirm, getText(R.string.redfruit_cloud_sign_out_message),
+            R.string.account_sync_sign_out,
+        ) { account.signOut() }
     }
 
     private fun confirmEnableAutoSync() {
-        WatchAlertDialogs.show(
-            this,
-            WatchAlertDialogs.builder(this)
-                .setTitle(R.string.redfruit_auto_sync_confirm_title)
-                .setMessage(R.string.redfruit_auto_sync_confirm_message)
-                .setNegativeButton(R.string.update_cancel, null)
-                .setPositiveButton(R.string.redfruit_auto_sync) { _, _ -> account.setAutoSyncEnabled(true) }
-                .create(),
-        )
+        confirmWatchAction(
+            R.string.redfruit_auto_sync_confirm_title, getText(R.string.redfruit_auto_sync_confirm_message),
+            R.string.redfruit_auto_sync,
+        ) { account.setAutoSyncEnabled(true) }
     }
 
     private fun confirmLocalSync() {
-        WatchAlertDialogs.show(
-            this,
-            WatchAlertDialogs.builder(this)
-                .setTitle(R.string.redfruit_sync_local_confirm_title)
-                .setMessage(R.string.redfruit_sync_local_confirm_message)
-                .setNegativeButton(R.string.update_cancel, null)
-                .setPositiveButton(R.string.redfruit_sync_local) { _, _ -> account.syncLocalNow() }
-                .create(),
-        )
+        confirmWatchAction(
+            R.string.redfruit_sync_local_confirm_title, getText(R.string.redfruit_sync_local_confirm_message),
+            R.string.redfruit_sync_local,
+        ) { account.syncLocalNow() }
     }
 
     private fun updateSmsButton(state: RedfruitAccountState) {

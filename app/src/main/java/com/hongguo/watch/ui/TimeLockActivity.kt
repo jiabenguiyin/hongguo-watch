@@ -1,21 +1,16 @@
 package com.hongguo.watch.ui
 
 import android.os.Bundle
-import android.text.InputFilter
-import android.text.InputType
-import android.view.WindowManager
-import android.widget.EditText
-import android.widget.LinearLayout
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
-import androidx.core.content.ContextCompat
-import androidx.core.text.buildSpannedString
-import androidx.core.text.color
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.TimeLockStore
+import com.hongguo.watch.data.ViewingReminders
+import com.hongguo.watch.databinding.PanelBedtimeBinding
 import com.hongguo.watch.databinding.ActivityTimeLockBinding
+import com.hongguo.watch.databinding.PanelTimePinBinding
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -25,6 +20,7 @@ class TimeLockActivity : WatchDisplayActivity() {
     private lateinit var toolbarClock: WatchToolbarClock
     private val timeLock get() = (application as HongguoWatchApp).container.timeLock
     private var suppressSwitch = false
+    private var reminders = ViewingReminders()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,8 +30,11 @@ class TimeLockActivity : WatchDisplayActivity() {
         WatchUi.applySafePadding(binding.timeLockRoot, topChrome = binding.timeLockToolbar)
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
 
+        binding.toolbarClock.isVisible = !WatchUi.useRoundLayout(this)
         binding.backButton.setOnClickListener { finish() }
         binding.dailyLimitButton.setOnClickListener { showLimitDialog() }
+        binding.restIntervalButton.setOnClickListener { showRestInterval() }
+        binding.sleepTimeButton.setOnClickListener { showBedtime() }
         binding.timeLockSwitch.setOnCheckedChangeListener { _, checked ->
             if (suppressSwitch) return@setOnCheckedChangeListener
             if (checked) {
@@ -55,7 +54,6 @@ class TimeLockActivity : WatchDisplayActivity() {
             if (suppressSwitch) return@setOnCheckedChangeListener
             lifecycleScope.launch { timeLock.setSleepReminder(checked) }
         }
-        refreshUi()
     }
 
     override fun onResume() {
@@ -77,20 +75,21 @@ class TimeLockActivity : WatchDisplayActivity() {
             val enabled = timeLock.enabledNow()
             val limit = timeLock.dailyLimitMinutesNow()
             val used = timeLock.usedMsToday()
-            val rest = timeLock.restReminder.first()
-            val sleep = timeLock.sleepReminder.first()
+            reminders = timeLock.reminders.first()
             suppressSwitch = true
             binding.timeLockSwitch.isChecked = enabled
-            binding.restReminderSwitch.isChecked = rest
-            binding.sleepReminderSwitch.isChecked = sleep
+            binding.restReminderSwitch.isChecked = reminders.restEnabled
+            binding.sleepReminderSwitch.isChecked = reminders.bedtimeEnabled
+            binding.restIntervalValue.text = getString(R.string.menu_rest_minutes, reminders.restMinutes)
+            binding.sleepTimeValue.text = ViewingReminders.clockLabel(reminders.bedtime)
             suppressSwitch = false
             binding.dailyLimitStatus.text = TimeLockStore.formatLimitLabel(limit)
-            val usedMin = (used / 60_000L).toInt()
-            binding.usageLabel.text = getString(
-                R.string.time_lock_usage_today,
-                usedMin,
-                TimeLockStore.formatLimitLabel(limit),
-            )
+            binding.usageLabel.text = if (enabled) {
+                getString(R.string.menu_time_today, used / 60_000L)
+            } else getString(R.string.menu_time_off)
+            binding.usageLimit.text = getString(R.string.menu_time_limit, TimeLockStore.formatLimitLabel(limit))
+            binding.usageBar.isVisible = enabled
+            binding.usageBar.progress = WatchPresentation.episodeProgress(used, limit * 60_000L) ?: 0
         }
     }
 
@@ -145,41 +144,62 @@ class TimeLockActivity : WatchDisplayActivity() {
 
     private fun showLimitDialog() {
         val options = TimeLockStore.LIMIT_OPTIONS_MINUTES
-        // 默认 single-choice 行可能仍用浅色主题字色 → 深底上看不见；强制主色白字
-        val textColor = ContextCompat.getColor(this, R.color.text_primary)
-        fun lightLabel(label: CharSequence): CharSequence = buildSpannedString {
-            color(textColor) { append(label) }
-        }
-        val labels = options.map { lightLabel(TimeLockStore.formatLimitLabel(it)) }.toTypedArray()
         lifecycleScope.launch {
             val current = timeLock.dailyLimitMinutesNow()
             val checked = options.indexOf(TimeLockStore.normalizeLimit(current)).coerceAtLeast(0)
-            val dialog = WatchAlertDialogs.builder(this@TimeLockActivity)
-                .setTitle(lightLabel(getText(R.string.time_lock_daily_limit)))
-                .setSingleChoiceItems(labels, checked) { chooser, index ->
-                    chooser.dismiss()
-                    lifecycleScope.launch {
-                        timeLock.setDailyLimitMinutes(options[index])
-                        refreshUi()
-                    }
-                }
-                .setNegativeButton(R.string.update_cancel, null)
-                .create()
-            showWatchDialog(dialog)
-            // 列表行拉满弹窗宽度，避免左挤右空
-            dialog.listView?.let { list ->
-                list.setPadding(0, list.paddingTop, 0, list.paddingBottom)
-                list.clipToPadding = false
-                for (i in 0 until list.childCount) {
-                    list.getChildAt(i)?.minimumWidth = list.width
-                }
-                list.post {
-                    for (i in 0 until list.childCount) {
-                        list.getChildAt(i)?.minimumWidth = list.width
-                    }
+            showWatchChoice(
+                R.string.time_lock_daily_limit, options.map { TimeLockStore.formatLimitLabel(it) },
+                checked, allowPairs = true,
+            ) { index ->
+                lifecycleScope.launch {
+                    timeLock.setDailyLimitMinutes(options[index])
+                    refreshUi()
                 }
             }
         }
+    }
+
+    private fun showRestInterval() {
+        val options = ViewingReminders.intervals
+        showWatchChoice(
+            R.string.time_lock_rest_interval,
+            options.map { getString(R.string.menu_rest_minutes, it) },
+            options.indexOf(reminders.restMinutes),
+            allowPairs = true,
+        ) { index ->
+            lifecycleScope.launch {
+                timeLock.setRestMinutes(options[index])
+                refreshUi()
+            }
+        }
+    }
+
+    private fun showBedtime() {
+        val panel = WatchPanel(this, getText(R.string.time_lock_sleep_time))
+        val picker = PanelBedtimeBinding.inflate(layoutInflater)
+        val formatter = android.widget.NumberPicker.Formatter { it.toString().padStart(2, '0') }
+        picker.bedHour.apply {
+            minValue = 0
+            maxValue = 23
+            setFormatter(formatter)
+            value = reminders.bedtime / 60
+        }
+        picker.bedMinute.apply {
+            minValue = 0
+            maxValue = 59
+            setFormatter(formatter)
+            value = reminders.bedtime % 60
+        }
+        panel.body(picker.root)
+        panel.actions(getText(R.string.display_apply)) {
+            val time = picker.bedHour.value * 60 + picker.bedMinute.value
+            panel.dismiss()
+            lifecycleScope.launch {
+                timeLock.setSleepMinute(time)
+                refreshUi()
+            }
+        }
+        panel.show()
     }
 
     private fun askPin(
@@ -189,39 +209,22 @@ class TimeLockActivity : WatchDisplayActivity() {
         onCancel: (() -> Unit)? = null,
         onOk: (String) -> Unit,
     ) {
-        val pad = (12 * resources.displayMetrics.density).toInt()
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            filters = arrayOf(InputFilter.LengthFilter(4))
-            setHint(hint)
-            setTextColor(ContextCompat.getColor(this@TimeLockActivity, R.color.text_primary))
-            setHintTextColor(ContextCompat.getColor(this@TimeLockActivity, R.color.text_secondary))
-            setPadding(pad, pad, pad, pad)
-        }
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(input)
-        }
-        val dialog = WatchAlertDialogs.builder(this)
-            .setTitle(title)
-            .setView(column)
-            .setNegativeButton(R.string.update_cancel) { _, _ -> onCancel?.invoke() }
-            .setPositiveButton(positive) { _, _ ->
-                val pin = input.text?.toString().orEmpty()
-                if (!TimeLockStore.isValidPin(pin)) {
-                    Toast.makeText(this, R.string.time_lock_set_pin_hint, Toast.LENGTH_SHORT).show()
-                    onCancel?.invoke()
-                    return@setPositiveButton
-                }
+        val fields = PanelTimePinBinding.inflate(layoutInflater)
+        fields.pinHint.setText(hint)
+        val panel = WatchPanel(this, getText(title))
+        panel.body(fields.root)
+        panel.setOnCancelListener { onCancel?.invoke() }
+        panel.actions(getText(positive)) {
+            val pin = fields.pinInput.text?.toString().orEmpty()
+            if (!TimeLockStore.isValidPin(pin)) {
+                fields.pinError.isVisible = true
+                fields.pinInput.requestFocus()
+            } else {
+                panel.dismiss()
                 onOk(pin)
             }
-            .setOnCancelListener { onCancel?.invoke() }
-            .create()
-        showWatchDialog(dialog)
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-        input.requestFocus()
+        }
+        panel.show()
+        fields.pinInput.requestFocus()
     }
-
-    private fun showWatchDialog(dialog: AlertDialog): AlertDialog =
-        WatchAlertDialogs.show(this, dialog)
 }

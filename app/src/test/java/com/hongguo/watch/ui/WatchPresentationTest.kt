@@ -28,6 +28,25 @@ class WatchPresentationTest {
     }
 
     @Test
+    fun roundPlaybackMenuFitsThreeRowsAtAutomaticAndLargeSizes() {
+        // 454px 表盘，扣除弧边、标题、内边距后的实际空间。
+        for ((height, dpi) in listOf(255 to 279, 232 to 368)) {
+            val row = WatchPresentation.roundMenuRow(height, dpi / 160f)
+            assertTrue(3 * (row.height + row.gap) <= height)
+            assertTrue(row.height >= 70)
+            assertTrue(row.icon <= row.height / 2)
+        }
+    }
+
+    @Test
+    fun roundPlaybackMenuKeepsReadableRowsWhenScrollingIsRequired() {
+        val tiny = WatchPresentation.roundMenuRow(120, 2f)
+        assertEquals(60, tiny.height)
+        assertTrue(3 * (tiny.height + tiny.gap) > 120)
+        assertEquals(96, WatchPresentation.roundMenuRow(900, 2f).height)
+    }
+
+    @Test
     fun squareBannerLeavesRoomBelowWhileTallScreensKeepFullSize() {
         assertEquals(125, WatchPresentation.bannerHeight(167, 104, 182))
         assertEquals(117, WatchPresentation.bannerHeight(146, 117, 204))

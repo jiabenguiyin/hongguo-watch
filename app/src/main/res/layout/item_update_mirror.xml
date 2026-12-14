@@ -4,13 +4,13 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="@dimen/watch_pad_tight"
-    android:background="@drawable/bg_history_filter_chip"
+    android:background="@drawable/bg_menu_option"
     android:clickable="true"
     android:focusable="true"
     android:gravity="center_vertical"
     android:minHeight="@dimen/watch_control_h"
     android:orientation="horizontal"
-    android:paddingHorizontal="@dimen/watch_pad"
+    android:paddingHorizontal="9dp"
     android:paddingVertical="@dimen/watch_pad">
 
     <LinearLayout
@@ -26,7 +26,7 @@
             android:ellipsize="end"
             android:maxLines="2"
             android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_body"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
@@ -34,7 +34,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:textColor="@color/text_secondary"
+            android:textColor="@color/watch_label"
             android:textSize="@dimen/watch_meta" />
     </LinearLayout>
 
@@ -46,7 +46,7 @@
         android:gravity="center"
         android:importantForAccessibility="no"
         android:text="@string/update_mirror_selected_mark"
-        android:textColor="@color/accent"
+        android:textColor="@color/watch_rose"
         android:textSize="@dimen/watch_body"
         android:textStyle="bold"
         android:visibility="gone" />

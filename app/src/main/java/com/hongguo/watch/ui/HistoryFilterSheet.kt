@@ -144,14 +144,20 @@ object HistoryFilterSheet {
         val ctx = grid.context
         val padH = dp(ctx, 6f)
         val padV = dp(ctx, 5f)
-        val selectedColor = ctx.getColor(R.color.accent)
-        val idleColor = ctx.getColor(R.color.text_secondary)
+        val selectedColor = ctx.getColor(R.color.text_primary)
+        val idleColor = ctx.getColor(R.color.watch_label)
+        val paint = TextView(ctx).apply { textSize = 11f }.paint
+        val widest = labels.maxOf { paint.measureText(ctx.getString(it.first)) }
+        val usable = ctx.resources.displayMetrics.widthPixels - 2 * WatchUi.edgeInsetPx(ctx)
+        grid.columnCount = (usable / (widest + 2 * padH + dp(ctx, 5f))).toInt().coerceIn(1, 3)
         labels.forEach { (labelRes, value) ->
             val chip = TextView(ctx).apply {
                 text = ctx.getString(labelRes)
                 gravity = Gravity.CENTER
                 setPadding(padH, padV, padH, padV)
-                setBackgroundResource(R.drawable.bg_history_filter_chip)
+                setBackgroundResource(R.drawable.bg_menu_option)
+                minHeight = dp(ctx, 34f)
+                isFocusable = true
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 isSelected = value == selected
                 setTextColor(if (isSelected) selectedColor else idleColor)

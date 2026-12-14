@@ -203,6 +203,23 @@
         android:visibility="gone" />
 
     <TextView
+        android:id="@+id/viewingReminder"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:background="@drawable/bg_reminder_notice"
+        android:clickable="false"
+        android:elevation="12dp"
+        android:focusable="false"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="7dp"
+        android:textColor="@color/text_primary"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/seasonBanner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -375,7 +392,7 @@
                     android:gravity="center"
                     android:minWidth="40dp"
                     android:paddingHorizontal="6dp"
-                    android:text="480p"
+                    android:text="@string/quality_default_short"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta" />
 
@@ -482,7 +499,7 @@
                 android:contentDescription="@string/cd_speed"
                 android:gravity="center"
                 android:includeFontPadding="false"
-                android:text="1.0x"
+                android:text="@string/player_speed_100"
                 android:textColor="@color/text_primary"
                 android:textSize="10sp"
                 android:textStyle="bold" />
@@ -524,7 +541,7 @@
                     android:shadowDx="0"
                     android:shadowDy="1"
                     android:shadowRadius="2"
-                    android:text="0:00"
+                    android:text="@string/player_time_start"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_meta" />
 
@@ -553,7 +570,7 @@
                     android:shadowDx="0"
                     android:shadowDy="1"
                     android:shadowRadius="2"
-                    android:text="0:00"
+                    android:text="@string/player_time_start"
                     android:textColor="@color/text_secondary"
                     android:textSize="@dimen/watch_meta" />
             </LinearLayout>
@@ -675,21 +692,36 @@
             android:padding="12dp"
             android:visibility="gone">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="@string/quality_sheet_title"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <!-- 两行排布（360/480/540 + 720/1080），保证手表小屏触控 ≥44dp -->
+                <ImageButton
+                    android:id="@+id/qualitySheetBack"
+                    style="@style/PlayerPanelBack"
+                    android:contentDescription="@string/settings_back" />
+
+                <TextView
+                    android:id="@+id/qualitySheetTitle"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="@string/quality_sheet_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- 360/480/540 与 720/1080 分两行，圆屏在 RoundPlayerMenus 中适配触控高度。 -->
             <LinearLayout
                 android:id="@+id/qualityRow1"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
+                android:baselineAligned="false"
                 android:orientation="horizontal">
 
                 <TextView
@@ -700,7 +732,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="360p"
+                    android:text="@string/quality_360"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
@@ -713,7 +745,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="480p"
+                    android:text="@string/quality_default_short"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
@@ -726,7 +758,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="540p"
+                    android:text="@string/quality_540"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
@@ -737,6 +769,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
+                android:baselineAligned="false"
                 android:orientation="horizontal">
 
                 <TextView
@@ -747,7 +780,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="720p"
+                    android:text="@string/quality_720"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
@@ -760,126 +793,126 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="1080p"
+                    android:text="@string/quality_1080"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 圆屏把额外动作收进可滚动的更多菜单，方屏保留画面和弹幕设置。 -->
-        <ScrollView
+        <!-- 圆屏三列、方屏单列，固定标题与关闭键。内容超出时独立滚动。 -->
+        <LinearLayout
             android:id="@+id/moreSheet"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:layout_marginHorizontal="18dp"
-            android:layout_marginVertical="12dp"
-            android:background="@drawable/bg_panel"
-            android:scrollbars="vertical"
+            android:background="@drawable/bg_discussion"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:padding="8dp"
             android:visibility="gone">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="8dp">
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/moreTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="4dp"
+                    android:text="@string/more_sheet_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:textStyle="bold" />
+
+                <ImageButton
+                    android:id="@+id/moreCloseButton"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_icon_borderless"
+                    android:contentDescription="@string/player_more_close"
+                    android:padding="7dp"
+                    android:src="@drawable/ic_close" />
+            </LinearLayout>
+
+            <ScrollView
+                android:id="@+id/moreScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:overScrollMode="ifContentScrolls"
+                android:scrollbars="none">
 
                 <LinearLayout
+                    android:id="@+id/moreActions"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:orientation="vertical">
 
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:paddingStart="6dp"
-                        android:text="@string/more_sheet_title"
-                        android:textColor="@color/text_primary"
-                        android:textSize="@dimen/watch_body"
-                        android:textStyle="bold" />
+                        <LinearLayout style="@style/PlayerMenuRow">
+                            <TextView
+                                android:id="@+id/moreQualityButton"
+                                style="@style/PlayerMenuAction"
+                                android:text="@string/quality" />
 
-                    <ImageButton
-                        android:id="@+id/moreCloseButton"
-                        android:layout_width="38dp"
-                        android:layout_height="38dp"
-                        android:background="@drawable/bg_icon_borderless"
-                        android:contentDescription="@string/player_more_close"
-                        android:padding="9dp"
-                        android:scaleType="centerInside"
-                        android:src="@drawable/ic_close" />
+                            <TextView
+                                android:id="@+id/moreSpeedButton"
+                                style="@style/PlayerMenuAction"
+                                android:layout_marginStart="4dp"
+                                android:text="@string/speed_sheet_title" />
+
+                            <TextView
+                                android:id="@+id/moreAspectRow"
+                                style="@style/PlayerMenuAction"
+                                android:layout_marginStart="4dp"
+                                android:text="@string/more_aspect" />
+                        </LinearLayout>
+
+                        <LinearLayout style="@style/PlayerMenuRow">
+                            <TextView
+                                android:id="@+id/moreCommentsButton"
+                                style="@style/PlayerMenuAction"
+                                android:text="@string/comments" />
+
+                            <TextView
+                                android:id="@+id/moreRotateButton"
+                                style="@style/PlayerMenuAction"
+                                android:layout_marginStart="4dp"
+                                android:text="@string/rotate_landscape" />
+
+                            <TextView
+                                android:id="@+id/moreDanmakuRow"
+                                style="@style/PlayerMenuAction"
+                                android:layout_marginStart="4dp"
+                                android:text="@string/player_more_danmaku_active" />
+                        </LinearLayout>
+
+                        <LinearLayout style="@style/PlayerMenuRow">
+                            <TextView
+                                android:id="@+id/morePreviousButton"
+                                style="@style/PlayerMenuAction"
+                                android:text="@string/cd_prev" />
+
+                            <TextView
+                                android:id="@+id/moreLockButton"
+                                style="@style/PlayerMenuAction"
+                                android:layout_marginStart="4dp"
+                                android:text="@string/cd_lock" />
+
+                            <TextView
+                                android:id="@+id/moreSleepTimerRow"
+                                style="@style/PlayerMenuAction"
+                                android:layout_marginStart="4dp"
+                                android:text="@string/player_sleep_timer" />
+                        </LinearLayout>
                 </LinearLayout>
-
-                <LinearLayout style="@style/PlayerMenuRow">
-                    <TextView
-                        android:id="@+id/moreQualityButton"
-                        style="@style/PlayerMenuAction"
-                        android:text="@string/quality" />
-
-                    <TextView
-                        android:id="@+id/moreAspectRow"
-                        style="@style/PlayerMenuAction"
-                        android:layout_marginStart="4dp"
-                        android:text="@string/more_aspect" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/moreDanmakuActions"
-                    style="@style/PlayerMenuRow">
-                    <TextView
-                        android:id="@+id/moreCommentsButton"
-                        style="@style/PlayerMenuAction"
-                        android:text="@string/comments" />
-
-                    <TextView
-                        android:id="@+id/moreDanmakuRow"
-                        style="@style/PlayerMenuAction"
-                        android:layout_marginStart="4dp"
-                        android:text="@string/player_more_danmaku_active" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/morePlaybackActions"
-                    style="@style/PlayerMenuRow">
-                    <TextView
-                        android:id="@+id/moreSpeedButton"
-                        style="@style/PlayerMenuAction"
-                        android:text="@string/speed_sheet_title" />
-
-                    <TextView
-                        android:id="@+id/moreRotateButton"
-                        style="@style/PlayerMenuAction"
-                        android:layout_marginStart="4dp"
-                        android:text="@string/rotate_landscape" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/moreEpisodeActions"
-                    style="@style/PlayerMenuRow">
-                    <TextView
-                        android:id="@+id/morePreviousButton"
-                        style="@style/PlayerMenuAction"
-                        android:text="@string/cd_prev" />
-
-                    <TextView
-                        android:id="@+id/moreLockButton"
-                        style="@style/PlayerMenuAction"
-                        android:layout_marginStart="4dp"
-                        android:text="@string/cd_lock" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/moreSleepActions"
-                    style="@style/PlayerMenuRow">
-                    <TextView
-                        android:id="@+id/moreSleepTimerRow"
-                        style="@style/PlayerMenuAction"
-                        android:text="@string/player_sleep_timer" />
-                </LinearLayout>
-            </LinearLayout>
-        </ScrollView>
+            </ScrollView>
+        </LinearLayout>
 
         <!-- 播放内弹幕设置：底栏自适应高度，边播边实时预览效果 -->
         <LinearLayout
@@ -906,6 +939,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:id="@+id/danmakuSheetTitle"
                     android:text="@string/danmaku_sheet_title"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
@@ -964,6 +998,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
+                        android:baselineAligned="false"
                         android:orientation="horizontal">
 
                         <TextView
@@ -974,7 +1009,8 @@
                             android:layout_weight="1"
                             android:background="@drawable/bg_quality_chip"
                             android:gravity="center"
-                            android:text="@string/danmaku_area_single"
+                            android:contentDescription="@string/danmaku_area_single"
+                            android:text="@string/menu_danmaku_single"
                             android:textColor="@color/text_primary"
                             android:textSize="@dimen/watch_meta"
                             android:textStyle="bold" />
@@ -1019,6 +1055,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
+                        android:baselineAligned="false"
                         android:orientation="horizontal">
 
                         <TextView
@@ -1029,7 +1066,7 @@
                             android:layout_weight="1"
                             android:background="@drawable/bg_quality_chip"
                             android:gravity="center"
-                            android:text="60%"
+                            android:text="@string/player_opacity_60"
                             android:textColor="@color/text_primary"
                             android:textSize="@dimen/watch_meta"
                             android:textStyle="bold" />
@@ -1042,7 +1079,7 @@
                             android:layout_weight="1"
                             android:background="@drawable/bg_quality_chip"
                             android:gravity="center"
-                            android:text="85%"
+                            android:text="@string/player_opacity_85"
                             android:textColor="@color/text_primary"
                             android:textSize="@dimen/watch_meta"
                             android:textStyle="bold" />
@@ -1055,7 +1092,7 @@
                             android:layout_weight="1"
                             android:background="@drawable/bg_quality_chip"
                             android:gravity="center"
-                            android:text="100%"
+                            android:text="@string/player_opacity_100"
                             android:textColor="@color/text_primary"
                             android:textSize="@dimen/watch_meta"
                             android:textStyle="bold" />
@@ -1074,6 +1111,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
+                        android:baselineAligned="false"
                         android:orientation="horizontal">
 
                         <TextView
@@ -1129,6 +1167,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
+                        android:baselineAligned="false"
                         android:orientation="horizontal">
 
                         <TextView
@@ -1220,19 +1259,34 @@
             android:padding="12dp"
             android:visibility="gone">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="@string/aspect_sheet_title"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/aspectSheetBack"
+                    style="@style/PlayerPanelBack"
+                    android:contentDescription="@string/settings_back" />
+
+                <TextView
+                    android:id="@+id/aspectSheetTitle"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="@string/aspect_sheet_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
+                android:baselineAligned="false"
                 android:orientation="horizontal">
 
                 <TextView
@@ -1298,20 +1352,35 @@
             android:padding="12dp"
             android:visibility="gone">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="@string/speed_sheet_title"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <!-- 两行排布，保证手表小屏触控 ≥40dp -->
+                <ImageButton
+                    android:id="@+id/speedSheetBack"
+                    style="@style/PlayerPanelBack"
+                    android:contentDescription="@string/settings_back" />
+
+                <TextView
+                    android:id="@+id/speedSheetTitle"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="@string/speed_sheet_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- 同行的按钮边缘对齐，不随字号或数字宽度错位。 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
+                android:baselineAligned="false"
                 android:orientation="horizontal">
 
                 <TextView
@@ -1322,7 +1391,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="0.75x"
+                    android:text="@string/player_speed_075"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
@@ -1335,7 +1404,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="1.0x"
+                    android:text="@string/player_speed_100"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
@@ -1348,7 +1417,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="1.25x"
+                    android:text="@string/player_speed_125"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
@@ -1358,6 +1427,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
+                android:baselineAligned="false"
                 android:orientation="horizontal">
 
                 <TextView
@@ -1368,7 +1438,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="1.5x"
+                    android:text="@string/player_speed_150"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
@@ -1381,7 +1451,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="2.0x"
+                    android:text="@string/player_speed_200"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
@@ -1394,7 +1464,7 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_quality_chip"
                     android:gravity="center"
-                    android:text="3.0x"
+                    android:text="@string/player_speed_300"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
@@ -1413,14 +1483,27 @@
             android:padding="8dp"
             android:visibility="gone">
 
-            <TextView
-                android:id="@+id/episodesSheetTitle"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/episodes"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/episodesSheetBack"
+                    style="@style/PlayerPanelBack"
+                    android:contentDescription="@string/settings_back" />
+
+                <TextView
+                    android:id="@+id/episodesSheetTitle"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:text="@string/episodes"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/watch_body"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/episodePicker"
@@ -1432,147 +1515,12 @@
                 android:paddingBottom="2dp" />
         </LinearLayout>
 
-        <!-- 分集评论 sheet：底栏自适应高度；打开不暂停播放；内部拦截点击防误触关闭 -->
-        <LinearLayout
-            android:id="@+id/commentsSheet"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:layout_marginHorizontal="6dp"
-            android:layout_marginBottom="8dp"
-            android:background="@drawable/bg_panel"
-            android:clickable="true"
-            android:focusable="true"
-            android:orientation="vertical"
-            android:padding="8dp"
-            android:visibility="gone">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/commentsSheetTitle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="@string/comments"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_body"
-                    android:textStyle="bold" />
-
-                <ImageButton
-                    android:id="@+id/commentsSheetClose"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_icon_borderless"
-                    android:contentDescription="@string/cd_comments_close"
-                    android:padding="8dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_close"
-                    app:tint="@color/text_primary" />
-            </LinearLayout>
-
-            <FrameLayout
-                android:id="@+id/commentsListContainer"
-                android:layout_width="match_parent"
-                android:layout_height="220dp"
-                android:layout_marginTop="6dp">
-
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/commentsList"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:clipToPadding="false"
-                    android:overScrollMode="never"
-                    android:paddingBottom="2dp" />
-
-                <ProgressBar
-                    android:id="@+id/commentsLoading"
-                    style="?android:attr/progressBarStyle"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_gravity="center"
-                    android:visibility="gone" />
-
-                <TextView
-                    android:id="@+id/commentsEmpty"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:padding="12dp"
-                    android:text="@string/comments_empty"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="@dimen/watch_body"
-                    android:visibility="gone" />
-
-                <TextView
-                    android:id="@+id/commentsError"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:padding="12dp"
-                    android:text="@string/comments_load_failed"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_body"
-                    android:visibility="gone" />
-            </FrameLayout>
-        </LinearLayout>
+        <include
+            android:id="@+id/discussion"
+            layout="@layout/panel_discussion" />
     </FrameLayout>
 
-    <!-- 评论附图全屏预览：点缩略图打开，点空白/返回关闭；不暂停播放 -->
-    <FrameLayout
-        android:id="@+id/commentImageViewer"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="#E6000000"
-        android:clickable="true"
-        android:elevation="40dp"
-        android:focusable="true"
-        android:visibility="gone">
-
-        <ImageView
-            android:id="@+id/commentImageFull"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:contentDescription="@string/cd_comment_image"
-            android:padding="8dp"
-            android:scaleType="fitCenter" />
-
-        <ProgressBar
-            android:id="@+id/commentImageLoading"
-            style="?android:attr/progressBarStyle"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_gravity="center"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/commentImageError"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:padding="12dp"
-            android:text="@string/comment_image_load_failed"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_body"
-            android:visibility="gone" />
-
-        <ImageButton
-            android:id="@+id/commentImageClose"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_gravity="top|end"
-            android:layout_margin="10dp"
-            android:background="@drawable/bg_control_button"
-            android:contentDescription="@string/cd_comment_image_close"
-            android:padding="8dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_close"
-            app:tint="@color/text_primary" />
-    </FrameLayout>
+    <include
+        android:id="@+id/discussionImage"
+        layout="@layout/view_discussion_image" />
 </FrameLayout>

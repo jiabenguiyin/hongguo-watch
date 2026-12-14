@@ -15,16 +15,16 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="4dp">
+        android:paddingBottom="2dp">
 
         <ImageButton
             android:id="@+id/backButton"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="@drawable/bg_icon_borderless"
             android:contentDescription="@string/settings_back"
             android:focusable="true"
-            android:padding="10dp"
+            android:padding="7dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_nav_back" />
 
@@ -36,7 +36,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="@string/about_release_notes"
+            android:text="@string/menu_about_notes"
             android:textColor="@color/text_primary"
             android:textSize="@dimen/watch_title"
             android:textStyle="bold" />
@@ -64,18 +64,34 @@
             android:layout_height="match_parent"
             android:overScrollMode="ifContentScrolls">
 
-            <TextView
-                android:id="@+id/releaseNotesBody"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:lineSpacingMultiplier="1.15"
-                android:paddingBottom="@dimen/watch_pad"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body" />
+            <LinearLayout
+                style="@style/WatchSettingsPanel"
+                android:padding="9dp"
+                android:showDividers="none">
+
+                <TextView
+                    android:id="@+id/releaseHeading"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:textColor="@color/watch_rose"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/releaseNotesBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="3dp"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp" />
+            </LinearLayout>
         </ScrollView>
 
         <ProgressBar
             android:id="@+id/releaseNotesProgress"
+            android:indeterminateTint="@color/accent"
             android:layout_width="36dp"
             android:layout_height="36dp"
             android:layout_gravity="center"

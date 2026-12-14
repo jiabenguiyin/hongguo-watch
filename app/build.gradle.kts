@@ -21,7 +21,7 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "DIAG_UPLOAD_URL", "\"$diagUrl\"")
-        // 0.7.1+ 匿名活跃心跳（仅在线人数 / DAU / MAU，不含账号与观影记录；空字符串可关闭）。
+        // 匿名活跃心跳与硬件适配统计，不含账号与观影记录，空字符串可关闭。
         val analyticsUrl = (System.getenv("HG_ANALYTICS_URL") ?: "https://121.4.26.60:18768")
             .trim()
             .replace("\\", "\\\\")

@@ -8,8 +8,10 @@ from typing import Any
 from urllib.parse import urlencode
 
 if __package__:
+    from . import hardware_stats
     from .console_ui import CSS as BASE_CSS, empty, esc, format_android_sdk, icon, metric, shell
 else:
+    import hardware_stats
     from console_ui import CSS as BASE_CSS, empty, esc, format_android_sdk, icon, metric, shell
 
 WEEKDAY_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -507,6 +509,7 @@ def render_dashboard_html(stats: dict[str, Any], show_auth_nav: bool = False) ->
         <div class="row-title"><h2>设备型号分布（Top 20）</h2><small>按实时在线与累计设备排序</small></div>
         {models_html}
       </section>
+      {hardware_stats.render(stats.get("hardware"))}
       <div class="cols">
         <section class="card"><div class="row-title"><h2>版本分布</h2></div>{versions_html}</section>
         <section class="card"><div class="row-title"><h2>圆屏 / 方屏占比</h2></div>{shapes_html}</section>
@@ -518,7 +521,7 @@ def render_dashboard_html(stats: dict[str, Any], show_auth_nav: bool = False) ->
         "analytics",
         body,
         show_auth_nav=show_auth_nav,
-        inline_css=DASHBOARD_CSS,
+        inline_css=DASHBOARD_CSS + hardware_stats.CSS,
         extra_head='<meta http-equiv="refresh" content="60">',
     )
 

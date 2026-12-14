@@ -64,10 +64,13 @@
 
 ## 诊断与隐私
 
-**前台活跃统计**用于计算活跃设备数和使用时段。自 0.7.1 起，应用在前台自动发送统计心跳，与手动上传诊断日志分开运行。曾在 0.7.3 早期测试包中关闭统计的设备，保留应用数据覆盖升级时仍保持关闭。
+**前台活跃统计**用于计算活跃设备数、使用时段和硬件分布，帮助确定手表适配优先级。自 0.7.1 起，应用在前台自动发送统计心跳，与手动上传诊断日志分开运行。曾在 0.7.3 早期测试包中关闭统计的设备，保留应用数据覆盖升级时仍保持关闭。
 
 - 有可见页面时约每 3 分钟发送一次，同一进程内回到前台时与上次成功上报至少相隔 60 秒。退到后台会取消定时任务和在途请求，已送达服务器的请求无法撤回。
 - 心跳包含与手动诊断共用的随机安装标识 `install_id`、应用版本、机型、屏幕形态、Android API 和处理器架构。心跳不含账号、手机号、Cookie、剧名或观看记录。
+- 0.7.3 开发版随进程首次前台心跳附带适配数据。进程持续运行时至多每小时重新取样一次，网络失败可在下次正常心跳重试。没有单独的硬件请求或后台唤醒。
+- 适配数据包含[当前显示模式的物理像素宽高](https://developer.android.com/reference/android/view/Display.Mode)、[系统逻辑 DPI](https://developer.android.com/reference/android/util/DisplayMetrics#densityDpi)、刷新率分档、[内核可访问的总内存和当时的可用内存](https://developer.android.com/reference/android/app/ActivityManager.MemoryInfo)分档、[芯片型号](https://developer.android.com/reference/android/os/Build#SOC_MODEL)及 Android 原生 UI 类型。应用内缩放不会改变上报的 DPI。只发送刷新率和内存的区间，不发送精确值、序列号或 CPU 信息文件。读取失败的字段省略。
+- 服务端按安装标识为每项保留最近一次有效值和时间。管理面板按设备去重展示所选时段内的分布。缺失项单列，不参与该项百分比。可用内存是取样时的系统状态，不能单凭这一项判断手表性能。
 - 0.7.3 开发版在本机用专用用途前缀、应用包名和 Android ID 计算 SHA-256 摘要，作为可选的 `analytics_device_id`。不上传原始 Android ID、IMEI 或 MAC，诊断上传不增加此摘要。统计服务可借此合并同一设备升级或重装前后的记录，不用于跨应用跟踪或身份认证。
 - 0.7.1、0.7.2 可继续使用。覆盖升级后第一次成功发送两个标识时，旧记录自动关联。读取失败或值异常时只发送安装标识。卸载前没建立过关联的旧安装无法可靠追溯。恢复出厂设置、切换系统用户或更换签名可能改变标识，详见 [Android ID 的适用范围](https://developer.android.com/reference/android/provider/Settings.Secure#ANDROID_ID)。
 - 自 0.7.3-dev 起，统计心跳只通过 HTTPS 发送。证书校验或连接失败时跳过本次上报，不跟随重定向，不降级到 HTTP。构建时可用 `HG_ANALYTICS_URL` 指定 HTTPS 服务地址，设为空字符串可停用统计。早期版本仍使用原通道。

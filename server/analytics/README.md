@@ -17,8 +17,27 @@
 - `shape`：屏幕形态（`round` 圆屏 / `rect` 方屏）
 - `sdk` / `abi`：Android API 版本与主 ABI
 - `model`：设备品牌与型号（如 `CD_Watch_A`、`Xiaomi Watch S3`）
+- `hardware` 为可选对象，0.7.3 开发版通过原有前台心跳发送。旧版和无此字段的客户端保持兼容。
 
 心跳不包含原始 Android ID、IMEI、MAC、红果账号、手机号、Cookie、Token、剧名或观看历史。摘要可以关联多次安装，不能证明设备或用户身份。新版仅使用 HTTPS 上报，限制数据库与备份访问，避免记录请求正文。详见 [诊断与隐私](../../docs/compatibility.md#诊断与隐私)。
+
+## 硬件分布
+
+| 字段 | 含义 |
+| --- | --- |
+| `width_px`、`height_px` | 当前显示模式的实际像素，成对校验。与应用窗口宽高、应用内缩放无关 |
+| `density_dpi` | 当前系统逻辑密度，保留用户修改的系统 DPI |
+| `refresh` | 屏幕刷新率就近取整后分为 ≤30、31–49、50–60、61–89、90–119、≥120 Hz |
+| `ram_total` | 内核可访问总内存，按 512 MiB、1、2、3、4、6、8 GiB 分档 |
+| `ram_available` | 前台取样时可用内存，按 128、256、512 MiB、1、2、4 GiB 分档 |
+| `cpu_model` | SoC 型号。系统未提供时，仅接受可以辨认的旧版芯片型号，忽略通用板名 |
+| `device_type` | Android UI 类型。普通模式不代表一定是手机 |
+
+内存区间边界归入较高一档。服务端只接受约定的内存和刷新率分档，忽略无效字段和未知键。客户端在同一进程内每小时最多采样一次。失败重试复用待发样本，不增加请求频率。
+
+`device_hardware` 按安装标识和指标名保留最新值。基础心跳先提交，硬件写入独立进行。硬件读取异常时管理页会提示不可用，原有统计仍可查询。旧程序忽略新表，可直接回退代码，保留新表和产生的活跃记录。
+
+管理接口的 `hardware` 返回所选自然日内的活跃设备数、提供过硬件信息的设备数和七个维度的聚合结果。按现有设备键逐项取最近一次有效上报，部分上报不会清空其他字段。每项显示上报和缺失的设备数，按已上报设备计算比例。每项返回前 12 个值，其余合计。接口不返回设备标识或单台设备的明细。
 
 ## 设备去重与兼容性
 
@@ -40,7 +59,7 @@
 ```bash
 useradd --system --no-create-home --shell /usr/sbin/nologin hongguo-analytics
 mkdir -p /opt/hongguo-analytics /var/lib/hongguo-analytics
-cp server/analytics/app.py /opt/hongguo-analytics/app.py
+cp server/analytics/app.py server/analytics/console_ui.py server/analytics/dashboard_ui.py server/analytics/hardware_stats.py /opt/hongguo-analytics/
 chown -R hongguo-analytics:hongguo-analytics /var/lib/hongguo-analytics
 chmod 750 /var/lib/hongguo-analytics
 ```

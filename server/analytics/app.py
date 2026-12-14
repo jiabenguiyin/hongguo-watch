@@ -30,8 +30,10 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 if __package__:
+    from . import hardware_stats
     from .dashboard_ui import login_page, render_dashboard_html
 else:
+    import hardware_stats
     from dashboard_ui import login_page, render_dashboard_html
 
 TZ_SHANGHAI = dt.timezone(dt.timedelta(hours=8))
@@ -111,6 +113,12 @@ class AnalyticsStore:
                     time.sleep(0.02 * (attempt + 1))
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._init_schema()
+            try:
+                with self._conn:
+                    hardware_stats.init_schema(self._conn)
+                self._hardware_ready = True
+            except sqlite3.Error:
+                self._hardware_ready = False
         except Exception:
             self._conn.close()
             raise
@@ -271,6 +279,7 @@ class AnalyticsStore:
         model: str = "",
         now_ts: float | None = None,
         analytics_device_id: str | None = None,
+        hardware: dict[str, Any] | None = None,
     ) -> None:
         ts = int(time.time() if now_ts is None else now_ts)
         day = shanghai_day(ts)
@@ -329,6 +338,16 @@ class AnalyticsStore:
                 (day, install_id, version, shape, ts),
             )
 
+        # 原有心跳先提交。可选信息独立写入，不延长原去重事务或使其回滚。
+        if self._hardware_ready and hardware:
+            values = hardware_stats.normalize(hardware)
+            if values:
+                try:
+                    with self._lock, self._conn:
+                        hardware_stats.record(self._conn, install_id, ts, values)
+                except sqlite3.Error:
+                    pass
+
     def stats(
         self,
         days: int = 30,
@@ -352,6 +371,12 @@ class AnalyticsStore:
         with self._lock, self._conn:
             cur = self._conn.cursor()
             cur.execute("BEGIN")
+            hardware = None
+            if self._hardware_ready:
+                try:
+                    hardware = hardware_stats.breakdown(cur, start_ts, ts, days)
+                except sqlite3.Error:
+                    pass
             online_now = cur.execute(
                 "SELECT COUNT(DISTINCT device_key) FROM resolved_installs WHERE last_seen BETWEEN ? AND ?",
                 (online_cutoff, ts),
@@ -465,6 +490,7 @@ class AnalyticsStore:
             "shapes": shapes,
             "sdks": sdks,
             "models": models,
+            "hardware": hardware,
         }
 
 
@@ -511,6 +537,7 @@ def parse_heartbeat_payload(raw: bytes) -> dict[str, Any]:
         "sdk": sdk,
         "abi": abi,
         "model": model,
+        "hardware": data.get("hardware") if isinstance(data.get("hardware"), dict) else None,
     }
 
 

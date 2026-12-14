@@ -32,9 +32,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 /**
- * 0.7.1+ 极轻匿名活跃心跳（仅在线人数 / DAU / MAU 统计）：
+ * 0.7.1+ 匿名活跃心跳与设备适配统计：
  * - 仅在前台有可见页面时运行，退后台立刻停止，零后台唤醒与保活；
- * - 保留随机 install_id，0.7.3 起附带可选设备摘要、版本、机型、屏幕形态、SDK 与主 ABI；
+ * - 保留随机 install_id，0.7.3 增加可选设备摘要及用于屏幕、内存和芯片适配的字段；
  * - 不含红果账号、手机号、Cookie、剧名或观看历史；失败静默忽略。
  */
 internal class ActiveHeartbeatTracker(
@@ -43,6 +43,7 @@ internal class ActiveHeartbeatTracker(
     private val enabled: Flow<Boolean>,
 ) : Application.ActivityLifecycleCallbacks {
     private val endpointUrl = ActiveHeartbeatEndpoint.resolve(BuildConfig.ANALYTICS_URL)
+    private val hardwareSamples = HardwareSampleSchedule { HeartbeatHardware.read(app) }
     // Resolve on the first enabled foreground send, never persist the raw value or the digest.
     private val deviceId: String? by lazy {
         AnalyticsDeviceId.derive(app.packageName) {
@@ -117,6 +118,7 @@ internal class ActiveHeartbeatTracker(
             brand = Build.BRAND.orEmpty(),
             model = Build.MODEL.orEmpty(),
         )
+        val hardware = hardwareSamples.forHeartbeat(SystemClock.elapsedRealtime())
         val payload = JSONObject()
             .put("install_id", installId)
             .put("version", BuildConfig.VERSION_NAME)
@@ -126,6 +128,7 @@ internal class ActiveHeartbeatTracker(
             .put("abi", abi)
             .put("model", model)
             .apply { deviceId?.let { put("analytics_device_id", it) } }
+            .apply { if (hardware != null) put("hardware", hardware) }
             .toString()
         val request = Request.Builder()
             .url(url)
@@ -133,7 +136,7 @@ internal class ActiveHeartbeatTracker(
             .header("Accept", "application/json")
             .post(payload.toRequestBody(JSON_MEDIA))
             .build()
-        return suspendCancellableCoroutine { continuation ->
+        val sent = suspendCancellableCoroutine<Boolean> { continuation ->
             val call = http.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
@@ -143,6 +146,8 @@ internal class ActiveHeartbeatTracker(
                 }
             })
         }
+        if (sent) hardwareSamples.acknowledged(hardware)
+        return sent
     }
 
     private companion object {

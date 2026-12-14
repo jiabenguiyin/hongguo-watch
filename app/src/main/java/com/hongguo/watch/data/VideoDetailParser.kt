@@ -118,7 +118,7 @@ object VideoDetailParser {
                 ratingText = ratingText,
                 heatText = heatText,
             ),
-            episodes = episodes,
+            episodes = normalizeCompleteEpisodeNumbers(episodes, declared, list.length()),
         )
     }
 

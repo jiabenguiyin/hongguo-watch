@@ -108,6 +108,7 @@ object BookapiDirectoryDetailParser {
         seriesId: String,
         seriesTitle: String,
         cover: String,
+        declaredEpisodeCount: Int = 0,
     ): List<Episode> {
         val data = root.optJSONObject("data") ?: return emptyList()
         val returnedId = data.firstText("series_id_str", "series_id", "book_id_str", "book_id")
@@ -140,7 +141,8 @@ object BookapiDirectoryDetailParser {
             )
         }
         if (episodes.isEmpty()) return emptyList()
-        return episodes.sortedWith(compareBy<Episode> { it.number }.thenBy { it.id })
+        episodes.sortWith(compareBy<Episode> { it.number }.thenBy { it.id })
+        return normalizeCompleteEpisodeNumbers(episodes, declaredEpisodeCount, list.length())
             .dedupeByNumberPreferFirst()
     }
 

@@ -595,6 +595,7 @@ class AppSourceClient(
                     seriesId = id,
                     seriesTitle = title,
                     cover = cover,
+                    declaredEpisodeCount = knownSeries?.episodeCount ?: meta?.declaredEpisodeCount ?: 0,
                 )
                 if (episodes.isEmpty()) {
                     PlayerDiagLog.w(

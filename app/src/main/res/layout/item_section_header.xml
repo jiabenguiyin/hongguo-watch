@@ -8,6 +8,12 @@
     android:paddingTop="4dp"
     android:paddingBottom="4dp">
 
+    <View
+        android:layout_width="3dp"
+        android:layout_height="12dp"
+        android:layout_marginEnd="5dp"
+        android:background="@drawable/bg_watch_primary" />
+
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"

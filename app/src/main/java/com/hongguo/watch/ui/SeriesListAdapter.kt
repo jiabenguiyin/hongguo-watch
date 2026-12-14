@@ -10,8 +10,12 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import android.widget.LinearLayout
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
 import coil.load
 import com.hongguo.watch.R
 import com.hongguo.watch.data.CoverUrls
@@ -22,6 +26,7 @@ import com.hongguo.watch.databinding.ItemDiscoveryStripBinding
 import com.hongguo.watch.databinding.ItemHotSearchBinding
 import com.hongguo.watch.databinding.ItemLibraryPosterBinding
 import com.hongguo.watch.databinding.ItemLoadingFooterBinding
+import com.hongguo.watch.databinding.ItemRoundFeedBinding
 import com.hongguo.watch.databinding.ItemSectionHeaderBinding
 import com.hongguo.watch.databinding.ItemSeriesBinding
 import kotlin.math.abs
@@ -63,6 +68,7 @@ internal fun ImageView.loadCoverFast(
     // 勿 ifBlank { raw }：HEIC 无法改写时 normalize 已返回空，回退 raw 会再黑死。
     val displayUrl = CoverUrls.normalize(url.orEmpty()).ifBlank { null }
     if (displayUrl == null) {
+        dispose()
         setImageResource(errorRes)
         contentDescription = context.getString(R.string.cover_load_failed_hint)
         return
@@ -72,6 +78,7 @@ internal fun ImageView.loadCoverFast(
     fun enqueue(attempt: Int) {
         load(displayUrl) {
             size(width, height)
+            if (this@loadCoverFast is BannerCoverView) scale(coil.size.Scale.FILL)
             crossfade(false)
             placeholder(placeholderRes)
             error(errorRes)
@@ -126,6 +133,7 @@ sealed class HomeRow {
         val totalEpisodes: Int? = null,
         val selected: Boolean = false,
         val metaLabel: String? = null,
+        val roundFeed: Boolean = false,
     ) : HomeRow()
 
     data class SearchHotWord(
@@ -295,10 +303,10 @@ class SeriesListAdapter(
 
     fun itemCountRows(): Int = rows.size
 
-    override fun getItemViewType(position: Int): Int = when (rows[position]) {
+    override fun getItemViewType(position: Int): Int = when (val row = rows[position]) {
         is HomeRow.Banner -> 0
         is HomeRow.Header -> 1
-        is HomeRow.Item -> 2
+        is HomeRow.Item -> if (row.roundFeed) 7 else 2
         is HomeRow.SearchHotWord -> 3
         is HomeRow.SearchDiscoveryStrip -> 4
         is HomeRow.Poster -> 5
@@ -314,12 +322,13 @@ class SeriesListAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
         return when (viewType) {
-            0 -> BannerHolder(ItemBannerBinding.inflate(inflater, parent, false))
+            0 -> BannerHolder(ItemBannerBinding.inflate(inflater, parent, false), parent)
             1 -> HeaderHolder(ItemSectionHeaderBinding.inflate(inflater, parent, false))
             3 -> HotWordHolder(ItemHotSearchBinding.inflate(inflater, parent, false))
             4 -> DiscoveryStripHolder(ItemDiscoveryStripBinding.inflate(inflater, parent, false))
             5 -> PosterHolder(ItemLibraryPosterBinding.inflate(inflater, parent, false))
             6 -> LoadingFooterHolder(ItemLoadingFooterBinding.inflate(inflater, parent, false))
+            7 -> RoundFeedHolder(ItemRoundFeedBinding.inflate(inflater, parent, false))
             else -> ItemHolder(ItemSeriesBinding.inflate(inflater, parent, false))
         }
     }
@@ -330,7 +339,7 @@ class SeriesListAdapter(
         when (val row = rows[position]) {
             is HomeRow.Banner -> (holder as BannerHolder).bind(row)
             is HomeRow.Header -> (holder as HeaderHolder).bind(row)
-            is HomeRow.Item -> (holder as ItemHolder).bind(row)
+            is HomeRow.Item -> if (holder is RoundFeedHolder) holder.bind(row) else (holder as ItemHolder).bind(row)
             is HomeRow.SearchHotWord -> (holder as HotWordHolder).bind(row)
             is HomeRow.SearchDiscoveryStrip -> (holder as DiscoveryStripHolder).bind(row)
             is HomeRow.Poster -> (holder as PosterHolder).bind(row)
@@ -377,15 +386,21 @@ class SeriesListAdapter(
 
     private inner class BannerHolder(
         private val binding: ItemBannerBinding,
+        parent: ViewGroup,
     ) : RecyclerView.ViewHolder(binding.root) {
         init {
             val context = binding.root.context
-            if (WatchUi.useCompactRoundLayout(context)) {
-                binding.root.layoutParams = binding.root.layoutParams.apply {
-                    height = WatchUi.dp(context, 82f)
-                }
-            }
+            binding.root.clipToOutline = true
+            // 矮方屏按导航栏之间的实际可用高度收紧横幅，保留集数和轮播点。
+            val height = WatchPresentation.bannerHeight(
+                viewport = parent.height.takeIf { it > 0 } ?: parent.measuredHeight,
+                minimum = WatchUi.dp(context, 64f),
+                normal = WatchUi.dp(context, 112f),
+            )
+            binding.root.updateLayoutParams { this.height = height }
+            if (height < WatchUi.dp(context, 90f)) binding.bannerTitle.textSize = 13f
         }
+
         private var items: List<Series> = emptyList()
         private var pageIndex: Int = 0
         private var downX = 0f
@@ -470,7 +485,7 @@ class SeriesListAdapter(
                 url = series.cover,
                 width = 480,
                 height = 270,
-                radiusDp = 10f,
+                radiusDp = 14f,
                 placeholderRes = R.drawable.bg_banner,
                 errorRes = R.drawable.bg_banner,
             )
@@ -479,15 +494,16 @@ class SeriesListAdapter(
 
         private fun renderDots(row: LinearLayout, index: Int, count: Int) {
             row.removeAllViews()
-            val pages = count.coerceAtLeast(1).coerceAtMost(5)
+            if (count < 2) return
+            val pages = count.coerceAtMost(5)
             val selected = index.coerceIn(0, pages - 1)
             val gap = (row.resources.displayMetrics.density * 4f).toInt()
-            val size = (row.resources.displayMetrics.density * 5f).toInt()
+            val size = WatchUi.dp(row.context, 4f)
             repeat(pages) { i ->
                 val dot = ImageView(row.context).apply {
-                    setImageResource(R.drawable.bg_banner_dot)
+                    setBackgroundResource(R.drawable.bg_banner_dot)
                     isSelected = i == selected
-                    layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                    layoutParams = LinearLayout.LayoutParams(if (isSelected) size * 3 else size, size).apply {
                         if (i > 0) marginStart = gap
                     }
                 }
@@ -569,6 +585,28 @@ class SeriesListAdapter(
     private inner class PosterHolder(
         private val binding: ItemLibraryPosterBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
+        init {
+            val context = binding.root.context
+            if (WatchUi.useRoundLayout(context)) {
+                // 圆屏的两列海报在图内显示标题，勾选标记让到右上角。
+                binding.posterCover.updateLayoutParams<ConstraintLayout.LayoutParams> { dimensionRatio = "H,5:6" }
+                val inset = WatchUi.dp(context, 4f)
+                binding.posterLabels.apply {
+                    updateLayoutParams<ConstraintLayout.LayoutParams> {
+                        topToBottom = ConstraintLayout.LayoutParams.UNSET
+                        bottomToBottom = R.id.posterCover
+                        topMargin = 0
+                    }
+                    setPadding(inset, inset * 3, inset, inset)
+                    setBackgroundResource(R.drawable.bg_round_poster_caption)
+                }
+                binding.posterCheck.updateLayoutParams<ConstraintLayout.LayoutParams> {
+                    bottomToBottom = ConstraintLayout.LayoutParams.UNSET
+                    topToTop = R.id.posterCover
+                }
+            }
+        }
+
         fun bind(row: HomeRow.Poster) {
             val series = row.series
             binding.posterTitle.text = series.title
@@ -630,7 +668,10 @@ class SeriesListAdapter(
                 url = series.cover,
                 width = 180,
                 height = 240,
-                radiusDp = 6f,
+                radiusDp = 8f,
+                errorRes = if (WatchUi.useRoundLayout(binding.root.context)) {
+                    R.drawable.bg_round_feed
+                } else R.drawable.bg_cover_failed,
             )
             binding.root.setOnClickListener {
                 if (selectionMode) {
@@ -647,6 +688,29 @@ class SeriesListAdapter(
                     onItemLongClick?.invoke(series) == true
                 }
             }
+        }
+    }
+
+    /** 圆屏首页只保留海报、片名和集数。榜单序号放在海报内，整行可点。 */
+    private inner class RoundFeedHolder(
+        private val binding: ItemRoundFeedBinding,
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(row: HomeRow.Item) = with(binding) {
+            val series = row.series
+            val context = root.context
+            cover.loadCoverFast(series.cover, width = 120, height = 160, radiusDp = 12f)
+            title.text = series.title
+            meta.text = if (series.episodeCount > 0) {
+                context.getString(R.string.episodes_count, series.episodeCount)
+            } else seriesMetaLine(context, series)
+            meta.isVisible = meta.text.isNotBlank()
+            rank.isVisible = row.rank != null
+            row.rank?.let { number ->
+                rank.text = number.toString()
+                rank.setBackgroundResource(RankBadgeStyle.posterBackgroundRes(number))
+                rank.setTextColor(ContextCompat.getColor(context, RankBadgeStyle.posterTextColorRes(number)))
+            }
+            root.setOnClickListener { onClick(series) }
         }
     }
 
@@ -668,7 +732,7 @@ class SeriesListAdapter(
                     height = WatchUi.dp(context, coverWidth * 1.32f)
                 }
                 binding.rowContent.setBackgroundResource(
-                    if (compactHistory) R.drawable.bg_tab_bar else R.drawable.bg_swipe_row,
+                    if (compactHistory) R.drawable.bg_watch_surface else R.drawable.bg_swipe_row,
                 )
             }
             val rank = row.rank
@@ -735,7 +799,11 @@ class SeriesListAdapter(
                 binding.favoriteButton.setImageResource(
                     if (favorited) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
                 )
+                binding.favoriteButton.contentDescription = context.getString(
+                    if (favorited) R.string.favorite_remove_action else R.string.cd_favorite,
+                )
                 binding.favoriteButton.setOnClickListener {
+                    if (binding.root.dismissAction()) return@setOnClickListener
                     onFavoriteClick.invoke(series, favorited)
                 }
             } else {
@@ -743,34 +811,25 @@ class SeriesListAdapter(
                 binding.favoriteButton.setOnClickListener(null)
             }
 
-            when {
-                selectionMode -> {
-                    binding.playButton.visibility = View.GONE
-                    binding.actionHint.visibility = View.GONE
-                    binding.actionHint.setOnClickListener(null)
-                }
-                ranked -> {
-                    binding.playButton.visibility = View.GONE
-                    binding.actionHint.visibility = View.GONE
-                    binding.actionHint.setOnClickListener(null)
-                }
-                showResumeHint -> {
-                    binding.playButton.visibility = View.GONE
-                    binding.actionHint.visibility = View.VISIBLE
-                    binding.actionHint.text = binding.root.context.getString(R.string.resume_hint)
-                    // 「续」单独续播；封面/标题走 onClick（详情）
-                    binding.actionHint.setOnClickListener {
-                        (onResumeClick ?: onClick).invoke(series)
-                    }
-                }
-                else -> {
-                    binding.actionHint.visibility = View.GONE
-                    binding.actionHint.setOnClickListener(null)
-                    val compactRound = WatchUi.useCompactRoundLayout(binding.root.context)
-                    binding.playButton.visibility = if (compactRound) View.GONE else View.VISIBLE
-                    binding.playButton.setOnClickListener(
-                        if (compactRound) null else View.OnClickListener { onClick(series) },
-                    )
+            // 历史的播放键直接续播，点标题或封面仍进详情。
+            val actionVisible = !selectionMode && !ranked &&
+                (showResumeHint || !WatchUi.useCompactRoundLayout(context))
+            binding.playButton.visibility = if (actionVisible) View.VISIBLE else View.GONE
+            binding.playButton.setOnClickListener(null)
+            if (actionVisible) {
+                val resume = showResumeHint
+                binding.playButton.setImageResource(
+                    if (resume) R.drawable.ic_watch_play else R.drawable.ic_watch_next,
+                )
+                binding.playButton.setBackgroundResource(
+                    if (resume) R.drawable.bg_watch_circle else R.drawable.bg_icon_borderless,
+                )
+                binding.playButton.contentDescription = context.getString(
+                    if (resume) R.string.continue_watch else R.string.detail_title,
+                )
+                binding.playButton.setOnClickListener {
+                    if (binding.root.dismissAction()) return@setOnClickListener
+                    if (resume) (onResumeClick ?: onClick).invoke(series) else onClick(series)
                 }
             }
 

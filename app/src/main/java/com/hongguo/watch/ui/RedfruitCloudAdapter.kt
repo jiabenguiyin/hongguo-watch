@@ -51,11 +51,14 @@ internal class RedfruitCloudAdapter(
             binding.meta.text = row.meta
             binding.rankBadge.isVisible = false
             binding.favoriteButton.isVisible = false
-            binding.playButton.isVisible = false
-            binding.actionHint.isVisible = true
-            binding.actionHint.setText(
+            binding.playButton.isVisible = true
+            binding.playButton.setImageResource(
+                if (row.canResume) R.drawable.ic_watch_play else R.drawable.ic_watch_next,
+            )
+            binding.playButton.contentDescription = res.getString(
                 if (row.canResume) R.string.redfruit_cloud_action_resume else R.string.redfruit_cloud_action_open,
             )
+            binding.playButton.setOnClickListener { onClick(row) }
             val pct = row.progressPercent?.takeIf { it > 0 }
             binding.watchProgress.isVisible = pct != null
             if (pct != null) {

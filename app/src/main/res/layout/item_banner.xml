@@ -7,12 +7,12 @@
     android:background="@drawable/bg_banner"
     android:foreground="?attr/selectableItemBackground">
 
-    <ImageView
+    <com.hongguo.watch.ui.BannerCoverView
         android:id="@+id/bannerCover"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:contentDescription="@null"
-        android:scaleType="centerCrop" />
+        android:scaleType="matrix" />
 
     <View
         android:layout_width="match_parent"
@@ -45,6 +45,7 @@
             android:id="@+id/bannerMeta"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="50dp"
             android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="1"
@@ -62,7 +63,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
         android:layout_marginEnd="10dp"
-        android:layout_marginBottom="8dp"
+        android:layout_marginBottom="14dp"
         android:gravity="center_vertical"
         android:orientation="horizontal" />
 </FrameLayout>

@@ -7,13 +7,17 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.core.text.buildSpannedString
 import androidx.core.text.color
+import androidx.core.view.children
+import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
@@ -56,6 +60,7 @@ class SettingsActivity : WatchDisplayActivity() {
     private var currentDanmakuMerge = true
     private var showingDanmakuSettings = false
     private var updateChecking = false
+    private val roundLayout by lazy { WatchUi.useRoundLayout(this) }
     private val updateDialogs by lazy { UpdateDialogs(this) { showWatchDialog(it) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,6 +76,12 @@ class SettingsActivity : WatchDisplayActivity() {
         }
         binding.backButton.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         binding.danmakuSettingsButton.setOnClickListener { displayDanmakuSettings(true) }
+        binding.sectionPicker.setOnClickListener { showSettingsSections() }
+        if (roundLayout) {
+            binding.wifiOnlySwitch.setText(R.string.watch_wifi_short)
+            binding.screenOffHint.setText(R.string.watch_screen_off_short)
+            fitRoundSwitches()
+        }
         displayDanmakuSettings(savedInstanceState?.getBoolean(STATE_DANMAKU_SETTINGS) == true)
         binding.displaySettingsButton.setOnClickListener {
             startActivity(Intent(this, DisplaySettingsActivity::class.java))
@@ -244,12 +255,41 @@ class SettingsActivity : WatchDisplayActivity() {
         outState.putBoolean(STATE_DANMAKU_SETTINGS, showingDanmakuSettings)
     }
 
+    private fun fitRoundSwitches() = with(binding) {
+        val switches = listOf(
+            libraryLayoutListSwitch, wifiOnlySwitch, screenOffContinueSwitch, episodeWheelSwitch,
+            metasecExperimentalSwitch, danmakuEnabledSwitch, danmakuMergeSwitch,
+        )
+        switches.forEach { toggle ->
+            toggle.doOnLayout {
+                if (toggle.lineCount > 1) {
+                    val row = toggle.parent as ViewGroup
+                    row.children.filterIsInstance<ImageView>().firstOrNull()?.isVisible = false
+                }
+            }
+        }
+    }
+
+    private fun showSettingsSections() = with(binding) {
+        val headings = listOf(
+            sectionLibrary, sectionPlayback, sectionNetwork, sectionStorage, sectionCompatibility, sectionHelp,
+        )
+        val labels = if (resources.configuration.fontScale > 1.1f || WatchUi.availableWidthDp(this@SettingsActivity) < 150) {
+            resources.getStringArray(R.array.watch_short_sections).toList()
+        } else headings.map { it.text }
+        RoundWatchPanel(this@SettingsActivity, getString(R.string.watch_settings_jump)).apply {
+            optionsGrid(labels) { index -> settingsScroll.smoothScrollTo(0, headings[index].top) }
+            show()
+        }
+    }
+
     private fun displayDanmakuSettings(show: Boolean) {
         showingDanmakuSettings = show
         binding.settingsScroll.isVisible = !show
         binding.danmakuSettingsScroll.isVisible = show
         binding.settingsTitle.setText(if (show) R.string.settings_danmaku_title else R.string.tab_settings)
-        binding.toolbarClock.isVisible = !show || WatchUi.availableWidthDp(this) >= 165
+        binding.sectionPicker.isVisible = roundLayout && !show
+        binding.toolbarClock.isVisible = !roundLayout && (!show || WatchUi.availableWidthDp(this) >= 165)
     }
 
     override fun onResume() {
@@ -257,10 +297,14 @@ class SettingsActivity : WatchDisplayActivity() {
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.settingsRoot, topChrome = binding.settingsToolbar)
-        val isDefault = WatchDisplaySettings.load(this) == WatchDisplaySettings()
-        binding.displaySettingsStatus.setText(
-            if (isDefault) R.string.display_shape_auto else R.string.settings_display_custom,
-        )
+        val display = WatchDisplaySettings.load(this)
+        binding.displaySettingsStatus.text = when (display.scaleMode) {
+            WatchDisplaySettings.ScaleMode.SYSTEM -> getString(R.string.watch_scale_follow)
+            WatchDisplaySettings.ScaleMode.MANUAL -> getString(R.string.display_scale_value, display.scalePercent)
+            WatchDisplaySettings.ScaleMode.AUTO -> getString(
+                if (display == WatchDisplaySettings()) R.string.display_shape_auto else R.string.settings_display_custom,
+            )
+        }
         refreshVideoCacheUi()
         refreshTimeLockStatus()
         lifecycleScope.launch {
@@ -557,7 +601,10 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     private fun refreshPlaybackRouteLabel() {
-        binding.playbackRouteStatus.setText(playbackRouteLabel(currentRoute))
+        binding.playbackRouteStatus.setText(
+            if (roundLayout && currentRoute == PlaybackRoutePreference.AUTO) R.string.display_shape_auto
+            else playbackRouteLabel(currentRoute),
+        )
     }
 
     private fun refreshPlaybackProxyLabel() {

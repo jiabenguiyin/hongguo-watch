@@ -18,11 +18,15 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import coil.load
 import coil.transform.RoundedCornersTransformation
+import com.google.android.material.button.MaterialButton
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.ChaseUpdatePolicy
@@ -150,7 +154,10 @@ class DetailActivity : WatchDisplayActivity() {
             },
         )
         binding.favoriteAction.setOnClickListener { toggleFavorite() }
-        binding.favoriteButton.setOnClickListener { toggleFavorite() }
+        binding.errorView.setOnClickListener {
+            if (downloadSelectMode) exitDownloadSelectMode()
+            loadDetail()
+        }
         binding.reviewsAction.setOnClickListener { openReviewsSheet() }
         binding.reviewsAction.contentDescription = getString(R.string.cd_series_reviews)
         binding.reviewsScrim.setOnClickListener { closeReviewsSheet() }
@@ -251,61 +258,57 @@ class DetailActivity : WatchDisplayActivity() {
     }
 
     private fun configureCompactDetail() {
-        binding.toolbarClock.visibility = View.GONE
-        binding.backButton.layoutParams = LinearLayout.LayoutParams(WatchUi.dp(this, 36f), WatchUi.dp(this, 34f))
+        binding.toolbarClock.isVisible = false
         binding.detailScroll.layoutParams = (binding.detailScroll.layoutParams as LinearLayout.LayoutParams).apply {
             topMargin = 0
         }
-        binding.cover.layoutParams = LinearLayout.LayoutParams(WatchUi.dp(this, 32f), WatchUi.dp(this, 42f))
-        binding.detailHero.gravity = Gravity.CENTER_VERTICAL
+        binding.cover.layoutParams = LinearLayout.LayoutParams(WatchUi.dp(this, 39f), WatchUi.dp(this, 52f))
         binding.seriesTitle.textSize = 13f
-        binding.episodesMeta.apply {
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            includeFontPadding = false
-            textSize = 10f
-            val params = layoutParams as LinearLayout.LayoutParams
-            params.topMargin = WatchUi.dp(this@DetailActivity, 2f)
-            layoutParams = params
-        }
-
-        val content = binding.detailContent
-        content.setPadding(content.paddingLeft, 0, content.paddingRight, content.paddingBottom)
-        val actions = binding.detailActions
-        val primary = binding.playNowButton
-        actions.removeView(primary)
-        primary.setBackgroundResource(R.drawable.bg_detail_primary)
-        primary.maxLines = 1
-        primary.ellipsize = TextUtils.TruncateAt.END
-        val primaryParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, WatchUi.dp(this, 44f)).apply {
-            marginStart = WatchUi.dp(this@DetailActivity, 4f)
-            marginEnd = WatchUi.dp(this@DetailActivity, 4f)
-        }
-        primaryParams.topMargin = WatchUi.dp(this, 4f)
-        content.addView(primary, content.indexOfChild(binding.detailHero) + 1, primaryParams)
-        content.removeView(actions)
-        (actions.layoutParams as? LinearLayout.LayoutParams)?.let { params ->
-            params.marginStart = WatchUi.dp(this, 4f)
-            params.marginEnd = WatchUi.dp(this, 4f)
-            actions.layoutParams = params
-        }
-        content.addView(actions, content.indexOfChild(primary) + 1)
-        listOf(binding.cacheAction, binding.reviewsAction, binding.favoriteAction).forEachIndexed { index, action ->
-            action.minimumWidth = 0
-            action.setPadding(0, 0, 0, 0)
-            action.maxLines = 1
-            action.ellipsize = TextUtils.TruncateAt.END
-            action.setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.watch_meta))
-            action.layoutParams = LinearLayout.LayoutParams(0, WatchUi.dp(this, 44f), 1f).apply {
-                marginStart = if (index == 0) 0 else WatchUi.dp(this@DetailActivity, 4f)
+        binding.episodesMeta.textSize = 10f
+        binding.detailFavoriteCount.textSize = 10f
+        val available = WatchUi.availableWidthDp(this)
+        val actions = listOf(binding.cacheAction, binding.reviewsAction, binding.favoriteAction)
+        if (WatchUi.useRoundLayout(this)) {
+            // 圆盘上纵向空间最紧，首屏优先容纳封面、播放和三个辅助操作。
+            binding.detailContent.setPadding(0, 0, 0, binding.detailContent.paddingBottom)
+            binding.playNowButton.updateLayoutParams<LinearLayout.LayoutParams> {
+                topMargin = WatchUi.dp(this@DetailActivity, 4f)
+                height = WatchUi.dp(this@DetailActivity, 35f)
+            }
+            binding.detailActions.updateLayoutParams<LinearLayout.LayoutParams> {
+                topMargin = WatchUi.dp(this@DetailActivity, 4f)
+            }
+            binding.episodeSummary.updateLayoutParams<LinearLayout.LayoutParams> {
+                topMargin = WatchUi.dp(this@DetailActivity, 2f)
+            }
+            actions.forEach { action ->
+                action.icon = null
+                action.updateLayoutParams { height = WatchUi.dp(this@DetailActivity, 31f) }
+            }
+        } else if (available < 206) {
+            actions.forEach { action ->
+                action.iconGravity = MaterialButton.ICON_GRAVITY_TEXT_TOP
+                action.iconPadding = WatchUi.dp(this, 2f)
+                action.minHeight = WatchUi.dp(this, 42f)
             }
         }
-        // 元信息移到按钮下方，给窄屏首屏的剧名和播放按钮留足空间。
-        val summaryRows = listOf(binding.tagRow, binding.detailStats, binding.detailFavoriteCount)
-        var index = content.indexOfChild(actions) + 1
-        summaryRows.forEach { row ->
-            (row.parent as ViewGroup).removeView(row)
-            content.addView(row, index++)
+        if (available < 220) {
+            val inset = WatchUi.dp(this, 5f)
+            binding.downloadBar.setPadding(inset, inset, inset, inset)
+            binding.downloadPanelTitle.textSize = 11f
+            binding.downloadDanmakuToggle.setPadding(inset, 0, inset, 0)
+            binding.downloadSelectedButton.updateLayoutParams { height = WatchUi.dp(this@DetailActivity, 33f) }
+        }
+        if (available < 180) {
+            // 圆屏上优先完整显示片名和集数，次要信息紧跟选集。
+            val content = binding.detailContent
+            listOf(binding.detailStats, binding.detailFavoriteCount).forEach { row ->
+                (row.parent as ViewGroup).removeView(row)
+                row.layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = WatchUi.dp(this@DetailActivity, 3f) }
+                content.addView(row, content.indexOfChild(binding.tagRow))
+            }
         }
     }
 
@@ -337,7 +340,12 @@ class DetailActivity : WatchDisplayActivity() {
 
     private fun loadDetail() {
         binding.loading.visibility = View.VISIBLE
-        binding.errorView.visibility = View.GONE
+        binding.errorView.isVisible = false
+        binding.errorView.setText(R.string.watch_retry_details)
+        binding.playNowButton.isVisible = true
+        binding.playNowButton.isEnabled = false
+        binding.playNowButton.setText(R.string.loading)
+        binding.cacheAction.isEnabled = false
         lifecycleScope.launch {
             try {
                 val detail = repo.detail(seriesId)
@@ -375,14 +383,13 @@ class DetailActivity : WatchDisplayActivity() {
                     reviewsLoadedOnce = false
                     loadReviews(append = false, force = true)
                 }
-                binding.episodesLabel.text = getString(
-                    if (compactDetail) R.string.detail_episodes_count_compact else R.string.episodes_with_total,
-                    episodes.size,
-                )
-                binding.episodesMeta.text = getString(
-                    if (episodes.size >= 20) R.string.detail_meta_done else R.string.detail_meta_ongoing,
-                    episodes.size.coerceAtLeast(episodeCount),
-                )
+                val total = ContentRepository.episodeTotal(episodeCount, episodes.size)
+                binding.episodesLabel.text = when {
+                    episodes.size < total -> getString(R.string.watch_available_episodes, episodes.size, total)
+                    compactDetail -> getString(R.string.detail_episodes_count_compact, episodes.size)
+                    else -> getString(R.string.episodes_with_total, episodes.size)
+                }
+                binding.episodesMeta.text = if (total > 0) getString(R.string.episodes_count, total) else ""
                 episodePages = EpisodeExpandPolicy.pages(episodes)
                 val history = repo.historyFor(seriesId)
                 applyResumeHistory(history, updateRange = true)
@@ -397,7 +404,6 @@ class DetailActivity : WatchDisplayActivity() {
                 refreshFavoriteUi()
                 refreshDownloadChrome()
                 if (favorited) {
-                    val total = ContentRepository.episodeTotal(episodeCount, episodes.size)
                     repo.refreshFavoriteMetadata(
                         seriesId = seriesId,
                         seriesTitle = seriesTitle,
@@ -407,13 +413,23 @@ class DetailActivity : WatchDisplayActivity() {
                     )
                 }
                 loadRelated()
-            } catch (e: Exception) {
-                binding.errorView.visibility = View.VISIBLE
-                binding.errorView.text =
-                    (e.message ?: getString(R.string.error_generic)) + "\n" + getString(R.string.retry)
-                binding.errorView.setOnClickListener { loadDetail() }
-                Toast.makeText(this@DetailActivity, e.message, Toast.LENGTH_LONG).show()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                android.util.Log.w("DetailActivity", "Failed to load series details", failure)
+                binding.errorView.isVisible = true
             } finally {
+                val playable = episodes.isNotEmpty()
+                val partial = playable && episodes.size < episodeCount
+                if (partial) binding.errorView.setText(R.string.watch_incomplete)
+                binding.errorView.isVisible = !playable || partial || binding.errorView.isVisible
+                binding.playNowButton.isVisible = playable
+                if (playable && binding.playNowButton.text == getString(R.string.loading)) {
+                    binding.playNowButton.setText(R.string.play_now)
+                }
+                binding.playNowButton.isEnabled = playable
+                binding.cacheAction.isEnabled = playable
+                binding.cacheAction.alpha = if (playable) 1f else 0.45f
                 binding.loading.visibility = View.GONE
             }
         }
@@ -425,7 +441,7 @@ class DetailActivity : WatchDisplayActivity() {
         val history = repo.historyFor(seriesId)
         val previousEpisodeId = resumeEpisodeId
         val previousPosition = resumePositionMs
-        applyResumeHistory(history, updateRange = episodesExpanded)
+        applyResumeHistory(history, updateRange = false)
         submitEpisodes()
         if (resumeEpisodeId != previousEpisodeId || resumePositionMs != previousPosition) {
             scrollEpisodesToResume()
@@ -436,37 +452,36 @@ class DetailActivity : WatchDisplayActivity() {
         history: WatchHistoryEntity?,
         updateRange: Boolean,
     ) {
-        resumeEpisodeId = history?.episodeId
-        resumePositionMs = repo.resumePositionMs(history)
-        if (history != null && episodes.isNotEmpty()) {
-            if (compactDetail) {
-                val resumeEpisode = episodes.firstOrNull { it.id == history.episodeId }
-                binding.playNowButton.text = if (resumeEpisode != null && resumeEpisode.number > 0) {
-                    getString(R.string.detail_resume_episode, resumeEpisode.number)
-                } else {
-                    getString(R.string.play_now)
-                }
+        val previousId = resumeEpisodeId
+        val resume = history?.let { DetailResumePolicy.resumeEpisode(episodes, it.episodeId, it.episodeNumber) }
+        resumeEpisodeId = resume?.id
+        resumePositionMs = if (resume != null) repo.resumePositionMs(history) else 0L
+        // 手动切过分段后，普通的息屏/返回前台不应把页面抢回历史分段。
+        if ((updateRange || previousId != resumeEpisodeId) && episodePages.isNotEmpty()) {
+            selectedRangeIndex = EpisodeExpandPolicy.pageIndexForEpisode(resume?.number ?: 0, episodePages)
+            if (episodesExpanded) renderEpisodeRanges()
+        }
+        if (history != null && resume != null) {
+            if (compactDetail || WatchUi.isCompactWatch(this)) {
+                binding.playNowButton.text = getString(R.string.detail_resume_episode, resume.number)
             } else {
+                binding.playNowButton.setText(R.string.play_now)
                 binding.continueButton.visibility = View.VISIBLE
                 binding.continueButton.text = DetailResumePolicy.continueButtonText(
                     continueLabel = getString(R.string.continue_watch),
-                    episodeNumber = history.episodeNumber,
+                    episodeNumber = resume.number,
                     percent = HistoryFilterPolicy.coverProgressPercent(
-                        history,
+                        history.copy(episodeNumber = resume.number),
                         ContentRepository.episodeTotal(episodeCount, episodes.size).takeIf { it > 0 },
                     )?.takeIf { it > 0 },
                     progressMeta = { ep, pct -> getString(R.string.progress_meta, ep, pct) },
                 )
             }
-            if (updateRange && episodePages.isNotEmpty()) {
-                selectedRangeIndex = EpisodeExpandPolicy.pageIndexForEpisode(
-                    history.episodeNumber,
-                    episodePages,
-                )
-                if (episodesExpanded) renderEpisodeRanges()
-            }
         } else {
-            binding.playNowButton.setText(R.string.play_now)
+            val first = episodes.firstOrNull()?.number ?: 1
+            binding.playNowButton.text = if (first > 1) {
+                getString(R.string.watch_play_episode, first)
+            } else getString(R.string.play_now)
             binding.continueButton.visibility = View.GONE
             binding.continueButton.text = getString(R.string.continue_watch)
         }
@@ -489,7 +504,7 @@ class DetailActivity : WatchDisplayActivity() {
             if (episodesExpanded) R.string.episode_collapse else R.string.episode_expand,
         )
         if (episodesExpanded && canExpand) {
-            val widthDp = (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt()
+            val widthDp = WatchUi.availableWidthDp(this)
             val span = EpisodeExpandPolicy.spanCount(widthDp)
             binding.episodeGrid.layoutManager = GridLayoutManager(this, span)
             binding.episodeRangeScroll.visibility = View.VISIBLE
@@ -558,17 +573,21 @@ class DetailActivity : WatchDisplayActivity() {
             gridMode = episodesExpanded,
             selectionMode = downloadSelectMode,
             checkedIds = downloadChecked.toSet(),
-            cacheStates = buildCacheStates(),
+            cacheStates = buildCacheStates(visible),
         )
         refreshDownloadSelectedLabel()
     }
 
-    private fun buildCacheStates(): Map<String, EpisodeCacheUi> {
-        if (episodes.isEmpty()) return emptyMap()
-        val out = HashMap<String, EpisodeCacheUi>(episodes.size)
-        for (ep in episodes) {
+    private fun buildCacheStates(visible: List<Episode>): Map<String, EpisodeCacheUi> {
+        if (visible.isEmpty()) return emptyMap()
+        val ready = videoCache.snapshot().asSequence()
+            .filter { it.seriesId == seriesId && it.ready }
+            .map { it.episodeId }
+            .toHashSet()
+        val out = HashMap<String, EpisodeCacheUi>(visible.size)
+        for (ep in visible) {
             out[ep.id] = when {
-                videoCache.isReady(seriesId, ep.id) -> EpisodeCacheUi.READY
+                ep.id in ready -> EpisodeCacheUi.READY
                 videoCache.isCaching(seriesId, ep.id) -> EpisodeCacheUi.CACHING
                 else -> EpisodeCacheUi.NONE
             }
@@ -596,10 +615,12 @@ class DetailActivity : WatchDisplayActivity() {
                 episodesExpanded = true
                 applyEpisodeLayout()
             }
-            Toast.makeText(this, R.string.download_pick_mode, Toast.LENGTH_SHORT).show()
         }
         refreshDownloadChrome()
         submitEpisodes()
+        binding.downloadBar.doOnLayout { bar ->
+            if (downloadSelectMode) binding.detailScroll.smoothScrollTo(0, bar.top)
+        }
         ensureDownloadStatusPolling()
     }
 
@@ -626,17 +647,8 @@ class DetailActivity : WatchDisplayActivity() {
 
     private fun toggleCurrentRangeSelection() {
         val page = currentEpisodePage() ?: return
-        val selected = EpisodeExpandPolicy.toggleRangeSelection(downloadChecked, page.ids)
+        EpisodeExpandPolicy.toggleRangeSelection(downloadChecked, page.ids)
         submitEpisodes()
-        Toast.makeText(
-            this,
-            if (selected) {
-                getString(R.string.download_range_selected, page.startNumber, page.endNumber)
-            } else {
-                getString(R.string.download_range_cleared)
-            },
-            Toast.LENGTH_SHORT,
-        ).show()
     }
 
     private fun refreshDownloadChrome() {
@@ -648,6 +660,7 @@ class DetailActivity : WatchDisplayActivity() {
                 if (downloadSelectMode) R.color.accent else R.color.text_primary,
             ),
         )
+        binding.cacheAction.setIconTintResource(if (downloadSelectMode) R.color.accent else R.color.text_primary)
         binding.cacheAction.text = getString(R.string.download_action)
         // 至少两段时才显示「选本段 / 下本段」（单段与下全季等价）
         val showRangeBatch = downloadSelectMode &&
@@ -722,10 +735,14 @@ class DetailActivity : WatchDisplayActivity() {
     private fun refreshDownloadSelectedLabel() {
         if (!downloadSelectMode) return
         val n = downloadChecked.size
-        binding.downloadPanelTitle.text = if (n > 0) {
-            getString(R.string.download_panel_selected, n)
-        } else {
-            getString(R.string.download_panel_title)
+        val page = currentEpisodePage()
+        val compact = WatchUi.availableWidthDp(this) < 220
+        binding.downloadPanelTitle.text = when {
+            compact && page != null && binding.downloadRangeButton.isVisible ->
+                getString(R.string.episode_range, page.startNumber, page.endNumber)
+            compact -> getString(R.string.download_action)
+            n > 0 -> getString(R.string.download_panel_selected, n)
+            else -> getString(R.string.download_panel_title)
         }
         binding.downloadSelectedButton.text = if (n > 0) {
             getString(R.string.download_selected_count, n)
@@ -733,8 +750,12 @@ class DetailActivity : WatchDisplayActivity() {
             getString(R.string.download_selected)
         }
         binding.downloadSelectedButton.alpha = if (n > 0) 1f else 0.55f
-        val page = currentEpisodePage()
-        if (page != null && binding.downloadRangeButton.visibility == View.VISIBLE) {
+        val allSelected = page != null && page.episodes.all { it.id in downloadChecked }
+        binding.downloadSelectRangeButton.isSelected = allSelected
+        binding.downloadSelectRangeButton.contentDescription = if (allSelected) {
+            getString(R.string.watch_clear_range)
+        } else null
+        if (!compact && page != null && binding.downloadRangeButton.isVisible) {
             binding.downloadRangeButton.text =
                 getString(R.string.download_range_labeled, page.startNumber, page.endNumber)
             binding.downloadSelectRangeButton.text =
@@ -743,18 +764,21 @@ class DetailActivity : WatchDisplayActivity() {
             binding.downloadRangeButton.setText(R.string.download_range)
             binding.downloadSelectRangeButton.setText(R.string.download_select_range)
         }
+        if (allSelected) binding.downloadSelectRangeButton.setText(R.string.watch_range_selected)
     }
 
     private fun ensureDownloadStatusPolling() {
         if (downloadStatusJob?.isActive == true) return
         downloadStatusJob = lifecycleScope.launch {
+            // 只在本剧下载状态可能变化时刷新，结束后再更新一次完成标记。
+            var wasActive = false
             while (isActive) {
-                if (episodes.isNotEmpty()) {
-                    submitEpisodes()
-                }
+                val active = videoCache.activeDownloadCountForSeries(seriesId) > 0 ||
+                    downloadEnqueueJob?.isActive == true
+                if ((active || wasActive) && episodes.isNotEmpty()) submitEpisodes()
                 refreshActiveDownloadBanner()
-                val anyCaching = episodes.any { videoCache.isCaching(seriesId, it.id) }
-                delay(if (anyCaching || downloadSelectMode) 900L else 2500L)
+                wasActive = active
+                delay(if (active) 900L else 2500L)
             }
         }
     }
@@ -1036,6 +1060,7 @@ class DetailActivity : WatchDisplayActivity() {
         synopsisText = next
         synopsisExpanded = false
         synopsisExpandable = false
+        binding.seriesIntro.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
         binding.seriesIntro.maxLines = SYNOPSIS_COLLAPSED_LINES
         binding.seriesIntro.ellipsize = android.text.TextUtils.TruncateAt.END
         binding.seriesIntro.text = if (synopsisText.isBlank()) {
@@ -1065,43 +1090,43 @@ class DetailActivity : WatchDisplayActivity() {
         synopsisExpanded = true
         binding.seriesIntro.maxLines = Integer.MAX_VALUE
         binding.seriesIntro.ellipsize = null
-        binding.seriesIntro.contentDescription = getString(R.string.synopsis_collapse)
+        updateSynopsisExpansionControl()
     }
 
-    private fun updateSynopsisExpansionControl() {
-        if (synopsisExpanded) {
-            binding.seriesIntro.contentDescription = getString(R.string.synopsis_collapse)
-            return
+    private fun updateSynopsisExpansionControl() = with(binding.seriesIntro) {
+        if (!synopsisExpanded) {
+            val lastLine = (layout?.lineCount ?: 0) - 1
+            synopsisExpandable = lastLine >= SYNOPSIS_COLLAPSED_LINES ||
+                (lastLine >= 0 && (layout?.getEllipsisCount(lastLine) ?: 0) > 0)
         }
-        val layout = binding.seriesIntro.layout
-        val lineCount = layout?.lineCount ?: 0
-        val lastLine = lineCount - 1
-        synopsisExpandable = lineCount > SYNOPSIS_COLLAPSED_LINES || (
-            lastLine >= SYNOPSIS_COLLAPSED_LINES - 1 &&
-                layout?.getEllipsisCount(lastLine)?.let { it > 0 } == true
-            )
-        binding.seriesIntro.contentDescription = if (synopsisExpandable) {
-            getString(R.string.synopsis_expand)
-        } else {
-            null
+        val indicator = when {
+            synopsisExpanded -> R.drawable.ic_watch_collapse
+            synopsisExpandable -> R.drawable.ic_library_expand
+            else -> 0
         }
+        setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, indicator, 0)
+        isClickable = synopsisExpandable
+        isFocusable = synopsisExpandable
+        contentDescription = if (synopsisExpandable) {
+            val action = getString(if (synopsisExpanded) R.string.synopsis_collapse else R.string.synopsis_expand)
+            "$action，$text"
+        } else null
     }
 
     private fun showCoverPreview() {
         val coverUrl = CoverUrls.normalize(cover).ifBlank { cover }
         if (coverUrl.isBlank()) return
 
-        val metrics = resources.displayMetrics
-        val padding = WatchUi.dp(this, 12f)
-        val dialogWidth = minOf(
+        val padding = WatchUi.dp(this, 6f)
+        val maxWidth = minOf(
             WatchUi.dialogContentWidthPx(this),
             WatchUi.dp(this, COVER_PREVIEW_MAX_WIDTH_DP),
-        )
-        val imageWidth = (dialogWidth - padding * 2).coerceAtLeast(WatchUi.dp(this, 120f))
-        val imageHeight = minOf(
-            (imageWidth * COVER_PREVIEW_ASPECT_RATIO).toInt(),
-            (metrics.heightPixels * COVER_PREVIEW_MAX_HEIGHT_FRACTION).toInt(),
-        ).coerceAtLeast(WatchUi.dp(this, 160f))
+        ) - 2 * padding
+        val maxHeight = (resources.displayMetrics.heightPixels * if (WatchUi.useRoundLayout(this)) 0.72f else 0.85f)
+            .toInt()
+        val imageWidth = minOf(maxWidth, (maxHeight / COVER_PREVIEW_ASPECT_RATIO).toInt()).coerceAtLeast(1)
+        val imageHeight = (imageWidth * COVER_PREVIEW_ASPECT_RATIO).toInt()
+        val dialogWidth = imageWidth + 2 * padding
         val image = ImageView(this).apply {
             contentDescription = getString(R.string.cover_preview_title, seriesTitle)
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -1110,7 +1135,8 @@ class DetailActivity : WatchDisplayActivity() {
             load(coverUrl) {
                 size(imageWidth, imageHeight)
                 crossfade(false)
-                transformations(RoundedCornersTransformation(resources.displayMetrics.density * 8f))
+                // 避免圆角变换把竖版原图裁到对话框的宽高比，圆角由视图轮廓负责。
+                scale(coil.size.Scale.FIT)
                 placeholder(R.drawable.bg_cover)
                 error(R.drawable.bg_cover)
             }
@@ -1127,13 +1153,7 @@ class DetailActivity : WatchDisplayActivity() {
             this,
             R.style.Theme_HongguoWatch_AlertDialog,
         ).setView(content).create()
-        image.setOnClickListener { dialog.dismiss() }
-        dialog.setOnShowListener {
-            dialog.window?.let { window ->
-                window.setLayout(dialogWidth, WindowManager.LayoutParams.WRAP_CONTENT)
-                window.setBackgroundDrawableResource(R.drawable.bg_alert_dialog)
-            }
-        }
+        content.setOnClickListener { dialog.dismiss() }
         dialog.show()
         dialog.window?.let { window ->
             window.setLayout(dialogWidth, WindowManager.LayoutParams.WRAP_CONTENT)
@@ -1146,15 +1166,15 @@ class DetailActivity : WatchDisplayActivity() {
         fun isMeta(value: String): Boolean =
             value.contains("万") || value.contains("收藏") || value.contains("点赞") ||
                 value.contains("评分") || value.contains("播放") || value.contains("分")
-        val display = tags.filterNot(::isMeta).take(3).ifEmpty {
-            listOf(getString(R.string.chip_short))
-        }
+        val display = tags.filterNot(::isMeta).take(3)
+        binding.tagRow.isVisible = display.isNotEmpty()
         val padH = WatchUi.dp(this, 6f)
         val padV = WatchUi.dp(this, 2f)
         val gap = WatchUi.dp(this, 4f)
         display.forEachIndexed { index, label ->
             val chip = TextView(this).apply {
                 text = label
+                gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
@@ -1190,6 +1210,7 @@ class DetailActivity : WatchDisplayActivity() {
         }?.removeSuffix("热度")?.trim()
         val rating = detailRatingText.ifBlank { ratingFromTags.orEmpty() }
         val heat = detailHeatText.ifBlank { heatFromTags.orEmpty() }
+        binding.detailStats.isVisible = rating.isNotBlank() || heat.isNotBlank()
         if (rating.isNotBlank()) {
             binding.ratingText.visibility = View.VISIBLE
             binding.ratingText.text = getString(R.string.detail_rating, rating)
@@ -1505,18 +1526,12 @@ class DetailActivity : WatchDisplayActivity() {
 
     private suspend fun refreshFavoriteUi() {
         favorited = repo.isFavorite(seriesId)
-        binding.favoriteButton.setImageResource(
-            if (favorited) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
-        )
         val countLabel = ChaseUpdatePolicy.formatCollectCount(collectCount)
-        binding.favoriteAction.text = when {
-            compactDetail -> getString(if (favorited) R.string.favorite_added else R.string.favorite)
-            countLabel.isNotEmpty() && favorited ->
-                getString(R.string.favorite_added_with_count, countLabel)
-            countLabel.isNotEmpty() -> getString(R.string.favorite_with_count, countLabel)
-            favorited -> getString(R.string.favorite_added)
-            else -> getString(R.string.favorite)
+        binding.favoriteAction.setText(if (favorited) R.string.favorite_added else R.string.favorite)
+        if (!WatchUi.useRoundLayout(this)) {
+            binding.favoriteAction.setIconResource(if (favorited) R.drawable.ic_favorite else R.drawable.ic_watch_heart)
         }
+        binding.favoriteAction.setIconTintResource(if (favorited) R.color.accent else R.color.text_primary)
         binding.favoriteAction.setTextColor(
             ContextCompat.getColor(
                 this,
@@ -1524,9 +1539,8 @@ class DetailActivity : WatchDisplayActivity() {
             ),
         )
         binding.favoriteAction.contentDescription = binding.favoriteAction.text
-        binding.detailFavoriteCount.visibility =
-            if (compactDetail && countLabel.isNotEmpty()) View.VISIBLE else View.GONE
-        if (compactDetail && countLabel.isNotEmpty()) {
+        binding.detailFavoriteCount.isVisible = countLabel.isNotEmpty()
+        if (countLabel.isNotEmpty()) {
             binding.detailFavoriteCount.text = getString(R.string.favorite_with_count, countLabel)
         }
     }
@@ -1610,11 +1624,10 @@ class DetailActivity : WatchDisplayActivity() {
     }
 
     companion object {
-        private const val SYNOPSIS_COLLAPSED_LINES = 3
+        private const val SYNOPSIS_COLLAPSED_LINES = 2
         private const val LARGE_BATCH_CONFIRM_THRESHOLD = 30
         private const val COVER_PREVIEW_MAX_WIDTH_DP = 280f
         private const val COVER_PREVIEW_ASPECT_RATIO = 4f / 3f
-        private const val COVER_PREVIEW_MAX_HEIGHT_FRACTION = 0.7f
 
         const val EXTRA_SERIES_ID = "series_id"
         const val EXTRA_SERIES_TITLE = "series_title"

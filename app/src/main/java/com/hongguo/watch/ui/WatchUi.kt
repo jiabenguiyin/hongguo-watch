@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Point
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.util.TypedValue
+import android.view.Display
 import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +24,8 @@ import kotlin.math.roundToInt
 
 /** 手表小屏度量与沉浸式辅助（含纯圆盘屏）。 */
 object WatchUi {
+    data class HomeNavigation(val bar: View, val minimumWidthPx: Int)
+
     fun widthDp(context: Context): Int {
         val metrics = context.resources.displayMetrics
         return (metrics.widthPixels / metrics.density).roundToInt()
@@ -78,7 +82,9 @@ object WatchUi {
         return WatchDisplayGeometry.preferredInsets(
             widthPx = metrics.widthPixels,
             heightPx = metrics.heightPixels,
-            platformDensity = context.applicationContext.resources.displayMetrics.density,
+            platformDensity = if (settings.scaleMode == WatchDisplaySettings.ScaleMode.AUTO ||
+                context is DisplaySettingsActivity
+            ) metrics.density else context.applicationContext.resources.displayMetrics.density,
             layoutDensity = metrics.density,
             round = settings.useRoundLayout(isRoundScreen(context)),
             compact = needsCornerSafeInset(context),
@@ -187,6 +193,7 @@ object WatchUi {
         topChrome: View? = null,
         bottomChrome: View? = null,
         bottomChromeContentPadding: Boolean = false,
+        roundHomeNavigation: HomeNavigation? = null,
     ) {
         fun apply(insets: WindowInsetsCompat?) {
             val context = view.context
@@ -208,10 +215,27 @@ object WatchUi {
                 val fallback = WatchDisplayGeometry.fallbackCornerRadius(
                     size.x, size.y, round, compact,
                 )
+                val fitNavigation = round && roundHomeNavigation != null &&
+                    settings.verticalPercent < 0 && settings.horizontalPercent < 0
+                if (roundHomeNavigation != null && fitNavigation) {
+                    val safe = WatchPresentation.roundNavInset(
+                        shortEdge, roundHomeNavigation.minimumWidthPx, preferred.vertical,
+                    )
+                    top = max(safe, system.top)
+                    bottom = max(safe, system.bottom)
+                }
                 if (topChrome != null) {
                     val reported = roundedCornerRadius(insets, RoundedCorner.POSITION_TOP_LEFT, RoundedCorner.POSITION_TOP_RIGHT)
                     val radius = if (round || reported == 0) fallback else reported
-                    top = applyBarInsets(topChrome, top, left, right, shortEdge, radius, settings)
+                    top = applyBarInsets(
+                        topChrome, top, left, right, shortEdge, radius, settings, fitNavigation = fitNavigation,
+                    )
+                    if (round && roundHomeNavigation != null) {
+                        applyBarInsets(
+                            roundHomeNavigation.bar, top, left, right, shortEdge, radius, settings,
+                            fitNavigation = fitNavigation,
+                        )
+                    }
                 }
                 if (bottomChrome != null) {
                     val reported = roundedCornerRadius(insets, RoundedCorner.POSITION_BOTTOM_LEFT, RoundedCorner.POSITION_BOTTOM_RIGHT)
@@ -225,6 +249,7 @@ object WatchUi {
                         radius,
                         settings,
                         useContentPadding = bottomChromeContentPadding,
+                        fitNavigation = fitNavigation,
                     )
                 }
             }
@@ -238,14 +263,24 @@ object WatchUi {
         ViewCompat.requestApplyInsets(view)
     }
 
-    private fun windowSize(context: Context): Point {
-        val windows = context.getSystemService(WindowManager::class.java)
-        if (Build.VERSION.SDK_INT >= 30) {
-            val bounds = windows.currentWindowMetrics.bounds
-            return Point(bounds.width(), bounds.height())
+    /** 已进入页面时可取当前窗口；attachBaseContext 期间只能使用已初始化的应用环境。 */
+    internal fun windowSize(context: Context): Point {
+        if (Build.VERSION.SDK_INT >= 30 && context is Activity) {
+            val bounds = context.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
+            if (!bounds.isEmpty) return Point(bounds.width(), bounds.height())
         }
-        @Suppress("DEPRECATION")
-        return Point().also { windows.defaultDisplay.getRealSize(it) }
+        val size = Point()
+        try {
+            // 使用 Application 的 DisplayManager，旧系统的 Activity 此时尚未绑定 baseContext。
+            @Suppress("DEPRECATION")
+            context.applicationContext?.getSystemService(DisplayManager::class.java)
+                ?.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(size)
+        } catch (_: RuntimeException) {
+            // 个别系统启动时还没有默认显示器，仍可用资源尺寸完成布局。
+        }
+        if (size.x > 0 && size.y > 0) return size
+        val metrics = context.resources.displayMetrics
+        return Point(metrics.widthPixels, metrics.heightPixels)
     }
 
     private fun roundedCornerRadius(insets: WindowInsetsCompat?, first: Int, second: Int): Int {
@@ -263,8 +298,11 @@ object WatchUi {
         radius: Int,
         settings: WatchDisplaySettings,
         useContentPadding: Boolean = false,
+        fitNavigation: Boolean = false,
     ): Int {
-        val safeVertical = WatchDisplayGeometry.barVerticalInset(vertical, shortEdge, radius, settings.verticalPercent < 0)
+        val safeVertical = WatchDisplayGeometry.barVerticalInset(
+            vertical, shortEdge, radius, settings.verticalPercent < 0 && !fitNavigation,
+        )
         val params = bar.layoutParams as? ViewGroup.MarginLayoutParams ?: return safeVertical
         val arcInset = WatchDisplayGeometry.cornerSideInset(radius, safeVertical)
         val side = if (settings.horizontalPercent < 0 && arcInset > 0) arcInset + dp(bar.context, 2f) else 0

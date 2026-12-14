@@ -1,0 +1,39 @@
+package com.hongguo.watch.ui
+
+import java.util.Locale
+
+/** 续播卡展示本集时间；库里海报仍使用整剧进度。 */
+internal object WatchPresentation {
+    fun episodeTime(positionMs: Long): String {
+        val seconds = positionMs.coerceAtLeast(0) / 1_000L
+        return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
+    }
+
+    fun episodeProgress(positionMs: Long, durationMs: Long): Int? {
+        if (durationMs <= 0) return null
+        return (positionMs.coerceIn(0L, durationMs).toDouble() * 100 / durationMs).toInt()
+    }
+
+    fun showDockIcons(round: Boolean, tabWidth: Int, labelWidth: Float, requiredSpace: Int): Boolean =
+        !round && tabWidth >= labelWidth + requiredSpace
+
+    fun bannerHeight(viewport: Int, minimum: Int, normal: Int): Int =
+        if (viewport <= 0) normal else (viewport * 3 / 4).coerceIn(minimum, normal)
+
+    fun posterColumns(round: Boolean, widthDp: Int): Int =
+        if (round || widthDp < 190) 2 else 3
+
+    /** 圆盘首尾的短导航条可更靠外，但必须给四个页签留足可见弦长。 */
+    fun roundNavInset(diameter: Int, minWidth: Int, defaultInset: Int): Int {
+        val radius = diameter / 2
+        val half = (minWidth + 1) / 2
+        val required = WatchDisplayGeometry.cornerSideInset(radius, radius - half)
+        return maxOf(required, diameter * 9 / 100).coerceAtMost(defaultInset)
+    }
+
+    /** 圆盘上下保留安全边距，夹在导航栏之间的列表可用更宽的弦长。 */
+    fun middleExpansion(radius: Int, edgeDistance: Int, sideInset: Int, clearance: Int): Int {
+        val needed = WatchDisplayGeometry.cornerSideInset(radius, edgeDistance) + clearance
+        return (sideInset - needed).coerceIn(0, sideInset.coerceAtLeast(0) / 2)
+    }
+}

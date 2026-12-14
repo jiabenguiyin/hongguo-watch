@@ -89,13 +89,18 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 WindowInsetsControllerCompat(this, decorView).hide(WindowInsetsCompat.Type.systemBars())
             }
-            WatchUi.applySafePadding(root, topChrome = toolbar, bottomChrome = footer)
+            val listOnly = scroll.parent === root && footer.childCount == 0
+            WatchUi.applySafePadding(
+                root, topChrome = toolbar, bottomChrome = footer,
+                roundScrollBodies = if (listOnly) listOf(scroll) else emptyList(),
+            )
             currentChoice?.let { selected ->
                 scroll.post {
                     val bounds = Rect()
                     selected.getDrawingRect(bounds)
                     scroll.offsetDescendantRectToMyCoords(selected, bounds)
-                    if (bounds.bottom > scroll.height) scroll.scrollTo(0, bounds.centerY() - scroll.height / 2)
+                    val visible = scroll.height - scroll.paddingBottom
+                    if (bounds.bottom > visible) scroll.scrollTo(0, bounds.centerY() - visible / 2)
                 }
             }
         }
@@ -139,6 +144,7 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     }
 
     fun choices(labels: List<CharSequence>, checked: Int, allowPairs: Boolean, onSelect: (Int) -> Unit) {
+        scroll.useRoundScroll(root, cards = true)
         val paint = TextView(context).apply { textSize = 13f }.paint
         val longest = labels.maxOfOrNull { paint.measureText(it.toString()) } ?: 0f
         val available = context.resources.displayMetrics.widthPixels - 2 * WatchUi.edgeInsetPx(context)

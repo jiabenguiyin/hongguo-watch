@@ -22,10 +22,13 @@ internal class DiscussionPanel(
     private val preview: ViewDiscussionImageBinding,
 ) {
     private val context = ui.root.context
+    private val round = WatchUi.useRoundLayout(context)
+    private var totalCount = 0
     private var imageGeneration = 0
     private var candidates = emptyList<String>()
 
     init {
+        if (round) ui.root.setBackgroundResource(R.color.bg)
         WatchUi.fitButtonLabel(ui.threadTitle)
         WatchUi.fitButtonLabel(ui.threadCount)
         preview.root.setOnClickListener { closeImage() }
@@ -50,7 +53,7 @@ internal class DiscussionPanel(
         ui.threadEmpty.setText(emptyLabel)
         ui.threadEmpty.setCompoundDrawablesRelativeWithIntrinsicBounds(0, R.drawable.ic_comment, 0, 0)
         ui.threadRetry.setOnClickListener { retry() }
-        ui.threadList.layoutManager = LinearLayoutManager(context)
+        ui.threadList.layoutManager = watchListLayout(ui.root) { adapter.estimatedRows(totalCount) }
         ui.threadList.adapter = adapter
         ui.threadList.itemAnimator = null
         ui.threadList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -64,29 +67,48 @@ internal class DiscussionPanel(
 
     fun fit() {
         val window = WatchUi.windowSize(context)
-        val round = WatchUi.useRoundLayout(context)
         val inset = WatchUi.preferredInsets(context)
-        val side = if (round) maxOf(inset.horizontal, dp(8)) else dp(6)
-        val bottom = if (round) 0 else maxOf(dp(6), inset.vertical)
-        val height = if (round) {
-            window.y - 2 * maxOf(inset.vertical, dp(10))
+        val lp = ui.root.layoutParams as FrameLayout.LayoutParams
+        if (round) {
+            val preferences = WatchDisplaySettings.load(context)
+            val safe = RoundListMotion.discussionInsets(
+                minOf(window.x, window.y), inset, context.resources.displayMetrics.density,
+                automaticSides = preferences.horizontalPercent == WatchDisplaySettings.AUTO_MARGIN,
+                automaticEnds = preferences.verticalPercent == WatchDisplaySettings.AUTO_MARGIN,
+            )
+            // 背景和滚动视口铺满表盘。标题、卡片分别避让圆弧，不在底部截断列表。
+            if (lp.height != FrameLayout.LayoutParams.MATCH_PARENT) {
+                lp.height = FrameLayout.LayoutParams.MATCH_PARENT
+                lp.setMargins(0, 0, 0, 0)
+                ui.root.layoutParams = lp
+            }
+            ui.root.setPadding(0, safe.top, 0, 0)
+            ui.threadHeader.setPadding(safe.heading, 0, safe.heading, 0)
+            ui.threadList.setPadding(safe.card, 0, safe.card, safe.end)
+            for (label in listOf(ui.threadRetry, ui.threadEmpty)) {
+                label.updateLayoutParams<FrameLayout.LayoutParams> {
+                    leftMargin = safe.card
+                    rightMargin = safe.card
+                }
+            }
         } else {
+            val side = dp(6)
+            val bottom = maxOf(side, inset.vertical)
             val listHeight = CommentUiFormat.sheetListHeightPx(
                 window.y,
                 context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
                 context.resources.displayMetrics.density,
             )
-            minOf(listHeight + dp(40), window.y - bottom - dp(12))
-        }.coerceAtLeast(1)
-        val lp = ui.root.layoutParams as FrameLayout.LayoutParams
-        val gravity = if (round) Gravity.CENTER else Gravity.BOTTOM
-        if (lp.leftMargin != side || lp.bottomMargin != bottom || lp.height != height || lp.gravity != gravity) {
-            lp.gravity = gravity
-            lp.setMargins(side, 0, side, bottom)
-            lp.height = height
-            ui.root.layoutParams = lp
+            val height = minOf(listHeight + dp(40), window.y - bottom - dp(12)).coerceAtLeast(1)
+            if (lp.leftMargin != side || lp.bottomMargin != bottom || lp.height != height) {
+                lp.gravity = Gravity.BOTTOM
+                lp.setMargins(side, 0, side, bottom)
+                lp.height = height
+                ui.root.layoutParams = lp
+            }
         }
-        preview.photoRetry.maxWidth = (window.x - 2 * side).coerceAtLeast(1)
+        val previewSide = if (round) maxOf(inset.horizontal, dp(8)) else dp(6)
+        preview.photoRetry.maxWidth = (window.x - 2 * previewSide).coerceAtLeast(1)
         preview.photoClose.updateLayoutParams<FrameLayout.LayoutParams> {
             topMargin = maxOf(inset.top, dp(7))
             marginEnd = maxOf(inset.horizontal, dp(7))
@@ -94,6 +116,7 @@ internal class DiscussionPanel(
     }
 
     fun title(label: Int, total: Long) {
+        totalCount = total.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
         ui.threadTitle.setText(label)
         ui.threadCount.text = CommentUiFormat.formatCount(total)
         ui.threadCount.isVisible = ui.threadCount.text.isNotBlank()

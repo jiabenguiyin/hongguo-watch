@@ -233,7 +233,7 @@ class MainActivity : WatchDisplayActivity() {
             onSelectionToggleSeries = { group -> toggleLibrarySelection(group.seriesId) },
             onSelectionToggleEpisode = { entry -> toggleLibrarySelection(entry.episodeId) },
         )
-        binding.seriesList.layoutManager = LinearLayoutManager(this)
+        binding.seriesList.layoutManager = watchListLayout(binding.mainRoot)
         binding.seriesList.adapter = adapter
         binding.seriesList.itemAnimator = null
         libraryRowSwipe = SwipeRevealTouchListener(binding.seriesList)
@@ -2134,7 +2134,7 @@ class MainActivity : WatchDisplayActivity() {
                 spanSizeLookup = libraryPosterSpanLookup
             }
         } else if (current !is LinearLayoutManager || current is GridLayoutManager) {
-            binding.seriesList.layoutManager = LinearLayoutManager(this)
+            binding.seriesList.layoutManager = watchListLayout(binding.mainRoot)
         }
     }
 

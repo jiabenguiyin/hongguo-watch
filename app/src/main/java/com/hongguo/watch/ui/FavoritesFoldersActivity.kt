@@ -79,7 +79,8 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         WatchToolbarClock(this, binding.toolbarClock)
         if (WatchUi.useRoundLayout(this) || WatchUi.availableWidthDp(this) < 212) binding.toolbarClock.visibility = View.GONE
 
-        binding.folderList.layoutManager = LinearLayoutManager(this)
+        binding.folderList.layoutManager = watchListLayout(binding.root)
+        if (WatchUi.useRoundLayout(this)) binding.folderList.itemAnimator = null
         binding.folderList.adapter = folderAdapter
         binding.backButton.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         binding.swipeRefresh.setColorSchemeResources(R.color.accent)
@@ -572,7 +573,7 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
     private fun applyListLayout() {
         val current = binding.folderList.layoutManager
         if (current !is LinearLayoutManager || current is GridLayoutManager) {
-            binding.folderList.layoutManager = LinearLayoutManager(this)
+            binding.folderList.layoutManager = watchListLayout(binding.root)
         }
     }
 

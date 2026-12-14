@@ -26,8 +26,12 @@ class TimeLockActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityTimeLockBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.timeLockScroll.useRoundScroll(binding.root, cards = true)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.timeLockRoot, topChrome = binding.timeLockToolbar)
+        WatchUi.applySafePadding(
+            binding.timeLockRoot, topChrome = binding.timeLockToolbar,
+            roundScrollBodies = listOf(binding.timeLockScroll),
+        )
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
 
         binding.toolbarClock.isVisible = !WatchUi.useRoundLayout(this)
@@ -60,7 +64,10 @@ class TimeLockActivity : WatchDisplayActivity() {
         super.onResume()
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.timeLockRoot, topChrome = binding.timeLockToolbar)
+        WatchUi.applySafePadding(
+            binding.timeLockRoot, topChrome = binding.timeLockToolbar,
+            roundScrollBodies = listOf(binding.timeLockScroll),
+        )
         refreshUi()
     }
 

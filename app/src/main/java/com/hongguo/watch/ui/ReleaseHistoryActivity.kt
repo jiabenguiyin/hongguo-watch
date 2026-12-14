@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
@@ -41,12 +40,16 @@ class ReleaseHistoryActivity : WatchDisplayActivity() {
         binding = ActivityReleaseHistoryBinding.inflate(layoutInflater)
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.releaseHistoryRoot, topChrome = binding.releaseHistoryToolbar)
+        WatchUi.applySafePadding(
+            binding.releaseHistoryRoot, topChrome = binding.releaseHistoryToolbar,
+            roundScrollBodies = listOf(binding.releaseHistoryList),
+        )
         WatchToolbarClock(this, binding.toolbarClock)
         if (WatchUi.useRoundLayout(this)) binding.toolbarClock.visibility = View.GONE
 
         binding.backButton.setOnClickListener { finish() }
-        binding.releaseHistoryList.layoutManager = LinearLayoutManager(this)
+        binding.releaseHistoryList.layoutManager = watchListLayout(binding.root)
+        if (WatchUi.useRoundLayout(this)) binding.releaseHistoryList.itemAnimator = null
         binding.releaseHistoryList.adapter = adapter
         binding.releaseHistoryEmpty.setOnClickListener { loadReleases() }
         loadReleases()
@@ -61,7 +64,10 @@ class ReleaseHistoryActivity : WatchDisplayActivity() {
         super.onResume()
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.releaseHistoryRoot, topChrome = binding.releaseHistoryToolbar)
+        WatchUi.applySafePadding(
+            binding.releaseHistoryRoot, topChrome = binding.releaseHistoryToolbar,
+            roundScrollBodies = listOf(binding.releaseHistoryList),
+        )
     }
 
     private fun loadReleases() {

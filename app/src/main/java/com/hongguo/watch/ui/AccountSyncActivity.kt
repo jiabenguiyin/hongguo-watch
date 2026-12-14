@@ -14,7 +14,6 @@ import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.LinearLayoutManager
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.db.FavoriteEntity
@@ -62,7 +61,9 @@ class AccountSyncActivity : WatchDisplayActivity() {
         }
         binding.accountScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLoginBrand() }
 
-        binding.cloudLibraryList.layoutManager = LinearLayoutManager(this)
+        binding.accountScroll.useRoundScroll(binding.root)
+        binding.cloudLibraryList.layoutManager = watchListLayout(binding.root)
+        if (WatchUi.useRoundLayout(this)) binding.cloudLibraryList.itemAnimator = null
         binding.cloudLibraryList.adapter = cloudAdapter
         onBackPressedDispatcher.addCallback(this) { navigateBack() }
         binding.backButton.setOnClickListener { navigateBack() }

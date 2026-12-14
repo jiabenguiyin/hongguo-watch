@@ -208,6 +208,7 @@ object WatchUi {
         bottomChrome: View? = null,
         bottomChromeContentPadding: Boolean = false,
         roundHomeNavigation: HomeNavigation? = null,
+        roundScrollBodies: List<ViewGroup> = emptyList(),
     ) {
         fun apply(insets: WindowInsetsCompat?) {
             val context = view.context
@@ -266,6 +267,14 @@ object WatchUi {
                         fitNavigation = fitNavigation,
                     )
                 }
+            }
+            // 圆屏列表滚到真实屏幕下沿，只有滚到末尾时才需要完整的安全距离。
+            if (roundScrollBodies.isNotEmpty() && useRoundLayout(context)) {
+                for (body in roundScrollBodies) {
+                    body.clipToPadding = false
+                    body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, bottom)
+                }
+                bottom = 0
             }
             view.setPadding(left, top, right, bottom)
         }

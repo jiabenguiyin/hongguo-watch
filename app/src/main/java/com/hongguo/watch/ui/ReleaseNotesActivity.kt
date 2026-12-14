@@ -25,6 +25,7 @@ class ReleaseNotesActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityReleaseNotesBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.releaseNotesScroll.useRoundScroll(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.releaseNotesRoot, topChrome = binding.releaseNotesToolbar)
         WatchToolbarClock(this, binding.toolbarClock)

@@ -54,6 +54,7 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityUpdateMirrorsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.mirrorScroll.useRoundScroll(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.mirrorRoot, topChrome = binding.mirrorToolbar)
         target = readTarget()

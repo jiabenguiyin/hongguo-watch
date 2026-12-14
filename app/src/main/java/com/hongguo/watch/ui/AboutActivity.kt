@@ -18,8 +18,12 @@ class AboutActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityAboutBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.aboutScroll.useRoundScroll(binding.root, cards = true)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.aboutRoot, topChrome = binding.aboutToolbar)
+        WatchUi.applySafePadding(
+            binding.aboutRoot, topChrome = binding.aboutToolbar,
+            roundScrollBodies = listOf(binding.aboutScroll),
+        )
         WatchToolbarClock(this, binding.toolbarClock)
         if (WatchUi.useRoundLayout(this)) binding.toolbarClock.visibility = android.view.View.GONE
 
@@ -46,6 +50,9 @@ class AboutActivity : WatchDisplayActivity() {
         super.onResume()
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.aboutRoot, topChrome = binding.aboutToolbar)
+        WatchUi.applySafePadding(
+            binding.aboutRoot, topChrome = binding.aboutToolbar,
+            roundScrollBodies = listOf(binding.aboutScroll),
+        )
     }
 }

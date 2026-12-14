@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.core.view.children
@@ -64,7 +65,10 @@ class SettingsActivity : WatchDisplayActivity() {
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.settingsRoot, topChrome = binding.settingsToolbar)
+        WatchUi.applySafePadding(
+            binding.settingsRoot, topChrome = binding.settingsToolbar,
+            roundScrollBodies = listOf(binding.settingsScroll, binding.danmakuSettingsScroll),
+        )
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
 
         onBackPressedDispatcher.addCallback(this) {
@@ -74,6 +78,9 @@ class SettingsActivity : WatchDisplayActivity() {
         binding.danmakuSettingsButton.setOnClickListener { displayDanmakuSettings(true) }
         binding.sectionPicker.setOnClickListener { showSettingsSections() }
         if (roundLayout) {
+            separateRoundRows()
+            binding.settingsScroll.useRoundScroll(binding.root, cards = true)
+            binding.danmakuSettingsScroll.useRoundScroll(binding.root)
             binding.wifiOnlySwitch.setText(R.string.watch_wifi_short)
             binding.screenOffHint.setText(R.string.watch_screen_off_short)
             fitRoundSwitches()
@@ -251,6 +258,25 @@ class SettingsActivity : WatchDisplayActivity() {
         outState.putBoolean(STATE_DANMAKU_SETTINGS, showingDanmakuSettings)
     }
 
+    /** 一组播放选项可能比表盘还高。圆屏只拆开外层分组，保留每项的说明和原控件。 */
+    private fun separateRoundRows() {
+        val column = binding.settingsScroll.getChildAt(0) as LinearLayout
+        val gap = WatchUi.dp(this, 4f)
+        for (i in column.childCount - 1 downTo 0) {
+            val group = column.getChildAt(i) as? LinearLayout ?: continue
+            if (group.showDividers != LinearLayout.SHOW_DIVIDER_MIDDLE) continue
+            column.removeViewAt(i)
+            for (j in group.childCount - 1 downTo 0) {
+                val row = group.getChildAt(j)
+                group.removeViewAt(j)
+                (row.layoutParams as LinearLayout.LayoutParams).bottomMargin = gap
+                row.setBackgroundResource(R.drawable.bg_round_setting)
+                row.clipToOutline = true
+                column.addView(row, i)
+            }
+        }
+    }
+
     private fun fitRoundSwitches() = with(binding) {
         val switches = listOf(
             libraryLayoutListSwitch, wifiOnlySwitch, screenOffContinueSwitch, episodeWheelSwitch,
@@ -292,7 +318,10 @@ class SettingsActivity : WatchDisplayActivity() {
         super.onResume()
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.settingsRoot, topChrome = binding.settingsToolbar)
+        WatchUi.applySafePadding(
+            binding.settingsRoot, topChrome = binding.settingsToolbar,
+            roundScrollBodies = listOf(binding.settingsScroll, binding.danmakuSettingsScroll),
+        )
         val display = WatchDisplaySettings.load(this)
         binding.displaySettingsStatus.text = when (display.scaleMode) {
             WatchDisplaySettings.ScaleMode.SYSTEM -> getString(R.string.watch_scale_follow)

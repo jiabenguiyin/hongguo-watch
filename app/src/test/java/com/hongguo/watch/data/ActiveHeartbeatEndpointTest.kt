@@ -9,17 +9,25 @@ class ActiveHeartbeatEndpointTest {
     @Test
     fun resolvesOriginWithCustomPortAndIdempotentPath() {
         assertEquals(
-            "http://121.4.26.60:18769/terminal/heartbeat",
-            ActiveHeartbeatEndpoint.resolve("http://121.4.26.60:18769"),
+            "https://121.4.26.60:18768/terminal/heartbeat",
+            ActiveHeartbeatEndpoint.resolve("https://121.4.26.60:18768"),
         )
         assertEquals(
-            "http://121.4.26.60:18769/terminal/heartbeat",
-            ActiveHeartbeatEndpoint.resolve("http://121.4.26.60:18769/"),
+            "https://stats.example.com/custom/terminal/heartbeat",
+            ActiveHeartbeatEndpoint.resolve("https://stats.example.com/custom/"),
         )
         assertEquals(
             "https://stats.example.com:8443/terminal/heartbeat",
             ActiveHeartbeatEndpoint.resolve("https://stats.example.com:8443/terminal/heartbeat"),
         )
+    }
+
+    @Test
+    fun neverSendsIdentityOverPlaintextOrToMalformedEndpoints() {
+        for (url in listOf("http://121.4.26.60:18766", "http://example.com", "://",
+            "https://", "https://user@example.com", "https://example.org/?query=1", "https://example.org/#fragment")) {
+            assertNull(url, ActiveHeartbeatEndpoint.resolve(url))
+        }
     }
 
     @Test

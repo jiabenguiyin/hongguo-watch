@@ -12,7 +12,7 @@ android {
         applicationId = "com.hongguo.watch"
         minSdk = 24
         targetSdk = 34
-        versionCode = 70
+        versionCode = 71
         versionName = "0.7.3"
         resourceConfigurations += listOf("zh", "en")
         // 自建诊断服务 base（可含非标准端口）。默认生产：http://121.4.26.60:18766
@@ -22,9 +22,13 @@ android {
             .replace("\"", "\\\"")
         buildConfigField("String", "DIAG_UPLOAD_URL", "\"$diagUrl\"")
         // 0.7.1+ 匿名活跃心跳（仅在线人数 / DAU / MAU，不含账号与观影记录；空字符串可关闭）。
-        val analyticsUrl = (System.getenv("HG_ANALYTICS_URL") ?: "http://121.4.26.60:18766")
+        val analyticsUrl = (System.getenv("HG_ANALYTICS_URL") ?: "https://121.4.26.60:18768")
+            .trim()
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
+        require(analyticsUrl.isEmpty() || analyticsUrl.startsWith("https://", ignoreCase = true)) {
+            "HG_ANALYTICS_URL must be HTTPS or empty"
+        }
         buildConfigField("String", "ANALYTICS_URL", "\"$analyticsUrl\"")
         val syncUrl = providers.gradleProperty("hongguoSyncUrl")
             .orElse(providers.environmentVariable("HG_SYNC_URL")).orElse("").get()
@@ -115,8 +119,7 @@ android {
             )
         }
         debug {
-            // CI / GitHub Releases 发的是 assembleDebug；对 debug 也开 R8+资源收缩，
-            // 与 release 同规则，避免侧载包比 release 大一截。
+            versionNameSuffix = "-dev"
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
@@ -168,7 +171,16 @@ android {
     // 发行命名见 scripts/package-named-apks.sh → hongguo-watch-<ver>-universal.apk
 }
 
+// Keep the current preview on code 70 and reserve the next code for the stable APK.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        val stableCode = checkNotNull(android.defaultConfig.versionCode)
+        variant.outputs.forEach { it.versionCode.set(stableCode - 1) }
+    }
+}
+
 dependencies {
+    implementation("androidx.startup:startup-runtime:1.1.1")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.2")

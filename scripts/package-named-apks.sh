@@ -4,7 +4,7 @@
 #
 # 用法：
 #   ./scripts/package-named-apks.sh [debug|release] [输出目录]
-# 默认：debug → dist/
+# 默认打测试包，发行包显式指定 release。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,19 +19,26 @@ case "$VARIANT" in
     ;;
 esac
 
-VERSION="$(
-  awk -F'"' '/versionName[[:space:]]*=/ { print $2; exit }' "$ROOT/app/build.gradle.kts"
-)"
-if [[ -z "$VERSION" ]]; then
-  echo "failed to read versionName from app/build.gradle.kts" >&2
-  exit 1
-fi
-
 SRC_DIR="$ROOT/app/build/outputs/apk/$VARIANT"
 if [[ ! -d "$SRC_DIR" ]]; then
   echo "missing APK outputs: $SRC_DIR (run ./gradlew :app:assembleDebug or :app:assembleRelease first)" >&2
   exit 1
 fi
+
+# Gradle 已解析构建类型后缀，直接使用实际 APK 的版本名。
+if command -v python >/dev/null; then PYTHON=python; else PYTHON=python3; fi
+VERSION="$("$PYTHON" - "$SRC_DIR/output-metadata.json" "$VARIANT" <<'PY'
+import json, re, sys
+with open(sys.argv[1], encoding="utf-8") as src:
+    meta = json.load(src)
+element, = meta["elements"]
+version = element["versionName"]
+if meta["variantName"] != sys.argv[2] or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+(?:-dev)?", version):
+    raise SystemExit("Unexpected APK metadata")
+print(version)
+PY
+)"
+VERSION="${VERSION%$'\r'}"
 
 # 无 ABI split 时为 app-<variant>.apk；兼容旧的 app-universal-<variant>.apk。
 SRC=""

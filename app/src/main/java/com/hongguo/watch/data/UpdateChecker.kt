@@ -78,6 +78,7 @@ object UpdateChecker {
             val body = response.body?.string().orEmpty()
             if (body.isBlank()) throw IllegalStateException("检查更新返回空响应")
             val root = JSONObject(body)
+            check(!root.optBoolean("draft") && !root.optBoolean("prerelease")) { "未找到正式发行版本" }
             val tag = root.optString("tag_name").trim()
             if (tag.isBlank()) throw IllegalStateException("未找到发行版本")
             val versionName = normalizeVersionName(tag)
@@ -238,7 +239,7 @@ object UpdateChecker {
 
     /**
      * 先比 versionName（semver 数字段），无法解析时退回字符串；
-     * 若远程名等于本地名则视为非更新（避免同版本误报）。
+     * 相同主版本允许开发包升级到正式包。已装正式包时不重复提示。
      */
     fun isNewer(remoteName: String, localName: String, localCode: Int): Boolean {
         val remote = parseVersionParts(remoteName)
@@ -246,8 +247,9 @@ object UpdateChecker {
         if (remote != null && local != null) {
             val cmp = compareParts(remote, local)
             if (cmp != 0) return cmp > 0
-            // 同名：不提示（本仓 release 不单独带 versionCode）
-            return false
+            val preview = normalizeVersionName(localName).substringBefore('+')
+            val stable = normalizeVersionName(remoteName).substringBefore('+')
+            return preview.endsWith("-dev", ignoreCase = true) && '-' !in stable
         }
         if (remoteName == localName) return false
         // 无法解析时保守：仅当远程名不同且本地 code 偏低时提示打开页面

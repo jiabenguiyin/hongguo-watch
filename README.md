@@ -77,7 +77,7 @@ Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Andr
 
 有声无画、卡顿、封面异常？先查看 [常见问题](docs/install.md#常见问题)，再按 [兼容性测试指南](docs/compatibility.md) 提交设备与播放信息。项目交流群：QQ群 1130845653。
 
-诊断日志保存在本机，点「我的 → 设置 → 上传诊断日志」并确认后才会发送。应用仅在前台自动发送活跃统计心跳。为减少重装后的重复计数，0.7.3 开发版还会在本机生成并发送应用专用摘要，不发送原始 Android ID。详见 [诊断与隐私](docs/compatibility.md#诊断与隐私)。
+诊断日志保存在本机，点「我的 → 设置 → 上传诊断日志」并确认后才会发送。应用仅在前台自动发送活跃统计心跳。为减少重装后的重复计数，0.7.3 开发版在本机生成应用专用摘要，通过 HTTPS 发送，不发送原始 Android ID。详见 [诊断与隐私](docs/compatibility.md#诊断与隐私)。
 
 ## 开发
 
@@ -92,6 +92,8 @@ cd hongguo-watch
 ```
 
 环境：JDK 17、Android SDK 34、Gradle 8.7（Wrapper）。Windows 使用 `gradlew.bat`。
+
+0.7.3 起，Debug 包的版本名带 `-dev`，同版本正式包可触发升级提示。早期已显示为 0.7.3 的测试包需要手动覆盖安装一次。发行包使用 `:app:assembleRelease` 构建。
 
 [参与开发](CONTRIBUTING.md) · [签名与发布](signing/README.md) · [CI 构建记录](https://github.com/jiabenguiyin/hongguo-watch/actions)
 

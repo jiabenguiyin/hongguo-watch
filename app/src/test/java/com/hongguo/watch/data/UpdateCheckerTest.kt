@@ -27,6 +27,16 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun stableReleaseReplacesMatchingPreviewOnce() {
+        assertTrue(UpdateChecker.isNewer("v0.7.3", "0.7.3-dev", 70))
+        assertFalse(UpdateChecker.isNewer("0.7.3", "0.7.3", 71))
+        assertFalse(UpdateChecker.isNewer("v0.7.3-dev", "0.7.3", 71))
+        assertFalse(UpdateChecker.isNewer("0.7.3-dev", "0.7.3-dev", 70))
+        assertFalse(UpdateChecker.isNewer("0.7.2", "0.7.3-dev", 70))
+        assertTrue(UpdateChecker.isNewer("0.7.4", "0.7.3-dev", 70))
+    }
+
+    @Test
     fun pickApkPrefersUniversalOverDeviceAbi() {
         val assets = listOf(
             apk("hongguo-watch-0.4.4-armeabi-v7a.apk", "https://example/v7a.apk", 11),

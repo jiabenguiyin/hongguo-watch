@@ -14,8 +14,8 @@
 Android 7.0+ · versionCode N · 可使用同签名的旧版本覆盖安装
 ```
 
-说明：构建用 `./gradlew :app:assembleDebug`（仓库 `signing/debug.keystore`），再跑
-`./scripts/package-named-apks.sh debug dist` 得到发行文件名。只发布 universal
+正式包使用 `./gradlew :app:assembleRelease` 构建，核对签名后运行
+`./scripts/package-named-apks.sh release dist` 得到发行文件名。只发布 universal
 （内含 `armeabi-v7a` + `arm64-v8a`），不再附带单独 arm32/arm64 分包。
 通用包**不解决** Android 版本过低、未开「未知来源」、下载损坏、无线调试安装等问题。
 参考历史 Release：`v0.5.1`。

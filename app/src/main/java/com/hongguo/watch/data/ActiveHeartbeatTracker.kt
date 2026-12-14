@@ -21,7 +21,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -42,8 +41,8 @@ internal class ActiveHeartbeatTracker(
     private val app: Application,
     private val scope: CoroutineScope,
     private val enabled: Flow<Boolean>,
-    private val endpointUrl: String? = ActiveHeartbeatEndpoint.resolve(BuildConfig.ANALYTICS_URL),
 ) : Application.ActivityLifecycleCallbacks {
+    private val endpointUrl = ActiveHeartbeatEndpoint.resolve(BuildConfig.ANALYTICS_URL)
     // Resolve on the first enabled foreground send, never persist the raw value or the digest.
     private val deviceId: String? by lazy {
         AnalyticsDeviceId.derive(app.packageName) {
@@ -129,7 +128,7 @@ internal class ActiveHeartbeatTracker(
             .apply { deviceId?.let { put("analytics_device_id", it) } }
             .toString()
         val request = Request.Builder()
-            .url(url.toHttpUrlOrNull() ?: return false)
+            .url(url)
             .header("User-Agent", "HongguoWatch/${BuildConfig.VERSION_NAME}")
             .header("Accept", "application/json")
             .post(payload.toRequestBody(JSON_MEDIA))

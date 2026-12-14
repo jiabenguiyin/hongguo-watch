@@ -10,6 +10,7 @@ import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.model.SeriesDetail
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
+import com.hongguo.watch.player.ByteVc2Native
 import com.hongguo.watch.player.PlayerDiagLog
 import android.os.Process
 import com.hongguo.watch.upstream.DanmakuIdentityException
@@ -1106,12 +1107,14 @@ class AppSourceClient(
                 avcOnly = avcOnly,
                 excludeKeys = excludeKeys,
                 allowByteVc2 = allowByteVc2,
+                translatedByteVc2 = allowByteVc2 && ByteVc2Native.isTranslated(),
                 onAttempt = { attempt ->
                     PlayerDiagLog.i(
                         "playback attempt round=$round preference=${preference.name} route=${attempt.route} " +
                             "result=${attempt.outcome} ms=${attempt.elapsedMs} leftMs=${attempt.remainingMs ?: "-"} " +
                             "code=${attempt.code ?: "-"}" +
-                            (attempt.modelIssue?.let { " modelIssue=${it.name}" } ?: ""),
+                            (attempt.modelIssue?.let { " modelIssue=${it.name}" } ?: "") +
+                            (attempt.drops?.let { " ${it.summary()} bvc2Enabled=$allowByteVc2" } ?: ""),
                     )
                 },
                 onRoute = { route ->

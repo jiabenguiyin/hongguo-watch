@@ -10,6 +10,23 @@ import java.util.Base64
 
 class PlaybackModelsTest {
     @Test
+    fun diagnosticsSummarizeOnlyRejectedEntriesByFixedReason() {
+        val parsed = PlaybackModels.parseLadder(JSONObject(
+            """{"video_list":[
+                {"codec_type":"bytevc2","quality_desc":"480p","main_url":"https://example.org/media"},
+                {"codec_type":"h264","encrypt_info":{"encrypt":true}},
+                {"codec_type":"h265","video_meta":{"definition":"720p"}}
+            ]}""",
+        ))
+        val drops = requireNotNull(RenditionDrops.from(parsed.diag))
+        assertEquals(RenditionDrops(3, 1, 1, 1), drops)
+        assertEquals(false, drops.onlyByteVc2)
+        assertEquals("dropped=3 bvc2=1 noUrl=1 noKey=1 other=0", drops.summary())
+        assertEquals(null, RenditionDrops.from(emptyList()))
+        assertEquals(null, RenditionDrops.from(parsed.diag + parsed.diag.first().copy(accepted = true)))
+    }
+
+    @Test
     fun retainsSameRenditionMirrorsWithoutAddingQualityChoices() {
         val ladder = PlaybackModels.renditions(
             JSONObject(

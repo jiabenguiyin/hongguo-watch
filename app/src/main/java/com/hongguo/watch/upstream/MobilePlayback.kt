@@ -36,6 +36,7 @@ internal data class PlaybackRouteAttempt(
     val remainingMs: Long?,
     val code: Int? = null,
     val modelIssue: PlaybackSourceException.ModelIssue? = null,
+    val drops: RenditionDrops? = null,
 )
 
 /**
@@ -143,6 +144,7 @@ internal object MobilePlayback {
         avcOnly: Boolean = false,
         excludeKeys: Set<String> = emptySet(),
         allowByteVc2: Boolean = false,
+        translatedByteVc2: Boolean = false,
         onAttempt: (PlaybackRouteAttempt) -> Unit = {},
         onRoute: (String) -> Unit = {},
     ): StreamLadder {
@@ -174,6 +176,9 @@ internal object MobilePlayback {
         var overCapFallback: Pair<Route, StreamLadder>? = null
         /** 有 ≤cap 可播但未命中目标档：继续换源，保留目前最好的阶梯。 */
         var partialFallback: Pair<Route, StreamLadder>? = null
+        // 转译软解比直接解码开销高。只在普通编码均不可用时采用本集最低负载的可播档。
+        val deferByteVc2 = translatedByteVc2 && allowByteVc2 && !avcOnly && preferMaxQuality > 0
+        var translatedFallback: Pair<Route, StreamLadder>? = null
         /** 策略过滤后没有候选时保留原阶梯，让上层返回具体的无可播档错误。 */
         var policyFallback: Pair<Route, StreamLadder>? = null
         /** 各线路声明过的 definition（含 bytevc2 DROP），供面板「有档才显示」。 */
@@ -192,6 +197,7 @@ internal object MobilePlayback {
             start: Long,
             code: Int? = null,
             modelIssue: PlaybackSourceException.ModelIssue? = null,
+            drops: RenditionDrops? = null,
         ) {
             val finished = System.nanoTime()
             val remaining = RequestScope.remainingNanos(finished)
@@ -204,6 +210,7 @@ internal object MobilePlayback {
                         ?.let { TimeUnit.NANOSECONDS.toMillis(it.coerceAtLeast(0)) },
                     code,
                     modelIssue,
+                    drops,
                 ),
             )
         }
@@ -230,7 +237,7 @@ internal object MobilePlayback {
             val hasExactAvc = exact.any { it.isAvc }
             return exact.asSequence()
                 .filter {
-                    !preferAvcForTarget || it.isAvc ||
+                    !preferAvcForTarget || it.isAvc || (deferByteVc2 && it.isHevc) ||
                         (allowByteVc2 && !avcOnly && !hasExactAvc && CodecLabels.isByteVc2(it.codec))
                 }
                 .maxWithOrNull(
@@ -308,7 +315,7 @@ internal object MobilePlayback {
             val routeDeadline = start + budget
             val ticket = now + attempt++
             try {
-                val ladder = when (route) {
+                val source = when (route) {
                     Route.VIDEO_TAB ->
                         ladderOnVideoTab(
                             id, device, http, signer, ticket, routeDeadline, claimFollowup, cookies,
@@ -348,9 +355,28 @@ internal object MobilePlayback {
                             allowByteVc2 = allowByteVc2,
                         )
                 }
-                rememberOffered(ladder)
+                rememberOffered(source)
+                val ladder = if (deferByteVc2 && source.renditions.any { CodecLabels.isByteVc2(it.codec) }) {
+                    val (software, regular) = source.renditions.partition { CodecLabels.isByteVc2(it.codec) }
+                    val lightest = software.asSequence()
+                        .filter { it.quality in 1..preferMaxQuality && StreamFailover.key(it) !in excludeKeys }
+                        .minByOrNull { it.quality }
+                    if (lightest != null) {
+                        val previous = translatedFallback?.second?.renditions?.single()
+                        if (previous == null || lightest.quality < previous.quality) {
+                            translatedFallback = route to StreamLadder(listOf(lightest), source.diag)
+                        }
+                        if (regular.isEmpty()) {
+                            report(route, "deferred_bytevc2", start, 200)
+                            enableSecondaryFallback(route)
+                            continue
+                        }
+                    }
+                    // 同一线路有普通编码时，避免后续选流或切档重新选中转译软解。
+                    if (regular.isEmpty()) source else StreamLadder(regular, source.diag)
+                } else source
                 // 官方：need_all_video_definition 一次拿全档，客户端按 definition 切。
-                // 手表不支持 bytevc2：某源低清 DROP、只剩更高 rung → 换线路要目标档可播源。
+                // 当前设备不能解码某些低清档时，继续在后面的线路查找可用画质。
                 if (preferMaxQuality > 0) {
                     when {
                         preferredCandidate(ladder) != null -> {
@@ -397,7 +423,10 @@ internal object MobilePlayback {
                 }
             } catch (e: IOException) {
                 val sourceFailure = e as? PlaybackSourceException
-                report(route, outcome(e), start, sourceFailure?.upstreamCode, sourceFailure?.modelIssue)
+                report(
+                    route, outcome(e), start, sourceFailure?.upstreamCode,
+                    sourceFailure?.modelIssue, sourceFailure?.drops,
+                )
                 RequestScope.ensureActive()
                 val routeUnavailable = e is PlaybackSourceException && when (e.reason) {
                     PlaybackSourceException.Reason.NO_CONTENT,
@@ -415,6 +444,9 @@ internal object MobilePlayback {
         }
         // 优先回落「有 ≤cap 可播」的最好阶梯；再才是仅更高 rung（上层 soft/fragile 可拒绝）
         partialFallback?.let { (route, ladder) ->
+            return finish(route, ladder)
+        }
+        translatedFallback?.let { (route, ladder) ->
             return finish(route, ladder)
         }
         overCapFallback?.let { (route, ladder) ->
@@ -728,7 +760,9 @@ internal object MobilePlayback {
         val start = System.nanoTime()
         if (episodeId != null && routeDeadline - start >= TimeUnit.MILLISECONDS.toNanos(200)) {
             val end = minOf(routeDeadline, start + TimeUnit.MILLISECONDS.toNanos(850))
-            PlaybackModelFollowup.read(model, http, end, episodeId = episodeId, claimAttempt = claimFollowup)
+            PlaybackModelFollowup.read(
+                model, http, end, episodeId = episodeId, claimAttempt = claimFollowup, allowByteVc2 = allowByteVc2,
+            )
                 ?.let { return it }
         }
         throw PlaybackSourceException(
@@ -738,6 +772,7 @@ internal object MobilePlayback {
             } else {
                 PlaybackSourceException.ModelIssue.UNUSABLE_RENDITIONS
             },
+            drops = RenditionDrops.from(parsed.diag),
         )
     }
 

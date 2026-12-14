@@ -1,6 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.watch.upstream
 
+/** 全部档位被拒绝时只记录固定分类的数量，不记录媒体地址、原始响应或密钥。 */
+data class RenditionDrops(
+    val total: Int,
+    val unsupportedByteVc2: Int,
+    val noUrl: Int,
+    val noKey: Int,
+) {
+    val onlyByteVc2 get() = total > 0 && unsupportedByteVc2 == total
+
+    fun summary() = "dropped=$total bvc2=$unsupportedByteVc2 noUrl=$noUrl noKey=$noKey " +
+        "other=${total - unsupportedByteVc2 - noUrl - noKey}"
+
+    companion object {
+        fun from(rows: List<LadderEntryDiag>): RenditionDrops? {
+            if (rows.isEmpty() || rows.any { it.accepted }) return null
+            return RenditionDrops(
+                rows.size,
+                rows.count { it.filterReason == "unsupported_bytevc2" },
+                rows.count { it.filterReason == "no_playable_url" },
+                rows.count { it.filterReason == "encrypt_key_missing" },
+            )
+        }
+    }
+}
+
 /**
  * 上游 video_list 候选档位诊断行：保留原始字段，说明为何入选/被滤掉。
  * 用于证明「真没有 AVC」还是「有但被误解析/误分类」。
@@ -72,7 +97,9 @@ data class LadderParseResult(
             diag.isEmpty() -> "EMPTY_VIDEO_LIST"
             else -> "NO_AVC_NO_CLEAR_HEVC"
         }
-        return "ladder summary total=${diag.size} keep=${accepted.size} drop=$dropped " +
+        val filtered = diag.count { it.accepted } - accepted.size
+        val policy = if (filtered > 0) "policyFiltered=$filtered " else ""
+        return "ladder summary total=${diag.size} keep=${accepted.size} drop=$dropped " + policy +
             "avcKeep=$avcAccepted hevcKeep=$hevcAccepted rawAvcHints=$rawAvcHints " +
             "cap=${maxQuality}p preferAvc=$preferAvc avcOnly=$avcOnly verdict=$verdict"
     }

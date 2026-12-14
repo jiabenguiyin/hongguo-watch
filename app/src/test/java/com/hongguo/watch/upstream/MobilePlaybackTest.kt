@@ -1057,6 +1057,116 @@ class MobilePlaybackTest {
         assertTrue(outcomes.none { it.endsWith(":ok") })
     }
 
+    private fun translatedModel(codecs: List<Pair<Int, String>>): String {
+        val entries = codecs.joinToString(",") { (quality, codec) ->
+            """{"quality_desc":"${quality}p","codec_type":"$codec","main_url":"https://example.org/$quality-$codec"}"""
+        }
+        return """{"code":0,"data":{"123":{"video_model":{"video_list":[$entries]}}}}"""
+    }
+
+    private val softwareOnly = translatedModel(listOf(360, 480, 540, 720, 1080).map { it to "bytevc2" })
+
+    @Test
+    fun translatedArm64PrefersStandardCodecOnAnotherRoute() {
+        val attempts = mutableListOf<PlaybackRouteAttempt>()
+        val ladder = MobilePlayback.ladder(
+            "123", device, http(listOf(softwareOnly, softwareOnly, inCapHevcModel())),
+            passthroughSigner, 1000, preferMaxQuality = 480,
+            allowByteVc2 = true, translatedByteVc2 = true, onAttempt = { attempts += it },
+        )
+        assertEquals(listOf("deferred_bytevc2", "deferred_bytevc2", "ok"), attempts.map { it.outcome })
+        assertEquals("bytevc1", ladder.renditions.single().codec)
+        assertEquals(listOf(360, 480, 540, 720, 1080), ladder.offeredQualities().sorted())
+    }
+
+    @Test
+    fun translatedFallbackSurvivesEveryRouteOfferingOnlyByteVc2() {
+        for (cap in listOf(360, 480, 1080)) {
+            val attempts = mutableListOf<PlaybackRouteAttempt>()
+            val ladder = MobilePlayback.ladder(
+                "123", device, http(listOf(softwareOnly)), passthroughSigner, 1000,
+                preferMaxQuality = cap, allowByteVc2 = true, translatedByteVc2 = true,
+                onAttempt = { attempts += it },
+            )
+            assertEquals(7, attempts.size)
+            assertTrue(attempts.all { it.outcome == "deferred_bytevc2" })
+            val chosen = ladder.select(cap, allowAboveCap = false)
+            assertEquals(360, chosen?.quality)
+            assertEquals("bytevc2", chosen?.codec)
+            assertTrue(ladder.parseResult().summaryLine(cap, preferAvc = true, avcOnly = false)
+                .contains("total=5 keep=1 drop=1 policyFiltered=3"))
+        }
+    }
+
+    @Test
+    fun translatedDeviceHandlesMixedCodecAndNeverPrefersAnOverCapStream() {
+        val mixed = translatedModel(listOf(360 to "h264", 480 to "bytevc2", 1080 to "bytevc1"))
+        val normal = MobilePlayback.ladder(
+            "123", device, http(listOf(mixed)), passthroughSigner, 1000,
+            preferMaxQuality = 480, allowByteVc2 = true, translatedByteVc2 = true,
+        )
+        assertEquals("h264", normal.select(480, allowAboveCap = false)?.codec)
+        val emergency = MobilePlayback.ladder(
+            "123", device, http(listOf(overCapOnlyModel())), passthroughSigner, 1000,
+            preferMaxQuality = 480, allowByteVc2 = true, translatedByteVc2 = true,
+        )
+        assertEquals(360, emergency.select(480, allowAboveCap = false)?.quality)
+    }
+
+    @Test
+    fun translatedFallbackSkipsFailuresAndDoesNotRelaxAnAvcOnlySession() {
+        val rejected = StreamFailover.key("360p", "bytevc2", "https://example.org/360-bytevc2")
+        val normal = MobilePlayback.ladder(
+            "123", device, http(listOf(softwareOnly)), passthroughSigner, 1000,
+            preferMaxQuality = 480, allowByteVc2 = true, translatedByteVc2 = true, excludeKeys = setOf(rejected),
+        )
+        assertEquals(480, normal.renditions.single().quality)
+        val avc = MobilePlayback.ladder(
+            "123", device, http(listOf(softwareOnly, inCapAvcModel())), passthroughSigner, 1000,
+            preferMaxQuality = 480, allowByteVc2 = true, translatedByteVc2 = true, avcOnly = true,
+        )
+        assertTrue(avc.renditions.single().isAvc)
+    }
+
+    @Test
+    fun pendingSoftwareFallbackCannotOverrideAnUpstreamRejection() {
+        val error = assertThrows(PlaybackSourceException::class.java) {
+            MobilePlayback.ladder(
+                "123", device, http(listOf(softwareOnly, ""), listOf(200, 403)), passthroughSigner, 1000,
+                preferMaxQuality = 480, allowByteVc2 = true, translatedByteVc2 = true,
+            )
+        }
+        assertEquals(PlaybackSourceException.Reason.HTTP_REJECTED, error.reason)
+        assertEquals(403, error.upstreamCode)
+    }
+
+    @Test
+    fun nativeArm64StillUsesRequestedByteVc2QualityOnFirstRoute() {
+        val attempts = mutableListOf<PlaybackRouteAttempt>()
+        val ladder = MobilePlayback.ladder(
+            "123", device, http(listOf(softwareOnly)), passthroughSigner, 1000,
+            preferMaxQuality = 480, allowByteVc2 = true, onAttempt = { attempts += it },
+        )
+        assertEquals("ok", attempts.single().outcome)
+        assertEquals(480, ladder.select(480, allowAboveCap = false)?.quality)
+        assertEquals(720, ladder.renditions.maxOf { it.quality })
+    }
+
+    @Test
+    fun unsupportedCodecIsDiagnosableWithoutLeakingModelFields() {
+        val attempts = mutableListOf<PlaybackRouteAttempt>()
+        val error = assertThrows(PlaybackSourceException::class.java) {
+            MobilePlayback.ladder(
+                "123", device, http(listOf(softwareOnly)), passthroughSigner, 1000,
+                preferMaxQuality = 1080, allowByteVc2 = false, onAttempt = { attempts += it },
+            )
+        }
+        assertEquals(PlaybackSourceException.ModelIssue.UNUSABLE_RENDITIONS, error.modelIssue)
+        assertTrue(error.message.orEmpty().contains("ByteVC2"))
+        assertTrue(attempts.all { it.drops == RenditionDrops(5, 5, 0, 0) })
+        assertFalse(attempts.toString().contains("example.org"))
+    }
+
     @Test
     fun modelHostsPreferOfficialAThenFallbacks() {
         val hosts = MobilePlayback.modelHosts()

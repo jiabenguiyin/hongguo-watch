@@ -12,6 +12,7 @@ class PlaybackSourceException(
     val reason: Reason,
     val upstreamCode: Int? = null,
     val modelIssue: ModelIssue? = null,
+    val drops: RenditionDrops? = null,
 ) : IOException(
     when (reason) {
         Reason.REJECTED -> "上游拒绝播放请求（错误码 $upstreamCode），请稍后手动重试"
@@ -22,7 +23,9 @@ class PlaybackSourceException(
         Reason.TEMPORARY_UNAVAILABLE -> "播放服务暂时不可用（HTTP $upstreamCode），请稍后重试"
         Reason.NO_CONTENT -> "官方接口限流，暂未返回播放信息，请稍后重试"
         Reason.INVALID_RESPONSE -> "播放信息格式异常，请稍后手动重试"
-        Reason.NO_PLAYABLE_SOURCE -> "片源服务暂未提供可播放地址，请换一集或稍后再试"
+        Reason.NO_PLAYABLE_SOURCE -> if (drops?.onlyByteVc2 == true) {
+            "本次返回的 ByteVC2 画质在此设备上不可用，请稍后重试"
+        } else "片源服务暂未提供可播放地址，请换一集或稍后再试"
     },
 ) {
     enum class Reason { REJECTED, HTTP_REJECTED, TEMPORARY_UNAVAILABLE, NO_CONTENT, INVALID_RESPONSE, NO_PLAYABLE_SOURCE }

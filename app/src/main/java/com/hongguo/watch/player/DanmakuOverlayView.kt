@@ -48,7 +48,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var opacity = 0.85f
     private var drawing = true
     private val stickerRect = RectF()
-    private val runCache = LruCache<String, List<CommentEmoji.CanvasRun>>(96)
+    private val runCache = LruCache<ScheduledDanmaku, List<CommentEmoji.CanvasRun>>(32)
 
     init {
         isClickable = false
@@ -72,7 +72,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
         textHeightPx = (size * 1.15f).roundToInt().coerceAtLeast(1)
         lineHeightPx = (size * 1.35f).roundToInt().coerceAtLeast(textHeightPx)
         if (sizeChanged) {
-            runCache.evictAll()
+            // Pending widths were measured with the old size. In-flight text keeps its
+            // original paint size and measured runs through the last pixel of its exit.
+            scheduled = emptyList()
         }
         invalidate()
     }
@@ -90,12 +92,14 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     fun setScheduled(items: List<ScheduledDanmaku>) {
         scheduled = items
+        frames.retainSources(items)
         invalidate()
     }
 
     fun clearSchedule() {
         scheduled = emptyList()
         frames.reset()
+        runCache.evictAll()
         invalidate()
     }
 
@@ -120,7 +124,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     fun measureTextWidth(text: String): Float =
-        CommentEmoji.measureCanvasWidth(textPaint, runsFor(text))
+        CommentEmoji.measureCanvasWidth(textPaint, CommentEmoji.canvasRuns(context, text, textPaint.textSize))
 
     /** 生成可安全在后台线程执行的量测闭包，避免主线程重复排布或同步解码贴图。 */
     fun createMeasureSnapshot(): (String) -> Float {
@@ -145,12 +149,17 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (!drawing || laneCount <= 0 || region.heightPx <= 0) return
         val w = width
         if (w <= 0) return
-        val visible = frames.frameAt(scheduled, clockPositionMs, laneCount, w, gapPx)
+        val size = textPaint.textSize
+        val visible = frames.frameAt(scheduled, clockPositionMs, laneCount, w, gapPx, size)
         for (i in visible.indices) {
             val item = visible[i]
+            if (textPaint.textSize != item.entryTextSizePx) {
+                textPaint.textSize = item.entryTextSizePx
+                strokePaint.textSize = item.entryTextSizePx
+            }
             val x = item.xAt(frames.motionMs, w)
             val y = region.topPx + item.lane * lineHeightPx() + textHeightPx()
-            val runs = runsFor(item.text)
+            val runs = runsFor(item)
             if (runs.isNotEmpty()) {
                 CommentEmoji.drawCanvas(
                     canvas = canvas,
@@ -164,12 +173,16 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 )
             }
         }
+        if (textPaint.textSize != size) {
+            textPaint.textSize = size
+            strokePaint.textSize = size
+        }
     }
 
-    private fun runsFor(text: String): List<CommentEmoji.CanvasRun> {
-        runCache.get(text)?.let { return it }
-        val runs = CommentEmoji.canvasRuns(context, text, textPaint.textSize)
-        runCache.put(text, runs)
+    private fun runsFor(item: ScheduledDanmaku): List<CommentEmoji.CanvasRun> {
+        runCache.get(item)?.let { return it }
+        val runs = CommentEmoji.canvasRuns(context, item.text, item.entryTextSizePx)
+        runCache.put(item, runs)
         return runs
     }
 }

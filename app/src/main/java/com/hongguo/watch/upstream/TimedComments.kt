@@ -74,6 +74,7 @@ class TimedComments(
         private val SERIES_ID = Regex("^[1-9][0-9]{5,29}$")
         private const val CACHE_TTL_MS = 60_000L
         private const val CACHE_MAX = 64
+        internal const val WINDOW_ITEM_LIMIT = 90
         /** 手表绘制预算：单条文案上限（TV 180）。 */
         const val MAX_TEXT_LEN = 120
         const val COMMENT_SOURCE = 601
@@ -93,7 +94,7 @@ class TimedComments(
                 .put("group_type", 30)
                 .put("comment_type", 20)
                 .put("sort", 1)
-                .put("count", 90)
+                .put("count", WINDOW_ITEM_LIMIT)
                 .put("cursor", cursor)
                 .put("aid", 8662)
                 .put("compliance_status", 0)
@@ -135,7 +136,7 @@ class TimedComments(
                 val text = sanitizeText(common.optJSONObject("content")?.optString("text").orEmpty())
                 if (id.isBlank() || text.isBlank() || !seen.add(id)) continue
                 items += DanmakuItem(id = id, text = text, timeMs = time)
-                if (items.size >= 90) break
+                if (items.size >= WINDOW_ITEM_LIMIT) break
             }
             val continuation = data.optJSONObject("common_list_info")
             return DanmakuWindow(

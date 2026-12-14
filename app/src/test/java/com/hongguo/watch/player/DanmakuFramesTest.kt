@@ -20,7 +20,7 @@ class DanmakuFramesTest {
     @Test
     fun slowMeasurementAndMissedFirstDrawEnterAtTheEdgeAndTravelTheWholeWidth() {
         val plan = DanmakuLayout.assignIncremental(
-            emptyList(), listOf(DanmakuItem("1", "一条很长的弹幕", 5_200)),
+            emptyList(), listOf(DanmakuItem("1", "一条很长的弹幕", 6_000)),
             lanes = 1, travelMs = 7_500, viewportWidthPx = width, gapPx = 8, nowMs = 6_000,
             measureText = { 600f },
         )
@@ -109,5 +109,60 @@ class DanmakuFramesTest {
         assertEquals(x, flight.xAt(frames.motionMs, width), 0f)
         draw(2_000, plan)
         assertTrue(flight.xAt(frames.motionMs, width) in (x - 10f)..x)
+    }
+
+    @Test
+    fun resumingAfterLongGapDropsOldFlightsAndAdmitsCurrentFromRight() {
+        val plan = listOf(comment(0), comment(10_000, "now"))
+        for (ms in 0L..1_000 step 50) draw(ms, plan)
+        val current = draw(10_000, plan).single()
+        assertEquals("now", current.text)
+        assertEquals(400f, current.xAt(frames.motionMs, width), 0f)
+        assertSame(current, draw(10_050, plan).single())
+    }
+
+    @Test
+    fun lateNetworkAndLateMeasureDoNotEachGetAFullGracePeriod() {
+        val plan = DanmakuLayout.assignIncremental(emptyList(), listOf(DanmakuItem("1", "old", 9_000)),
+            1, 7_500, 400, 8, 10_500, measureText = { 90f })
+        assertTrue(draw(12_000, plan).isEmpty())
+        frames.reset()
+        assertEquals(1, draw(10_500, plan).size)
+    }
+
+    @Test
+    fun changingSizeOnlyAffectsNewEntries() {
+        val first = comment(0)
+        val old = frames.frameAt(listOf(first), 0, 2, width, 8, 21f).single()
+        val plan = listOf(first.copy(widthPx = 150f), comment(500, "larger", 1))
+        val two = frames.frameAt(plan, 500, 2, width, 8, 30f)
+        assertSame(old, two.first())
+        assertEquals(21f, two.first().entryTextSizePx, 0f)
+        assertEquals(30f, two.last().entryTextSizePx, 0f)
+        for (ms in 600L..7_400 step 100) draw(ms, plan)
+        assertTrue(old.xAt(frames.motionMs, width) + old.widthPx in 0f..7f)
+        assertEquals("larger", draw(7_500, plan).single().text)
+    }
+
+    @Test
+    fun denseFastPlaybackAccountsForEntireFrameIntervalWithoutOverlap() {
+        val plan = DanmakuLayout.assign(List(30) { DanmakuItem("k$it", "m$it", it * 2_000L) },
+            1, 7_500, width, 8, merge = false, measureText = { 120f })
+        for (step in listOf(16L, 33L, 50L, 100L, 150L, 200L, 300L)) {
+            frames.reset()
+            val seen = mutableSetOf<String>()
+            for (time in 0L until 60_000L step step) {
+                val items = draw(time, plan)
+                for ((i, item) in items.withIndex()) {
+                    val x = item.xAt(frames.motionMs, width)
+                    if (seen.add(item.sourceKey)) assertEquals(width.toFloat(), x, 0f)
+                    if (i != 0) {
+                        val prev = items[i - 1]
+                        assertTrue("step=$step t=$time", prev.xAt(frames.motionMs, width) + prev.widthPx <= x)
+                    }
+                }
+            }
+            assertEquals("step=$step", 30, seen.size)
+        }
     }
 }

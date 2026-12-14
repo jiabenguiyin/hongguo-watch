@@ -4,6 +4,7 @@ package com.hongguo.watch.player
 import com.hongguo.watch.upstream.DanmakuItem
 import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.TimedCommentWindows
+import com.hongguo.watch.upstream.TimedComments
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,14 +27,17 @@ class DanmakuSession(
     private var episodeId = ""
     private var durationMs = 90_000L
     private var enabled = false
-    private var windows = mutableListOf<DanmakuWindow>()
-    private var items = mutableListOf<DanmakuItem>()
+    private val windows = mutableListOf<DanmakuWindow>()
+    private var items: List<DanmakuItem> = emptyList()
     private var fetchJob: Job? = null
+    private var requestStart: Long? = null
+    private var failedStart: Long? = null
     private var lastFetchErrorAt = 0L
     private var onItemsChanged: ((List<DanmakuItem>) -> Unit)? = null
 
     /** 单集内存条数上限（手表保护）。 */
     private val maxItems = 480
+    private val maxWindows = 32
 
     fun setOnItemsChanged(listener: ((List<DanmakuItem>) -> Unit)?) {
         onItemsChanged = listener
@@ -59,69 +63,83 @@ class DanmakuSession(
         if (!enabled) clear()
     }
 
-    fun clear() {
+    fun stopFetching() {
         fetchJob?.cancel()
         fetchJob = null
+        requestStart = null
+    }
+
+    fun clear() {
+        stopFetching()
         lastFetchErrorAt = 0L
+        failedStart = null
         windows.clear()
-        items.clear()
+        items = emptyList()
         onItemsChanged?.invoke(emptyList())
     }
 
-    fun currentItems(): List<DanmakuItem> = items.toList()
+    fun currentItems(): List<DanmakuItem> = items
 
     fun tick(positionMs: Long, speed: Float = 1f) {
         if (!enabled || seriesId.isBlank() || episodeId.isBlank()) return
-        if (fetchJob?.isActive == true) return
         val need = TimedCommentWindows.next(windows, positionMs, durationMs, speed) ?: return
+        if (fetchJob?.isActive == true) {
+            // Seek into a missing window: don't wait for the old request or let it publish late.
+            if (requestStart == need || need > positionMs) return
+            stopFetching()
+        }
+        // If the entire cache is still ahead, wait for a page to pass before prefetching.
+        if (need > positionMs && windows.none { it.nextMs <= positionMs || it.startMs > need } &&
+            (windows.size >= maxWindows || windows.sumOf { it.items.size } + TimedComments.WINDOW_ITEM_LIMIT > maxItems)
+        ) return
         val now = System.currentTimeMillis()
-        if (now - lastFetchErrorAt < 4_000L) return
-        // MVP：按覆盖缺口拉窗；窗内 hasMore 翻页留稳健里程碑。首拉用空 cursor。
+        if (failedStart == need && now - lastFetchErrorAt < 4_000L) return
+        requestStart = need
         val requestSeries = seriesId
         val requestEpisode = episodeId
         val requestDuration = durationMs
-        val requestCursor = ""
         fetchJob = scope.launch {
             try {
                 val window = withContext(Dispatchers.IO) {
-                    fetch(requestSeries, requestEpisode, need, requestDuration, requestCursor)
+                    fetch(requestSeries, requestEpisode, need, requestDuration, "")
                 }
                 mutex.withLock {
                     if (
-                        !enabled ||
+                        !isActive || !enabled ||
+                        window.seriesId != requestSeries || window.episodeId != requestEpisode ||
                         this@DanmakuSession.seriesId != requestSeries ||
                         this@DanmakuSession.episodeId != requestEpisode
                     ) {
                         return@withLock
                     }
-                    // 同起点覆盖：替换；否则追加
-                    val idx = windows.indexOfFirst { it.startMs == window.startMs && it.nextMs == window.nextMs }
-                    if (idx >= 0) windows[idx] = window else windows += window
-                    windows.sortBy { it.startMs }
-                    if (mergeItems(window.items)) onItemsChanged?.invoke(items.toList())
+                    failedStart = null
+                    remember(window, positionMs)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 // 切集撤销的旧请求也可能以普通 IO 异常结束，不能限流下一集。
-                if (isActive) lastFetchErrorAt = System.currentTimeMillis()
+                if (isActive) {
+                    failedStart = need
+                    lastFetchErrorAt = System.currentTimeMillis()
+                }
             }
         }
     }
 
-    private fun mergeItems(incoming: List<DanmakuItem>): Boolean {
-        if (incoming.isEmpty()) return false
-        val before = items.size
-        val seen = items.mapTo(HashSet(), DanmakuLayout::itemStableKey)
-        for (item in incoming) {
-            if (!seen.add(DanmakuLayout.itemStableKey(item))) continue
-            items += item
+    private fun remember(window: DanmakuWindow, positionMs: Long) {
+        windows.removeAll { it.startMs == window.startMs }
+        windows.add(window)
+        windows.sortBy { it.startMs }
+        // Evict content and coverage together. On rewind, keep the new earlier window.
+        var count = windows.sumOf { it.items.size }
+        while (windows.size > 1 && (windows.size > maxWindows || count > maxItems)) {
+            val index = if (windows.first().nextMs <= positionMs) 0 else windows.lastIndex
+            count -= windows.removeAt(index).items.size
         }
-        if (items.size == before) return false
-        items.sortBy { it.timeMs }
-        if (items.size > maxItems) {
-            items.subList(0, items.size - maxItems).clear()
-        }
-        return true
+        val updated = windows.flatMap { it.items }.distinctBy(DanmakuLayout::itemStableKey).sortedBy { it.timeMs }
+        if (items == updated) return
+        items = updated
+        onItemsChanged?.invoke(items)
     }
 }

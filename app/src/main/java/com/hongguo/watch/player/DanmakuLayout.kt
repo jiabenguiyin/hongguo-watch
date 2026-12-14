@@ -13,6 +13,8 @@ data class ScheduledDanmaku(
     val count: Int,
     val widthPx: Float,
     val sourceKey: String = "$startMs:$text",
+    val latestEntryMs: Long = startMs + DanmakuLayout.LATE_JOIN_WINDOW_MS,
+    val entryTextSizePx: Float = 0f,
 ) {
     fun xAt(timeMs: Long, viewportWidthPx: Int): Float =
         viewportWidthPx - (viewportWidthPx + widthPx) * (timeMs - startMs).toFloat() / (endMs - startMs)
@@ -102,7 +104,7 @@ object DanmakuLayout {
     /**
      * 增量排布（新时间窗到达时调用）：
      * - 已排好的 [existing] 条目完全保持原轨道、原文案与原起止时间，绝不中途消失或跳轨；
-     * - 仅对未处理过的新条目 [incoming] 排布，并从 [existing] 各轨道尾端继承防重叠约束；
+     * - 回拖补齐较早时间段时，优先使用未来排期之前的空位；
      * - 迟于 [nowMs] 到达的新条目：在 [lateJoinWindowMs] 内则从 [nowMs] 由右边缘平滑入场，
      *   更早的陈旧条目直接忽略，杜绝在屏幕中间凭空刷出。
      */
@@ -149,8 +151,8 @@ object DanmakuLayout {
         measureText: (String) -> Float,
     ): List<ScheduledDanmaku> {
         if (lanes <= 0 || travelMs <= 0 || viewportWidthPx <= 0) return emptyList()
-        val keptExisting = existing.filter { it.lane in 0 until lanes }
-        if (items.isEmpty()) return keptExisting.sortedBy { it.startMs }
+        val keptExisting = existing.filter { it.lane in 0 until lanes }.sortedBy { it.startMs }
+        if (items.isEmpty()) return keptExisting
         val unique = items.distinctBy(::itemStableKey)
             .sortedWith(compareBy<DanmakuItem> { it.timeMs }.thenBy { it.id })
         val prepared = mutableListOf<Prepared>()
@@ -174,15 +176,10 @@ object DanmakuLayout {
             }
         }
 
-        val lastOnLane = arrayOfNulls<ScheduledDanmaku>(lanes)
-        val laneClearance = LongArray(lanes)
+        // Each lane is chronological. A preloaded later window must not block an earlier gap.
+        val reservations = Array(lanes) { ArrayList<ScheduledDanmaku>() }
         for (item in keptExisting) {
-            val prev = lastOnLane[item.lane]
-            if (prev == null || item.startMs >= prev.startMs) {
-                lastOnLane[item.lane] = item
-                val itemTravel = (item.endMs - item.startMs).coerceAtLeast(1L)
-                laneClearance[item.lane] = clearanceMs(itemTravel, item.widthPx, viewportWidthPx, gapPx)
-            }
+            reservations[item.lane].add(item)
         }
         val output = ArrayList<ScheduledDanmaku>(keptExisting.size + prepared.size)
         output.addAll(keptExisting)
@@ -192,19 +189,27 @@ object DanmakuLayout {
             val clearance = clearanceMs(travelMs.toLong(), widthPx, viewportWidthPx, gapPx)
             var bestLane = 0
             var bestStart = Long.MAX_VALUE
+            val latestStart = at + maxDelayMs.coerceAtLeast(0)
             for (lane in 0 until lanes) {
-                val previous = lastOnLane[lane]
-                val earliest = if (previous == null) {
-                    at
-                } else {
-                    maxOf(at, previous.startMs + maxOf(laneClearance[lane], clearance))
+                val booked = reservations[lane]
+                var earliest = at
+                var index = (firstStartingAfter(booked, at) - 1).coerceAtLeast(0)
+                while (index < booked.size) {
+                    val other = booked[index++]
+                    val duration = other.endMs - other.startMs
+                    val space = clearanceMs(duration, other.widthPx, viewportWidthPx, gapPx)
+                    if (earliest + clearance <= other.startMs &&
+                        earliest + travelMs + space <= other.endMs
+                    ) break
+                    earliest = maxOf(earliest, other.startMs + space, other.endMs - travelMs + clearance)
+                    if (earliest > latestStart) break
                 }
                 if (earliest < bestStart) {
                     bestStart = earliest
                     bestLane = lane
+                    if (earliest == at) break
                 }
             }
-            val latestStart = at + maxDelayMs.coerceAtLeast(0)
             if (bestStart > latestStart) {
                 if (!allowOverlap) continue
                 bestStart = latestStart
@@ -217,9 +222,11 @@ object DanmakuLayout {
                 count = count,
                 widthPx = widthPx,
                 sourceKey = itemStableKey(item),
+                // Network delay and draw delay share one budget. Deliberate lane spacing is separate.
+                latestEntryMs = bestStart + lateJoinWindowMs - (at - item.timeMs),
             )
-            lastOnLane[bestLane] = scheduled
-            laneClearance[bestLane] = clearance
+            val lane = reservations[bestLane]
+            lane.add(firstStartingAfter(lane, bestStart), scheduled)
             output += scheduled
         }
         output.sortBy { it.startMs }

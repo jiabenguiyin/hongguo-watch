@@ -136,6 +136,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var softDecodePreferred: Boolean = true
     private var progressJob: Job? = null
     private var danmakuChoreographerActive = false
+    private var resumeDanmakuAtPlayback = false
     private var lastDanmakuFrameNanos = 0L
     private val danmakuMinIntervalNs: Long by lazy {
         WatchDecodePolicy.danmakuFrameIntervalNs(this)
@@ -319,6 +320,7 @@ class PlayerActivity : WatchDisplayActivity() {
         startSpeedBoost()
     }
 
+    @OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityPlayerBinding.inflate(layoutInflater)
@@ -420,25 +422,38 @@ class PlayerActivity : WatchDisplayActivity() {
             )
             refreshQualityUi()
             refreshSpeedUi()
-            if (offlineOnly) {
-                binding.commentsButton.visibility = View.GONE
-                val cachedEpisodes = offlineCacheEpisodes(videoCache.listReady(), seriesId)
-                if (cachedEpisodes.isEmpty() || cachedEpisodes.none { it.episodeId == initialEpisodeId }) {
-                    Toast.makeText(this@PlayerActivity, R.string.offline_entry_missing, Toast.LENGTH_LONG).show()
+            // 观看历史只传目标集。保留在线选集能力，离线或详情失败时用相同分集的本地缓存。
+            val missingList = episodeIds.none { it.isNotBlank() }
+            val cachedEpisodes = if (offlineOnly || missingList) {
+                cachedResumeEpisodes(videoCache.listReady(), seriesId, initialEpisodeId, initialNumber)
+            } else emptyList()
+            if (!offlineOnly && missingList &&
+                (cachedEpisodes.isEmpty() || getSystemService(ConnectivityManager::class.java)?.activeNetwork != null)
+            ) {
+                try {
+                    val detail = repo.detail(seriesId)
+                    episodeIds = detail.episodes.map { it.id }
+                    episodeNumbers = detail.episodes.map { it.number }
+                    seriesTitle = detail.series.title
+                    cover = detail.series.cover
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // 下方统一处理离线续播或无可用分集。
+                }
+            }
+            if (offlineOnly || episodeIds.none { it.isNotBlank() }) {
+                if (cachedEpisodes.isEmpty()) {
+                    val error = if (offlineOnly) R.string.offline_entry_missing else R.string.error_no_play_url
+                    Toast.makeText(this@PlayerActivity, error, Toast.LENGTH_LONG).show()
                     finish()
                     return@launch
                 }
+                offlineOnly = true
+                binding.commentsButton.visibility = View.GONE
                 episodeIds = cachedEpisodes.map { it.episodeId }
                 episodeNumbers = cachedEpisodes.map { it.episodeNumber }
                 if (seriesTitle.isBlank()) seriesTitle = cachedEpisodes.first().seriesTitle
-            } else if (episodeIds.isEmpty()) {
-                runCatching { repo.detail(seriesId) }
-                    .onSuccess { detail ->
-                        episodeIds = detail.episodes.map { it.id }
-                        episodeNumbers = detail.episodes.map { it.number }
-                        seriesTitle = detail.series.title
-                        cover = detail.series.cover
-                    }
             }
             val initialEpisode = selectInitialEpisode(
                 episodeIds, episodeNumbers, initialEpisodeId, initialNumber, initialPositionMs,
@@ -3980,9 +3995,11 @@ class PlayerActivity : WatchDisplayActivity() {
         danmakuClock.reset(target)
         danmakuClock.reconcile(target, isClockAdvancing(), effectivePlaybackSpeed())
         binding.danmakuOverlay.seekTo(target)
-        if (target + 1_500L < prevPos && danmakuActive()) {
-            // 往回拖进度时重排全量时间轴，找回起播迟到被跳过的历史弹幕
-            rebuildDanmakuSchedule(currentDanmakuSourceItems(), incremental = false)
+        if (danmakuActive()) {
+            if (target < prevPos) {
+                rebuildDanmakuSchedule(currentDanmakuSourceItems(), incremental = false)
+            }
+            tickOnlineDanmakuIfNeeded(target)
         }
     }
 
@@ -3999,8 +4016,8 @@ class PlayerActivity : WatchDisplayActivity() {
             while (isActive) {
                 updateSeekUi()
                 maybePrepareSeason()
-                ensureDanmakuEpisodeBound()
-                if (danmakuActive()) {
+                if (playerForeground && danmakuActive()) {
+                    ensureDanmakuEpisodeBound()
                     tickOnlineDanmakuIfNeeded(effectivePositionMs())
                     if (!danmakuChoreographerActive && isClockAdvancing()) {
                         startDanmakuDrawLoop()
@@ -4069,7 +4086,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun startDanmakuDrawLoop() {
-        if (!danmakuActive()) {
+        if (!playerForeground || !danmakuActive()) {
             stopDanmakuDrawLoop()
             return
         }
@@ -4099,7 +4116,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (hasActiveEngine()) effectivePositionMs() else startPositionMs
 
     private fun tickOnlineDanmakuIfNeeded(positionMs: Long) {
-        if (offlineOnly || !offlineDanmakuLoaded || offlineDanmakuItems.isNotEmpty()) return
+        if (!playerForeground || offlineOnly || !offlineDanmakuLoaded || offlineDanmakuItems.isNotEmpty()) return
         danmakuSession?.tick(positionMs, effectivePlaybackSpeed())
     }
 
@@ -4173,7 +4190,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun ensureDanmakuEpisodeBound() {
-        if (!danmakuActive()) return
+        if (!playerForeground || !danmakuActive()) return
         val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
         val duration = activeDuration().takeIf { it > 0 } ?: 90_000L
         val key = "${seriesId}::${episodeId}"
@@ -4232,7 +4249,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (!::binding.isInitialized) return
         val speed = effectivePlaybackSpeed()
         val position = effectivePositionMs()
-        if (!danmakuActive()) {
+        if (!playerForeground || !danmakuActive()) {
             danmakuClock.reconcile(position, false, speed)
             stopDanmakuDrawLoop()
             return
@@ -4273,52 +4290,26 @@ class PlayerActivity : WatchDisplayActivity() {
         if (lanes <= 0 || items.isEmpty()) return
         val layoutSig = currentDanmakuLayoutSignature()
         val existingSnapshot = overlay.currentScheduled()
-        val useIncremental = incremental &&
-            layoutSig == danmakuLayoutSignature &&
-            existingSnapshot.isNotEmpty()
+        val allKeys = items.mapTo(HashSet()) { DanmakuLayout.itemStableKey(it) }
+        val append = incremental && layoutSig == danmakuLayoutSignature &&
+            existingSnapshot.isNotEmpty() && allKeys.containsAll(danmakuScheduledSourceKeys)
+        // A window eviction also discards its pending keys. Active flights belong to the overlay.
+        val unseen = if (append) {
+            items.filter { DanmakuLayout.itemStableKey(it) !in danmakuScheduledSourceKeys }
+        } else items
+        if (unseen.isEmpty()) return
         val travel = SettingsStore.danmakuTravelMs(danmakuSpeedKey)
         val gapPx = overlay.gapPx
         val measureSnapshot = overlay.createMeasureSnapshot()
         val nowMs = maxOf(danmakuClock.current(), danmakuPositionMs())
         val merge = danmakuMerge
 
-        if (useIncremental) {
-            val unseen = items.filter { DanmakuLayout.itemStableKey(it) !in danmakuScheduledSourceKeys }
-            if (unseen.isEmpty()) return
-            val addedKeys = unseen.map(DanmakuLayout::itemStableKey)
-            val revision = ++danmakuScheduledRevision
-            lifecycleScope.launch(Dispatchers.Default) {
-                val scheduled = DanmakuLayout.assignIncremental(
-                    existing = existingSnapshot,
-                    incoming = unseen,
-                    lanes = lanes,
-                    travelMs = travel,
-                    viewportWidthPx = width,
-                    gapPx = gapPx,
-                    nowMs = nowMs,
-                    merge = merge,
-                    allowOverlap = false,
-                    measureText = measureSnapshot,
-                )
-                withContext(Dispatchers.Main) {
-                    if (revision != danmakuScheduledRevision) return@withContext
-                    danmakuScheduledSourceKeys.addAll(addedKeys)
-                    danmakuLayoutSignature = layoutSig
-                    overlay.setRegion(region, lanes)
-                    overlay.setScheduled(scheduled)
-                }
-            }
-            return
-        }
-
-        val allKeys = items.map(DanmakuLayout::itemStableKey)
         val revision = ++danmakuScheduledRevision
         lifecycleScope.launch(Dispatchers.Default) {
             val scheduled = if (incremental) {
-                // 首次排布：若网络返回略滞后，晚到弹幕从右侧平滑入场，绝不半路凭空刷出
                 DanmakuLayout.assignIncremental(
-                    existing = emptyList(),
-                    incoming = items,
+                    existing = if (append) existingSnapshot else emptyList(),
+                    incoming = unseen,
                     lanes = lanes,
                     travelMs = travel,
                     viewportWidthPx = width,
@@ -4605,6 +4596,17 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         syncPlaybackPower()
         if (hasActiveEngine()) {
+            if (resumeDanmakuAtPlayback) {
+                resumeDanmakuAtPlayback = false
+                val position = effectivePositionMs()
+                danmakuClock.reset(position)
+                binding.danmakuOverlay.seekTo(position)
+                binding.danmakuOverlay.setDrawingEnabled(danmakuActive() && binding.commentsSheet.visibility != View.VISIBLE)
+                if (danmakuActive()) {
+                    ensureDanmakuEpisodeBound()
+                    tickOnlineDanmakuIfNeeded(position)
+                }
+            }
             if (progressJob?.isActive != true) startProgressLoop()
             updateSeekUi()
         }
@@ -4624,6 +4626,9 @@ class PlayerActivity : WatchDisplayActivity() {
         )
         playerForeground = false
         stopDanmakuDrawLoop()
+        danmakuSession?.stopFetching()
+        resumeDanmakuAtPlayback = continuePlay
+        if (continuePlay) binding.danmakuOverlay.setDrawingEnabled(false)
         cancelGesture()
         if (continuePlay) {
             // 息屏续听：不停播、不取消取流；清亮屏锁、持有 PARTIAL_WAKE_LOCK

@@ -30,6 +30,12 @@ android {
             "HG_ANALYTICS_URL must be HTTPS or empty"
         }
         buildConfigField("String", "ANALYTICS_URL", "\"$analyticsUrl\"")
+        // 只读启动公告与心跳独立。空串关闭，测试可指向本地 HTTPS 环境。
+        val noticeOrigin = (System.getenv("HG_NOTICE_URL") ?: "https://121.4.26.60:18768").trim()
+        require(noticeOrigin.isEmpty() || Regex("https://[a-zA-Z0-9.-]+(?::[0-9]+)?/?").matches(noticeOrigin)) {
+            "HG_NOTICE_URL must be an HTTPS origin or empty"
+        }
+        buildConfigField("String", "NOTICE_ORIGIN", "\"$noticeOrigin\"")
         val syncUrl = providers.gradleProperty("hongguoSyncUrl")
             .orElse(providers.environmentVariable("HG_SYNC_URL")).orElse("").get()
         require(syncUrl.isBlank() || Regex("https://[a-zA-Z0-9.-]+(?::[0-9]+)?/?").matches(syncUrl)) {

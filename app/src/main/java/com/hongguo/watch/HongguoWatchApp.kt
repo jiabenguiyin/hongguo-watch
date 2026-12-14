@@ -11,6 +11,7 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import com.hongguo.watch.data.ActiveHeartbeatTracker
 import com.hongguo.watch.data.AppContainer
+import com.hongguo.watch.data.AppNoticeSession
 import com.hongguo.watch.data.AppUpdateSession
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
@@ -33,6 +34,7 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val notices by lazy { AppNoticeSession(appScope) }
     internal val appUpdates = AppUpdateSession(appScope) {
         withContext(Dispatchers.IO) {
             val preference = container.settings.updateMirrorPreferenceNow()

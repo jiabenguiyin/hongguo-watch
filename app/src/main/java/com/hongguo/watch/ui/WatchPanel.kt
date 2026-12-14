@@ -46,6 +46,8 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
         addView(content, -1, -2)
     }
     private var currentChoice: View? = null
+    private var optionList = false
+    private var scrollReady = false
     private val lifecycle = (activity as? LifecycleOwner)?.lifecycle
     private val closeWithPage = object : DefaultLifecycleObserver {
         override fun onDestroy(owner: LifecycleOwner) = dismiss()
@@ -88,6 +90,10 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
                 @Suppress("DEPRECATION")
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 WindowInsetsControllerCompat(this, decorView).hide(WindowInsetsCompat.Type.systemBars())
+            }
+            if (!scrollReady && scroll.parent === root) {
+                scroll.useRoundScroll(root, cards = optionList)
+                scrollReady = true
             }
             val listOnly = scroll.parent === root && footer.childCount == 0
             WatchUi.applySafePadding(
@@ -144,7 +150,7 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     }
 
     fun choices(labels: List<CharSequence>, checked: Int, allowPairs: Boolean, onSelect: (Int) -> Unit) {
-        scroll.useRoundScroll(root, cards = true)
+        optionList = true
         val paint = TextView(context).apply { textSize = 13f }.paint
         val longest = labels.maxOfOrNull { paint.measureText(it.toString()) } ?: 0f
         val available = context.resources.displayMetrics.widthPixels - 2 * WatchUi.edgeInsetPx(context)

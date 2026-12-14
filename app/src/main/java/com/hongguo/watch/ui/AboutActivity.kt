@@ -3,9 +3,15 @@ package com.hongguo.watch.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.R
+import com.hongguo.watch.data.NoticeClient
 import com.hongguo.watch.databinding.ActivityAboutBinding
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * 微信式「功能介绍」：应用内滚动展示版本与功能要点；
@@ -38,6 +44,31 @@ class AboutActivity : WatchDisplayActivity() {
         }
         binding.releaseHistoryButton.setOnClickListener {
             startActivity(Intent(this, ReleaseHistoryActivity::class.java))
+        }
+        binding.noticeButton.setOnClickListener { checkNotice() }
+    }
+
+    private fun checkNotice() {
+        binding.noticeButton.isEnabled = false
+        binding.noticeLabel.setText(R.string.notice_loading)
+        lifecycleScope.launch {
+            try {
+                val notice = NoticeClient.latest()
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !hasWindowFocus()) return@launch
+                val preferences = getSharedPreferences(FIRST_RUN_NOTICE_PREFS, MODE_PRIVATE)
+                if (notice == null || (notice.firstRunOnly && notice.id != preferences.getString(LAST_READ_NOTICE, null))) {
+                    Toast.makeText(this@AboutActivity, R.string.notice_empty, Toast.LENGTH_SHORT).show()
+                } else showAppNotice(notice)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (hasWindowFocus()) {
+                    Toast.makeText(this@AboutActivity, R.string.notice_error, Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                binding.noticeButton.isEnabled = true
+                binding.noticeLabel.setText(R.string.notice_latest)
+            }
         }
     }
 

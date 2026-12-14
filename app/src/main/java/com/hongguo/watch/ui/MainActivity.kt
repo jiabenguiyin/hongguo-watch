@@ -23,6 +23,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
+import com.hongguo.watch.data.AppNotice
 import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.cache.VideoCacheEntry
@@ -35,7 +36,10 @@ import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.redfruit.RedfruitAccountState
 import com.hongguo.watch.databinding.ActivityMainBinding
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -73,7 +77,8 @@ class MainActivity : WatchDisplayActivity() {
     /** 进程内首次 onResume：与 Application 冷启动清盘汇合后再决定是否 toast。 */
     private var startupApkCleanupDone = false
     private var firstResume = true
-    private var firstRunNoticeVisible = false
+    private var startupDialog: CompletableDeferred<Unit>? = null
+    private val windowFocused = MutableStateFlow(false)
 
     /** 首页分类流分页状态（推荐 / 榜单 / 题材）。 */
     private val feedItems = mutableListOf<Series>()
@@ -412,19 +417,20 @@ class MainActivity : WatchDisplayActivity() {
                 }
             }
         }
+        val app = application as HongguoWatchApp
+        val startupNotices = app.notices
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                // 等开屏、时间锁或其他窗口让出焦点。公告和更新提示只依次显示。
+                windowFocused.first { it }
+                val announcement = startupNotices.takeStartupNotice()
                 if (isFinishing) return@repeatOnLifecycle
-                val noticeShown = showFirstRunNotice {
-                    lifecycleScope.launch {
-                        val release = (application as HongguoWatchApp).appUpdates.takeStartupUpdate()
-                        if (!isFinishing) release?.let(updateDialogs::showAvailable)
-                    }
-                }
-                if (!noticeShown) {
-                    val release = (application as HongguoWatchApp).appUpdates.takeStartupUpdate()
-                    if (!isFinishing) release?.let(updateDialogs::showAvailable)
-                }
+                windowFocused.first { it }
+                showFirstRunNotice(announcement)?.await()
+                windowFocused.first { it }
+                val release = app.appUpdates.takeStartupUpdate() ?: return@repeatOnLifecycle
+                windowFocused.first { it }
+                if (!isFinishing && !isDestroyed) updateDialogs.showAvailable(release)
             }
         }
 
@@ -481,6 +487,7 @@ class MainActivity : WatchDisplayActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        windowFocused.value = hasFocus
         if (hasFocus && WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
     }
 
@@ -2602,14 +2609,21 @@ class MainActivity : WatchDisplayActivity() {
         WatchAlertDialogs.show(this, dialog)
     }
 
-    private fun showFirstRunNotice(onDismiss: () -> Unit): Boolean {
+    private fun showFirstRunNotice(announcement: AppNotice?): CompletableDeferred<Unit>? {
+        startupDialog?.let { return it }
         val preferences = getSharedPreferences(FIRST_RUN_NOTICE_PREFS, Context.MODE_PRIVATE)
-        if (firstRunNoticeVisible) return true
-        if (preferences.getBoolean(FIRST_RUN_NOTICE_SHOWN, false)) return false
-        firstRunNoticeVisible = true
+        val firstRun = !preferences.getBoolean(FIRST_RUN_NOTICE_SHOWN, false)
+        val notice = announcement?.takeIf { it.shouldShow(firstRun, preferences.getString(LAST_READ_NOTICE, null)) }
+        if (!firstRun && notice == null) return null
+        val done = CompletableDeferred<Unit>()
+        startupDialog = done
         fun closed() {
-            firstRunNoticeVisible = false
-            if (!isFinishing && !isDestroyed) onDismiss()
+            startupDialog = null
+            done.complete(Unit)
+        }
+        if (notice != null) {
+            showAppNotice(notice, includeWelcome = firstRun, onClosed = ::closed)
+            return done
         }
 
         if (WatchUi.useRoundLayout(this)) {
@@ -2628,7 +2642,7 @@ class MainActivity : WatchDisplayActivity() {
                 setOnDismissListener { closed() }
                 show()
             }
-            return true
+            return done
         }
 
         val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
@@ -2649,7 +2663,7 @@ class MainActivity : WatchDisplayActivity() {
         }
         dialog.setOnDismissListener { closed() }
         showWatchDialog(dialog)
-        return true
+        return done
     }
 
     private fun loadHistoryList(fromSwipe: Boolean, preserveScroll: Boolean = false) {
@@ -3617,8 +3631,6 @@ class MainActivity : WatchDisplayActivity() {
         private const val STATE_LIBRARY = "showLibrary"
         private const val STATE_LIBRARY_SEGMENT = "librarySegment"
         private const val STATE_SEARCH = "searchQuery"
-        private const val FIRST_RUN_NOTICE_PREFS = "first_run_notice"
-        private const val FIRST_RUN_NOTICE_SHOWN = "free_distribution_notice_shown"
         private const val SEARCH_CHIP_ALL = "all"
         private const val SEARCH_CHIP_SHORT = "short"
         private const val SEARCH_CHIP_COMIC = "comic"

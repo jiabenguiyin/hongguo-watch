@@ -104,6 +104,22 @@
                 android:layout_marginTop="6dp">
 
                 <LinearLayout
+                    android:id="@+id/noticeButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.rose"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_comment" />
+
+                    <TextView
+                        android:id="@+id/noticeLabel"
+                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
+                        android:text="@string/notice_latest" />
+                    <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/releaseNotesButton"
                     style="@style/Widget.HongguoWatch.SettingsAction">
 

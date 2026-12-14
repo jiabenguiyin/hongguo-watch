@@ -275,7 +275,23 @@ class AnalyticsStore:
         ts = int(time.time() if now_ts is None else now_ts)
         day = shanghai_day(ts)
         clean_model = sanitize_model(model)
+        device_id = valid_device_id(analytics_device_id)
         with self._lock, self._conn:
+            # Serialize first binding across processes before updating device metadata.
+            self._conn.execute("BEGIN IMMEDIATE")
+            if device_id:
+                binding = self._conn.execute(
+                    "SELECT analytics_device_id FROM analytics_links WHERE install_id = ?", (install_id,)
+                ).fetchone()
+                if binding is not None and binding[0] != device_id:
+                    # A restored installation can appear on another device. Keep its history
+                    # under the original binding. ':' is forbidden in client install IDs.
+                    self._conn.execute(
+                        "UPDATE analytics_links SET conflicted = 1 WHERE install_id = ? AND conflicted = 0",
+                        (install_id,),
+                    )
+                    pair = f"{install_id}\0{device_id}".encode("utf-8")
+                    install_id = "split:" + hashlib.sha256(pair).hexdigest()
             self._conn.execute(
                 """
                 INSERT INTO devices (install_id, first_seen, last_seen, first_day, app_version, version_code, shape, sdk, abi, model)
@@ -294,14 +310,10 @@ class AnalyticsStore:
                 """,
                 (install_id, ts, ts, day, version, version_code, shape, sdk, abi, clean_model),
             )
-            device_id = valid_device_id(analytics_device_id)
             if device_id:
-                # First binding wins. Flag conflicting installs without exposing IDs in logs or HTTP.
                 self._conn.execute(
                     """INSERT INTO analytics_links(install_id, analytics_device_id) VALUES (?, ?)
-                       ON CONFLICT(install_id) DO UPDATE SET conflicted = 1
-                       WHERE analytics_links.analytics_device_id != excluded.analytics_device_id
-                       AND analytics_links.conflicted = 0""",
+                       ON CONFLICT(install_id) DO NOTHING""",
                     (install_id, device_id),
                 )
             self._conn.execute(
@@ -352,7 +364,8 @@ class AnalyticsStore:
             ).fetchall()
             total_installs = cur.execute("SELECT COUNT(DISTINCT device_key) FROM resolved_installs").fetchone()[0]
             linked, conflicts = cur.execute(
-                "SELECT COUNT(*), COUNT(CASE WHEN conflicted = 1 THEN 1 END) FROM analytics_links"
+                """SELECT COUNT(*), COUNT(CASE WHEN conflicted = 1 THEN 1 END)
+                   FROM analytics_links WHERE install_id NOT LIKE 'split:%'"""
             ).fetchone()
             wau_7d, mau_month, mau_30d = cur.execute(
                 """SELECT COUNT(DISTINCT CASE WHEN day >= ? THEN device_key END),

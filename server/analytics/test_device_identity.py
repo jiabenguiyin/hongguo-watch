@@ -110,18 +110,53 @@ class DeviceIdentityTest(unittest.TestCase):
             self.assertEqual(stats["dau_today"], 2 * len(invalid))
             self.assertEqual(stats["identity_conflicts"], 0)
 
-    def test_conflict_keeps_first_link_and_counts_each_affected_install_once(self):
+    def test_restored_install_keeps_both_histories_and_never_overwrites_original_device(self):
         with closing(AnalyticsStore(self.path)) as store:
-            heartbeat(store, "install-1", 1, DEVICE_A)
-            heartbeat(store, "install-2", 2, DEVICE_A)
-            heartbeat(store, "install-1", 3, DEVICE_B)
-            heartbeat(store, "install-1", 4, DEVICE_B)
+            heartbeat(store, "install-1", -86400, DEVICE_A)
+            heartbeat(store, "install-1", 1, DEVICE_A, version="0.7.2", version_code=69)
+            heartbeat(store, "install-1", 3, DEVICE_B, model="Watch B", shape="rect")
+            heartbeat(store, "install-1", 4, DEVICE_B, model="Watch B", shape="rect")
             stats = store.stats(now_ts=MIDNIGHT + 4)
-            self.assertEqual(stats["total_installs"], 1)
+            for key in ("total_installs", "dau_today", "online_now", "wau_7d", "mau_month", "mau_30d"):
+                self.assertEqual(stats[key], 2, key)
+            self.assertEqual(stats["dau_yesterday"], 1)
+            self.assertEqual(stats["new_today"], 1)
+            self.assertEqual(stats["linked_installs"], 1)
             self.assertEqual(stats["identity_conflicts"], 1)
+            self.assertEqual({m["model"] for m in stats["models"]}, {"Watch A", "Watch B"})
+            self.assertEqual({v["version"] for v in stats["versions"]}, {"0.7.2", "0.7.3"})
+            self.assertEqual({v["shape"] for v in stats["shapes"]}, {"round", "rect"})
+            self.assertEqual(store._conn.execute(
+                """SELECT model, last_seen, analytics_device_id FROM devices JOIN analytics_links
+                   USING(install_id) WHERE install_id='install-1'"""
+            ).fetchone(), ("Watch A", MIDNIGHT + 1, DEVICE_A))
+            self.assertNotIn("split:", json.dumps(stats))
             self.assertNotIn(DEVICE_B, json.dumps(stats))
-            heartbeat(store, "install-3", 5, DEVICE_B)
-            self.assertEqual(store.stats(now_ts=MIDNIGHT + 5)["dau_today"], 2)
+        with closing(AnalyticsStore(self.path)) as store:
+            heartbeat(store, "install-1", 305, DEVICE_B, model="Watch B")
+            stats = store.stats(now_ts=MIDNIGHT + 305)
+            self.assertEqual(stats["online_now"], 1)
+            heartbeat(store, "install-3", 306, DEVICE_B, model="Watch B")
+            heartbeat(store, "install-1", 307, DEVICE_A)
+            stats = store.stats(now_ts=MIDNIGHT + 307)
+            self.assertEqual(stats["dau_today"], 2)
+            self.assertEqual(stats["linked_installs"], 2)
+            self.assertEqual(stats["identity_conflicts"], 1)
+            self.assertEqual(store._conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0], 3)
+
+    def test_conflict_is_atomic_and_reserved_storage_key_is_not_client_input(self):
+        with self.assertRaises(ValueError):
+            parse_heartbeat_payload(b'{"install_id":"split:abcdef","version":"0.7.3"}')
+        with closing(AnalyticsStore(self.path)) as store:
+            heartbeat(store, "original", 1, DEVICE_A)
+            store._conn.execute("""CREATE TEMP TRIGGER fail_day BEFORE INSERT ON daily_active
+                                    BEGIN SELECT RAISE(ABORT, 'test'); END""")
+            with self.assertRaises(sqlite3.IntegrityError):
+                heartbeat(store, "original", 2, DEVICE_B, model="Watch B")
+            stats = store.stats(now_ts=MIDNIGHT + 2)
+            self.assertEqual(stats["identity_conflicts"], 0)
+            self.assertEqual(stats["total_installs"], 1)
+            self.assertEqual(stats["models"][0]["model"], "Watch A")
 
     def test_concurrent_legacy_migration_and_conflicting_first_heartbeats(self):
         with closing(sqlite3.connect(self.path)) as db:

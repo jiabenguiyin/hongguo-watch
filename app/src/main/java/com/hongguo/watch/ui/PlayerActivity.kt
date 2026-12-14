@@ -1705,6 +1705,7 @@ class PlayerActivity : WatchDisplayActivity() {
         controlsVisible = true
         updateSeekUi()
         binding.controlsOverlay.visibility = View.VISIBLE
+        updateDanmakuControlBounds()
         binding.miniProgress.visibility = View.GONE
         binding.seasonBanner.visibility = if (nextSeasonWork != null) View.VISIBLE else View.GONE
         // 状态条可能在 chrome 隐藏期间被 inset 回调设为 GONE，唤出时必须拉回。
@@ -1718,6 +1719,7 @@ class PlayerActivity : WatchDisplayActivity() {
         controlsVisible = false
         updateSeekUi()
         binding.controlsOverlay.visibility = View.GONE
+        updateDanmakuControlBounds()
         binding.seasonBanner.visibility = View.GONE
         binding.miniProgress.visibility = if (locked) View.GONE else View.VISIBLE
         // 不单独 GONE 状态条：随 overlay 隐藏即可；避免再显时条仍 GONE。
@@ -4061,6 +4063,11 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun setupDanmaku() {
         binding.danmakuOverlay.isClickable = false
         binding.danmakuOverlay.isFocusable = false
+        val onChromeLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateDanmakuControlBounds()
+        }
+        binding.topChrome.addOnLayoutChangeListener(onChromeLayout)
+        binding.bottomBar.addOnLayoutChangeListener(onChromeLayout)
         danmakuSession = DanmakuSession(lifecycleScope) { series, episode, start, duration, cursor ->
             repo.danmakuWindow(series, episode, start, duration, cursor)
         }.also { session ->
@@ -4083,6 +4090,14 @@ class PlayerActivity : WatchDisplayActivity() {
                 incremental = firstLayout && !usingOfflineDanmaku(),
             )
         }
+    }
+
+    private fun updateDanmakuControlBounds() {
+        val visible = controlsVisible && !locked
+        binding.danmakuOverlay.setControlBounds(
+            if (visible) binding.topChrome.bottom else 0,
+            if (visible && binding.bottomBar.top > 0) binding.bottomBar.top else Int.MAX_VALUE,
+        )
     }
 
     private fun startDanmakuDrawLoop() {
@@ -4138,7 +4153,9 @@ class PlayerActivity : WatchDisplayActivity() {
             tickOnlineDanmakuIfNeeded(danmakuPositionMs())
             val items = currentDanmakuSourceItems()
             val sig = currentDanmakuLayoutSignature()
-            if (items.isNotEmpty() && (regionChanged || sig != danmakuLayoutSignature || danmakuScheduledSourceKeys.isEmpty())) {
+            if (items.isNotEmpty() && (regionChanged || sig != danmakuLayoutSignature ||
+                    binding.danmakuOverlay.currentScheduled().isEmpty())
+            ) {
                 rebuildDanmakuSchedule(
                     items,
                     incremental = danmakuScheduledSourceKeys.isEmpty() && !usingOfflineDanmaku(),
@@ -4350,6 +4367,11 @@ class PlayerActivity : WatchDisplayActivity() {
             if (nextEnabled && danmakuArea == DanmakuArea.OFF) {
                 danmakuArea = DanmakuArea.TOP
                 settings.setDanmakuArea(danmakuArea)
+            }
+            if (nextEnabled) {
+                val position = danmakuPositionMs()
+                danmakuClock.reset(position)
+                binding.danmakuOverlay.seekTo(position)
             }
             applyDanmakuPreferences()
             if (offlineOnly && danmakuActive() && offlineDanmakuLoaded && offlineDanmakuItems.isEmpty()) {

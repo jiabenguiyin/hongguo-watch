@@ -47,6 +47,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var lineHeightPx = 0
     private var opacity = 0.85f
     private var drawing = true
+    private var topControlsEnd = 0
+    private var bottomControlsStart = Int.MAX_VALUE
     private val stickerRect = RectF()
     private val runCache = LruCache<ScheduledDanmaku, List<CommentEmoji.CanvasRun>>(32)
 
@@ -89,6 +91,14 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     fun currentScheduled(): List<ScheduledDanmaku> = scheduled
+
+    /** 控件显隐只改变被遮挡轨道的透明度，不重排、不暂停。 */
+    fun setControlBounds(topEnd: Int, bottomStart: Int) {
+        if (topControlsEnd == topEnd && bottomControlsStart == bottomStart) return
+        topControlsEnd = topEnd
+        bottomControlsStart = bottomStart
+        invalidate()
+    }
 
     fun setScheduled(items: List<ScheduledDanmaku>) {
         scheduled = items
@@ -150,6 +160,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val w = width
         if (w <= 0) return
         val size = textPaint.textSize
+        val normalAlpha = textPaint.alpha
         val visible = frames.frameAt(scheduled, clockPositionMs, laneCount, w, gapPx, size)
         for (i in visible.indices) {
             val item = visible[i]
@@ -159,6 +170,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
             }
             val x = item.xAt(frames.motionMs, w)
             val y = region.topPx + item.lane * lineHeightPx() + textHeightPx()
+            val behindControls = y - item.entryTextSizePx < topControlsEnd ||
+                y + item.entryTextSizePx * 0.25f > bottomControlsStart
+            val alpha = if (behindControls) normalAlpha / 5 else normalAlpha
+            if (textPaint.alpha != alpha) {
+                textPaint.alpha = alpha
+                strokePaint.alpha = alpha
+            }
             val runs = runsFor(item)
             if (runs.isNotEmpty()) {
                 CommentEmoji.drawCanvas(
@@ -176,6 +194,10 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (textPaint.textSize != size) {
             textPaint.textSize = size
             strokePaint.textSize = size
+        }
+        if (textPaint.alpha != normalAlpha) {
+            textPaint.alpha = normalAlpha
+            strokePaint.alpha = normalAlpha
         }
     }
 

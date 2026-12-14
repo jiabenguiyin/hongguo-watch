@@ -591,7 +591,13 @@ class SettingsActivity : WatchDisplayActivity() {
 
     private fun refreshPlaybackLabels() {
         binding.qualityStatus.text = qualityLabel(currentQuality)
-        binding.kernelStatus.setText(kernelLabel(currentKernel))
+        binding.kernelStatus.setText(
+            when (currentKernel) {
+                PlayerKernel.AUTO -> R.string.player_kernel_auto
+                PlayerKernel.MEDIA3 -> R.string.player_kernel_media3
+                PlayerKernel.IJK -> R.string.player_kernel_ijk
+            },
+        )
         binding.decodeStatus.setText(decodeLabel(currentDecode))
     }
 

@@ -4,6 +4,7 @@
   不用 BottomSheet：真机上 Behavior 首测仍会叠底栏；全屏 Dialog + WatchUi.applySafePadding。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/historyFilterRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -31,7 +32,7 @@
             android:padding="10dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_close"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
 
         <TextView
             android:layout_width="0dp"

@@ -177,6 +177,7 @@ internal data class Bvc2Mp4Track(
  * strings. This is deliberately limited to fast-start MP4 files: they are the app's progressive
  * playback format and place `moov` before `mdat`.
  */
+@OptIn(UnstableApi::class)
 internal object Bvc2Mp4Index {
     private const val MAX_INDEX_BYTES = 8 * 1024 * 1024
     private const val MAX_CHILD_BOXES = 4096

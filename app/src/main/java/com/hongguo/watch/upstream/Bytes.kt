@@ -4,7 +4,8 @@ package com.hongguo.watch.upstream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
-import java.util.Base64
+import okio.ByteString.Companion.decodeBase64
+import okio.ByteString.Companion.toByteString
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -19,12 +20,18 @@ internal fun hex(value: String): ByteArray {
 internal fun ByteArray.hex() = joinToString("") { "%02x".format(it.u()) }
 
 internal fun decode64(s: String): ByteArray {
-    val normalized = s.replace('-', '+').replace('_', '/')
-    require(normalized.length % 4 != 1) { "Invalid Base64 length" }
-    return Base64.getDecoder().decode(normalized.padEnd((normalized.length + 3) / 4 * 4, '='))
+    // Okio supports both alphabets on API 24. Retain the previous strict whitespace and padding rules.
+    val data = s.trimEnd('=')
+    val remainder = data.length % 4
+    require(remainder != 1 && s.length - data.length <= (4 - remainder) % 4 && data.none { it.isWhitespace() }) {
+        "Invalid Base64 input"
+    }
+    return requireNotNull(data.decodeBase64()) { "Invalid Base64 input" }.toByteArray()
 }
 
-internal fun ByteArray.base64(): String = Base64.getEncoder().encodeToString(this)
+internal fun ByteArray.base64(): String = toByteString().base64()
+
+internal fun ByteArray.base64UrlUnpadded(): String = toByteString().base64Url().trimEnd('=')
 
 internal fun le32(n: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(n).array()
 

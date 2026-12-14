@@ -11,6 +11,7 @@ import androidx.media3.decoder.Decoder
 import androidx.media3.decoder.DecoderException
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.decoder.VideoDecoderOutputBuffer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.video.DecoderVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
@@ -51,7 +52,7 @@ internal class ByteVc2VideoRenderer(
 
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
         super.render(positionUs, elapsedRealtimeUs)
-        if (getState() == 2) logFpsWindowIfDue()
+        if (getState() == Renderer.STATE_STARTED) logFpsWindowIfDue()
     }
 
     override fun supportsFormat(format: Format): Int {

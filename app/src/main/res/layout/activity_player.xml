@@ -604,7 +604,7 @@
                     android:padding="14dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_play"
-                    android:tint="@null" />
+                    app:tint="@null" />
 
                 <ImageButton
                     android:id="@+id/nextButton"
@@ -934,7 +934,7 @@
                     android:padding="7dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_close"
-                    android:tint="@color/text_primary" />
+                    app:tint="@color/text_primary" />
             </LinearLayout>
 
             <ScrollView
@@ -1474,7 +1474,7 @@
                     android:padding="8dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_close"
-                    android:tint="@color/text_primary" />
+                    app:tint="@color/text_primary" />
             </LinearLayout>
 
             <FrameLayout
@@ -1573,6 +1573,6 @@
             android:padding="8dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_close"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
     </FrameLayout>
 </FrameLayout>

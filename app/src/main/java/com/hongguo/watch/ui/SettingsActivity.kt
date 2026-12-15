@@ -315,7 +315,7 @@ class SettingsActivity : WatchDisplayActivity() {
         binding.danmakuSettingsScroll.isVisible = show
         binding.settingsTitle.setText(if (show) R.string.settings_danmaku_title else R.string.tab_settings)
         binding.sectionPicker.isVisible = roundLayout && !show
-        binding.toolbarClock.isVisible = !roundLayout && (!show || WatchUi.availableWidthDp(this) >= 165)
+        binding.toolbarClock.isVisible = roundLayout || !show || WatchUi.availableWidthDp(this) >= 165
     }
 
     override fun onResume() {

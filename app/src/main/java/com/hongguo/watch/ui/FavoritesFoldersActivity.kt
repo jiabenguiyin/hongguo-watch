@@ -77,7 +77,7 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         // 与设置/显示设置同一套：顶栏 + 底栏交给 WatchUi 大圆角安全边
         applyFoldersChrome()
         WatchToolbarClock(this, binding.toolbarClock)
-        if (WatchUi.useRoundLayout(this) || WatchUi.availableWidthDp(this) < 212) binding.toolbarClock.visibility = View.GONE
+        if (!WatchUi.useRoundLayout(this) && WatchUi.availableWidthDp(this) < 212) binding.toolbarClock.visibility = View.GONE
 
         binding.folderList.layoutManager = watchListLayout(binding.root)
         if (WatchUi.useRoundLayout(this)) binding.folderList.itemAnimator = null

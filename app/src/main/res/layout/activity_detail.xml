@@ -362,20 +362,20 @@
                     android:textSize="@dimen/watch_meta"
                     android:textStyle="bold" />
 
-                <!-- 后台存在下载/队列时露出，一键停止 -->
-                <TextView
-                    android:id="@+id/downloadActiveBanner"
-                    android:layout_width="match_parent"
-                    android:layout_height="32dp"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_history_filter_chip"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    android:textColor="@color/accent"
-                    android:textSize="@dimen/watch_meta"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/downloadActiveBanner"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_history_filter_chip"
+                android:gravity="center"
+                android:maxLines="1"
+                android:textColor="@color/accent"
+                android:textSize="@dimen/watch_meta"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/downloadHint"

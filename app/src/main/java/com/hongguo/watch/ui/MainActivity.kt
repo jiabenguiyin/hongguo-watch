@@ -26,6 +26,8 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.AppNotice
 import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.data.UpdateApkInstaller
+import com.hongguo.watch.data.cache.DownloadNetwork
+import com.hongguo.watch.data.cache.DownloadStatus
 import com.hongguo.watch.data.cache.VideoCacheEntry
 import com.hongguo.watch.data.cache.VideoCacheManager
 import com.hongguo.watch.data.cache.VideoCacheSeriesGroup
@@ -51,7 +53,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityMainBinding
-    /** 顶栏 HH:mm（首页 / 库页共用 brandRow）。 */
+    /** 首页、库和我的共用时钟。圆屏独立于 brandRow。 */
     private lateinit var toolbarClock: WatchToolbarClock
     private lateinit var adapter: SeriesListAdapter
     private lateinit var offlineAdapter: OfflineCacheAdapter
@@ -119,7 +121,6 @@ class MainActivity : WatchDisplayActivity() {
     private var offlineGroupsSnapshot: List<VideoCacheSeriesGroup> = emptyList()
     private var offlineDanmakuRefreshJob: Job? = null
     private var offlineDanmakuStatusText: String? = null
-    private var offlineDownloadPollJob: Job? = null
     /** 收藏/历史/离线三列海报共用批量编辑；列表模式与离线钻入不启用。 */
     private var libraryEditMode = false
     private val librarySelectedIds = linkedSetOf<String>()
@@ -291,7 +292,9 @@ class MainActivity : WatchDisplayActivity() {
             if (homeNav == HomeNav.SEARCH) runSearch() else showHome(forceReload = true)
         }
         binding.networkOffline.setOnClickListener { openLibraryShortcut(LibrarySegmentPolicy.Segment.OFFLINE) }
-        binding.offlineStatus.setOnClickListener { showOfflineActions() }
+        binding.offlineStatus.setOnClickListener {
+            if (offlineDanmakuStatusText != null) showOfflineActions() else DownloadsActivity.open(this)
+        }
         binding.offlineBack.setOnClickListener {
             if (libraryEditMode) exitLibraryEditMode(reload = true) else closeOfflineSeriesDrillIn()
         }
@@ -415,6 +418,23 @@ class MainActivity : WatchDisplayActivity() {
                         }
                     }
                 }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    var previousCount = container.downloads.tasks.value.size
+                    container.downloads.tasks.collect { tasks ->
+                        if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+                            refreshOfflineStatus()
+                            if (tasks.size != previousCount) {
+                                loadOfflineCacheList(fromSwipe = false, preserveScroll = true)
+                            }
+                        }
+                        previousCount = tasks.size
+                    }
+                }
+                launch { container.downloads.network.collect { refreshOfflineStatus() } }
             }
         }
         val app = application as HongguoWatchApp
@@ -547,12 +567,6 @@ class MainActivity : WatchDisplayActivity() {
                 showMine()
             }
         }
-    }
-
-    override fun onPause() {
-        offlineDownloadPollJob?.cancel()
-        offlineDownloadPollJob = null
-        super.onPause()
     }
 
     /** 圆屏首页使用推荐卡片，库仍可在海报和列表之间切换。各自保存快照布局。 */
@@ -2187,7 +2201,6 @@ class MainActivity : WatchDisplayActivity() {
                     return@launch
                 }
                 offlineGroupsSnapshot = groups
-                val activeDownloads = container.videoCache.activeDownloadCount()
                 val openId = offlineAdapter.currentDrilledGroup()?.seriesId
                 if (openId != null && groups.none { it.seriesId == openId }) {
                     offlineAdapter.closeSeries()
@@ -2260,10 +2273,11 @@ class MainActivity : WatchDisplayActivity() {
                 }
                 updateLibraryHeader()
                 if (keepScroll) restoreListScrollPosition(savedScroll)
-                binding.emptyView.isVisible = groups.isEmpty() && activeDownloads == 0
-                binding.emptyView.text = libraryEmptyText(R.string.offline_empty)
+                binding.emptyView.isVisible = groups.isEmpty()
+                binding.emptyView.text = if (container.downloads.tasks.value.isNotEmpty() && librarySearchQuery.isBlank()) {
+                    getString(R.string.download_empty_ready)
+                } else libraryEmptyText(R.string.offline_empty)
                 refreshLibraryEditChrome()
-                ensureOfflineDownloadPollingIfNeeded(activeDownloads)
             } finally {
                 if (token == listGeneration) {
                     applyListLoading(ListLoadingPolicy.Indicator.NONE)
@@ -2406,6 +2420,7 @@ class MainActivity : WatchDisplayActivity() {
         ) {
             lifecycleScope.launch {
                 withContext(Dispatchers.IO) {
+                    container.downloads.cancel { it.request.seriesId == group.seriesId }
                     container.videoCache.removeSeries(group.seriesId)
                 }
                 Toast.makeText(
@@ -2484,53 +2499,24 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun cancelAllOfflineDownloads() {
-        val stopped = container.videoCache.cancelAllDownloads()
-        refreshOfflineStatus()
-        if (stopped > 0) {
-            Toast.makeText(this, getString(R.string.download_stopped, stopped), Toast.LENGTH_SHORT).show()
-        }
-        if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
-            loadOfflineCacheList(fromSwipe = false, preserveScroll = true)
-        }
-    }
-
-    private fun ensureOfflineDownloadPollingIfNeeded(initialActive: Int) {
-        if (initialActive <= 0 || mode != Mode.LIBRARY || librarySegment != LibrarySegmentPolicy.Segment.OFFLINE) {
-            offlineDownloadPollJob?.cancel()
-            offlineDownloadPollJob = null
-            return
-        }
-        if (offlineDownloadPollJob?.isActive == true) return
-        offlineDownloadPollJob = lifecycleScope.launch {
-            var lastActive = initialActive
-            var lastReadyCount = container.videoCache.listReady().size
-            while (isActive && mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
-                delay(1_500L)
-                val nowActive = container.videoCache.activeDownloadCount()
-                val nowReadyCount = container.videoCache.listReady().size
-                if (nowActive != lastActive || nowReadyCount != lastReadyCount) {
-                    lastActive = nowActive
-                    lastReadyCount = nowReadyCount
-                    loadOfflineCacheList(fromSwipe = false, preserveScroll = true)
-                }
-                if (nowActive <= 0) break
-            }
-            offlineDownloadPollJob = null
-        }
-    }
-
     private fun refreshOfflineStatus() = with(binding.offlineStatus) {
         if (mode != Mode.LIBRARY || librarySegment != LibrarySegmentPolicy.Segment.OFFLINE || libraryEditMode) {
             isVisible = false
             return@with
         }
-        val active = container.videoCache.activeDownloadCount()
-        val label = offlineDanmakuStatusText ?: if (active > 0) {
-            getString(R.string.watch_downloading, active)
-        } else null
-        isVisible = label != null
-        text = label
+        val tasks = container.downloads.tasks.value
+        isVisible = offlineDanmakuStatusText != null || tasks.isNotEmpty() ||
+            (!offlineAdapter.isDrilledIn() && !librarySearchOpen)
+        text = offlineDanmakuStatusText ?: downloadSummary(tasks, container.downloads.network.value)
+        val color = when {
+            offlineDanmakuStatusText != null -> R.color.watch_teal
+            tasks.any { it.status.failed } -> R.color.watch_rose
+            tasks.any { it.status == DownloadStatus.QUALITY } -> R.color.watch_gold
+            tasks.any { it.status == DownloadStatus.QUEUED } && container.downloads.network.value != DownloadNetwork.READY ->
+                R.color.watch_gold
+            else -> R.color.watch_teal
+        }
+        setTextColor(ContextCompat.getColor(context, color))
     }
 
     private fun showOfflineActions() {
@@ -2540,7 +2526,6 @@ class MainActivity : WatchDisplayActivity() {
             if (mode != Mode.LIBRARY || librarySegment != LibrarySegmentPolicy.Segment.OFFLINE ||
                 libraryEditMode || isFinishing || offlineAdapter.currentDrilledGroup()?.seriesId != group?.seriesId
             ) return@launch
-            val active = container.videoCache.activeDownloadCount()
             val refreshing = offlineDanmakuRefreshJob?.isActive == true
             WatchPanel(this@MainActivity, group?.seriesTitle ?: getString(R.string.watch_offline_title)).apply {
                 if (group == null) {
@@ -2550,6 +2535,9 @@ class MainActivity : WatchDisplayActivity() {
                     val count = offlineAdapter.cachedDanmakuCount(group)
                     message(getString(R.string.offline_series_meta, group.episodeCount, group.sizeLabel) +
                         getString(R.string.offline_danmaku_series_summary, count, group.episodeCount))
+                }
+                option(getString(R.string.download_list_title)) {
+                    DownloadsActivity.open(this@MainActivity, group?.seriesId)
                 }
                 if (group != null || offlineGroupsSnapshot.isNotEmpty()) {
                     option(getString(R.string.offline_multi_select)) { enterLibraryEditMode() }
@@ -2572,9 +2560,6 @@ class MainActivity : WatchDisplayActivity() {
                         }
                     }
                 }
-                if (active > 0) {
-                    option(getString(R.string.offline_action_stop_downloads, active)) { cancelAllOfflineDownloads() }
-                }
                 if (group == null && summary.entryCount > 0) {
                     option(getString(R.string.clear_video_cache)) { confirmClearOfflineCache() }
                 }
@@ -2595,6 +2580,7 @@ class MainActivity : WatchDisplayActivity() {
             R.string.clear_video_cache,
         ) {
             lifecycleScope.launch {
+                container.downloads.cancel { true }
                 withContext(Dispatchers.IO) { container.videoCache.clearAll() }
                 Toast.makeText(this@MainActivity, R.string.video_cache_cleared, Toast.LENGTH_SHORT)
                     .show()
@@ -3203,7 +3189,7 @@ class MainActivity : WatchDisplayActivity() {
         brandTitle.isVisible = !picker
         brandTitle.text = drilled?.seriesTitle ?: if (libraryEditMode) label else getString(R.string.tab_library)
         brandTitle.textSize = if (drilled != null) 13f else 15f
-        toolbarClock.isVisible = !roundLayout && drilled == null
+        toolbarClock.isVisible = roundLayout || drilled == null
         librarySegmentRow.isVisible = !compactRound && drilled == null && !libraryEditMode
         compactLibrarySegment.isVisible = picker
         compactLibrarySegment.text = label
@@ -3505,6 +3491,7 @@ class MainActivity : WatchDisplayActivity() {
                         }
                     }
                     segment == LibrarySegmentPolicy.Segment.OFFLINE -> {
+                        container.downloads.cancel { it.request.seriesId in ids }
                         ids.forEach { id ->
                             withContext(Dispatchers.IO) {
                                 container.videoCache.removeSeries(id)

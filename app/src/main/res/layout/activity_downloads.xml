@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/downloadToolbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/backButton"
+            android:layout_width="34dp"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_icon_borderless"
+            android:contentDescription="@string/settings_back"
+            android:padding="7dp"
+            android:src="@drawable/ic_nav_back" />
+
+        <TextView
+            android:id="@+id/downloadTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:maxLines="1"
+            android:gravity="center"
+            android:text="@string/download_list_title"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/watch_title"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/downloadOptions"
+            android:layout_width="34dp"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_icon_borderless"
+            android:contentDescription="@string/download_list_options"
+            android:padding="7dp"
+            android:src="@drawable/ic_more_vert" />
+
+        <TextView
+            android:id="@+id/toolbarClock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/cd_toolbar_clock"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/watch_meta"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/saveError"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:text="@string/download_list_save_failed"
+        android:textColor="@color/watch_gold"
+        android:textSize="@dimen/watch_meta"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/emptyDownloads"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:text="@string/download_list_empty"
+        android:textColor="@color/watch_label"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/downloadList"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:overScrollMode="never" />
+</LinearLayout>

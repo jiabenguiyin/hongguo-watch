@@ -6,6 +6,7 @@ import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.data.cache.DanmakuCacheStore
 import com.hongguo.watch.data.cache.OfflineDanmakuManager
 import com.hongguo.watch.data.cache.VideoCacheManager
+import com.hongguo.watch.data.cache.offlineQueue
 import com.hongguo.watch.data.db.AppDatabase
 import com.hongguo.watch.data.redfruit.RedfruitAccountManager
 import com.hongguo.watch.data.sync.AccountSyncManager
@@ -63,6 +64,8 @@ class AppContainer(context: Context) {
             probeLocalVideoDurationMs(seriesId, episodeId)
         },
     )
+
+    internal val downloads = offlineQueue(appContext)
 
     private fun probeLocalVideoDurationMs(seriesId: String, episodeId: String): Long? {
         val entry = videoCache.findReady(seriesId, episodeId) ?: return null

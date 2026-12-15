@@ -48,21 +48,24 @@ internal class UpdateDialogs(
 
     fun showLatest() {
         val panel = WatchPanel(activity, activity.getText(R.string.update_latest_title))
-        panel.message(activity.getString(R.string.update_latest, BuildConfig.VERSION_NAME))
+        panel.message(activity.getString(R.string.update_latest, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"))
         panel.confirm(activity.getText(R.string.update_ok)) {}
         show(panel)
     }
 
     fun showAvailable(result: UpdateChecker.Result) {
         val views = DialogUpdateAvailableBinding.inflate(activity.layoutInflater)
-        val title = activity.getString(R.string.update_available_title, result.versionName)
+        val hotfix = result.versionName == BuildConfig.VERSION_NAME && result.versionCode != null
+        val title = activity.getString(
+            if (hotfix) R.string.update_hotfix_title else R.string.update_available_title, result.versionName,
+        )
         val dialog = WatchPanel(activity, title)
         dialog.body(views.root)
-        views.updateMeta.text = activity.getString(
-            R.string.update_available_meta,
-            BuildConfig.VERSION_NAME,
-            result.versionName,
-        )
+        views.updateMeta.text = if (hotfix) {
+            activity.getString(R.string.update_hotfix_meta, BuildConfig.VERSION_CODE, result.versionCode)
+        } else {
+            activity.getString(R.string.update_available_meta, BuildConfig.VERSION_NAME, result.versionName)
+        }
         val notesColors = ReleaseNotesFormatter.Colors(
             heading = ContextCompat.getColor(activity, R.color.text_primary),
             body = ContextCompat.getColor(activity, R.color.text_primary),

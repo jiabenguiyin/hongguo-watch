@@ -229,7 +229,7 @@ class AccountSyncActivity : WatchDisplayActivity() {
         val inManagement = signedIn && showingAccountManagement
         binding.accountScroll.isVisible = !inCloud
         binding.cloudLibraryPanel.isVisible = inCloud
-        binding.toolbarClock.isVisible = !inCloud && WatchUi.availableWidthDp(this) >= 165
+        binding.toolbarClock.isVisible = WatchUi.useRoundLayout(this) || (!inCloud && WatchUi.availableWidthDp(this) >= 165)
         binding.cloudRefreshButton.isVisible = inCloud
         binding.accountTitle.setText(
             when {

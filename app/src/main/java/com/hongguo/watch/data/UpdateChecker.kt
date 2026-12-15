@@ -30,6 +30,7 @@ object UpdateChecker {
         /** 发布资产 SHA-256（小写 hex）；无则 null */
         val apkSha256: String? = null,
         val isNewer: Boolean,
+        val versionCode: Int? = null,
     )
 
     /** 应用内更新日志列表用（不含 APK 挑选）。 */
@@ -86,10 +87,12 @@ object UpdateChecker {
             val htmlUrl = root.optString("html_url").ifBlank { RELEASES_PAGE }
             val releaseName = root.optString("name").ifBlank { tag }
             val notes = root.optString("body").trim()
+            val releaseCode = releaseVersionCode(notes)
             val newer = isNewer(
                 remoteName = versionName,
                 localName = BuildConfig.VERSION_NAME,
                 localCode = BuildConfig.VERSION_CODE,
+                remoteCode = releaseCode,
             )
             return Result(
                 tagName = tag,
@@ -102,6 +105,7 @@ object UpdateChecker {
                 apkSize = picked?.size ?: 0L,
                 apkSha256 = picked?.sha256,
                 isNewer = newer,
+                versionCode = releaseCode,
             )
         }
     }
@@ -237,11 +241,19 @@ object UpdateChecker {
         return s
     }
 
-    /**
-     * 先比 versionName（semver 数字段），无法解析时退回字符串；
-     * 相同主版本允许开发包升级到正式包。已装正式包时不重复提示。
-     */
-    fun isNewer(remoteName: String, localName: String, localCode: Int): Boolean {
+    // GitHub 不解析 APK 清单。沿用发布页的「Android 7.0+ · versionCode 72 · …」，
+    // 也可单独写一行 versionCode: 72。只匹配元数据行，忽略正文中的历史版本号。
+    private val releaseCodeLine = Regex(
+        """(?:Android\s+\d+(?:\.\d+)*\+?\s*·\s*)?versionCode(?:\s*[:=：]\s*|\s+)([1-9]\d{0,9})(?:\s*·.*)?""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun releaseVersionCode(notes: String): Int? = notes.lineSequence()
+        .mapNotNull { releaseCodeLine.matchEntire(it.trim())?.groupValues?.get(1) }
+        .distinct().singleOrNull()?.toIntOrNull()
+
+    /** 先比较标签。同标签正式包只在内部版本号明确增加时更新，兼容未标注版本号的旧发行页。 */
+    fun isNewer(remoteName: String, localName: String, localCode: Int, remoteCode: Int? = null): Boolean {
         val remote = parseVersionParts(remoteName)
         val local = parseVersionParts(localName)
         if (remote != null && local != null) {
@@ -249,6 +261,9 @@ object UpdateChecker {
             if (cmp != 0) return cmp > 0
             val preview = normalizeVersionName(localName).substringBefore('+')
             val stable = normalizeVersionName(remoteName).substringBefore('+')
+            if (stable == preview && '-' !in stable) {
+                return remoteCode != null && localCode > 0 && remoteCode > localCode
+            }
             return preview.endsWith("-dev", ignoreCase = true) && '-' !in stable
         }
         if (remoteName == localName) return false

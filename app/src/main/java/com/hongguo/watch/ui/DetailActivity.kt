@@ -41,7 +41,6 @@ import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.databinding.ActivityDetailBinding
-import com.hongguo.watch.player.ByteVc2Native
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.WatchDecodePolicy
 import kotlinx.coroutines.Job
@@ -847,6 +846,15 @@ class DetailActivity : WatchDisplayActivity() {
             val streamSelector = DownloadStreamSelector(
                 settingsCap = settingsCap,
                 confirmAboveCap = { target -> confirmDownloadAboveCap(target, pending.size > 1) },
+                selectFromLadder = { error, cap ->
+                    repo.selectFromLadder(
+                        renditions = error.renditions,
+                        maxHeight = cap,
+                        preferAvc = true,
+                        allowAboveCap = false,
+                        offeredQualities = error.offeredQualities,
+                    ).stream
+                },
                 resolve = { episodeId, cap ->
                     repo.stream(
                         seriesId = seriesId,
@@ -854,7 +862,7 @@ class DetailActivity : WatchDisplayActivity() {
                         preferAvc = true,
                         maxHeight = cap,
                         allowAboveCap = false,
-                        allowByteVc2 = ByteVc2Native.isSupported(),
+                        allowByteVc2 = true,
                     )
                 },
             )

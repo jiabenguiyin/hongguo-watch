@@ -31,6 +31,8 @@ import com.hongguo.watch.player.DecodePath
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.WatchDecodePolicy
+import com.hongguo.watch.upstream.MetaSecPlayback
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -130,7 +132,9 @@ class SettingsActivity : WatchDisplayActivity() {
             currentRoute = container.settings.playbackRouteNow()
             currentProxyUrl = container.settings.playbackProxyUrlNow()
             currentProxyToken = container.settings.playbackProxyTokenNow()
-            currentMetasecExperimental = container.settings.metasecExperimentalNow()
+            val hasMetaSec = MetaSecPlayback.isNativePresent()
+            binding.metasecExperimentalRow.isVisible = hasMetaSec
+            currentMetasecExperimental = hasMetaSec && container.settings.metasecExperimentalNow()
             currentDanmakuEnabled = container.settings.danmakuEnabledNow()
             currentDanmakuArea = container.settings.danmakuAreaNow()
             currentDanmakuOpacity = container.settings.danmakuOpacityNow()
@@ -152,7 +156,7 @@ class SettingsActivity : WatchDisplayActivity() {
                 lifecycleScope.launch {
                     currentMetasecExperimental = checked
                     container.settings.setMetasecExperimental(checked)
-                    com.hongguo.watch.upstream.MetaSecPlayback.setExperimentalEnabled(checked)
+                    MetaSecPlayback.setExperimentalEnabled(checked)
                 }
             }
             binding.danmakuEnabledSwitch.isChecked = currentDanmakuEnabled
@@ -179,7 +183,7 @@ class SettingsActivity : WatchDisplayActivity() {
             binding.decodeButton.isEnabled = true
             binding.playbackRouteButton.isEnabled = true
             binding.playbackProxyButton.isEnabled = true
-            binding.metasecExperimentalSwitch.isEnabled = true
+            binding.metasecExperimentalSwitch.isEnabled = hasMetaSec
             binding.updateMirrorButton.isEnabled = true
             binding.danmakuEnabledSwitch.isEnabled = true
             binding.danmakuMergeSwitch.isEnabled = true
@@ -387,62 +391,61 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     private fun confirmUploadDiagnostics() {
-        confirmWatchAction(
-            R.string.diag_upload_confirm_title, getText(R.string.diag_upload_confirm_body),
-            R.string.diag_upload_confirm_action,
-        ) { uploadDiagnostics() }
+        if (!binding.uploadDiagButton.isEnabled) return
+        binding.uploadDiagButton.isEnabled = false
+        lifecycleScope.launch {
+            val result = try {
+                val explanation = buildString {
+                    append(getString(R.string.diag_upload_confirm_body))
+                    when {
+                        !DiagUploader.hasTerminalEndpoint() -> append(getString(R.string.diag_upload_public_warning))
+                        BuildConfig.DIAG_UPLOAD_URL.startsWith("http://", ignoreCase = true) ->
+                            append(getString(R.string.diag_upload_cleartext_warning))
+                    }
+                }
+                val approved = awaitWatchApproval(
+                    R.string.diag_upload_confirm_title, explanation,
+                    R.string.diag_upload_confirm_action, R.string.update_cancel,
+                )
+                if (!approved) return@launch
+                Toast.makeText(this@SettingsActivity, R.string.diag_uploading, Toast.LENGTH_SHORT).show()
+                withContext(Dispatchers.IO) {
+                    PlayerDiagLog.uploadDiagnostics(applicationContext, reason = "manual_settings")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val message = (error as? DiagUploader.UploadFailedException)?.message?.takeIf { it.isNotBlank() }
+                    ?: getString(R.string.diag_upload_failed)
+                Toast.makeText(this@SettingsActivity, message, Toast.LENGTH_LONG).show()
+                return@launch
+            } finally {
+                binding.uploadDiagButton.isEnabled = true
+            }
+            showUploadResult(result)
+        }
     }
 
-    private fun uploadDiagnostics() {
-        Toast.makeText(this, R.string.diag_uploading, Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            val outcome = runCatching {
-                withContext(Dispatchers.IO) {
-                    if (DiagUploader.hasTerminalEndpoint()) {
-                        PlayerDiagLog.uploadToTerminal(
-                            this@SettingsActivity,
-                            reason = "manual_settings",
-                        )
-                    } else {
-                        val report = PlayerDiagLog.buildReport(
-                            this@SettingsActivity,
-                            reason = "manual_settings",
-                        )
-                        DiagUploader.uploadPaste(report)
-                    }
-                }
+    private fun showUploadResult(result: DiagUploader.Result) {
+        if (result.channel == "terminal" || result.url.isBlank()) {
+            val body = if (result.uploadedEventCount == 0) {
+                getString(R.string.diag_uploaded_empty)
+            } else {
+                getString(R.string.diag_uploaded_submitted)
             }
-            outcome.onSuccess { result ->
-                if (result.channel == "terminal" || result.url.isBlank()) {
-                    val body = if (result.uploadedEventCount == 0) {
-                        getString(R.string.diag_uploaded_empty)
-                    } else {
-                        getString(R.string.diag_uploaded_submitted)
-                    }
-                    WatchPanel(this@SettingsActivity, getText(R.string.diag_uploaded_title)).apply {
-                        message(body)
-                        confirm(context.getText(R.string.update_ok)) {}
-                        show()
-                    }
-                } else {
-                    confirmWatchAction(
-                        R.string.diag_uploaded_title, getString(R.string.diag_uploaded_body, result.url),
-                        R.string.diag_copy_link, R.string.update_ok,
-                    ) {
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("diag", result.url))
-                        Toast.makeText(this@SettingsActivity, R.string.update_ok, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }.onFailure { err ->
-                // 仅展示中文提示，不把英文服务端正文 / 通道细节甩给用户
-                val message = when (err) {
-                    is DiagUploader.UploadFailedException -> err.message.ifBlank {
-                        getString(R.string.diag_upload_failed)
-                    }
-                    else -> getString(R.string.diag_upload_failed)
-                }
-                Toast.makeText(this@SettingsActivity, message, Toast.LENGTH_LONG).show()
+            WatchPanel(this@SettingsActivity, getText(R.string.diag_uploaded_title)).apply {
+                message(body)
+                confirm(context.getText(R.string.update_ok)) {}
+                show()
+            }
+        } else {
+            confirmWatchAction(
+                R.string.diag_uploaded_title, getString(R.string.diag_uploaded_body, result.url),
+                R.string.diag_copy_link, R.string.update_ok,
+            ) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("diag", result.url))
+                Toast.makeText(this@SettingsActivity, R.string.update_ok, Toast.LENGTH_SHORT).show()
             }
         }
     }

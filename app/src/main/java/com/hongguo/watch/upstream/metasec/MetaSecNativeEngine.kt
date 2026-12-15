@@ -33,7 +33,7 @@ internal object MetaSecNativeEngine {
         // Packaged only under jniLibs/arm64-v8a for the 7.4.9.32 sample.
         return try {
             val abis = android.os.Build.SUPPORTED_ABIS
-            abis.any { it == "arm64-v8a" }
+            android.os.Process.is64Bit() && abis.any { it == "arm64-v8a" }
         } catch (_: Throwable) {
             false
         }

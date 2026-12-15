@@ -90,7 +90,8 @@ class PlaybackModelFollowupTest {
             }.build()
             return PlaybackModelFollowup.read(
                 stub(), transport, System.nanoTime() + TimeUnit.SECONDS.toNanos(3),
-                episodeId = episodeId, allowByteVc2 = allowed, claimAttempt = { true },
+                episodeId = episodeId, byteVc2 = if (allowed) ByteVc2Policy.ARM64 else ByteVc2Policy.DISABLED,
+                claimAttempt = { true },
             )
         }
         val bvc2 = result().replace("h264", "bytevc2")

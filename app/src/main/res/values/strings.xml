@@ -187,6 +187,7 @@
     <string name="offline_episode_batch_delete_confirm_body">将删除已选 %1$d 集离线缓存，不可恢复。</string>
     <string name="offline_episode_deleted_count">已删除 %1$d 集缓存</string>
     <string name="offline_entry_missing">本地缓存文件不存在，请重新缓存后再播放</string>
+    <string name="cache_codec_unsupported">手表无法解码这份缓存，请联网后重新缓存低清版本</string>
     <string name="offline_danmaku_update_all">更新弹幕</string>
     <string name="offline_danmaku_update_series">更新本剧弹幕</string>
     <string name="offline_danmaku_download_series">下载本剧弹幕</string>
@@ -447,7 +448,9 @@
     <string name="player_no_picture">仍无画面，可以重试或换一集</string>
     <string name="upload_diagnostics">上传诊断日志</string>
     <string name="diag_upload_confirm_title">上传诊断日志？</string>
-    <string name="diag_upload_confirm_body">将上传本机近期技术日志（含杀进程前记录）。\n\n不含账号、Cookie 或 Token。</string>
+    <string name="diag_upload_confirm_body">提交近期播放日志、设备型号、应用版本和随机安装编号。会过滤播放链接、剧集编号和登录凭据。</string>
+    <string name="diag_upload_cleartext_warning">\n\n传输未加密，请在可信网络下上传。</string>
+    <string name="diag_upload_public_warning">\n\n此版本将日志上传到公开粘贴站。</string>
     <string name="diag_upload_confirm_action">确认上传</string>
     <string name="player_kernel_label">播放内核</string>
     <string name="player_kernel_auto">自动</string>

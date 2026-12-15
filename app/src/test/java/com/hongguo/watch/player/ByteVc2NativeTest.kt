@@ -23,10 +23,25 @@ class ByteVc2NativeTest {
     }
 
     @Test
-    fun neverAttemptsA64BitLibraryIn32BitProcessesOrWithoutAnArm64Abi() {
+    fun arm32RequiresThePackagedV7LibraryToActuallyLoad() {
+        var attempts = 0
+        for (abis in listOf(
+            arrayOf("arm64-v8a", "armeabi-v7a"),
+            arrayOf("armeabi-v7a"),
+            arrayOf("x86_64", "x86", "armeabi-v7a"),
+        )) {
+            assertTrue(ByteVc2Native.tryLoad(abis, false) { attempts++ })
+            assertFalse(ByteVc2Native.tryLoad(abis, false) { throw UnsatisfiedLinkError() })
+        }
+        assertEquals(3, attempts)
+    }
+
+    @Test
+    fun neverAttemptsAnIncompatibleLibrary() {
         val unexpected = Runnable { throw AssertionError("not eligible to load") }
-        assertFalse(ByteVc2Native.tryLoad(arrayOf("arm64-v8a", "armeabi-v7a"), false, unexpected))
-        assertFalse(ByteVc2Native.tryLoad(arrayOf("armeabi-v7a"), false, unexpected))
+        assertFalse(ByteVc2Native.tryLoad(arrayOf("arm64-v8a"), false, unexpected))
+        assertFalse(ByteVc2Native.tryLoad(arrayOf("armeabi"), false, unexpected))
+        assertFalse(ByteVc2Native.tryLoad(arrayOf("armeabi-v7a"), true, unexpected))
         assertFalse(ByteVc2Native.tryLoad(arrayOf("x86_64", "x86"), true, unexpected))
         assertFalse(ByteVc2Native.tryLoad(emptyArray(), true, unexpected))
         assertFalse(ByteVc2Native.tryLoad(null, true, unexpected))

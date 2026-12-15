@@ -14,11 +14,9 @@ class LadderDiagTest {
             diag = listOf(
                 LadderEntryDiag(
                     index = 0,
-                    listKey = "v0",
                     codecType = "bytevc1",
                     gearDesKey = "bytevc1_480",
                     videoMetaCodec = "bytevc1",
-                    videoMetaSummary = "codec_type=bytevc1,definition=480p",
                     width = 854,
                     height = 480,
                     quality = 480,
@@ -43,11 +41,9 @@ class LadderDiagTest {
             diag = listOf(
                 LadderEntryDiag(
                     index = 0,
-                    listKey = "v1",
                     codecType = "",
                     gearDesKey = "avc1_360",
                     videoMetaCodec = "h264",
-                    videoMetaSummary = "codec_type=h264",
                     width = 640,
                     height = 360,
                     quality = 360,
@@ -60,11 +56,9 @@ class LadderDiagTest {
                 ),
                 LadderEntryDiag(
                     index = 1,
-                    listKey = "v2",
                     codecType = "bytevc2",
                     gearDesKey = "bvc2_720",
                     videoMetaCodec = "",
-                    videoMetaSummary = "-",
                     width = null,
                     height = null,
                     quality = 720,
@@ -85,5 +79,14 @@ class LadderDiagTest {
         assertTrue(keep.contains("codec_type="))
         assertTrue(keep.contains("gear_des_key=avc1_360"))
         assertTrue(keep.contains("video_meta.codec=h264"))
+        val long = withAvc.diag.last().copy(
+            codecType = "bytevc2" + "a".repeat(200),
+            gearDesKey = "bytevc2" + "b".repeat(200),
+            videoMetaCodec = "bytevc2" + "c".repeat(200),
+        ).toLogLine()
+        assertTrue(long.length <= 240)
+        assertTrue(long.contains("DROP q=720"))
+        assertTrue(long.contains("reason=unsupported_bytevc2"))
+        assertTrue(long.contains("norm=bytevc2 url=false"))
     }
 }

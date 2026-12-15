@@ -61,7 +61,7 @@ import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.databinding.ActivityPlayerBinding
 import com.hongguo.watch.player.DanmakuArea
-import com.hongguo.watch.player.ByteVc2Native
+import com.hongguo.watch.player.deviceByteVc2Policy
 import com.hongguo.watch.player.ByteVc2RenderersFactory
 import com.hongguo.watch.player.Bvc2ExtractorsFactory
 import com.hongguo.watch.player.DanmakuClock
@@ -87,6 +87,7 @@ import com.hongguo.watch.player.ScreenOffPlaybackPolicy
 import com.hongguo.watch.player.VideoAspectHelper
 import com.hongguo.watch.player.VideoDataSource
 import com.hongguo.watch.player.VideoResizeMode
+import com.hongguo.watch.player.HevcFrameHistory
 import com.hongguo.watch.player.WatchDecodePolicy
 import com.hongguo.watch.upstream.DanmakuItem
 import com.hongguo.watch.upstream.CodecLabels
@@ -236,6 +237,8 @@ class PlayerActivity : WatchDisplayActivity() {
     /** 黑屏回退：仅取 AVC 档（Media3 路径）；IJK 路径默认不永久禁 HEVC。 */
     private var forceAvcOnly = false
     private var videoFrameRendered = false
+    private val hevcFrames = HevcFrameHistory()
+    private fun decodePath() = HevcFrameHistory.Path(activeKernel, softDecodePreferred, videoCodecMode)
     private var firstFrameWatchJob: Job? = null
     /** 0=未回退；1=切 IJK 软解；2=Media3 仅软解/AVC。 */
     private var blackScreenRecoveryStage = 0
@@ -2490,6 +2493,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (rawShortSide <= 0 || token != playGeneration) return
         val quality = SettingsStore.canonicalDecodedQuality(rawShortSide)
         decodedVideoQuality = quality
+        if (videoFrameRendered) rememberRenderedHevc()
         refreshQualityUi()
 
         val stream = activeStreamInfo ?: return
@@ -2790,6 +2794,7 @@ class PlayerActivity : WatchDisplayActivity() {
             tickOnlineDanmakuIfNeeded(startPositionMs.coerceAtLeast(0L))
         }
         val token = ++playGeneration
+        PlayerDiagLog.beginLookup()
         playJob = lifecycleScope.launch {
             // 优先本地缓存：弱网 / 无网可播；Wi‑Fi 限制不拦缓存命中
             val cachedFile = runCatching {
@@ -2798,15 +2803,31 @@ class PlayerActivity : WatchDisplayActivity() {
             if (cachedFile != null) {
                 if (token != playGeneration) return@launch
                 val cachedEntry = videoCache.findReady(requestedSeriesId, episodeId)
-                PlayerDiagLog.i("play from cache codec=${cachedEntry?.codec.orEmpty().ifBlank { "?" }}")
-                setPlayingFromCache(true)
-                playCachedFile(cachedFile, cachedEntry?.codec.orEmpty(), startPositionMs, token)
-                return@launch
+                if (token != playGeneration) return@launch
+                val codec = cachedEntry?.codec.orEmpty()
+                val canPlay = !CodecLabels.isByteVc2(codec) || withContext(Dispatchers.IO) {
+                    deviceByteVc2Policy.supportsCache(CacheQualityLabel.heightOrZero(cachedEntry?.quality.orEmpty()))
+                }
+                if (token != playGeneration) return@launch
+                if (!canPlay) {
+                    PlayerDiagLog.w("unsupported cached ByteVC2 quality=${cachedEntry?.quality} offline=$offlineOnly")
+                    if (offlineOnly) {
+                        Toast.makeText(this@PlayerActivity, R.string.cache_codec_unsupported, Toast.LENGTH_LONG).show()
+                        finish()
+                        return@launch
+                    }
+                    // Normal playback may still find a compatible stream after the Wi-Fi check below.
+                } else {
+                    PlayerDiagLog.i("play from cache codec=${codec.ifBlank { "?" }}")
+                    setPlayingFromCache(true)
+                    playCachedFile(cachedFile, codec, startPositionMs, token)
+                    return@launch
+                }
             }
 
             if (offlineOnly) {
                 if (token != playGeneration) return@launch
-                PlayerDiagLog.e("offline cache missing series=$requestedSeriesId episode=$episodeId")
+                PlayerDiagLog.e("offline cache missing")
                 Toast.makeText(this@PlayerActivity, R.string.offline_entry_missing, Toast.LENGTH_LONG).show()
                 finish()
                 return@launch
@@ -3081,7 +3102,11 @@ class PlayerActivity : WatchDisplayActivity() {
             maxHeight = effectiveMax,
             excludeKeys = failedStreamKeys,
             allowAboveCap = allowAboveCap,
-            allowByteVc2 = ByteVc2Native.isSupported(),
+            allowByteVc2 = true,
+            hevcSearch = hevcFrames.search(
+                decodePath(), effectiveMax,
+                recovering = forceAvcOnly || playbackFailoverAttempts > 0 || failedStreamKeys.isNotEmpty(),
+            ),
         )
     }
 
@@ -3145,6 +3170,27 @@ class PlayerActivity : WatchDisplayActivity() {
         // 静默绿点指示离线/本地缓存；勿每集 Toast「本地缓存播放」
     }
 
+    private fun rememberRenderedHevc() {
+        val stream = activeStreamInfo ?: return
+        if (playingFromCache || !playerForeground || forceAvcOnly) return
+        hevcFrames.recordFrame(decodePath(), stream.codec, decodedVideoQuality, resolveEffectiveMaxQuality())
+    }
+
+    private fun onCurrentFirstFrame() {
+        if (videoFrameRendered) return
+        videoFrameRendered = true
+        firstFrameWatchJob?.cancel()
+        PlayerDiagLog.markFirstFrame()
+        rememberRenderedHevc()
+        if (softDecodePreferred && softPlayStartedAtElapsedMs <= 0L) {
+            softPlayStartedAtElapsedMs = SystemClock.elapsedRealtime()
+        }
+        if (loadingWanted) {
+            applyLoadingText()
+            ensureProlongedHintScheduled()
+        }
+    }
+
     private suspend fun playWithIjk(stream: StreamInfo, positionMs: Long, token: Int) {
         binding.playerView.visibility = View.GONE
         binding.playerView.player = null
@@ -3167,7 +3213,7 @@ class PlayerActivity : WatchDisplayActivity() {
             lightSoftLoad = WatchDecodePolicy.preferLightIjkSoftLoad(this, softDecodePreferred),
             listener = object : IjkPlayerEngine.Listener {
                 override fun onPrepared() {
-                    if (token != playGeneration) return
+                    if (ijkEngine !== engine || token != playGeneration) return
                     PlayerDiagLog.markVideoDecoder(
                         if (softDecodePreferred) "ijk-ffmpeg-soft" else "ijk-mediacodec",
                     )
@@ -3183,17 +3229,8 @@ class PlayerActivity : WatchDisplayActivity() {
                 }
 
                 override fun onFirstFrame() {
-                    if (token != playGeneration) return
-                    videoFrameRendered = true
-                    firstFrameWatchJob?.cancel()
-                    PlayerDiagLog.markFirstFrame()
-                    if (softDecodePreferred && softPlayStartedAtElapsedMs <= 0L) {
-                        softPlayStartedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
-                    }
-                    if (loadingWanted) {
-                        applyLoadingText()
-                        ensureProlongedHintScheduled()
-                    }
+                    if (ijkEngine !== engine || token != playGeneration) return
+                    onCurrentFirstFrame()
                 }
 
                 override fun onBuffering(buffering: Boolean) {
@@ -3240,6 +3277,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 }
 
                 override fun onVideoSize(width: Int, height: Int, sarNum: Int, sarDen: Int) {
+                    if (ijkEngine !== engine || token != playGeneration) return
                     updateDecodedVideoQuality(width, height, token)
                     PlayerDiagLog.i(
                         "video size ${width}x$height sar=$sarNum:$sarDen mode=$resizeMode zoom=${videoTransform.zoom}",
@@ -3367,7 +3405,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 initializedTimestampMs: Long,
                 initializationDurationMs: Long,
             ) {
-                PlayerDiagLog.markVideoDecoder(decoderName)
+                if (player === exo && token == playGeneration) PlayerDiagLog.markVideoDecoder(decoderName)
             }
 
             override fun onAudioDecoderInitialized(
@@ -3376,7 +3414,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 initializedTimestampMs: Long,
                 initializationDurationMs: Long,
             ) {
-                PlayerDiagLog.markAudioDecoder(decoderName)
+                if (player === exo && token == playGeneration) PlayerDiagLog.markAudioDecoder(decoderName)
             }
         })
 
@@ -3442,17 +3480,9 @@ class PlayerActivity : WatchDisplayActivity() {
             }
 
             override fun onRenderedFirstFrame() {
-                videoFrameRendered = true
+                if (player !== exo) return
                 applyVideoTransform()
-                firstFrameWatchJob?.cancel()
-                PlayerDiagLog.markFirstFrame()
-                if (softDecodePreferred && softPlayStartedAtElapsedMs <= 0L) {
-                    softPlayStartedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
-                }
-                if (loadingWanted) {
-                    applyLoadingText()
-                    ensureProlongedHintScheduled()
-                }
+                if (token == playGeneration) onCurrentFirstFrame()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -3626,6 +3656,7 @@ class PlayerActivity : WatchDisplayActivity() {
         trySameQualityBackup: Boolean = false,
         httpStatus: Int? = null,
     ): Boolean {
+        if (CodecLabels.isHevc(stream.codec)) hevcFrames.clear(afterFailure = true)
         val rejection = remoteVideo?.upstreamRejection()?.statusCode ?: httpStatus
         if (isExplicitMediaRejection(rejection)) {
             if (trySameQualityBackup &&
@@ -4530,6 +4561,7 @@ class PlayerActivity : WatchDisplayActivity() {
             isActivelyPlaying = isActivelyPlaying(),
         )
         playerForeground = false
+        hevcFrames.clear()
         stopDanmakuDrawLoop()
         danmakuSession?.stopFetching()
         resumeDanmakuAtPlayback = continuePlay

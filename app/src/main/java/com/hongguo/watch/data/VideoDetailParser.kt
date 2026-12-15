@@ -8,6 +8,19 @@ import com.hongguo.watch.upstream.str
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Do not coerce absent, fractional or malformed response codes to success (or log them as 0). */
+internal fun JSONObject.requireAppSuccess(label: String) {
+    val raw = opt("code")
+    val code = when (raw) {
+        is Int -> raw
+        is Long, is String -> raw.toString().trim().toIntOrNull()
+        else -> null
+    }
+    if (code == 0) return
+    val reason = code?.toString() ?: if (isNull("code")) "missing" else "invalid"
+    throw IllegalStateException("$label（code=$reason）")
+}
+
 /**
  * 解析 `POST …/novel/player/video_detail/v1/`（单剧）与
  * `…/multi_video_detail/…`（按 series_id 键控）共用的 `video_data` 形体。
@@ -22,9 +35,7 @@ object VideoDetailParser {
      * 偶发「有壳无表」时抛 [IllegalStateException]「分集列表为空」。
      */
     fun parseSingle(root: JSONObject, requestedSeriesId: String): SeriesDetail {
-        if (root.optInt("code", -1) != 0) {
-            throw IllegalStateException("App 分集接口暂不可用（code=${root.optInt("code")})")
-        }
+        root.requireAppSuccess("App 分集接口暂不可用")
         val data = root.optJSONObject("data") ?: throw IllegalStateException("分集数据为空")
         val videoData = data.optJSONObject("video_data")
             ?: throw IllegalStateException("无 video_data")
@@ -39,9 +50,7 @@ object VideoDetailParser {
      * `multi_video_detail`：`data[seriesId].video_data.video_list`。
      */
     fun parseKeyed(root: JSONObject, requestedSeriesId: String): SeriesDetail {
-        if (root.optInt("code", -1) != 0) {
-            throw IllegalStateException("App 分集接口暂不可用（code=${root.optInt("code")})")
-        }
+        root.requireAppSuccess("App 分集接口暂不可用")
         val data = root.optJSONObject("data") ?: throw IllegalStateException("分集数据为空")
         if (!data.has(requestedSeriesId)) throw IllegalStateException("返回剧集与请求不一致")
         val seriesNode = data.optJSONObject(requestedSeriesId)

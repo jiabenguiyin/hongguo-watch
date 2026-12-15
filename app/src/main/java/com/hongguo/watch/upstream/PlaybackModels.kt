@@ -96,7 +96,7 @@ internal object PlaybackModels {
     fun parseLadder(
         model: JSONObject,
         requireOfficialMedia: Boolean = false,
-        allowByteVc2: Boolean = false,
+        byteVc2: ByteVc2Policy = ByteVc2Policy.DISABLED,
     ): LadderParseResult {
         val list = model.opt("video_list")
         val entries = when (list) {
@@ -112,7 +112,7 @@ internal object PlaybackModels {
         val accepted = ArrayList<Rendition>(entries.size)
         val diag = ArrayList<LadderEntryDiag>(entries.size)
         entries.forEachIndexed { index, (name, entry) ->
-            val parsed = parseEntry(model, name, entry, index, requireOfficialMedia, allowByteVc2)
+            val parsed = parseEntry(model, name, entry, index, requireOfficialMedia, byteVc2)
             diag += parsed.diag
             parsed.rendition?.let { accepted += it }
         }
@@ -130,13 +130,12 @@ internal object PlaybackModels {
         entry: JSONObject,
         index: Int,
         requireOfficialMedia: Boolean,
-        allowByteVc2: Boolean,
+        byteVc2: ByteVc2Policy,
     ): ParsedEntry {
         val codecType = entry.str("codec_type")
         val gearDesKey = entry.str("gear_des_key")
         val meta = entry.optJSONObject("video_meta")
         val videoMetaCodec = meta?.str("codec_type").orEmpty()
-        val videoMetaSummary = summarizeMeta(meta)
         val width = sequenceOf(
             entry.optInt("vwidth", 0),
             entry.optInt("width", 0),
@@ -184,11 +183,9 @@ internal object PlaybackModels {
             rendition = null,
             diag = LadderEntryDiag(
                 index = index,
-                listKey = name,
                 codecType = codecType,
                 gearDesKey = gearDesKey,
                 videoMetaCodec = videoMetaCodec,
-                videoMetaSummary = videoMetaSummary,
                 width = width,
                 height = height,
                 quality = quality,
@@ -206,8 +203,14 @@ internal object PlaybackModels {
                 .joinToString(" ")
                 .lowercase()
             val isByteVc2 = CodecLabels.isByteVc2(codecBlob)
-            if (isByteVc2 && (!allowByteVc2 || quality !in 1..720)) {
-                return drop("unsupported_bytevc2")
+            if (isByteVc2 &&
+                (quality !in 1..byteVc2.maxQuality ||
+                    (width != null && height != null && !byteVc2.supportsSize(width, height)))
+            ) {
+                return drop(
+                    "unsupported_bytevc2",
+                    hasUrl = entry.str("main_url").isNotBlank() || entry.str("play_url").isNotBlank(),
+                )
             }
             val seed = model.str("key_seed").takeIf { it.isNotEmpty() }?.let(::decode64)
             val encryption = entry.optJSONObject("encrypt_info")
@@ -259,11 +262,9 @@ internal object PlaybackModels {
                 rendition = rendition,
                 diag = LadderEntryDiag(
                     index = index,
-                    listKey = name,
                     codecType = codecType,
                     gearDesKey = gearDesKey,
                     videoMetaCodec = videoMetaCodec,
-                    videoMetaSummary = videoMetaSummary,
                     width = width,
                     height = height,
                     quality = quality,
@@ -278,26 +279,5 @@ internal object PlaybackModels {
         } catch (err: Exception) {
             drop("parse_exception:${err.javaClass.simpleName}")
         }
-    }
-
-    private fun summarizeMeta(meta: JSONObject?): String {
-        if (meta == null) return "-"
-        val keys = listOf(
-            "codec_type",
-            "definition",
-            "quality",
-            "vwidth",
-            "vheight",
-            "bitrate",
-            "fps",
-            "format",
-        )
-        return keys.mapNotNull { key ->
-            val value = when {
-                meta.isNull(key) -> null
-                else -> meta.opt(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
-            }
-            value?.let { "$key=$it" }
-        }.joinToString(",").ifBlank { "-" }
     }
 }

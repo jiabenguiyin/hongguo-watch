@@ -425,7 +425,10 @@
                         style="@style/Widget.HongguoWatch.SettingsArrow" />
                 </LinearLayout>
 
-                <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
+                <LinearLayout
+                    android:id="@+id/metasecExperimentalRow"
+                    style="@style/Widget.HongguoWatch.SettingsRow"
+                    android:visibility="gone">
 
                     <ImageView
                         style="@style/WatchSettingsIcon.gold"

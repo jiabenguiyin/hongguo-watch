@@ -56,7 +56,7 @@ jobs:
           test -x "$sdk_root/build-tools/34.0.0/apksigner"
           test -f "$sdk_root/ndk/$ndk_version/source.properties"
           echo "ANDROID_NDK_HOME=$sdk_root/ndk/$ndk_version" >> "$GITHUB_ENV"
-      - name: Build ByteVC2 arm64 decoder
+      - name: Build ByteVC2 decoders for ARM64 and ARM32
         run: bash ./scripts/build-bytevc2-android.sh
       - name: Unit tests, lint and preview APK
         run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
@@ -85,6 +85,9 @@ jobs:
             printf 'Unexpected native ABIs in %s. Expected [%s], got [%s]\n' "$apk" "$expected" "$actual" >&2
             exit 1
           fi
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -tq "$apk" "lib/$abi/libhg_bvc2.so"
+          done
           test -s SHA256SUMS.txt
       - name: Upload test APKs
         uses: actions/upload-artifact@v4

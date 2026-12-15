@@ -1,6 +1,7 @@
 package com.hongguo.watch.player
 
 import android.os.Handler
+import android.os.Process
 import android.os.SystemClock
 import android.view.Surface
 import androidx.media3.common.C
@@ -15,11 +16,21 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.video.DecoderVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
+import com.hongguo.watch.upstream.ByteVc2Policy
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.Locale
+
+internal val deviceByteVc2Policy: ByteVc2Policy by lazy {
+    when {
+        !ByteVc2Native.isSupported() -> ByteVc2Policy.DISABLED
+        !Process.is64Bit() -> ByteVc2Policy.ARM32
+        ByteVc2Native.isTranslated() -> ByteVc2Policy.TRANSLATED_ARM64
+        else -> ByteVc2Policy.ARM64
+    }
+}
 
 internal const val BYTE_VC2_MIME_TYPE = "video/x-bytevc2"
 
@@ -41,6 +52,8 @@ internal class ByteVc2VideoRenderer(
     eventListener,
     MAX_DROPPED_FRAMES_TO_NOTIFY,
 ) {
+    // Media3 serializes drawing and disabling on the playback thread.
+    private var surfaceConverter = 0L
     private var fpsWindowStartMs = 0L
     private var fpsWindowPresentedFrames = 0
     private var fpsWindowSkippedFrames = 0
@@ -59,21 +72,12 @@ internal class ByteVc2VideoRenderer(
         if (format.sampleMimeType != BYTE_VC2_MIME_TYPE) {
             return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE)
         }
-        val nativeSupported = ByteVc2Native.isSupported()
+        val policy = deviceByteVc2Policy
         PlayerDiagLog.i(
             "ByteVC2 renderer format=${format.width}x${format.height} " +
-                "native=$nativeSupported config=${format.initializationData.singleOrNull()?.size ?: 0}",
+                "native=$policy config=${format.initializationData.singleOrNull()?.size ?: 0}",
         )
-        if (!nativeSupported) {
-            return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
-        }
-        // Support up to 720p (e.g. 720x1282 portrait or 1280x720 landscape); keep 1080p on the
-        // normal route so software decoding stays within watch thermal and frame budgets.
-        if (
-            format.width <= 0 ||
-            format.height <= 0 ||
-            maxOf(format.width, format.height) > MAX_VERIFIED_DIMENSION
-        ) {
+        if (!policy.supportsSize(format.width, format.height)) {
             return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
         }
         return RendererCapabilities.create(C.FORMAT_HANDLED)
@@ -109,8 +113,10 @@ internal class ByteVc2VideoRenderer(
             check(planes != null && planes.size >= 3 && strides != null && strides.size >= 2) {
                 "ByteVC2 decoder returned no YUV frame"
             }
+            if (surfaceConverter == 0L) surfaceConverter = ByteVc2Native.createSurfaceConverter()
             check(
-                ByteVc2Native.renderYuvToSurface(
+                surfaceConverter != 0L && ByteVc2Native.renderYuvToSurface(
+                    surfaceConverter,
                     surface,
                     planes[0],
                     planes[1],
@@ -133,6 +139,20 @@ internal class ByteVc2VideoRenderer(
             throw DecoderException("ByteVC2 surface rendering failed", error)
         } finally {
             outputBuffer.release()
+        }
+    }
+
+    override fun onDisabled() {
+        try {
+            super.onDisabled()
+        } finally {
+            if (surfaceConverter != 0L) {
+                ByteVc2Native.releaseSurfaceConverter(surfaceConverter)
+                surfaceConverter = 0L
+            }
+            fpsWindowStartMs = 0L
+            fpsWindowPresentedFrames = 0
+            fpsWindowSkippedFrames = 0
         }
     }
 
@@ -175,7 +195,6 @@ internal class ByteVc2VideoRenderer(
 
     companion object {
         private const val MAX_DROPPED_FRAMES_TO_NOTIFY = 50
-        private const val MAX_VERIFIED_DIMENSION = 1440
         private const val DECODER_THREADS = 2
         private const val FPS_LOG_INTERVAL_MS = 5_000L
     }
@@ -385,11 +404,7 @@ internal class ByteVc2AsyncDecoder(
                     val width = ByteVc2Native.frameWidth(handle)
                     val height = ByteVc2Native.frameHeight(handle)
                     val timeUs = ByteVc2Native.frameTimeUs(handle)
-                    if (
-                        width <= 0 ||
-                        height <= 0 ||
-                        maxOf(width, height) > MAX_VERIFIED_DIMENSION
-                    ) {
+                    if (!deviceByteVc2Policy.supportsSize(width, height)) {
                         throw DecoderException("ByteVC2 returned invalid frame size ${width}x$height")
                     }
                     if (shouldSkipFrame(timeUs)) {
@@ -546,7 +561,6 @@ internal class ByteVc2AsyncDecoder(
         private const val WORK_POLL_MS = 25L
         private const val RELEASE_WAIT_MS = 2_000L
         private const val DECODE_ONLY_FLAG = Int.MIN_VALUE
-        private const val MAX_VERIFIED_DIMENSION = 1440
         private const val MAX_EOS_RETRIES = 80
         private const val EOS_RETRY_DELAY_MS = 10L
     }

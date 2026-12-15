@@ -7,7 +7,7 @@ import android.view.Surface;
 import java.nio.ByteBuffer;
 
 /**
- * Thin JNI binding for the optional arm64 ByteVC2 software decoder.
+ * Thin JNI binding for the optional ARM ByteVC2 software decoder.
  *
  * Compressed packets and output frames stay in direct buffers. Other codecs
  * continue through the normal Media3/IJK paths.
@@ -23,12 +23,13 @@ public final class ByteVc2Native {
                 Build.SUPPORTED_ABIS, Process.is64Bit(), () -> System.loadLibrary("hg_bvc2"));
     }
 
-    // A translated ARM64 package can run on a system listing x86_64 first.
-    // The process must be 64-bit and the platform loader must accept the packaged library.
+    // A multi-ABI device may run a 32-bit app. Match this process, then ask
+    // the platform loader (including any installed translation bridge).
     static boolean tryLoad(String[] abis, boolean process64Bit, Runnable load) {
-        if (!process64Bit || abis == null) return false;
+        if (abis == null) return false;
+        String required = process64Bit ? "arm64-v8a" : "armeabi-v7a";
         for (String abi : abis) {
-            if (!"arm64-v8a".equals(abi)) continue;
+            if (!required.equals(abi)) continue;
             try {
                 load.run();
                 return true;
@@ -45,7 +46,9 @@ public final class ByteVc2Native {
 
     /** A translated software decoder is a last resort on non-ARM hosts. */
     public static boolean isTranslated() {
-        return isSupported() && !"arm64-v8a".equals(Build.SUPPORTED_ABIS[0]);
+        if (!isSupported()) return false;
+        String first = Build.SUPPORTED_ABIS[0];
+        return !"arm64-v8a".equals(first) && !"armeabi-v7a".equals(first);
     }
 
     /** Opens a BVC2 decoder; returns 0 when the codec or configuration is unsupported. */
@@ -83,8 +86,14 @@ public final class ByteVc2Native {
     /** Drops a decoded frame that is outside the active playback window. */
     public static native boolean discardFrame(long handle);
 
+    /** Converter belongs to the renderer, independent of decoder flush/release on the worker. */
+    static native long createSurfaceConverter();
+
+    static native void releaseSurfaceConverter(long handle);
+
     /** Draws a planar YUV420 frame onto the playback Surface. */
-    public static native boolean renderYuvToSurface(
+    static native boolean renderYuvToSurface(
+            long converter,
             Surface surface,
             ByteBuffer y,
             ByteBuffer u,

@@ -1,6 +1,7 @@
 package com.hongguo.watch.player
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.data.DiagUploader
@@ -26,6 +27,7 @@ object PlayerDiagLog {
         Thread(runnable, "hg-diag-log").apply { priority = Thread.MIN_PRIORITY }
     }
     private val initialized = AtomicBoolean(false)
+    private val uploading = AtomicBoolean(false)
     private val fileLock = Any()
 
     @Volatile
@@ -54,13 +56,9 @@ object PlayerDiagLog {
     var lastVideoMode: String = ""
         private set
 
-    @Volatile
-    var firstFrameMs: Long = -1L
-        private set
-
-    @Volatile
-    var playStartedAtMs: Long = 0L
-        private set
+    private val firstFrame = FirstFrameTimer()
+    private var lookupRef = "-"
+    val firstFrameMs: Long get() = firstFrame.elapsedMs
 
     fun installId(): String = installIdValue
 
@@ -103,26 +101,28 @@ object PlayerDiagLog {
         lastCodec = ""
         lastQuality = ""
         lastVideoMode = ""
-        firstFrameMs = -1L
-        playStartedAtMs = System.currentTimeMillis()
+        firstFrame.clear()
+    }
+
+    /** Random per playback request. Never derived from an episode, account or device. */
+    fun beginLookup() {
+        lookupRef = java.util.UUID.randomUUID().toString().take(8)
+        i("playback begin ref=$lookupRef")
     }
 
     fun markPlayStart(codec: String, quality: String, mode: String) {
-        playStartedAtMs = System.currentTimeMillis()
-        firstFrameMs = -1L
+        firstFrame.start(SystemClock.elapsedRealtime())
         lastVideoDecoder = ""
         lastAudioDecoder = ""
         lastCodec = codec
         lastQuality = quality
         lastVideoMode = mode
-        i("session start codec_id=$codec q=$quality mode=$mode")
+        i("session start codec_id=$codec q=$quality mode=$mode ref=$lookupRef")
     }
 
     fun markFirstFrame() {
-        if (playStartedAtMs > 0L) {
-            firstFrameMs = System.currentTimeMillis() - playStartedAtMs
-        }
-        i("first frame after ${firstFrameMs}ms decoder=$lastVideoDecoder")
+        val ms = firstFrame.rendered(SystemClock.elapsedRealtime()) ?: return
+        i("first frame after ${ms}ms decoder=$lastVideoDecoder ref=$lookupRef")
     }
 
     fun markVideoDecoder(name: String) {
@@ -140,17 +140,36 @@ object PlayerDiagLog {
         result.diag.forEach { entry: LadderEntryDiag -> i(entry.toLogLine()) }
     }
 
-    fun i(msg: String) = append("I", msg).also { Log.i(TAG, msg) }
+    fun i(msg: String) { Log.i(TAG, append("I", msg)) }
 
-    fun w(msg: String) = append("W", msg).also { Log.w(TAG, msg) }
+    fun w(msg: String) { Log.w(TAG, append("W", msg)) }
 
     fun e(msg: String, err: Throwable? = null) {
-        append("E", if (err != null) "$msg | ${err.javaClass.simpleName}: ${err.message}" else msg)
-        if (err != null) Log.e(TAG, msg, err) else Log.e(TAG, msg)
+        Log.e(TAG, append("E", if (err != null) "$msg | ${err.javaClass.simpleName}" else msg))
+    }
+
+    /** Single flight also covers activity recreation and the optional text export. */
+    fun uploadDiagnostics(context: Context, reason: String): DiagUploader.Result = withUploadLock {
+        if (DiagUploader.hasTerminalEndpoint()) {
+            uploadToTerminal(context.applicationContext, reason)
+        } else {
+            DiagUploader.uploadPaste(buildReport(context.applicationContext, reason))
+        }
+    }
+
+    internal fun <T> withUploadLock(block: () -> T): T {
+        if (!uploading.compareAndSet(false, true)) {
+            throw DiagUploader.UploadFailedException("诊断日志正在上传中")
+        }
+        return try {
+            block()
+        } finally {
+            uploading.set(false)
+        }
     }
 
     /** 粘贴降级用的人类可读报告。 */
-    fun buildReport(context: Context, reason: String): String {
+    private fun buildReport(context: Context, reason: String): String {
         if (!initialized.get()) initialize(context)
         flushDiskQueue()
         val device = WatchDecodePolicy.deviceSnapshot(context)
@@ -180,7 +199,7 @@ object PlayerDiagLog {
         } else {
             store?.readAllLines()?.takeLast(CAPACITY)?.map(::displayLineFromStored).orEmpty()
         }
-        body.forEach { sb.appendLine(it) }
+        body.forEach { sb.appendLine(DiagPrivacy.message(it)) }
         return sb.toString()
     }
 
@@ -188,7 +207,7 @@ object PlayerDiagLog {
      * 自建通道上传：附带 device_profile / manual_upload，分批 POST，成功批从本机删除。
      * 未配置 [BuildConfig.DIAG_UPLOAD_URL] 时抛错，由调用方改走粘贴。
      */
-    fun uploadToTerminal(context: Context, reason: String): DiagUploader.Result {
+    private fun uploadToTerminal(context: Context, reason: String): DiagUploader.Result {
         if (!initialized.get()) initialize(context)
         flushDiskQueue()
         val disk = store ?: throw DiagUploader.UploadFailedException("诊断存储未初始化")
@@ -209,39 +228,32 @@ object PlayerDiagLog {
         profile.put("audioDecoder", lastAudioDecoder.take(80))
         profile.put("firstFrameMs", firstFrameMs)
 
-        synchronized(fileLock) {
-            appendEventLineLocked(buildEventLine("device_profile", profile))
-            appendEventLineLocked(
-                buildEventLine(
-                    "manual_upload",
-                    JSONObject().put("reason", reason.take(48)),
-                ),
-            )
-        }
-
-        val pending = synchronized(fileLock) { disk.readAllLines() }
-        // 仅上传可解析为 JSON 的 NDJSON；旧纯文本文件则整包粘贴侧处理
-        val ndjsonLines = pending.filter { line ->
-            val t = line.trim()
-            t.startsWith("{") && t.endsWith("}")
-        }
-        if (ndjsonLines.isEmpty()) {
-            throw DiagUploader.UploadFailedException("暂无可上传的日志")
-        }
-
+        val header = listOfNotNull(
+            buildEventLine("device_profile", profile),
+            buildEventLine("manual_upload", JSONObject().put("reason", reason.take(48))),
+        )
+        if (header.size != 2) throw DiagUploader.UploadFailedException("无法生成诊断摘要")
+        val pending = synchronized(fileLock) { disk.snapshot() }
+        // No lock while redacting older records or waiting for the network.
+        val plan = DiagUploadPlan(header, pending.lines)
+        if (plan.events.size == header.size) return DiagUploader.Result(url = "", channel = "terminal")
+        var accepted = 0
         return DiagUploader.uploadEvents(
             installId = id,
-            eventLines = ndjsonLines,
+            eventLines = plan.events,
             onBatchAccepted = { consumed ->
-                synchronized(fileLock) {
-                    disk.removeFirstLines(consumed)
-                }
+                accepted += consumed
+                val through = plan.rawThrough(accepted)
+                val matched = synchronized(fileLock) { disk.acknowledge(pending, through) }
+                if (!matched) throw DiagUploader.UploadFailedException("本机日志已变化，已保留未确认的记录")
             },
         )
     }
 
-    private fun append(level: String, msg: String) {
-        val display = "${timeFmt.format(Date())} $level/$TAG: $msg"
+    private fun append(level: String, msg: String): String {
+        val safe = DiagPrivacy.message(msg)
+        val time = synchronized(timeFmt) { timeFmt.format(Date()) }
+        val display = "$time $level/$TAG: $safe"
         synchronized(lines) {
             lines.addLast(display)
             while (lines.size > CAPACITY) lines.removeFirst()
@@ -249,13 +261,9 @@ object PlayerDiagLog {
         val details = JSONObject()
             .put("level", level)
             .put("tag", TAG)
-            .put("message", sanitizeMessage(msg))
-        val event = buildEventLine("debug_log", details) ?: return
-        diskIo.execute {
-            synchronized(fileLock) {
-                appendEventLineLocked(event)
-            }
-        }
+            .put("message", safe)
+        appendEventLine(buildEventLine("debug_log", details))
+        return safe
     }
 
     private fun appendEventLine(line: String?) {
@@ -284,7 +292,7 @@ object PlayerDiagLog {
             JSONObject()
                 .put("time", System.currentTimeMillis())
                 .put("name", name)
-                .put("details", sanitizeDetails(details))
+                .put("details", if (name == "debug_log") details else sanitizeDetails(details))
                 .toString()
         } catch (_: Exception) {
             null
@@ -300,50 +308,29 @@ object PlayerDiagLog {
             if (!key.matches(SAFE_KEY)) continue
             when (val value = source.opt(key)) {
                 is Boolean, is Number -> safe.put(key, value)
-                is String -> safe.put(key, sanitizeMessage(value))
+                is String -> safe.put(key, DiagPrivacy.message(value))
             }
         }
         return safe
     }
 
-    private fun sanitizeMessage(value: String): String {
-        var trimmed = value.replace('\n', ' ').replace('\r', ' ').trim()
-        if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && trimmed.length > 32) {
-            return "[structured payload omitted length=${trimmed.length}]"
-        }
-        // 压缩 URL 为 host+path 量级：去掉 query
-        trimmed = trimmed.replace(Regex("""https?://([^/\s]+)(/[^\s?]*)?[^\s]*""")) { m ->
-            val host = m.groupValues.getOrNull(1).orEmpty()
-            val path = m.groupValues.getOrNull(2).orEmpty().ifBlank { "/" }
-            "$host$path"
-        }
-        trimmed = trimmed.replace(Regex("""(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+"""), "$1[redacted]")
-        trimmed = trimmed.replace(
-            Regex(
-                """(?i)((?:cookie|token|authorization|password|passwd|pwd|access[_-]?key)\s*[=:]\s*)(\S+)""",
-            ),
-            "$1[redacted]",
-        )
-        return if (trimmed.length <= 240) trimmed else trimmed.substring(0, 240)
-    }
-
     private fun displayLineFromStored(raw: String): String {
         val t = raw.trim()
-        if (!t.startsWith("{")) return t
+        if (!t.startsWith("{")) return DiagPrivacy.message(t)
         return try {
-            val obj = JSONObject(t)
+            val obj = JSONObject(DiagPrivacy.pendingEvent(t) ?: return "[omitted]")
             val name = obj.optString("name")
             val details = obj.optJSONObject("details")
             when (name) {
                 "debug_log" -> {
                     val level = details?.optString("level").orEmpty().ifBlank { "I" }
                     val msg = details?.optString("message").orEmpty()
-                    "${timeFmt.format(Date(obj.optLong("time")))} $level/$TAG: $msg"
+                    "${synchronized(timeFmt) { timeFmt.format(Date(obj.optLong("time"))) }} $level/$TAG: $msg"
                 }
                 else -> "$name ${details?.toString() ?: ""}".trim()
             }
         } catch (_: Exception) {
-            t.take(200)
+            "[omitted]"
         }
     }
 
@@ -355,4 +342,28 @@ object PlayerDiagLog {
     private val SAFE_KEY = Regex("""[a-zA-Z0-9_.-]{1,48}""")
 
     const val TAG = "HgWatchPlayer"
+}
+
+/** Monotonic timestamps, one measurement per stream even after seeking or surface recreation. */
+internal class FirstFrameTimer {
+    private var startedAt = -1L
+
+    @Volatile
+    var elapsedMs = -1L
+        private set
+
+    fun clear() = start(-1L)
+
+    @Synchronized
+    fun start(now: Long) {
+        startedAt = now
+        elapsedMs = -1L
+    }
+
+    @Synchronized
+    fun rendered(now: Long): Long? {
+        if (startedAt < 0 || elapsedMs >= 0 || now < startedAt) return null
+        elapsedMs = now - startedAt
+        return elapsedMs
+    }
 }

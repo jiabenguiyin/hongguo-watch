@@ -6,6 +6,7 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -38,6 +39,13 @@ object DiagUploader {
         .followRedirects(true)
         .build()
 
+    // Never forward a manual report to another origin or silently replay a POST.
+    private val terminalHttp = http.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .build()
+
     private val plain = "text/plain; charset=utf-8".toMediaType()
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
@@ -45,13 +53,15 @@ object DiagUploader {
      * 自建诊断 API：分批上传 NDJSON 事件。
      * [onBatchAccepted] 在每批 `code==200` 后回调（用于删除本机已传行）。
      */
-    fun uploadEvents(
+    internal fun uploadEvents(
         installId: String,
         eventLines: List<String>,
         batchSize: Int = DEFAULT_BATCH_SIZE,
+        baseUrl: String = BuildConfig.DIAG_UPLOAD_URL,
         onBatchAccepted: (linesConsumed: Int) -> Unit = {},
     ): Result {
-        val endpoint = DiagUploadEndpoint.resolve(BuildConfig.DIAG_UPLOAD_URL)
+        require(batchSize in 1..DEFAULT_BATCH_SIZE)
+        val endpoint = DiagUploadEndpoint.resolve(baseUrl)
             ?: throw UploadFailedException("未配置诊断上传地址")
         if (installId.isBlank()) throw UploadFailedException("缺少安装标识")
         if (eventLines.isEmpty()) {
@@ -66,14 +76,9 @@ object DiagUploader {
             for (line in batchLines) {
                 try {
                     events.put(JSONObject(line))
-                } catch (_: Exception) {
-                    // 跳过损坏行，仍计入消费以免卡死
+                } catch (invalid: Exception) {
+                    throw UploadFailedException("本机日志格式错误", invalid)
                 }
-            }
-            if (events.length() == 0) {
-                onBatchAccepted(batchLines.size)
-                index += batchLines.size
-                continue
             }
             postDiagnosticsBatch(endpoint, installId, events)
             onBatchAccepted(batchLines.size)
@@ -113,44 +118,29 @@ object DiagUploader {
         val payload = JSONObject()
             .put("install_id", installId)
             .put("events", events)
-        var lastError: Exception? = null
-        repeat(UPLOAD_MAX_ATTEMPTS) { attempt ->
-            try {
-                val request = Request.Builder()
-                    .url(endpoint)
-                    .header("User-Agent", userAgent())
-                    .header("Accept", "application/json")
-                    .post(payload.toString().toRequestBody(jsonMedia))
-                    .build()
-                http.newCall(request).execute().use { response ->
-                    val text = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        throw IllegalStateException("HTTP ${response.code}")
-                    }
-                    val root = JSONObject(text)
-                    val code = root.optInt("code", -1)
-                    if (code == 200) return
-                    // 服务端明确拒绝：不重试本批
-                    throw UploadFailedException("诊断服务器未接受日志")
-                }
-            } catch (reject: UploadFailedException) {
-                throw reject
-            } catch (error: Exception) {
-                lastError = error
-                if (attempt < UPLOAD_MAX_ATTEMPTS - 1) {
-                    try {
-                        Thread.sleep(if (attempt == 0) 400L else 1200L)
-                    } catch (interrupted: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        throw UploadFailedException(cause = interrupted)
-                    }
+            .toString()
+        val request = Request.Builder()
+            .url(endpoint)
+            .header("User-Agent", userAgent())
+            .header("Accept", "application/json")
+            .header("Idempotency-Key", payload.encodeUtf8().sha256().hex())
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        try {
+            terminalHttp.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw UploadFailedException("诊断服务器未接受日志")
+                val body = response.peekBody(16 * 1024L).string()
+                if (JSONObject(body).opt("code")?.toString() != "200") {
+                    throw UploadFailedException("诊断服务器未确认日志")
                 }
             }
+        } catch (reject: UploadFailedException) {
+            throw reject
+        } catch (error: Exception) {
+            // A lost acknowledgement can mean the POST was already persisted. Leave
+            // unconfirmed rows in place for the next explicit upload.
+            throw UploadFailedException(cause = error)
         }
-        throw UploadFailedException(
-            message = "诊断上传失败，请稍后重试",
-            cause = lastError,
-        )
     }
 
     private fun postRaw(url: String, body: String, channel: String): Result {
@@ -305,5 +295,4 @@ object DiagUploader {
     private fun userAgent(): String = "HongguoWatch/${BuildConfig.VERSION_NAME}"
 
     const val DEFAULT_BATCH_SIZE = 12
-    private const val UPLOAD_MAX_ATTEMPTS = 3
 }

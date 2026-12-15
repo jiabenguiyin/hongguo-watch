@@ -21,6 +21,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
 
+/** How long to keep looking for AVC once the exact HEVC target is usable. */
+enum class HevcSearch { FULL, BRIEF, VERIFIED }
+
 /** Signing returns the final URL because ticket selection may adjust `_rticket`. */
 internal data class MobileSignedRequest(val url: String, val headers: Map<String, String>)
 
@@ -48,6 +51,8 @@ internal data class PlaybackRouteAttempt(
  * user-facing「官方接口限流」— not “play fixed”.
  */
 internal object MobilePlayback {
+    private const val AVC_PROBE_MS = 800L
+    private const val ARM32_BACKUP_SEARCH_MS = 4_000L
     private val v5Signer = Signer(mobileV5 = true)
 
     /**
@@ -143,8 +148,8 @@ internal object MobilePlayback {
         preferAvc: Boolean = true,
         avcOnly: Boolean = false,
         excludeKeys: Set<String> = emptySet(),
-        allowByteVc2: Boolean = false,
-        translatedByteVc2: Boolean = false,
+        byteVc2: ByteVc2Policy = ByteVc2Policy.DISABLED,
+        hevcSearch: HevcSearch = HevcSearch.FULL,
         onAttempt: (PlaybackRouteAttempt) -> Unit = {},
         onRoute: (String) -> Unit = {},
     ): StreamLadder {
@@ -173,12 +178,15 @@ internal object MobilePlayback {
             followupAvailable.also { followupAvailable = false }
         }
         var attempt = 0
+        var avcProbeDeadline: Long? = null
+        var softwareSearchDeadline: Long? = null
+        var probeAttempted = false
         var overCapFallback: Pair<Route, StreamLadder>? = null
         /** 有 ≤cap 可播但未命中目标档：继续换源，保留目前最好的阶梯。 */
         var partialFallback: Pair<Route, StreamLadder>? = null
-        // 转译软解比直接解码开销高。只在普通编码均不可用时采用本集最低负载的可播档。
-        val deferByteVc2 = translatedByteVc2 && allowByteVc2 && !avcOnly && preferMaxQuality > 0
-        var translatedFallback: Pair<Route, StreamLadder>? = null
+        // ARM32 和转译软解开销较高。只在普通编码均不可用时采用本集最低负载的可播档。
+        val deferByteVc2 = byteVc2.fallbackOnly && !avcOnly && preferMaxQuality > 0
+        var softwareFallback: Pair<Route, StreamLadder>? = null
         /** 策略过滤后没有候选时保留原阶梯，让上层返回具体的无可播档错误。 */
         var policyFallback: Pair<Route, StreamLadder>? = null
         /** 各线路声明过的 definition（含 bytevc2 DROP），供面板「有档才显示」。 */
@@ -228,17 +236,26 @@ internal object MobilePlayback {
                 allowAboveCap = allowAboveCap,
             )
         }
+        fun exactHevc(ladder: StreamLadder): Rendition? {
+            if (avcOnly || !preferAvc || hevcSearch == HevcSearch.FULL || excludeKeys.isNotEmpty()) return null
+            // Use the same pick as playback. Lower AVC rungs, excluded URLs and
+            // forced-AVC recovery must not inadvertently take the shortcut.
+            return selectCandidate(ladder, allowAboveCap = false)
+                ?.takeIf { it.isHevc && it.quality == preferMaxQuality }
+        }
         fun preferredCandidate(ladder: StreamLadder): Rendition? {
             val preferAvcForTarget = preferAvc || avcOnly
             val exact = eligibleRenditions(ladder)
                 .asSequence()
                 .filter { it.quality in StreamLadder.preferredQualityBand(preferMaxQuality) }
                 .toList()
+            if (hevcSearch == HevcSearch.VERIFIED) exactHevc(ladder)?.let { return it }
             val hasExactAvc = exact.any { it.isAvc }
             return exact.asSequence()
                 .filter {
-                    !preferAvcForTarget || it.isAvc || (deferByteVc2 && it.isHevc) ||
-                        (allowByteVc2 && !avcOnly && !hasExactAvc && CodecLabels.isByteVc2(it.codec))
+                    !preferAvcForTarget || it.isAvc ||
+                        (byteVc2 == ByteVc2Policy.TRANSLATED_ARM64 && deferByteVc2 && it.isHevc) ||
+                        (byteVc2 != ByteVc2Policy.DISABLED && !avcOnly && !hasExactAvc && CodecLabels.isByteVc2(it.codec))
                 }
                 .maxWithOrNull(
                     compareBy<Rendition> { it.quality }.thenBy { if (it.isAvc) 1 else 0 },
@@ -284,8 +301,10 @@ internal object MobilePlayback {
         while (pending.isNotEmpty()) {
             RequestScope.ensureActive()
             if (RequestScope.remainingNanos() <= 0L) break
-            val route = pending.removeFirst()
             val start = System.nanoTime()
+            val searchEnd = minOf(avcProbeDeadline ?: Long.MAX_VALUE, softwareSearchDeadline ?: Long.MAX_VALUE)
+            if (probeAttempted || start >= searchEnd) break
+            val route = pending.removeFirst()
             // video_model only after preload/tab/v1 (or explicit pref). PRELOAD is AUTO primary.
             if (route == Route.VIDEO_MODEL) {
                 val explicit = preferred == route
@@ -305,26 +324,32 @@ internal object MobilePlayback {
                 }
                 else -> 0L
             }
-            val attemptMs = if (firstChoice && route.hostIndex != null) Route.PRIMARY.timeoutMs else route.timeoutMs
+            val attemptMs = when {
+                firstChoice && route.hostIndex != null -> Route.PRIMARY.timeoutMs
+                // Reserve time for a standard model host if video-tab is stuck.
+                route == Route.VIDEO_TAB && softwareSearchDeadline != null -> 1_250L
+                else -> route.timeoutMs
+            }
             val budget = minOf(TimeUnit.MILLISECONDS.toNanos(attemptMs), remaining - reserve)
             if (budget <= 0L) {
                 report(route, "budget", start)
                 if (lastTransient == null) lastTransient = PlaybackRouteTimeoutException()
                 continue
             }
-            val routeDeadline = start + budget
+            val routeDeadline = minOf(start + budget, searchEnd)
+            probeAttempted = avcProbeDeadline != null
             val ticket = now + attempt++
             try {
                 val source = when (route) {
                     Route.VIDEO_TAB ->
                         ladderOnVideoTab(
                             id, device, http, signer, ticket, routeDeadline, claimFollowup, cookies,
-                            allowByteVc2,
+                            byteVc2,
                         )
                     Route.VIDEO_MODEL ->
                         ladderOnVideoModel(
                             id, device, http, signer, ticket, routeDeadline, claimFollowup, cookies,
-                            allowByteVc2,
+                            byteVc2,
                         )
                     Route.PRELOAD ->
                         ladderOnHost(
@@ -338,7 +363,7 @@ internal object MobilePlayback {
                             preload = true,
                             claimFollowup = claimFollowup,
                             registerCookies = cookies,
-                            allowByteVc2 = allowByteVc2,
+                            byteVc2 = byteVc2,
                         )
                     else ->
                         ladderOnHost(
@@ -352,7 +377,7 @@ internal object MobilePlayback {
                             preload = false,
                             claimFollowup = claimFollowup,
                             registerCookies = cookies,
-                            allowByteVc2 = allowByteVc2,
+                            byteVc2 = byteVc2,
                         )
                 }
                 rememberOffered(source)
@@ -362,9 +387,14 @@ internal object MobilePlayback {
                         .filter { it.quality in 1..preferMaxQuality && StreamFailover.key(it) !in excludeKeys }
                         .minByOrNull { it.quality }
                     if (lightest != null) {
-                        val previous = translatedFallback?.second?.renditions?.single()
+                        // Once a low-load in-cap fallback exists, a slow network should
+                        // not leave an ARM32 watch waiting out the entire 12 s budget.
+                        if (byteVc2 == ByteVc2Policy.ARM32 && softwareSearchDeadline == null) {
+                            softwareSearchDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ARM32_BACKUP_SEARCH_MS)
+                        }
+                        val previous = softwareFallback?.second?.renditions?.single()
                         if (previous == null || lightest.quality < previous.quality) {
-                            translatedFallback = route to StreamLadder(listOf(lightest), source.diag)
+                            softwareFallback = route to StreamLadder(listOf(lightest), source.diag)
                         }
                         if (regular.isEmpty()) {
                             report(route, "deferred_bytevc2", start, 200)
@@ -372,7 +402,7 @@ internal object MobilePlayback {
                             continue
                         }
                     }
-                    // 同一线路有普通编码时，避免后续选流或切档重新选中转译软解。
+                    // 同一线路有普通编码时，避免后续选流或切档重新选中高负载软解。
                     if (regular.isEmpty()) source else StreamLadder(regular, source.diag)
                 } else source
                 // 官方：need_all_video_definition 一次拿全档，客户端按 definition 切。
@@ -384,13 +414,19 @@ internal object MobilePlayback {
                             return finish(route, ladder)
                         }
                         selectCandidate(ladder, allowAboveCap = false) != null -> {
-                            report(route, "partial", start, 200)
+                            val probeOnce = hevcSearch == HevcSearch.BRIEF && exactHevc(ladder) != null
+                            report(route, if (probeOnce) "hevc_ready" else "partial", start, 200)
                             partialFallback = recordFallback(
                                 partialFallback,
                                 route,
                                 ladder,
                                 allowAboveCap = false,
                             )
+                            // On a cold IJK software start, give AVC one more chance.
+                            // Keep the first usable ladder even if that request times out.
+                            if (probeOnce && !probeAttempted) {
+                                avcProbeDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(AVC_PROBE_MS)
+                            }
                             enableSecondaryFallback(route)
                             continue
                         }
@@ -428,6 +464,11 @@ internal object MobilePlayback {
                     sourceFailure?.modelIssue, sourceFailure?.drops,
                 )
                 RequestScope.ensureActive()
+                // An outer deadline can expire during a spare request. Owner cancellation
+                // was checked above and explicit HTTP/business rejections still propagate.
+                if (e is InterruptedIOException && RequestScope.remainingNanos() <= 0L &&
+                    (partialFallback != null || softwareFallback != null)
+                ) break
                 val routeUnavailable = e is PlaybackSourceException && when (e.reason) {
                     PlaybackSourceException.Reason.NO_CONTENT,
                     PlaybackSourceException.Reason.NO_PLAYABLE_SOURCE,
@@ -446,7 +487,7 @@ internal object MobilePlayback {
         partialFallback?.let { (route, ladder) ->
             return finish(route, ladder)
         }
-        translatedFallback?.let { (route, ladder) ->
+        softwareFallback?.let { (route, ladder) ->
             return finish(route, ladder)
         }
         overCapFallback?.let { (route, ladder) ->
@@ -550,7 +591,7 @@ internal object MobilePlayback {
         preload: Boolean,
         claimFollowup: () -> Boolean,
         registerCookies: Map<String, String>,
-        allowByteVc2: Boolean,
+        byteVc2: ByteVc2Policy,
     ): StreamLadder {
         val query = playbackQuery(device, now)
         val path = if (preload) {
@@ -594,11 +635,11 @@ internal object MobilePlayback {
             val stage = if (preload) "preload" else "mobile-model"
             val data = modelData(response, stage, host)
             directModel(data)?.let {
-                return@execute ladderFromModel(it, http, routeDeadline, id, claimFollowup, allowByteVc2)
+                return@execute ladderFromModel(it, http, routeDeadline, id, claimFollowup, byteVc2)
             }
             val entries = data.optJSONObject("1004") ?: data
             val model = PlaybackModels.requireModel(entries, entries.optJSONObject(id))
-            ladderFromModel(model, http, routeDeadline, id, claimFollowup, allowByteVc2)
+            ladderFromModel(model, http, routeDeadline, id, claimFollowup, byteVc2)
         }
     }
 
@@ -617,7 +658,7 @@ internal object MobilePlayback {
         routeDeadline: Long,
         claimFollowup: () -> Boolean,
         registerCookies: Map<String, String>,
-        allowByteVc2: Boolean,
+        byteVc2: ByteVc2Policy,
     ): StreamLadder {
         var lastEmpty: EmptyPlaybackResponseException? = null
         var lastTransient: IOException? = null
@@ -653,11 +694,11 @@ internal object MobilePlayback {
                 return RequestScope.execute(transport.newCall(request.build()), hostDeadline) { response ->
                     val data = modelData(response, "video-model", host)
                     directModel(data)?.let {
-                        return@execute ladderFromModel(it, http, routeDeadline, id, claimFollowup, allowByteVc2)
+                        return@execute ladderFromModel(it, http, routeDeadline, id, claimFollowup, byteVc2)
                     }
                     val entries = data.optJSONObject("1004") ?: data
                     val model = PlaybackModels.requireModel(entries, entries.optJSONObject(id))
-                    ladderFromModel(model, http, routeDeadline, id, claimFollowup, allowByteVc2)
+                    ladderFromModel(model, http, routeDeadline, id, claimFollowup, byteVc2)
                 }
             } catch (e: EmptyPlaybackResponseException) {
                 lastEmpty = e
@@ -682,7 +723,7 @@ internal object MobilePlayback {
         routeDeadline: Long,
         claimFollowup: () -> Boolean,
         registerCookies: Map<String, String>,
-        allowByteVc2: Boolean,
+        byteVc2: ByteVc2Policy,
     ): StreamLadder {
         // Same 74532 contour as POST; sign MD5(empty bytes), not a null/zero digest.
         val query = playbackQuery(device, now).apply {
@@ -726,7 +767,7 @@ internal object MobilePlayback {
                     val model =
                         PlaybackModels.requireModel(entries, entry ?: entries.takeIf { it.has("video_model") })
                     val episodeId = id.takeIf { entry != null }
-                    ladderFromModel(model, http, routeDeadline, episodeId, claimFollowup, allowByteVc2)
+                    ladderFromModel(model, http, routeDeadline, episodeId, claimFollowup, byteVc2)
                 }
             } catch (e: EmptyPlaybackResponseException) {
                 // Blank body is treated as global throttle — do not burn the deadline on alt tab URLs.
@@ -753,15 +794,15 @@ internal object MobilePlayback {
         routeDeadline: Long,
         episodeId: String?,
         claimFollowup: () -> Boolean,
-        allowByteVc2: Boolean,
+        byteVc2: ByteVc2Policy,
     ): StreamLadder {
-        val parsed = PlaybackModels.parseLadder(model, allowByteVc2 = allowByteVc2)
+        val parsed = PlaybackModels.parseLadder(model, byteVc2 = byteVc2)
         if (parsed.accepted.isNotEmpty()) return StreamLadder(parsed.accepted, parsed.diag)
         val start = System.nanoTime()
         if (episodeId != null && routeDeadline - start >= TimeUnit.MILLISECONDS.toNanos(200)) {
             val end = minOf(routeDeadline, start + TimeUnit.MILLISECONDS.toNanos(850))
             PlaybackModelFollowup.read(
-                model, http, end, episodeId = episodeId, claimAttempt = claimFollowup, allowByteVc2 = allowByteVc2,
+                model, http, end, episodeId = episodeId, claimAttempt = claimFollowup, byteVc2 = byteVc2,
             )
                 ?.let { return it }
         }

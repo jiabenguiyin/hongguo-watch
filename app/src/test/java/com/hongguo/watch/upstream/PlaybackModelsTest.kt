@@ -114,7 +114,7 @@ class PlaybackModelsTest {
             ]}""",
         )
         assertTrue(PlaybackModels.parseLadder(model).accepted.isEmpty())
-        val enabled = PlaybackModels.parseLadder(model, allowByteVc2 = true).accepted
+        val enabled = PlaybackModels.parseLadder(model, byteVc2 = ByteVc2Policy.ARM64).accepted
         assertEquals(listOf(480, 540, 720), enabled.map { it.quality })
         assertEquals(listOf("bvc2", "bytevc2", "bytevc2"), enabled.map { it.codec })
     }

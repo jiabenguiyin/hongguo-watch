@@ -1,5 +1,7 @@
 package com.hongguo.watch.player
 
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
@@ -23,6 +25,13 @@ internal class DiagLogStore(
 ) {
     @Volatile
     private var lineCount: Int = -1
+
+    // Calls are serialized by PlayerDiagLog's file lock. A prefix can disappear
+    // through trimming while a POST is in flight, even if its text is repeated.
+    private var firstLine = 0L
+    data class Snapshot(val firstLine: Long, val lines: List<String>)
+
+    fun snapshot(): Snapshot = Snapshot(firstLine, readAllLines())
 
     fun ensureParent(): File {
         logFile.parentFile?.mkdirs()
@@ -70,6 +79,8 @@ internal class DiagLogStore(
         val overLines = known > maxLines + trimLineMargin
         if (!overBytes && !overLines) return
         var lines = readAllLines().toMutableList()
+        if (lines.isEmpty()) return
+        val originalSize = lines.size
         if (lines.size > maxLines) {
             lines = lines.takeLast(maxLines).toMutableList()
         }
@@ -78,34 +89,41 @@ internal class DiagLogStore(
             val removed = lines.removeAt(0)
             bytes -= removed.toByteArray(UTF_8).size + 1L
         }
-        writeAll(lines)
+        if (writeAll(lines)) firstLine += originalSize - lines.size
     }
 
-    /** 删除文件头部 [count] 行（上传成功后调用）。 */
-    fun removeFirstLines(count: Int) {
-        if (count <= 0) return
-        val lines = readAllLines()
-        if (count >= lines.size) {
-            if (!logFile.delete()) writeAll(emptyList())
-            lineCount = 0
-            return
-        }
-        writeAll(lines.drop(count))
+    /** Advance only through the acknowledged part of this exact snapshot. */
+    fun acknowledge(snapshot: Snapshot, through: Int): Boolean {
+        require(through in 0..snapshot.lines.size)
+        val removed = firstLine - snapshot.firstLine
+        if (removed < 0) return false
+        if (removed >= through) return true
+        val expected = snapshot.lines.subList(removed.toInt(), through)
+        val current = readAllLines()
+        if (current.size < expected.size || current.subList(0, expected.size) != expected) return false
+        if (!writeAll(current.drop(expected.size))) return false
+        firstLine += expected.size
+        return true
     }
 
-    fun writeAll(lines: List<String>) {
-        ensureParent()
-        try {
-            BufferedWriter(OutputStreamWriter(FileOutputStream(logFile, false), UTF_8)).use { writer ->
+    private fun writeAll(lines: List<String>): Boolean {
+        val temp = File(logFile.parentFile, logFile.name + ".tmp")
+        return try {
+            ensureParent()
+            BufferedWriter(OutputStreamWriter(FileOutputStream(temp, false), UTF_8)).use { writer ->
                 for (line in lines) {
-                    if (line.isBlank()) continue
                     writer.write(line)
                     writer.newLine()
                 }
             }
-            lineCount = lines.count { it.isNotBlank() }
+            // Same filesystem: keep the original intact if the replacement fails.
+            FileSystem.SYSTEM.atomicMove(temp.toOkioPath(), logFile.toOkioPath())
+            lineCount = lines.size
+            true
         } catch (_: Exception) {
-            // 诊断落盘失败不影响播放
+            false
+        } finally {
+            temp.delete()
         }
     }
 

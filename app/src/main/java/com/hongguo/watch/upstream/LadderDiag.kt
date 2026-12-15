@@ -27,16 +27,14 @@ data class RenditionDrops(
 }
 
 /**
- * 上游 video_list 候选档位诊断行：保留原始字段，说明为何入选/被滤掉。
+ * 上游 video_list 候选档位诊断行：仅保留编码提示和数值字段，说明为何入选/被滤掉。
  * 用于证明「真没有 AVC」还是「有但被误解析/误分类」。
  */
 data class LadderEntryDiag(
     val index: Int,
-    val listKey: String,
     val codecType: String,
     val gearDesKey: String,
     val videoMetaCodec: String,
-    val videoMetaSummary: String,
     val width: Int?,
     val height: Int?,
     val quality: Int,
@@ -47,6 +45,10 @@ data class LadderEntryDiag(
     val accepted: Boolean,
     val filterReason: String,
 ) {
+    private fun hint(value: String): String = value.take(18)
+        .takeWhile { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
+        .ifBlank { "-" }
+
     fun toLogLine(): String {
         val res = when {
             width != null && height != null -> "${width}x${height}"
@@ -59,15 +61,14 @@ data class LadderEntryDiag(
             append("ladder[$index] $status")
             append(" q=${if (quality > 0) quality else "?"}")
             append(" res=$res")
-            append(" codec_type=${codecType.ifBlank { "-" }}")
-            append(" gear_des_key=${gearDesKey.ifBlank { "-" }}")
-            append(" video_meta.codec=${videoMetaCodec.ifBlank { "-" }}")
-            append(" video_meta={$videoMetaSummary}")
-            append(" norm=${normalizedCodec.ifBlank { "-" }}")
-            append(" avc=$isAvc hevc=$isHevc url=$hasUrl")
-            append(" reason=$filterReason")
-            if (listKey.isNotBlank()) append(" key=$listKey")
-        }
+            // The uploader caps messages at 240 characters. Keep every decision before optional hints.
+            append(" reason=${filterReason.take(40)}")
+            append(" norm=${hint(normalizedCodec)} url=$hasUrl")
+            append(" avc=$isAvc hevc=$isHevc")
+            append(" codec_type=${hint(codecType)}")
+            append(" gear_des_key=${hint(gearDesKey)}")
+            append(" video_meta.codec=${hint(videoMetaCodec)}")
+        }.take(240)
     }
 }
 

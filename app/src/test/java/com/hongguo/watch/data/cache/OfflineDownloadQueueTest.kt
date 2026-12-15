@@ -24,12 +24,15 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 class OfflineDownloadQueueTest {
     @get:Rule val tmp = TemporaryFolder()
-    private val server = MockWebServer()
+    // 关闭 OkHttp 隐式重试后，双栈 localhost 可能把下一次请求送到未监听的 ::1。
+    // 服务器和请求都固定到同一回环地址，确保测试只模拟我们明确注入的故障。
+    private val server = MockWebServer().apply { start(InetAddress.getByName("127.0.0.1"), 0) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val file by lazy { File(tmp.root, "pending.json") }
     private val directory by lazy { tmp.newFolder("videos") }
@@ -44,7 +47,10 @@ class OfflineDownloadQueueTest {
     )
     private val cache by lazy { newCache() }
     private fun episode(n: Int, series: String = "a") = VideoCacheRequest(series, "e$n", "测试剧 $series", n)
-    private fun stream(id: String) = StreamInfo(server.url("/$id?temporary=private").toString(), quality = "480p")
+    private fun stream(id: String) = StreamInfo(
+        server.url("/$id?temporary=private").newBuilder().host("127.0.0.1").build().toString(),
+        quality = "480p",
+    )
     private fun queue(
         target: VideoCacheManager = cache,
         resolve: suspend (DownloadTask) -> StreamInfo? = { stream(it.id) },

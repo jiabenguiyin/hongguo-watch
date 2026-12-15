@@ -24,7 +24,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** 仅用户发起的离线任务需要前台优先级。无常驻、无声音、无亮屏或周期唤醒。 */
@@ -40,6 +39,7 @@ internal class OfflineDownloadService : Service() {
         NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_watch_download)
             .setContentTitle(getString(R.string.download_list_title))
+            .setContentText(getString(R.string.download_notification_hint))
             .setContentIntent(open)
             .setOnlyAlertOnce(true).setSilent(true).setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -55,9 +55,8 @@ internal class OfflineDownloadService : Service() {
                     CHANNEL, getString(R.string.download_list_title), NotificationManager.IMPORTANCE_LOW,
                 ).apply { setSound(null, null); enableVibration(false) })
             }
-            ServiceCompat.startForeground(
-                this, NOTIFICATION_ID, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
+            val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, builder.build(), type)
         } catch (_: RuntimeException) {
             // 个别精简 ROM 禁用前台服务，应用内队列和失败记录仍可用。
             stopSelf()
@@ -65,25 +64,13 @@ internal class OfflineDownloadService : Service() {
         }
         running = true
         scope.launch {
-            val pending = queue.tasks.map { list -> list.count { it.status == DownloadStatus.QUEUED } }
-            pending.combine(queue.network) { count, network -> count to network }
-                .distinctUntilChanged().collectLatest { (count, network) ->
-                    if (count == 0) {
-                        // 避免相邻批次交接时反复创建通知。
-                        delay(500)
-                        stopSelf()
-                    } else {
-                        val text = when (network) {
-                            DownloadNetwork.READY -> getString(R.string.download_pending_count, count)
-                            DownloadNetwork.WAIT_WIFI -> getString(R.string.download_wait_wifi)
-                            DownloadNetwork.OFFLINE -> getString(R.string.download_wait_network)
-                        }
-                        runCatching { manager.notify(NOTIFICATION_ID, builder.setContentText(text).build()) }
-                        if (network != DownloadNetwork.READY) {
-                            delay(120_000)
-                            stopSelf()
-                        }
-                    }
+            // 实时进度只在下载列表可见时刷新，避免逐集发送系统通知或额外请求通知权限。
+            queue.hasWork.combine(queue.network) { pending, network -> pending to network }
+                .distinctUntilChanged().collectLatest { (pending, network) ->
+                    if (pending && network == DownloadNetwork.READY) return@collectLatest
+                    // 短暂断网保留任务，长时间无网不常驻。任务恢复会取消这里的延时。
+                    delay(if (pending) 120_000L else 500L)
+                    stopSelf()
                 }
         }
     }

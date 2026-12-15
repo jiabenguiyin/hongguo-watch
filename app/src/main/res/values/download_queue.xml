@@ -7,7 +7,7 @@
     <string name="download_list_empty">暂无下载任务\n已完成的剧集在「库 → 离线」</string>
     <string name="download_empty_ready">完成后可在这里播放\n点上方查看下载列表</string>
     <string name="download_list_save_failed">列表保存失败，请清理存储空间</string>
-    <string name="download_pending_count">还有 %1$d 集待完成</string>
+    <string name="download_notification_hint">点此查看进度、暂停或重试</string>
     <string name="download_list_count">下载列表 · %1$d 集</string>
     <string name="download_list_status">下载列表 · %1$s</string>
     <string name="download_need_quality">待确认画质</string>

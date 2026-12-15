@@ -45,7 +45,6 @@ class ReleaseHistoryActivity : WatchDisplayActivity() {
             roundScrollBodies = listOf(binding.releaseHistoryList),
         )
         WatchToolbarClock(this, binding.toolbarClock)
-        if (WatchUi.useRoundLayout(this)) binding.toolbarClock.visibility = View.GONE
 
         binding.backButton.setOnClickListener { finish() }
         binding.releaseHistoryList.layoutManager = watchListLayout(binding.root)

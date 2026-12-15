@@ -14,7 +14,7 @@ android {
         applicationId = "com.hongguo.watch"
         minSdk = 24
         targetSdk = 34
-        versionCode = 71
+        versionCode = 72
         versionName = "0.7.3"
         resourceConfigurations += listOf("zh", "en")
         // 仅显式空字符串选择公开粘贴。错误配置必须在构建时失败。
@@ -185,7 +185,7 @@ android {
     // 发行命名见 scripts/package-named-apks.sh → hongguo-watch-<ver>-universal.apk
 }
 
-// Keep the current preview on code 70 and reserve the next code for the stable APK.
+// Previews can replace the previous stable build; reserve the next code for the stable APK.
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         val stableCode = checkNotNull(android.defaultConfig.versionCode)

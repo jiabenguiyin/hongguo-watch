@@ -13,6 +13,7 @@ import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -210,6 +211,10 @@ object WatchUi {
         roundHomeNavigation: HomeNavigation? = null,
         roundScrollBodies: List<ViewGroup> = emptyList(),
     ) {
+        val roundClock = if (view is LinearLayout && view.orientation == LinearLayout.VERTICAL &&
+            useRoundLayout(view.context)
+        ) WatchToolbarClock.moveToRoundHeader(view) else null
+
         fun apply(insets: WindowInsetsCompat?) {
             val context = view.context
             val preferred = preferredInsets(context)
@@ -221,7 +226,7 @@ object WatchUi {
             val right = max(preferred.horizontal, system.right)
             var top = max(preferred.top, system.top)
             var bottom = max(preferred.vertical, system.bottom)
-            if (topChrome != null || bottomChrome != null) {
+            if (topChrome != null || bottomChrome != null || roundClock != null) {
                 val settings = WatchDisplaySettings.load(context)
                 // Resource metrics may exclude the hidden navigation bar, making a square watch look tall or wide.
                 val size = windowSize(context)
@@ -266,6 +271,10 @@ object WatchUi {
                         useContentPadding = bottomChromeContentPadding,
                         fitNavigation = fitNavigation,
                     )
+                }
+                if (roundClock != null) {
+                    WatchToolbarClock.fitRoundHeader(roundClock, shortEdge, system.top, top)
+                    top = 0
                 }
             }
             // 圆屏列表滚到真实屏幕下沿，只有滚到末尾时才需要完整的安全距离。

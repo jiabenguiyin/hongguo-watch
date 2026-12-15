@@ -28,6 +28,30 @@ class WatchPresentationTest {
     }
 
     @Test
+    fun roundClockFitsTheTopArcAtSmallAndLargeFontScales() {
+        for (edge in listOf(240, 320, 384, 396, 454, 480, 512)) {
+            val normal = edge * 11f / 260
+            val clock = WatchPresentation.roundClock(edge, normal, 0)
+            assertEquals(normal, clock.textPx, .01f)
+            // 常用字号的行高按 1.2 em 留足，不额外挤压原有首页页签。
+            assertTrue(clock.top + (clock.textPx * 1.2f).toInt() + clock.gap <= edge * 9 / 100 + 1)
+            for (size in listOf(1f, normal, 100f)) {
+                val header = WatchPresentation.roundClock(edge, size, 0)
+                val available = edge - 2 * WatchDisplayGeometry.cornerSideInset(edge / 2, header.top)
+                assertTrue(header.textPx * 5 <= available)
+                assertTrue(header.textPx >= edge * .039f)
+                assertTrue(header.gap > 0)
+            }
+        }
+    }
+
+    @Test
+    fun roundClockClearsTopCutout() {
+        assertEquals(38, WatchPresentation.roundClock(384, 16f, 38).top)
+        assertTrue(WatchPresentation.roundClock(384, 16f, 0).top > 0)
+    }
+
+    @Test
     fun roundPlaybackMenuFitsThreeRowsAtAutomaticAndLargeSizes() {
         // 454px 表盘，扣除弧边、标题、内边距后的实际空间。
         for ((height, dpi) in listOf(255 to 279, 232 to 368)) {

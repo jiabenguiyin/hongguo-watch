@@ -13,11 +13,11 @@ import com.hongguo.watch.upstream.forCdnBackup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -73,10 +73,10 @@ class VideoCacheManager internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val indexMutex = Mutex()
     private val downloadSemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
-    private val jobs = ConcurrentHashMap<String, Job>()
+    private val jobs = ConcurrentHashMap<String, Deferred<Unit>>()
 
     @Volatile
-    private var memoryIndex: MutableList<VideoCacheEntry> = loadIndexUnlocked()
+    private var memoryIndex: List<VideoCacheEntry> = loadIndexUnlocked()
 
     fun rootDirectory(): File = rootDir
 
@@ -104,7 +104,7 @@ class VideoCacheManager internal constructor(
 
     fun formatUsedLabel(): String = formatBytes(usedBytes())
 
-    fun snapshot(): List<VideoCacheEntry> = memoryIndex.toList()
+    fun snapshot(): List<VideoCacheEntry> = memoryIndex
 
     /** T-57 钩子：已就绪缓存列表（按最近访问倒序）。 */
     fun listReady(): List<VideoCacheEntry> =
@@ -153,12 +153,12 @@ class VideoCacheManager internal constructor(
             } ?: return@withLock null
             val file = File(rootDir, entry.fileName)
             if (!file.isFile || file.length() <= 0L) {
-                memoryIndex.removeAll { it.id == entry.id }
+                memoryIndex = memoryIndex.filterNot { it.id == entry.id }
                 persistIndexUnlocked()
                 return@withLock null
             }
             val touched = entry.copy(lastAccessMs = System.currentTimeMillis())
-            memoryIndex.replaceAll { if (it.id == entry.id) touched else it }
+            memoryIndex = memoryIndex.map { if (it.id == entry.id) touched else it }
             persistIndexUnlocked()
             file
         }
@@ -169,7 +169,7 @@ class VideoCacheManager internal constructor(
 
     /**
      * 后台缓存选中流。已就绪则跳过；同集进行中不重复。
-     * 空间不足 / 写盘失败只记日志，不抛到调用方。
+     * 调用方可 await 实际落盘结果，不能将「已入队」当作「已下载」。
      */
     @Synchronized
     fun enqueue(
@@ -177,20 +177,18 @@ class VideoCacheManager internal constructor(
         stream: StreamInfo,
         @Suppress("UNUSED_PARAMETER")
         priority: VideoCachePriority = VideoCachePriority.CURRENT,
-    ): Job? {
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+    ): Deferred<Unit>? {
         val id = VideoCacheEntry.cacheId(request.seriesId, request.episodeId)
         if (isReady(request.seriesId, request.episodeId)) return null
         jobs[id]?.takeIf { it.isActive }?.let { return it }
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        val job = scope.async(start = CoroutineStart.LAZY) {
             try {
                 downloadSemaphore.withPermit {
-                    materialize(request, stream)
+                    materialize(request, stream, onProgress)
                 }
             } catch (oom: OutOfMemoryError) {
-                runCatching { Log.w(TAG, "cache OOM $id", oom) }
-            } catch (err: Throwable) {
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                runCatching { Log.w(TAG, "cache failed $id: ${err.message}") }
+                throw IOException("缓存时可用内存不足", oom)
             }
         }
         jobs[id] = job
@@ -208,7 +206,7 @@ class VideoCacheManager internal constructor(
             val entry = memoryIndex.firstOrNull { it.id == id } ?: return@withLock false
             runCatching { File(rootDir, entry.fileName).delete() }
             runCatching { File(rootDir, "${entry.fileName}.part").delete() }
-            memoryIndex.removeAll { it.id == id }
+            memoryIndex = memoryIndex.filterNot { it.id == id }
             persistIndexUnlocked()
             runCatching { onEpisodeRemoved?.invoke(entry.seriesId, entry.episodeId) }
             true
@@ -228,7 +226,7 @@ class VideoCacheManager internal constructor(
                 runCatching { File(rootDir, entry.fileName).delete() }
                 runCatching { File(rootDir, "${entry.fileName}.part").delete() }
             }
-            memoryIndex.removeAll { it.seriesId == id }
+            memoryIndex = memoryIndex.filterNot { it.seriesId == id }
             persistIndexUnlocked()
             runCatching { onSeriesRemoved?.invoke(id) }
             victims.size
@@ -260,7 +258,7 @@ class VideoCacheManager internal constructor(
                 runCatching { File(rootDir, entry.fileName).delete() }
                 runCatching { File(rootDir, "${entry.fileName}.part").delete() }
             }
-            memoryIndex.clear()
+            memoryIndex = emptyList()
             persistIndexUnlocked()
             rootDir.listFiles()?.forEach { child ->
                 if (child.name != INDEX_NAME && !child.name.endsWith(".part")) runCatching { child.deleteRecursively() }
@@ -282,7 +280,11 @@ class VideoCacheManager internal constructor(
         )
     }
 
-    private suspend fun materialize(request: VideoCacheRequest, stream: StreamInfo) {
+    private suspend fun materialize(
+        request: VideoCacheRequest,
+        stream: StreamInfo,
+        onProgress: (Long, Long) -> Unit,
+    ) {
         val id = VideoCacheEntry.cacheId(request.seriesId, request.episodeId)
         val fileName = sanitizeFileName("${id.hashCode().toUInt().toString(16)}.mp4")
         val target = File(rootDir, fileName)
@@ -291,9 +293,9 @@ class VideoCacheManager internal constructor(
         try {
             val key = stream.decryptionKey
             if (key != null) {
-                writeEncryptedStream(stream, key, part)
+                writeEncryptedStream(stream, key, part, onProgress)
             } else {
-                writePlainHttp(stream, part)
+                writePlainHttp(stream, part, onProgress)
             }
             val size = part.length()
             if (size <= 0L) throw IOException("缓存文件为空")
@@ -315,12 +317,17 @@ class VideoCacheManager internal constructor(
                 ensureRoomForUnlocked(size, keepId = id)
                 currentCoroutineContext().ensureActive()
                 if (!part.renameTo(target)) throw IOException("无法保存缓存文件")
-                memoryIndex.removeAll { it.id == id }
-                memoryIndex.add(entry)
-                persistIndexUnlocked()
+                val previous = memoryIndex
+                memoryIndex = previous.filterNot { it.id == id } + entry
+                try {
+                    persistIndexUnlocked()
+                } catch (error: IOException) {
+                    memoryIndex = previous
+                    target.delete()
+                    throw error
+                }
                 ensureRoomForUnlocked(0L, keepId = id)
             }
-            Log.i(TAG, "cached $id size=${formatBytes(size)} q=${stream.quality}")
         } catch (err: IOException) {
             if (isNoSpace(err)) throw IOException(ERR_LOW_STORAGE, err)
             throw err
@@ -340,7 +347,9 @@ class VideoCacheManager internal constructor(
         }
     }
 
-    private suspend fun writeEncryptedStream(stream: StreamInfo, key: ByteArray, part: File) {
+    private suspend fun writeEncryptedStream(
+        stream: StreamInfo, key: ByteArray, part: File, onProgress: (Long, Long) -> Unit,
+    ) {
         val info = UpstreamStreamInfo(stream.url, key, stream.quality, stream.isCdnBackup)
         RemoteVideo(http, info).use { remote ->
             transfer(remote::close) {
@@ -357,13 +366,16 @@ class VideoCacheManager internal constructor(
                         if (bytes.isEmpty()) throw IOException("视频下载不完整")
                         out.write(bytes)
                         offset += bytes.size
+                        onProgress(offset, total)
                     }
                 }
             }
         }
     }
 
-    private suspend fun writePlainHttp(stream: StreamInfo, part: File) {
+    private suspend fun writePlainHttp(
+        stream: StreamInfo, part: File, onProgress: (Long, Long) -> Unit,
+    ) {
         val transport = if (stream.isCdnBackup) {
             if (!PlaybackModels.isOfficialBackup(stream.url)) throw IOException("备用视频地址无效")
             http.forCdnBackup()
@@ -389,11 +401,14 @@ class VideoCacheManager internal constructor(
                 FileOutputStream(part).use { out ->
                     body.byteStream().use { input ->
                         val buf = ByteArray(CHUNK_BYTES)
+                        var written = 0L
                         while (true) {
                             ensureActive()
                             val n = input.read(buf)
                             if (n <= 0) break
                             out.write(buf, 0, n)
+                            written += n
+                            onProgress(written, declared)
                         }
                     }
                 }
@@ -404,6 +419,10 @@ class VideoCacheManager internal constructor(
 
     private fun ensureRoomForUnlocked(neededBytes: Long, keepId: String) {
         val budget = budgetBytes()
+        // 文件已完整写入同目录临时文件，改名不再需要第二份等大的可用空间。
+        if (neededBytes > budget || (neededBytes > 0 && freeSpaceBytes() < STORAGE_HEADROOM_BYTES)) {
+            throw IOException(ERR_LOW_STORAGE)
+        }
         var used = VideoCacheLru.totalReadyBytes(memoryIndex)
         val victims = VideoCacheLru.pickVictims(
             entries = memoryIndex.filter { it.id != keepId },
@@ -415,14 +434,13 @@ class VideoCacheManager internal constructor(
             runCatching { File(rootDir, victim.fileName).delete() }
             runCatching { File(rootDir, "${victim.fileName}.part").delete() }
             runCatching { onEpisodeRemoved?.invoke(victim.seriesId, victim.episodeId) }
-            memoryIndex.removeAll { it.id == victim.id }
             used -= victim.sizeBytes
         }
-        if (victims.isNotEmpty()) persistIndexUnlocked()
-        if (neededBytes > 0L && used + neededBytes > budget) {
-            throw IOException(ERR_LOW_STORAGE)
+        if (victims.isNotEmpty()) {
+            memoryIndex = memoryIndex - victims.toSet()
+            persistIndexUnlocked()
         }
-        if (neededBytes > 0L && !canFit(neededBytes)) {
+        if (neededBytes > 0L && used + neededBytes > budget) {
             throw IOException(ERR_LOW_STORAGE)
         }
     }

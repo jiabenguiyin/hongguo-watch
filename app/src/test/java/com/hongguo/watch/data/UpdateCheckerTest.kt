@@ -1,8 +1,14 @@
 package com.hongguo.watch.data
 
+import com.hongguo.watch.BuildConfig
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,6 +40,45 @@ class UpdateCheckerTest {
         assertFalse(UpdateChecker.isNewer("0.7.3-dev", "0.7.3-dev", 70))
         assertFalse(UpdateChecker.isNewer("0.7.2", "0.7.3-dev", 70))
         assertTrue(UpdateChecker.isNewer("0.7.4", "0.7.3-dev", 70))
+    }
+
+    @Test
+    fun sameTagHotfixRequiresAnUnambiguousHigherCode() {
+        val code = UpdateChecker.releaseVersionCode("## 安装包\r\nAndroid 7.0+ · versionCode 72 · 可覆盖安装。\n")
+        assertEquals(72, code)
+        assertEquals(72, UpdateChecker.releaseVersionCode("versionCode: 72"))
+        assertTrue(UpdateChecker.isNewer("v0.7.3", "0.7.3", 71, code))
+        assertFalse(UpdateChecker.isNewer("v0.7.3", "0.7.3", 72, code))
+        assertFalse(UpdateChecker.isNewer("v0.7.3", "0.7.3", 73, code))
+        assertFalse(UpdateChecker.isNewer("v0.7.2", "0.7.3", 71, 100))
+        assertFalse(UpdateChecker.isNewer("v0.7.3-dev", "0.7.3", 71, 100))
+        assertFalse(UpdateChecker.isNewer("0.7.3", "0.7.3", 71, null))
+        assertTrue(UpdateChecker.isNewer("0.7.4", "0.7.3", 72, null))
+        assertNull(UpdateChecker.releaseVersionCode("支持从 versionCode 88 更新"))
+        assertNull(UpdateChecker.releaseVersionCode("versionCode 72\nversionCode 73"))
+        assertNull(UpdateChecker.releaseVersionCode("versionCode 9999999999"))
+        assertNull(UpdateChecker.releaseVersionCode("versionCode -10"))
+    }
+
+    @Test
+    fun checkReadsVersionCodeAndDigestFromTheSameReleaseRequest() {
+        MockWebServer().use { server ->
+            val name = BuildConfig.VERSION_NAME.substringBefore("-dev")
+            val code = BuildConfig.VERSION_CODE + 1
+            val sha = "ac".repeat(32)
+            val asset = JSONObject().put("name", "hongguo-watch-$name-universal.apk")
+                .put("size", 1400).put("digest", "sha256:$sha")
+                .put("browser_download_url", "https://example.test/app.apk")
+            val json = JSONObject().put("tag_name", "v$name")
+                .put("body", "## 安装包\nAndroid 7.0+ · versionCode $code · 可覆盖安装。")
+                .put("assets", JSONArray().put(asset))
+            server.enqueue(MockResponse().setBody(json.toString()))
+            val result = UpdateChecker.check("arm64-v8a", listOf(server.url("/latest").toString()))
+            assertTrue(result.isNewer)
+            assertEquals(code, result.versionCode)
+            assertEquals(sha, result.apkSha256)
+            assertEquals(1, server.requestCount)
+        }
     }
 
     @Test

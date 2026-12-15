@@ -29,7 +29,6 @@ class ReleaseNotesActivity : WatchDisplayActivity() {
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.releaseNotesRoot, topChrome = binding.releaseNotesToolbar)
         WatchToolbarClock(this, binding.toolbarClock)
-        if (WatchUi.useRoundLayout(this)) binding.toolbarClock.visibility = View.GONE
 
         binding.backButton.setOnClickListener { finish() }
 

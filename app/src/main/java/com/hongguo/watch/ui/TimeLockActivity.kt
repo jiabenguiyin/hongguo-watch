@@ -34,7 +34,6 @@ class TimeLockActivity : WatchDisplayActivity() {
         )
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
 
-        binding.toolbarClock.isVisible = !WatchUi.useRoundLayout(this)
         binding.backButton.setOnClickListener { finish() }
         binding.dailyLimitButton.setOnClickListener { showLimitDialog() }
         binding.restIntervalButton.setOnClickListener { showRestInterval() }

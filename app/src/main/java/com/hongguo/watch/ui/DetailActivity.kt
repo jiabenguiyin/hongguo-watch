@@ -1,9 +1,6 @@
 package com.hongguo.watch.ui
 
-import android.content.Context
 import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.text.TextUtils
 import android.util.TypedValue
@@ -21,7 +18,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import coil.load
@@ -32,21 +31,20 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.data.ContentRepository
 import com.hongguo.watch.data.CoverUrls
-import com.hongguo.watch.data.cache.CacheQualityLabel
-import com.hongguo.watch.data.cache.DownloadStreamSelector
-import com.hongguo.watch.data.cache.VideoCacheManager
-import com.hongguo.watch.data.cache.VideoCachePriority
+import com.hongguo.watch.data.cache.DownloadStatus
 import com.hongguo.watch.data.cache.VideoCacheRequest
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.databinding.ActivityDetailBinding
-import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.WatchDecodePolicy
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class DetailActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityDetailBinding
@@ -84,7 +82,7 @@ class DetailActivity : WatchDisplayActivity() {
     private var downloadSelectMode = false
     private var downloadWithDanmaku = true
     private val downloadChecked = linkedSetOf<String>()
-    private var downloadStatusJob: Job? = null
+    private val downloads get() = container.downloads
     private var downloadEnqueueJob: Job? = null
 
     private lateinit var reviewAdapter: EpisodeCommentAdapter
@@ -167,7 +165,8 @@ class DetailActivity : WatchDisplayActivity() {
         binding.downloadSelectedButton.setOnClickListener { enqueueDownload(mode = DownloadEnqueueMode.CHECKED) }
         binding.downloadCancelButton.setOnClickListener { exitDownloadSelectMode() }
         binding.downloadDanmakuToggle.setOnClickListener { toggleDownloadWithDanmaku() }
-        binding.downloadActiveBanner.setOnClickListener { stopSeriesDownloads() }
+        binding.downloadActiveBanner.setOnClickListener { DownloadsActivity.open(this, seriesId) }
+        observeDownloads()
         lifecycleScope.launch {
             downloadWithDanmaku = container.settings.downloadWithDanmakuNow()
             refreshDownloadDanmakuToggle()
@@ -241,7 +240,7 @@ class DetailActivity : WatchDisplayActivity() {
     }
 
     private fun configureCompactDetail() {
-        binding.toolbarClock.isVisible = false
+        binding.toolbarClock.isVisible = WatchUi.useRoundLayout(this)
         binding.detailScroll.layoutParams = (binding.detailScroll.layoutParams as LinearLayout.LayoutParams).apply {
             topMargin = 0
         }
@@ -312,13 +311,6 @@ class DetailActivity : WatchDisplayActivity() {
             refreshFavoriteUi()
             refreshDownloadChrome()
         }
-        ensureDownloadStatusPolling()
-    }
-
-    override fun onPause() {
-        downloadStatusJob?.cancel()
-        downloadStatusJob = null
-        super.onPause()
     }
 
     private fun loadDetail() {
@@ -567,11 +559,15 @@ class DetailActivity : WatchDisplayActivity() {
             .filter { it.seriesId == seriesId && it.ready }
             .map { it.episodeId }
             .toHashSet()
+        val queued = downloads.tasks.value.asSequence()
+            .filter { it.request.seriesId == seriesId && it.status == DownloadStatus.QUEUED }
+            .map { it.request.episodeId }
+            .toHashSet()
         val out = HashMap<String, EpisodeCacheUi>(visible.size)
         for (ep in visible) {
             out[ep.id] = when {
                 ep.id in ready -> EpisodeCacheUi.READY
-                videoCache.isCaching(seriesId, ep.id) -> EpisodeCacheUi.CACHING
+                ep.id in queued -> EpisodeCacheUi.CACHING
                 else -> EpisodeCacheUi.NONE
             }
         }
@@ -604,7 +600,6 @@ class DetailActivity : WatchDisplayActivity() {
         binding.downloadBar.doOnLayout { bar ->
             if (downloadSelectMode) binding.detailScroll.smoothScrollTo(0, bar.top)
         }
-        ensureDownloadStatusPolling()
     }
 
     private fun exitDownloadSelectMode() {
@@ -662,33 +657,31 @@ class DetailActivity : WatchDisplayActivity() {
     }
 
     private fun refreshActiveDownloadBanner() {
-        val active = videoCache.activeDownloadCountForSeries(seriesId)
-        val preparing = downloadEnqueueJob?.isActive == true
-        when {
-            active > 0 -> {
-                binding.downloadActiveBanner.visibility = View.VISIBLE
-                binding.downloadActiveBanner.isSelected = true
-                binding.downloadActiveBanner.text = getString(R.string.download_active_status, active)
-            }
-            preparing -> {
-                binding.downloadActiveBanner.visibility = View.VISIBLE
-                binding.downloadActiveBanner.isSelected = true
-                binding.downloadActiveBanner.text = getString(R.string.download_preparing_status)
-            }
-            else -> binding.downloadActiveBanner.visibility = View.GONE
-        }
+        val tasks = downloads.tasks.value.filter { it.request.seriesId == seriesId }
+        binding.downloadActiveBanner.isVisible = downloadSelectMode || tasks.isNotEmpty()
+        binding.downloadActiveBanner.text = downloadSummary(tasks, downloads.network.value)
     }
 
-    private fun stopSeriesDownloads() {
-        val hadPreparing = downloadEnqueueJob?.isActive == true
-        downloadEnqueueJob?.cancel()
-        downloadEnqueueJob = null
-        val cancelled = videoCache.cancelSeriesDownloads(seriesId)
-        val stopped = cancelled + if (hadPreparing && cancelled == 0) 1 else 0
-        refreshActiveDownloadBanner()
-        submitEpisodes()
-        if (stopped > 0) {
-            Toast.makeText(this, getString(R.string.download_stopped, stopped), Toast.LENGTH_SHORT).show()
+    /** 只观察当前剧。画质弹窗随页面暂停而关闭，未作答的集数可在下载列表中确认。 */
+    private fun observeDownloads() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                launch {
+                    downloads.tasks.map { tasks -> tasks.filter { it.request.seriesId == seriesId } }
+                        .distinctUntilChanged().collect {
+                            if (episodes.isNotEmpty()) submitEpisodes()
+                            refreshActiveDownloadBanner()
+                        }
+                }
+                launch { downloads.network.collect { refreshActiveDownloadBanner() } }
+                launch {
+                    downloads.tasks.map { tasks ->
+                        tasks.firstOrNull { it.request.seriesId == seriesId && it.status == DownloadStatus.QUALITY }
+                    }.distinctUntilChanged().collect { task ->
+                        if (task != null) confirmDownloadQuality(task)
+                    }
+                }
+            }
         }
     }
 
@@ -750,22 +743,6 @@ class DetailActivity : WatchDisplayActivity() {
         if (allSelected) binding.downloadSelectRangeButton.setText(R.string.watch_range_selected)
     }
 
-    private fun ensureDownloadStatusPolling() {
-        if (downloadStatusJob?.isActive == true) return
-        downloadStatusJob = lifecycleScope.launch {
-            // 只在本剧下载状态可能变化时刷新，结束后再更新一次完成标记。
-            var wasActive = false
-            while (isActive) {
-                val active = videoCache.activeDownloadCountForSeries(seriesId) > 0 ||
-                    downloadEnqueueJob?.isActive == true
-                if ((active || wasActive) && episodes.isNotEmpty()) submitEpisodes()
-                refreshActiveDownloadBanner()
-                wasActive = active
-                delay(if (active) 900L else 2500L)
-            }
-        }
-    }
-
     private enum class DownloadEnqueueMode {
         CHECKED,
         FULL_SEASON,
@@ -789,12 +766,14 @@ class DetailActivity : WatchDisplayActivity() {
             Toast.makeText(this, R.string.download_none_selected, Toast.LENGTH_SHORT).show()
             return
         }
-        val pending = targets.filterNot {
-            videoCache.isReady(seriesId, it.id) || videoCache.isCaching(seriesId, it.id)
-        }
+        val queuedIds = downloads.tasks.value.asSequence()
+            .filter { it.request.seriesId == seriesId }.map { it.request.episodeId }.toHashSet()
+        val readyIds = videoCache.listReady().asSequence()
+            .filter { it.seriesId == seriesId }.map { it.episodeId }.toHashSet()
+        val pending = targets.filterNot { it.id in readyIds || it.id in queuedIds }
         val missingDanmakuForCached = if (downloadWithDanmaku) {
             targets.filter {
-                videoCache.isReady(seriesId, it.id) && !offlineDanmaku.store.has(seriesId, it.id)
+                it.id in readyIds && !offlineDanmaku.store.has(seriesId, it.id)
             }
         } else {
             emptyList()
@@ -809,6 +788,8 @@ class DetailActivity : WatchDisplayActivity() {
                     getString(R.string.download_backfill_danmaku, missingDanmakuForCached.size),
                     Toast.LENGTH_SHORT,
                 ).show()
+            } else if (targets.any { it.id in queuedIds }) {
+                DownloadsActivity.open(this, seriesId)
             } else {
                 Toast.makeText(this, R.string.download_all_ready, Toast.LENGTH_SHORT).show()
             }
@@ -823,158 +804,30 @@ class DetailActivity : WatchDisplayActivity() {
             if (pending.size > LARGE_BATCH_CONFIRM_THRESHOLD && !confirmLargeBatchDownload(pending.size)) {
                 return@launch
             }
-            refreshActiveDownloadBanner()
-            val settings = container.settings
-            if (settings.wifiOnlyNow() && !isWifi()) {
-                Toast.makeText(this@DetailActivity, R.string.error_wifi_only, Toast.LENGTH_LONG).show()
-                return@launch
+            val withDanmaku = downloadWithDanmaku
+            val requests = pending.map { VideoCacheRequest(seriesId, it.id, seriesTitle, it.number, cover) }
+            // 确认后即使立刻退页也保留本次提交。仅本地读设置和保存队列，网络工作不引用页面。
+            val queued = withContext(NonCancellable) {
+                val settings = container.settings
+                val softDecode = WatchDecodePolicy.resolveSoftDecode(applicationContext, settings.decodePathNow())
+                val cap = WatchDecodePolicy.effectiveMaxQuality(applicationContext, settings.maxQualityNow(), softDecode)
+                val count = downloads.enqueue(requests, cap, withDanmaku)
+                missingDanmakuForCached.forEach { offlineDanmaku.enqueue(seriesId, it.id) }
+                count
             }
-            val free = videoCache.freeSpaceBytes()
-            if (free < VideoCacheManager.STORAGE_HEADROOM_BYTES) {
-                Toast.makeText(this@DetailActivity, R.string.cache_low_storage, Toast.LENGTH_LONG).show()
-                return@launch
-            }
-            val softDecode = WatchDecodePolicy.resolveSoftDecode(
-                this@DetailActivity,
-                settings.decodePathNow(),
-            )
-            val settingsCap = WatchDecodePolicy.effectiveMaxQuality(
-                this@DetailActivity,
-                settings.maxQualityNow(),
-                softDecode = softDecode,
-            )
-            val streamSelector = DownloadStreamSelector(
-                settingsCap = settingsCap,
-                confirmAboveCap = { target -> confirmDownloadAboveCap(target, pending.size > 1) },
-                selectFromLadder = { error, cap ->
-                    repo.selectFromLadder(
-                        renditions = error.renditions,
-                        maxHeight = cap,
-                        preferAvc = true,
-                        allowAboveCap = false,
-                        offeredQualities = error.offeredQualities,
-                    ).stream
-                },
-                resolve = { episodeId, cap ->
-                    repo.stream(
-                        seriesId = seriesId,
-                        episodeId = episodeId,
-                        preferAvc = true,
-                        maxHeight = cap,
-                        allowAboveCap = false,
-                        allowByteVc2 = true,
-                    )
-                },
-            )
-            val queuedIds = ArrayList<String>(pending.size)
-            var skippedHighQuality = 0
-            var lastError: String? = null
-            for (ep in pending) {
-                if (!isActive) break
-                try {
-                    if (videoCache.freeSpaceBytes() < VideoCacheManager.STORAGE_HEADROOM_BYTES) {
-                        lastError = getString(R.string.cache_low_storage)
-                        break
-                    }
-                    val pick = streamSelector.select(ep.id)
-                    if (pick == null) {
-                        skippedHighQuality++
-                        continue
-                    }
-                    if (CacheQualityLabel.exceedsCap(pick.stream.quality, pick.usedMax)) {
-                        PlayerDiagLog.w(
-                            "download refuse over-cap cache q=${pick.stream.quality} " +
-                                "usedMax=${pick.usedMax}p settingsCap=${settingsCap}p",
-                        )
-                        lastError = getString(
-                            R.string.error_no_playable_under_cap,
-                            settingsCap,
-                        )
-                        continue
-                    }
-                    // 本集知情越级：fragile/手表「硬扛」，高端「临时」；与播放顶栏一致
-                    val stream = if (CacheQualityLabel.exceedsCap(pick.stream.quality, settingsCap)) {
-                        val note = CacheQualityLabel.EpisodeNote.forDevice(
-                            fragileSoc = WatchDecodePolicy.isFragileSoc(),
-                            watchLike = WatchDecodePolicy.isWatchLike(this@DetailActivity),
-                        )
-                        pick.stream.copy(
-                            quality = CacheQualityLabel.withEpisodeNote(pick.stream.quality, note),
-                        )
-                    } else {
-                        pick.stream
-                    }
-                    videoCache.enqueue(
-                        request = VideoCacheRequest(
-                            seriesId = seriesId,
-                            episodeId = ep.id,
-                            seriesTitle = seriesTitle,
-                            episodeNumber = ep.number,
-                            cover = cover,
-                        ),
-                        stream = stream,
-                        priority = VideoCachePriority.CURRENT,
-                    )
-                    if (downloadWithDanmaku) {
-                        offlineDanmaku.enqueue(seriesId, ep.id)
-                    }
-                    queuedIds += ep.id
-                    if (mode != DownloadEnqueueMode.FULL_SEASON) {
-                        downloadChecked.remove(ep.id)
-                    }
-                    submitEpisodes()
-                } catch (err: Exception) {
-                    if (err is kotlinx.coroutines.CancellationException) throw err
-                    lastError = if (VideoCacheManager.isNoSpace(err)) {
-                        getString(R.string.cache_low_storage)
-                    } else {
-                        err.message ?: getString(R.string.error_generic)
-                    }
-                }
-            }
-            if (missingDanmakuForCached.isNotEmpty()) {
-                missingDanmakuForCached.forEach { ep ->
-                    offlineDanmaku.enqueue(seriesId, ep.id)
-                }
-            }
-            val queued = queuedIds.size
-            if (queued > 0 && mode != DownloadEnqueueMode.FULL_SEASON) {
-                downloadChecked.removeAll(queuedIds.toSet())
+            ensureActive()
+            if (mode != DownloadEnqueueMode.FULL_SEASON) {
+                downloadChecked.removeAll(pending.mapTo(hashSetOf()) { it.id })
             }
             val message = when {
-                skippedHighQuality > 0 && queued > 0 ->
-                    getString(R.string.download_queued_with_high_quality_skips, queued, skippedHighQuality)
-                skippedHighQuality > 0 && lastError != null ->
-                    getString(R.string.download_high_quality_skipped_with_error, skippedHighQuality, lastError)
-                skippedHighQuality > 0 ->
-                    getString(R.string.download_high_quality_skipped, skippedHighQuality)
-                queued > 0 -> when (mode) {
-                    DownloadEnqueueMode.FULL_SEASON -> getString(
-                        if (downloadWithDanmaku) R.string.download_season_queued_with_danmaku else R.string.download_season_queued,
-                        queued,
-                    )
-                    DownloadEnqueueMode.CURRENT_RANGE -> getString(
-                        if (downloadWithDanmaku) R.string.download_range_queued_with_danmaku else R.string.download_range_queued,
-                        queued,
-                    )
-                    DownloadEnqueueMode.CHECKED -> getString(
-                        if (downloadWithDanmaku) R.string.download_queued_with_danmaku else R.string.download_queued,
-                        queued,
-                    )
-                }
-                lastError != null -> getString(R.string.cache_failed, lastError)
-                else -> null
+                downloads.saveFailed.value -> getString(R.string.download_list_save_failed)
+                queued == 0 -> getString(R.string.download_list_title)
+                withDanmaku -> getString(R.string.download_queued_with_danmaku, queued)
+                else -> getString(R.string.download_queued, queued)
             }
-            if (message != null) {
-                Toast.makeText(
-                    this@DetailActivity,
-                    message,
-                    if (queued == 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
-                ).show()
-            }
+            Toast.makeText(this@DetailActivity, message, Toast.LENGTH_SHORT).show()
             submitEpisodes()
             refreshActiveDownloadBanner()
-            ensureDownloadStatusPolling()
         }
     }
 
@@ -987,23 +840,6 @@ class DetailActivity : WatchDisplayActivity() {
             getString(R.string.download_large_batch_message, count, note),
             R.string.download_large_batch_confirm,
             R.string.download_cancel,
-        )
-    }
-
-    private suspend fun confirmDownloadAboveCap(targetQuality: Int, multipleEpisodes: Boolean): Boolean {
-        val message = if (multipleEpisodes) {
-            getString(
-                R.string.download_high_quality_batch_message,
-                targetQuality,
-                DownloadStreamSelector.MAX_FALLBACK_QUALITY,
-            )
-        } else {
-            getString(R.string.download_high_quality_single_message, targetQuality)
-        }
-        return awaitWatchApproval(
-            R.string.download_high_quality_title, message,
-            if (multipleEpisodes) R.string.download_high_quality_batch_allow else R.string.download_action,
-            R.string.download_high_quality_skip,
         )
     }
 
@@ -1443,13 +1279,6 @@ class DetailActivity : WatchDisplayActivity() {
         } else {
             Toast.makeText(this, R.string.error_generic, Toast.LENGTH_SHORT).show()
         }
-    }
-
-    private fun isWifi(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
 
     private fun openPlayer(episode: Episode, resume: Boolean) {

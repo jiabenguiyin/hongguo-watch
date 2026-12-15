@@ -44,6 +44,18 @@ internal object WatchPresentation {
         return maxOf(required, diameter * 9 / 100).coerceAtMost(defaultInset)
     }
 
+    data class RoundClock(val textPx: Float, val top: Int, val gap: Int)
+
+    /** 让时钟位于表盘上弧中央。跟随文字缩放，但在极端 DPI 下仍要留出完整的 HH:mm。 */
+    fun roundClock(diameter: Int, preferredTextPx: Float, cutoutTop: Int): RoundClock {
+        val edge = diameter.coerceAtLeast(1)
+        return RoundClock(
+            textPx = preferredTextPx.coerceIn(edge * .039f, edge * .05f),
+            top = maxOf(cutoutTop, (edge * .025f).roundToInt()),
+            gap = (edge * .01f).roundToInt(),
+        )
+    }
+
     /** 圆盘上下保留安全边距，夹在导航栏之间的列表可用更宽的弦长。 */
     fun middleExpansion(radius: Int, edgeDistance: Int, sideInset: Int, clearance: Int): Int {
         val needed = WatchDisplayGeometry.cornerSideInset(radius, edgeDistance) + clearance

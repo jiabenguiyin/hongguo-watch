@@ -16,6 +16,7 @@ import com.hongguo.watch.data.AppUpdateSession
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
+import com.hongguo.watch.data.cache.downloadConnectivity
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.ui.SplashGate
 import com.hongguo.watch.ui.WatchDisplaySettings
@@ -56,6 +57,7 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         container = AppContainer(this)
         ActiveHeartbeatTracker(this, appScope, container.settings.analyticsEnabled).start()
         MetaSecPlayback.bindApp(this)
+        container.downloads.start(appScope, downloadConnectivity(this, container.settings.wifiOnly))
         // 覆盖安装后冷启动：扫 files/external/cache 下残留更新包（含 .part）
         appScope.launch(Dispatchers.IO) {
             runCatching { UpdateApkInstaller.cleanupOnAppStart(this@HongguoWatchApp) }

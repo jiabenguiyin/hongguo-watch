@@ -57,6 +57,10 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
         binding.mirrorScroll.useRoundScroll(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.mirrorRoot, topChrome = binding.mirrorToolbar)
+        if (WatchUi.useRoundLayout(this)) {
+            binding.toolbarClock.isVisible = true
+            WatchToolbarClock(this, binding.toolbarClock)
+        }
         target = readTarget()
 
         binding.mirrorBack.setOnClickListener { finish() }

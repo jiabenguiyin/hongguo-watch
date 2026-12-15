@@ -31,7 +31,6 @@ class AboutActivity : WatchDisplayActivity() {
             roundScrollBodies = listOf(binding.aboutScroll),
         )
         WatchToolbarClock(this, binding.toolbarClock)
-        if (WatchUi.useRoundLayout(this)) binding.toolbarClock.visibility = android.view.View.GONE
 
         binding.backButton.setOnClickListener { finish() }
         binding.aboutVersion.text = getString(

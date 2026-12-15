@@ -37,7 +37,7 @@ Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Andr
 | 圆屏与大圆角方屏适配、纯黑 OLED 深色界面 | 应用内检查更新、[16 个镜像与 GitHub 官方源测速选优](docs/apk-download-mirrors.md)、诊断反馈 |
 | 「我的」红果账号：扫码 / 手机号登录 | 查看云端观看历史与收藏，删除历史可同步官方云端，支持续播与收藏夹管理 |
 | 分集 / 分段 / 全季离线下载，可按剧停止下载、续播和更新弹幕 | 在线和离线弹幕、分集图文评论、定时暂停与每日时长限制 |
-| 显示设置：界面缩放、字体大小及安全边距 | 首页、库、我的统一圆角胶囊底栏 |
+| 自动适配圆屏和方屏，可调界面缩放、字体大小及安全边距 | 首页、库、我的统一圆角底栏，休息和睡眠提醒可单独设置 |
 
 ## 常用操作
 
@@ -53,7 +53,7 @@ Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Andr
 
 打开 [最新正式发布页](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)，下载 **`hongguo-watch-*-universal.apk`**（同时含 `armeabi-v7a` + `arm64-v8a`，无需区分架构）。
 
-首次安装可用手机传到手表，详见 [QQ、互传、蓝牙与 ADB 安装教程](docs/install.md)。已安装的用户打开「我的 → 设置 → 检查更新」即可。
+首次安装可用手机传到手表，详见 [QQ、互传、蓝牙与 ADB 安装教程](docs/install.md)。已安装的用户打开「我的 → 设置 → 检查更新」即可。如果早期测试包已显示 0.7.3，请手动下载正式包，直接覆盖安装。
 
 0.4.4 起的同证书安装包通常可覆盖升级。遇到签名冲突先查看 [安装指南](docs/install.md)，卸载会清除本地数据。当前测试发行签名的私钥公开，请只从本仓库 Releases 下载；详见 [安全说明](SECURITY.md)。
 
@@ -62,7 +62,7 @@ Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Andr
 - Android 7.0（API 24）或以上，支持 ARM32 / ARM64。
 - 面向可以侧载 APK 的安卓手表及小屏设备；非独立 Wear OS 专用应用。
 - 自动内核：手表 / 脆弱 SoC 优先 IJK + FFmpeg，其他设备默认 Media3。
-- 默认清晰度上限 480p，播放器与设置均可手动选择 **360p / 480p / 540p / 720p / 1080p**。0.7.3 测试版中，ARM64 支持最高 720p 的 ByteVC2 软解。ARM32 优先使用普通编码，缺少可用档时尝试最高 480p 的 ByteVC2，优先选择负载较低的档位。
+- 默认清晰度上限 480p，播放器与设置均可手动选择 **360p / 480p / 540p / 720p / 1080p**。从 0.7.3 起，原生 ARM64 支持最高 720p 的 ByteVC2 软解。ARM32 优先使用普通编码，缺少可用档时尝试最高 480p 的 ByteVC2，优先选择负载较低的档位。
 - 不保证全部机型、封闭式手表系统或视频编码均可兼容。极低内存设备可能启动闪退；Android 4 等旧系统不在本仓正式版本支持范围内。
 
 ## 常见问题与交流
@@ -77,7 +77,7 @@ Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Andr
 
 有声无画、卡顿、封面异常？先查看 [常见问题](docs/install.md#常见问题)，再按 [兼容性测试指南](docs/compatibility.md) 提交设备与播放信息。项目交流群：QQ群 1130845653。
 
-诊断日志保存在本机，点「我的 → 设置 → 上传诊断日志」并确认后才会发送。0.7.3 新测试包默认加密上传，失败时保留未确认的日志，不自动转发到公开网站。应用仅在前台自动发送活跃统计心跳。0.7.3 开发版通过 HTTPS 发送应用专用摘要用于设备去重，并附带屏幕像素、系统 DPI、刷新率和内存分档、芯片型号及系统类型用于适配统计。不发送原始 Android ID。启动公告单独匿名读取。详见 [诊断与隐私](docs/compatibility.md#诊断与隐私)。
+诊断日志保存在本机，点「我的 → 设置 → 上传诊断日志」并确认后才会发送。从 0.7.3 起，诊断日志默认通过 HTTPS 上传，失败时保留未确认的日志，不自动转发到公开网站。应用仅在前台自动发送活跃统计心跳。0.7.3 起，应用通过 HTTPS 发送应用专用摘要用于设备去重，并附带屏幕像素、系统 DPI、刷新率和内存分档、芯片型号及系统类型用于适配统计。不发送原始 Android ID。启动公告单独匿名读取。详见 [诊断与隐私](docs/compatibility.md#诊断与隐私)。
 
 ## 开发
 
@@ -93,7 +93,7 @@ cd hongguo-watch
 
 环境：JDK 17、Android SDK 34、Gradle 8.7（Wrapper）。Windows 使用 `gradlew.bat`。
 
-0.7.3 起，Debug 包的版本名带 `-dev`，同版本正式包可触发升级提示。早期已显示为 0.7.3 的测试包需要手动覆盖安装一次。发行包使用 `:app:assembleRelease` 构建。
+0.7.3 起，Debug 包的版本名带 `-dev`，同版本正式包可触发升级提示。发行包使用 `:app:assembleRelease` 构建。
 
 [参与开发](CONTRIBUTING.md) · [签名与发布](signing/README.md) · [CI 构建记录](https://github.com/jiabenguiyin/hongguo-watch/actions)
 

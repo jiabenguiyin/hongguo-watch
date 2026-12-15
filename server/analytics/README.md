@@ -12,12 +12,12 @@
 手表端仅在前台活跃时上报（退后台立刻停止，零后台唤醒）：
 
 - `install_id` 为随机安装标识，与手动诊断共用 `diag_install_id`
-- `analytics_device_id` 为 0.7.3 开发版的可选应用专用摘要，格式为 `v1:` 加 64 位小写十六进制 SHA-256
+- `analytics_device_id` 为 0.7.3 起支持的可选应用专用摘要，格式为 `v1:` 加 64 位小写十六进制 SHA-256
 - `version` / `version_code`：应用版本（如 `0.7.1` / `68`）
 - `shape`：屏幕形态（`round` 圆屏 / `rect` 方屏）
 - `sdk` / `abi`：Android API 版本与主 ABI
 - `model`：设备品牌与型号（如 `CD_Watch_A`、`Xiaomi Watch S3`）
-- `hardware` 为可选对象，0.7.3 开发版通过原有前台心跳发送。旧版和无此字段的客户端保持兼容。
+- `hardware` 为可选对象，0.7.3 起通过原有前台心跳发送。旧版和无此字段的客户端保持兼容。
 
 心跳不包含原始 Android ID、IMEI、MAC、红果账号、手机号、Cookie、Token、剧名或观看历史。摘要可以关联多次安装，不能证明设备或用户身份。新版仅使用 HTTPS 上报，限制数据库与备份访问，避免记录请求正文。详见 [诊断与隐私](../../docs/compatibility.md#诊断与隐私)。
 

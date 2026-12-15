@@ -25,7 +25,6 @@ class DiagUploadEndpointTest {
 
     @Test
     fun preservesNonstandardPort() {
-        // 80/443 不可用时：base 带 :8443 / :18766 等端口，拼接不得丢掉端口
         assertEquals(
             "https://diag.example.com:8443/terminal/upload/diagnostics",
             DiagUploadEndpoint.resolve("https://diag.example.com:8443"),
@@ -38,21 +37,33 @@ class DiagUploadEndpointTest {
         assertEquals(full, DiagUploadEndpoint.resolve(full))
         assertEquals(full, DiagUploadEndpoint.resolve("$full/"))
         assertEquals(
-            "http://192.168.1.10:8080/terminal/upload/diagnostics",
-            DiagUploadEndpoint.resolve("http://192.168.1.10:8080"),
+            "https://example.test:8443/prefix/terminal/upload/diagnostics",
+            DiagUploadEndpoint.resolve("https://example.test:8443/prefix/"),
         )
     }
 
     @Test
-    fun productionBaseKeepsHttpIpAndPort() {
-        assertEquals(
-            "http://121.4.26.60:18766/terminal/upload/diagnostics",
-            DiagUploadEndpoint.resolve("http://121.4.26.60:18766"),
-        )
-        assertEquals(
-            "http://121.4.26.60:18766/terminal/upload/diagnostics",
-            DiagUploadEndpoint.resolve("http://121.4.26.60:18766/"),
-        )
+    fun productionUsesExistingTlsListenerWithExactUploadPath() {
+        val target = "https://121.4.26.60:18768/terminal/upload/diagnostics"
+        assertEquals(target, DiagUploadEndpoint.resolve("https://121.4.26.60:18768"))
+        assertEquals(target, DiagUploadEndpoint.resolve(" https://121.4.26.60:18768/ "))
+    }
+
+    @Test
+    fun rejectsCleartextSecretsAndAmbiguousUrls() {
+        for (url in listOf(
+            "http://121.4.26.60:18766",
+            "http://192.168.1.10:8080",
+            "http://localhost:8080/",
+            "https://test:password@example.test",
+            "https://test@example.test/",
+            "https://example.test/?auth=test",
+            "https://example.test/#private",
+            "https://example.test:65536",
+            "https://example.test:0",
+            "https://example.test\\other",
+            "https:/example.test", "https://", "://",
+        )) assertNull(url, DiagUploadEndpoint.resolve(url))
     }
 
     @Test

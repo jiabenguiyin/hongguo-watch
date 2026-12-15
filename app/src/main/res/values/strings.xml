@@ -448,8 +448,7 @@
     <string name="player_no_picture">仍无画面，可以重试或换一集</string>
     <string name="upload_diagnostics">上传诊断日志</string>
     <string name="diag_upload_confirm_title">上传诊断日志？</string>
-    <string name="diag_upload_confirm_body">提交近期播放日志、机型、版本和随机安装编号。会过滤剧集编号、播放链接和登录凭据。</string>
-    <string name="diag_upload_cleartext_warning">\n\n传输未加密，请用可信网络。</string>
+    <string name="diag_upload_confirm_body">加密上传近期播放日志、机型、版本和随机安装编号。会过滤剧集编号、播放链接和登录凭据。</string>
     <string name="diag_upload_public_warning">\n\n日志将发到公开粘贴站。</string>
     <string name="diag_upload_confirm_action">确认上传</string>
     <string name="player_kernel_label">播放内核</string>

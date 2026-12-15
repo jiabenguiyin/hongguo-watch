@@ -512,6 +512,7 @@
                         android:src="@drawable/ic_settings_diag" />
 
                     <TextView
+                        android:id="@+id/uploadDiagLabel"
                         style="@style/Widget.HongguoWatch.SettingsRowTitle"
                         android:text="@string/upload_diagnostics" />
 

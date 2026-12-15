@@ -13,9 +13,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 诊断上传：
- * 1. 已配置 [BuildConfig.DIAG_UPLOAD_URL] → 自建 `POST …/terminal/upload/diagnostics`
+ * 1. 已配置 [BuildConfig.DIAG_UPLOAD_URL] → HTTPS `POST …/terminal/upload/diagnostics`
  *    （`{install_id, events}`，成功 `code==200`；APK 无密钥）
- * 2. 未配置 → 公开粘贴降级（开发/未部署服务时）
+ * 2. 构建时显式选择空地址才使用公开粘贴，网络失败不切换通道。
  */
 object DiagUploader {
     data class Result(
@@ -40,7 +40,7 @@ object DiagUploader {
         .build()
 
     // Never forward a manual report to another origin or silently replay a POST.
-    private val terminalHttp = http.newBuilder()
+    private fun terminalClient(client: OkHttpClient) = client.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
@@ -58,16 +58,18 @@ object DiagUploader {
         eventLines: List<String>,
         batchSize: Int = DEFAULT_BATCH_SIZE,
         baseUrl: String = BuildConfig.DIAG_UPLOAD_URL,
+        client: OkHttpClient = http,
         onBatchAccepted: (linesConsumed: Int) -> Unit = {},
     ): Result {
         require(batchSize in 1..DEFAULT_BATCH_SIZE)
         val endpoint = DiagUploadEndpoint.resolve(baseUrl)
-            ?: throw UploadFailedException("未配置诊断上传地址")
+            ?: throw UploadFailedException("诊断上传地址无效")
         if (installId.isBlank()) throw UploadFailedException("缺少安装标识")
         if (eventLines.isEmpty()) {
             return Result(url = "", channel = "terminal", uploadedEventCount = 0)
         }
 
+        val transport = terminalClient(client)
         var uploaded = 0
         var index = 0
         while (index < eventLines.size) {
@@ -80,7 +82,7 @@ object DiagUploader {
                     throw UploadFailedException("本机日志格式错误", invalid)
                 }
             }
-            postDiagnosticsBatch(endpoint, installId, events)
+            postDiagnosticsBatch(transport, endpoint, installId, events)
             onBatchAccepted(batchLines.size)
             uploaded += events.length()
             index += batchLines.size
@@ -111,10 +113,15 @@ object DiagUploader {
         )
     }
 
-    fun hasTerminalEndpoint(): Boolean =
-        DiagUploadEndpoint.resolve(BuildConfig.DIAG_UPLOAD_URL) != null
+    // A nonempty but invalid setting must fail closed, never select a public paste service.
+    fun hasTerminalEndpoint(): Boolean = BuildConfig.DIAG_UPLOAD_URL.isNotEmpty()
 
-    private fun postDiagnosticsBatch(endpoint: String, installId: String, events: JSONArray) {
+    private fun postDiagnosticsBatch(
+        transport: OkHttpClient,
+        endpoint: String,
+        installId: String,
+        events: JSONArray,
+    ) {
         val payload = JSONObject()
             .put("install_id", installId)
             .put("events", events)
@@ -127,7 +134,7 @@ object DiagUploader {
             .post(payload.toRequestBody(jsonMedia))
             .build()
         try {
-            terminalHttp.newCall(request).execute().use { response ->
+            transport.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw UploadFailedException("诊断服务器未接受日志")
                 val body = response.peekBody(16 * 1024L).string()
                 if (JSONObject(body).opt("code")?.toString() != "200") {

@@ -397,18 +397,14 @@ class SettingsActivity : WatchDisplayActivity() {
             val result = try {
                 val explanation = buildString {
                     append(getString(R.string.diag_upload_confirm_body))
-                    when {
-                        !DiagUploader.hasTerminalEndpoint() -> append(getString(R.string.diag_upload_public_warning))
-                        BuildConfig.DIAG_UPLOAD_URL.startsWith("http://", ignoreCase = true) ->
-                            append(getString(R.string.diag_upload_cleartext_warning))
-                    }
+                    if (!DiagUploader.hasTerminalEndpoint()) append(getString(R.string.diag_upload_public_warning))
                 }
                 val approved = awaitWatchApproval(
                     R.string.diag_upload_confirm_title, explanation,
                     R.string.diag_upload_confirm_action, R.string.update_cancel,
                 )
                 if (!approved) return@launch
-                Toast.makeText(this@SettingsActivity, R.string.diag_uploading, Toast.LENGTH_SHORT).show()
+                binding.uploadDiagLabel.setText(R.string.diag_uploading)
                 withContext(Dispatchers.IO) {
                     PlayerDiagLog.uploadDiagnostics(applicationContext, reason = "manual_settings")
                 }
@@ -420,6 +416,7 @@ class SettingsActivity : WatchDisplayActivity() {
                 Toast.makeText(this@SettingsActivity, message, Toast.LENGTH_LONG).show()
                 return@launch
             } finally {
+                binding.uploadDiagLabel.setText(R.string.upload_diagnostics)
                 binding.uploadDiagButton.isEnabled = true
             }
             showUploadResult(result)

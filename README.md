@@ -20,11 +20,14 @@ Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Andr
 
 ---
 
-## 实机界面预览
+## 手表界面预览
 
-| 首页推荐 | 详情与评分 | 全屏播放与弹幕 | 手表设置 | 圆屏适配 |
+以下为 0.7.3 版本的模拟器截图。圆屏使用精简播放器，方屏保留常用直达按键。点击图片可查看原图。
+
+| 屏幕 | 首页推荐 | 内容详情 | 视频播放 | 设置 |
 | :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/images/preview-home.png" alt="红果短剧手表版首页推荐" width="155" /> | <img src="docs/images/preview-detail.png" alt="红果短剧手表版详情与评分" width="155" /> | <img src="docs/images/preview-player.png" alt="红果短剧手表版播放与弹幕" width="155" /> | <img src="docs/images/preview-settings.png" alt="红果短剧手表版设置页" width="155" /> | <img src="docs/images/preview-round.png" alt="红果短剧手表版圆屏适配" width="155" /> |
+| **方屏** | <a href="docs/images/preview-home.png"><img src="docs/images/preview-home.png" alt="方屏 · 首页推荐" width="178" /></a> | <a href="docs/images/preview-detail.png"><img src="docs/images/preview-detail.png" alt="方屏 · 内容详情" width="178" /></a> | <a href="docs/images/preview-player.png"><img src="docs/images/preview-player.png" alt="方屏 · 视频播放" width="178" /></a> | <a href="docs/images/preview-settings.png"><img src="docs/images/preview-settings.png" alt="方屏 · 设置" width="178" /></a> |
+| **圆屏** | <a href="docs/images/preview-round.png"><img src="docs/images/preview-round.png" alt="圆屏 · 首页推荐" width="178" /></a> | <a href="docs/images/preview-round-detail.png"><img src="docs/images/preview-round-detail.png" alt="圆屏 · 内容详情" width="178" /></a> | <a href="docs/images/preview-round-player.png"><img src="docs/images/preview-round-player.png" alt="圆屏 · 视频播放" width="178" /></a> | <a href="docs/images/preview-round-settings.png"><img src="docs/images/preview-round-settings.png" alt="圆屏 · 设置" width="178" /></a> |
 
 ## 手表看红果短剧：功能亮点
 

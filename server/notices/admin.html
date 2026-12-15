@@ -5,102 +5,131 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>启动公告 · 红果终端</title>
 <style nonce="__NONCE__">
-:root{color-scheme:dark;--bg:#0b0c0e;--surface:#151619;--sub:#a3a5af;--text:#f8f8fa;--line:#2b2d33;--rose:#ff4968;--mint:#60dbac}
+:root{
+ color-scheme:dark;
+ --bg:#0d0f14;--top:#11141a;--paper:#171a21;--soft:#1e222b;--hover:#262b36;
+ --ink:#f5f6fa;--dim:#c6cbd5;--muted:#a0a9ba;--line:#2a2f39;--border:#353c49;
+ --brand:#ff4966;--rose:#ff778b;--teal:#41d4b4;--pill:#343947;--stage:#11141b;
+}
+:root[data-theme="light"]{
+ color-scheme:light;
+ --bg:#f4f6fa;--top:#fff;--paper:#fff;--soft:#f1f4f8;--hover:#e9eef6;
+ --ink:#191f2d;--dim:#3f495b;--muted:#606c80;--line:#e1e6ef;--border:#ccd3df;
+ --brand:#ea2e50;--rose:#bf1c3d;--teal:#007962;--pill:#fff;--stage:#edf0f6;
+}
 *{box-sizing:border-box}
-body{margin:0;font:15px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);background:var(--bg)}
-button,input,textarea,select{font:inherit;color:inherit}
-button,a,select{cursor:pointer;-webkit-tap-highlight-color:transparent}
-button{border:0;background:#2a2c31;border-radius:12px;padding:10px 19px;font-weight:600;min-height:44px}
-button:hover{filter:brightness(1.14)}
-button:disabled{opacity:.5;cursor:default}
-:focus-visible{outline:2px solid #ff8296;outline-offset:3px}
-header{border-bottom:1px solid var(--line);background:#101114}
-nav,main{width:min(1110px,calc(100% - 64px));margin:auto}
-nav,.row,.actions,.flex,.tabs,.status{display:flex;align-items:center;gap:14px}
-nav{height:68px;gap:30px}
-nav strong{margin-right:auto;display:flex;align-items:center;font-size:17px;gap:11px}
-.mark{display:inline-grid;place-items:center;height:30px;width:30px;border-radius:10px;background:linear-gradient(135deg,#ffae79,#ff274d)}
-.mark:after{content:"";margin-left:3px;border:7px solid transparent;border-left:11px solid white;border-right:0}
-a{color:var(--sub);text-decoration:none;font-size:14px}
-a:hover,a.current{color:white}
-a.current{position:relative}
-a.current:after{position:absolute;content:"";background:var(--rose);height:3px;border-radius:3px;left:0;right:0;bottom:-23px}
-main{padding:42px 0}
-h1,h2,p{margin:0}
-h1{font-size:clamp(27px,3vw,34px);line-height:1.3;letter-spacing:1px}
-h2{font-size:18px}
-p,.muted,.counter{color:var(--sub);font-size:14px}
-.intro{margin:9px 0 26px}
-section,.summary{border:1px solid var(--line);border-radius:20px;background:var(--surface);min-width:0}
-.summary{padding:18px 23px;margin-bottom:20px;gap:22px}
-.status{background:#2c2d34;color:#cccdd7;padding:5px 12px;border-radius:50px;gap:8px;font-size:13px;white-space:nowrap}
-.status:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
-.active{background:#15352c;color:var(--mint)}
-.data{flex:1;min-width:0;overflow-wrap:anywhere}
-.data b{display:block}
-.data p{margin-top:3px;font-size:13px}
-.quiet{padding:8px 12px;background:transparent;color:#d6d7de}
-.danger{color:#ff8394}
-.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:20px}
-section{padding:25px 27px}
-.row{justify-content:space-between}
-.label{display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin:19px 0 8px}
-.counter{font-size:13px;font-weight:400;font-variant-numeric:tabular-nums}
-input,textarea,select{width:100%;min-width:0;border:1px solid #373940;border-radius:12px;background:#0f1013;padding:11px 14px;outline:none}
-textarea{line-height:1.7;min-height:158px;resize:vertical;display:block}
-input:focus,textarea:focus,select:focus{outline:none;border-color:var(--rose);box-shadow:0 0 0 3px #ff496818}
-input::placeholder,textarea::placeholder{color:#767985}
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px}
-.actions{justify-content:flex-end;margin-top:24px;gap:8px}
-.primary{background:#f33154;color:white;padding:10px 24px}
-.tabs{gap:2px;background:#090a0d;border-radius:11px;padding:4px}
-.tabs button{font-size:13px;min-height:30px;padding:3px 14px;border-radius:8px;background:transparent;color:var(--sub)}
-.tabs [aria-pressed="true"]{color:white;background:#33353d}
-.preview{display:flex;flex-direction:column}
-.stage{flex:1;min-height:365px;display:grid;place-items:center;padding:32px 0}
-.watch{width:min(100%,306px);aspect-ratio:1;border-radius:50%;border:7px solid #303138;box-shadow:0 0 0 1px #46484f,0 14px 44px #0006;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:10% 11%;background:#000;overflow:hidden}
-.watch.square{border-radius:24%;padding:8% 7%}
-.watch strong{font-size:16px;text-align:center;line-height:1.4;overflow-wrap:anywhere}
-#sample b{display:block;color:var(--rose);font-size:15px;margin:0 0 4px}
-#sampleWelcome{font-size:13px;margin-top:8px}
-.toggle{display:flex;gap:7px;align-items:center;justify-content:center;margin:0 0 14px;color:#c6c7ce;font-size:13px}
-.toggle input{width:16px;height:16px;accent-color:var(--rose)}
-#sample{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 10px;color:#e6e6e9;min-height:0;overflow:auto;font-size:14px;line-height:1.6;scrollbar-width:thin}
-.watch span{display:block;padding:6px 12px;background:var(--rose);border-radius:60px;font-size:13px;text-align:center;font-weight:bold}
-.hint{font-size:13px;border-top:1px solid var(--line);padding-top:16px}
-#result{min-height:24px;margin-top:16px;color:var(--mint)}
-#result.error,.counter.error{color:#ff8fa1}
-dialog{width:min(420px,calc(100% - 32px));background:#191a1f;color:white;padding:25px;border:1px solid #383a42;border-radius:20px}
-dialog::backdrop{background:#000a}
-dialog p{margin-top:12px;white-space:pre-line;overflow-wrap:anywhere}
 [hidden]{display:none!important}
-@media(max-width:820px){
- nav,main{width:calc(100% - 32px)}
- nav{gap:16px;height:auto;padding:16px 0;flex-wrap:wrap}
- nav strong{width:100%}
- a.current:after{bottom:-16px}
- main{padding:26px 0}
- .summary{align-items:flex-start;flex-wrap:wrap;gap:12px}
- .data{flex-basis:62%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 Inter,"Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+h1,h2,p{margin:0}
+h1{font-size:25px;letter-spacing:.01em;font-weight:730}
+h2{font-size:17px;font-weight:690}
+button,input,select,textarea{font:inherit;color:inherit;min-width:0}
+button,a,select{cursor:pointer;-webkit-tap-highlight-color:transparent}
+button{border:1px solid var(--border);border-radius:9px;background:var(--paper);color:var(--dim);padding:8px 15px;min-height:38px;font-weight:600}
+button:disabled{opacity:.46;cursor:default}
+button:not(:disabled):hover{background:var(--hover);color:var(--ink)}
+:focus-visible{outline:2px solid #629fff;outline-offset:3px}
+a{color:inherit;text-decoration:none}
+a:hover{color:var(--ink)}
+header{border-bottom:1px solid var(--line);background:var(--top)}
+.bar,main{max-width:1380px;margin:auto;padding:0 clamp(18px,3.7vw,54px)}
+.bar,.brand,nav,.tools,.row,.actions,.summary,.status,.tabs,.toggle{display:flex;align-items:center}
+.bar{min-height:64px;gap:clamp(20px,4vw,58px);color:var(--muted)}
+.brand{font-size:16px;gap:9px;font-weight:730;color:var(--ink);white-space:nowrap}
+.mark{width:29px;height:29px;border-radius:9px;background:linear-gradient(143deg,#ff925d,#ff3456 52%,#e21b42);position:relative;box-shadow:inset 0 1px 0 #ffffff38}
+.mark:after{content:"";position:absolute;left:11px;top:8px;border:6.5px solid transparent;border-left:10px solid white;border-right:0}
+nav{align-self:stretch;gap:26px}
+nav a{position:relative;display:flex;align-items:center;height:100%;font-weight:600;white-space:nowrap}
+nav a[aria-current]{color:var(--ink)}
+nav a[aria-current]:after{content:"";position:absolute;bottom:0;left:0;right:0;height:3px;border-radius:4px;background:var(--brand)}
+.tools{margin-left:auto;gap:18px;font-size:13px;white-space:nowrap}
+main{padding-block:26px 44px}
+.intro,.muted,.counter,.hint,.data p,.toggle,.device{color:var(--muted)}
+.intro{margin:4px 0 19px;font-size:13px}
+section,.summary{border:1px solid var(--line);border-radius:16px;background:var(--paper);min-width:0;box-shadow:0 3px 9px #0000000d}
+.summary{padding:16px 22px;margin-bottom:18px;gap:14px}
+.status{background:var(--soft);color:var(--dim);padding:5px 12px;border-radius:50px;gap:8px;font-size:13px;white-space:nowrap}
+.status:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.status.active{background:color-mix(in srgb,var(--teal) 12%,transparent);color:var(--teal)}
+.data{flex:1;min-width:0;overflow-wrap:anywhere}
+.data b{display:block;font-size:15px}
+.data p{margin-top:3px;font-size:13px}
+.danger,#result.error,.counter.error{color:var(--rose)}
+.grid{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(365px,1fr);gap:18px}
+section{padding:21px 24px}
+.row{justify-content:space-between;gap:8px;min-height:36px}
+.label{display:flex;justify-content:space-between;font-weight:600;margin:16px 0 7px}
+.counter,.muted{font-size:12px;font-weight:450}
+input,textarea,select{width:100%;border:1px solid var(--border);border-radius:10px;background:var(--bg);padding:10px 13px}
+textarea{line-height:1.7;min-height:167px;resize:vertical;display:block}
+input:not([type=checkbox]):focus,textarea:focus,select:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px #ff496818}
+input::placeholder,textarea::placeholder{color:var(--muted)}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.actions{justify-content:flex-end;margin-top:20px;gap:10px}
+.primary,.primary:not(:disabled):hover{background:#df294a;border-color:transparent;color:#fff;padding-inline:23px}
+.primary:not(:disabled):hover{background:#c92140}
+.tabs{background:var(--soft);padding:3px;border-radius:10px;gap:3px}
+.tabs button{font-size:13px;line-height:1.25;min-height:30px;padding:7px 13px;border-radius:7px;background:transparent;border:0;color:var(--muted)}
+.tabs [aria-pressed="true"]{color:var(--ink);background:var(--pill);box-shadow:0 1px 4px #03071421}
+.preview{display:flex;flex-direction:column}
+.stage{margin:15px 0;display:grid;justify-items:center;align-content:center;gap:14px;flex:1;background:var(--stage);border-radius:13px;padding:22px 10px}
+.device{font-size:12px}
+.watch{width:min(306px,93%);container-type:inline-size;aspect-ratio:1;background:#000;color:white;position:relative;border-radius:50%;box-shadow:0 0 0 5px #30343e,0 0 0 6px #575c69,0 10px 22px #0004;overflow:hidden}
+.watch.square{width:min(250px,91%);aspect-ratio:410/502;border-radius:21% / 17%}
+.watch strong,.ack{position:absolute;display:grid;place-items:center;left:16%;right:16%;white-space:nowrap;line-height:1.2;font-weight:700}
+.watch strong{top:14.7%;height:8%;font-size:5.35cqw}
+.ack{bottom:14%;height:13%;border-radius:60px;background:linear-gradient(105deg,#ff5660,#ef2856);font-size:5cqw}
+.square strong{top:9%;font-size:5cqw}
+.square .ack{left:14.5%;right:14.5%;bottom:10.6%;height:9.1%;font-size:4.7cqw}
+#sample{position:absolute;inset:25% 15% 29%;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;font-size:4.67cqw;line-height:1.4}
+#sample::-webkit-scrollbar{display:none}
+.square #sample{inset:18% 6% 23%;scrollbar-width:thin;scrollbar-color:#555 transparent;font-size:4.03cqw;line-height:1.49}
+#sample b{display:block;color:#ff4966;font-size:1.075em;line-height:1.4;margin:0 0 .32em}
+#sampleWelcome{margin-top:.7em;font-size:.92em}
+#sampleWelcome b{font-size:1.17em}
+#arc{position:absolute;width:7%;height:28%;right:2.2%;top:36%;pointer-events:none}
+.square #arc{display:none}
+.toggle{gap:8px;justify-content:center;margin:1px 0 14px;font-size:13px;cursor:pointer}
+.toggle input{width:16px;height:16px;accent-color:var(--brand);margin:0}
+.hint{font-size:13px;border-top:1px solid var(--line);padding-top:14px;line-height:1.7}
+#result{min-height:22px;margin-top:10px;color:var(--teal)}
+dialog{width:min(440px,calc(100% - 30px));background:var(--paper);color:var(--ink);padding:24px;border:1px solid var(--border);border-radius:16px}
+dialog::backdrop{background:#0009}
+dialog p{margin-top:12px;white-space:pre-line;overflow-wrap:anywhere}
+@media(max-width:890px){
+ .bar{flex-wrap:wrap;padding-block:12px 0;gap:8px}
+ nav{order:3;width:100%;height:40px;gap:22px}
  .grid{grid-template-columns:1fr}
- section{padding:20px 18px}
- .pair{gap:11px}
- select{padding:10px 7px;font-size:14px}
- .stage{min-height:300px}
- .watch{padding:36px}
- .watch.square{padding:23px}
+ main{padding-block:18px}
+ section{padding:17px}
+ .summary{flex-wrap:wrap;gap:10px;padding:14px}
+ .data{flex:1 1 60%}
+ .pair{gap:10px}
+ select{padding:10px 7px}
+}
+@media(max-width:520px){
+ .bar,main{padding-inline:12px}
+ .brand{font-size:14px;gap:6px}
+ .tools{font-size:12px;gap:10px}
+ nav{font-size:13px;gap:18px}
+ .row h2{font-size:16px}
+ .watch{width:min(290px,91%)}
+ .watch.square{width:min(237px,91%)}
+ .stage{padding:19px 5px}
+ .actions button{flex:1;padding-inline:8px}
 }
 </style>
 </head>
 <body>
-<header><nav aria-label="控制台">
-<strong><i class="mark" aria-hidden="true"></i>红果终端</strong>
-<a href="/analytics/">活跃统计</a><a href="/">AI 诊断中心</a><a class="current" aria-current="page" href="/analytics/notices/">启动公告</a><a href="/auth/logout">退出</a>
-</nav></header>
+<header><div class="bar">
+ <a class="brand" href="/analytics/"><i class="mark" aria-hidden="true"></i>红果终端 · 控制台</a>
+ <nav aria-label="功能切换"><a href="/analytics/">活跃统计</a><a href="/">AI 诊断中心</a><a aria-current="page" href="/analytics/notices/">启动公告</a></nav>
+ <div class="tools"><a href="/auth/logout">退出登录</a></div>
+</div></header>
 <main>
 <h1>启动公告</h1>
-<p class="intro">应用完全退出后再次打开时显示。用户确认后，同一条公告不会重复弹出。</p>
-<div class="summary flex">
+<p class="intro">0.7.3 及以上版本在冷启动时读取公告。用户确认后，同一条公告不会重复弹出。</p>
+<div class="summary">
  <span class="status" id="status">暂无公告</span>
  <div class="data"><b id="live"></b><p id="details"></p></div>
  <button id="load" class="quiet" hidden>载入编辑</button>
@@ -108,7 +137,7 @@ dialog p{margin-top:12px;white-space:pre-line;overflow-wrap:anywhere}
 </div>
 <div class="grid">
 <section>
- <div class="row"><h2 id="heading">新建公告</h2><span class="muted">仅纯文本</span></div>
+ <div class="row"><h2 id="heading">新建公告</h2><span class="muted">仅支持纯文本</span></div>
  <label class="label" for="title">标题<span id="titleCount" class="counter"></span></label>
  <input id="title" placeholder="例如，今晚线路维护" autocomplete="off" required>
  <label class="label" for="message">正文<span id="messageCount" class="counter"></span></label>
@@ -127,10 +156,22 @@ dialog p{margin-top:12px;white-space:pre-line;overflow-wrap:anywhere}
   <button id="round" aria-pressed="true">圆屏</button><button id="square" aria-pressed="false">方屏</button>
  </div></div>
  <div class="stage">
-  <div class="watch" id="watch"><strong>终端公告</strong><div id="sample" tabindex="0"><b id="sampleTitle"></b><div id="sampleMessage"></div><div id="sampleWelcome" hidden><b>免费软件，欢迎转载</b>软件免费，欢迎上传到其他应用商店。<br>按 GPL-3.0 分享时请注明作者张の梦想并保留许可声明，修改版请注明改动并提供源码。<br>项目链接和 QQ 群号见设置。</div></div><span>我知道了</span></div>
+  <div class="watch" id="watch">
+   <strong>终端公告</strong>
+   <div id="sample" tabindex="0" aria-label="公告预览正文"><b id="sampleTitle"></b><div id="sampleMessage"></div><div id="sampleWelcome" hidden><b>免费软件，欢迎转载</b><div id="welcomeCopy"></div></div></div>
+   <svg id="arc" viewBox="0 0 24 128" aria-hidden="true" hidden>
+    <g fill="#383b44"><circle cx="8" cy="6" r="5"/><circle cx="8" cy="122" r="5"/></g>
+    <g stroke-width="10" fill="none" stroke-linecap="round">
+     <path d="M11 21Q21 64 11 107" stroke="#383b44"/>
+     <path id="thumb" d="M11 21Q21 64 11 107" stroke="#d6d7df" pathLength="100"/>
+    </g>
+   </svg>
+   <span class="ack">我知道了</span>
+  </div>
+  <span class="device" id="device"></span>
  </div>
- <label class="toggle"><input id="previewFirst" type="checkbox">预览首次打开时的免费声明</label>
- <p class="hint">这是排版示意，实际字号随手表设置变化。首次打开时仍会保留免费声明和群号。公告对外公开，请勿填写私人信息。</p>
+ <label class="toggle"><input id="previewFirst" type="checkbox">预览首次打开时的免费声明和群号</label>
+ <p class="hint">预览正文可滚动，实际显示受手表字号和边距影响。公告对外公开，请勿填写私人信息。</p>
 </section>
 </div>
 </main>
@@ -156,7 +197,7 @@ function summary(){
   el('status').textContent = live?'展示中': n?'已过期':'未发布'
   el('status').classList.toggle('active',!!live)
   el('live').textContent = n?n.title:'当前没有生效的公告'
-  el('details').textContent = n ? audiences[n.audience]+' · 北京时间 '+date(n.expires_at)+' 到期' : '应用正常启动，不显示额外通知。'
+  el('details').textContent = n ? audiences[n.audience]+' · 北京时间 '+date(n.expires_at)+' 到期' : '发布后，符合接收范围的用户下次冷启动时可见。'
   el('load').hidden=!n
   el('withdraw').hidden=!live
   el('publish').textContent=live?'更新公告':'发布公告'
@@ -164,6 +205,25 @@ function summary(){
 function draft(){
   return {title:el('title').value.trim(),message:el('message').value.trim(),days:Number(el('days').value),audience:el('audience').value}
 }
+// Keep the two welcome messages in step with the Android resources.
+const welcome={
+  round:'软件免费，欢迎上传到其他应用商店。\n按 GPL-3.0 分享时请注明作者张の梦想并保留许可声明；修改版请注明改动并提供源码。\n项目链接见设置中的「关于」。\nQQ群 1130845653',
+  square:'软件免费，欢迎按 GPL-3.0 转载到其他应用商店。\n请注明作者张の梦想，保留许可声明；修改版注明改动并提供源码。\n项目：github.com/jiabenguiyin/hongguo-watch\nQQ群 1130845653（设置里也可查看）。'
+}
+const sample=el('sample')
+function updateScroll(){
+  const max=sample.scrollHeight-sample.clientHeight
+  el('arc').toggleAttribute('hidden',max<=1)
+  if(max<=1)return
+  const len=Math.max(16,Math.min(90,100*sample.clientHeight/sample.scrollHeight))
+  const offset=(100-len)*Math.max(0,Math.min(1,sample.scrollTop/max))
+  el('thumb').setAttribute('stroke-dasharray',len+' 110')
+  el('thumb').setAttribute('stroke-dashoffset',-offset)
+}
+sample.addEventListener('scroll',updateScroll,{passive:true})
+if(window.ResizeObserver)new ResizeObserver(updateScroll).observe(sample)
+else window.addEventListener('resize',updateScroll)
+let shape='round'
 function preview(){
   const data=draft()
   let valid=true
@@ -177,25 +237,35 @@ function preview(){
   el('sampleTitle').textContent=data.title||'公告标题'
   el('sampleMessage').textContent=data.message||'输入正文后，这里会同步展示。'
   const first=data.audience==='first_run'
+  el('device').textContent=shape==='round'?'圆屏 · 454 × 454':'方屏 · 410 × 502'
+  if(el('welcomeCopy').textContent!==welcome[shape])el('welcomeCopy').textContent=welcome[shape]
   if(first)el('previewFirst').checked=true
   el('previewFirst').disabled=first
   el('sampleWelcome').hidden=!el('previewFirst').checked
   el('publish').disabled=busy||!valid
+  updateScroll()
 }
 function fill(data){
   el('title').value=data?.title||''
   el('message').value=data?.message||''
   el('audience').value=data?.audience||'all'
   el('days').value=String(data?.days||7)
-  el('heading').textContent=data?'编辑公告':'新建公告'
+  el('heading').textContent=data?'编辑公告':active()?'替换公告':'新建公告'
   el('previewFirst').checked=data?.audience==='first_run'
   el('sample').scrollTop=0
   status('')
   preview()
 }
-for(const key of ['title','message','days','audience','previewFirst'])el(key).oninput=preview
+for(const key of ['title','message','days','previewFirst'])el(key).oninput=preview
+el('audience').onchange=()=>{
+  el('previewFirst').checked=el('audience').value==='first_run'
+  preview()
+}
 for(const key of ['round','square'])el(key).onclick=()=>{
-  el('watch').classList.toggle('square',key==='square')
+  shape=key
+  sample.scrollTop=0
+  el('watch').classList.toggle('square',shape==='square')
+  preview()
   for(const opt of ['round','square'])el(opt).setAttribute('aria-pressed',String(opt===key))
 }
 el('load').onclick=()=>fill(state.notice)
@@ -236,6 +306,7 @@ el('confirm').onclick=async()=>{
     loadedAt=Date.now()
     summary()
     if(body.action==='publish')fill(result.notice)
+    else el('heading').textContent='新建公告'
     status(body.action==='publish'?'公告已发布。':'公告已撤回。')
   }catch{status('没有收到确认，请刷新页面核对当前状态。',true)}
   finally{
@@ -245,7 +316,8 @@ el('confirm').onclick=async()=>{
   }
 }
 summary()
-preview()
+if(active())fill(state.notice)
+else preview()
 setInterval(summary,30000)
 </script>
 </body>

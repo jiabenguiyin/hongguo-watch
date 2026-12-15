@@ -1,6 +1,7 @@
 package com.hongguo.watch.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,8 +43,49 @@ class DiagLogStoreTest {
         store.appendLine("a")
         store.appendLine("b")
         store.appendLine("c")
-        store.removeFirstLines(2)
+        val snapshot = store.snapshot()
+        assertTrue(store.acknowledge(snapshot, 2))
         assertEquals(listOf("c"), store.readAllLines())
+    }
+
+    @Test
+    fun duplicateAndLateAcknowledgementsNeverConsumeNewRows() {
+        val store = DiagLogStore(temp.newFile())
+        listOf("a", "b", "c").forEach(store::appendLine)
+        val first = store.snapshot()
+        val overlap = store.snapshot()
+        assertTrue(store.acknowledge(first, 2))
+        store.appendLine("d")
+        assertTrue(store.acknowledge(overlap, 2))
+        assertEquals(listOf("c", "d"), store.readAllLines())
+        assertTrue(store.acknowledge(first, 3))
+        store.appendLine("a")
+        assertTrue(store.acknowledge(overlap, 3))
+        assertEquals(listOf("d", "a"), store.readAllLines())
+    }
+
+    @Test
+    fun trimDuringUploadOnlyRemovesRemainingAcceptedLinesEvenWithIdenticalText() {
+        val store = DiagLogStore(temp.newFile(), maxLines = 3, trimLineMargin = 0)
+        repeat(3) { store.appendLine("same") }
+        val pending = store.snapshot()
+        store.appendLine("same")
+        store.appendLine("new")
+        assertTrue(store.acknowledge(pending, 2))
+        assertEquals(listOf("same", "same", "new"), store.readAllLines())
+        assertTrue(store.acknowledge(pending, 3))
+        assertEquals(listOf("same", "new"), store.readAllLines())
+    }
+
+    @Test
+    fun differentOnDiskPrefixIsPreserved() {
+        val file = temp.newFile()
+        val store = DiagLogStore(file)
+        store.appendLine("a")
+        val pending = store.snapshot()
+        file.writeText("other\n")
+        assertFalse(store.acknowledge(pending, 1))
+        assertEquals(listOf("other"), store.readAllLines())
     }
 
     @Test

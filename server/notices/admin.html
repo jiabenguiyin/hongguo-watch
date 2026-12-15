@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>启动公告 · 红果终端</title>
+<style nonce="__NONCE__">
+:root{color-scheme:dark;--bg:#0b0c0e;--surface:#151619;--sub:#a3a5af;--text:#f8f8fa;--line:#2b2d33;--rose:#ff4968;--mint:#60dbac}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);background:var(--bg)}
+button,input,textarea,select{font:inherit;color:inherit}
+button,a,select{cursor:pointer;-webkit-tap-highlight-color:transparent}
+button{border:0;background:#2a2c31;border-radius:12px;padding:10px 19px;font-weight:600;min-height:44px}
+button:hover{filter:brightness(1.14)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid #ff8296;outline-offset:3px}
+header{border-bottom:1px solid var(--line);background:#101114}
+nav,main{width:min(1110px,calc(100% - 64px));margin:auto}
+nav,.row,.actions,.flex,.tabs,.status{display:flex;align-items:center;gap:14px}
+nav{height:68px;gap:30px}
+nav strong{margin-right:auto;display:flex;align-items:center;font-size:17px;gap:11px}
+.mark{display:inline-grid;place-items:center;height:30px;width:30px;border-radius:10px;background:linear-gradient(135deg,#ffae79,#ff274d)}
+.mark:after{content:"";margin-left:3px;border:7px solid transparent;border-left:11px solid white;border-right:0}
+a{color:var(--sub);text-decoration:none;font-size:14px}
+a:hover,a.current{color:white}
+a.current{position:relative}
+a.current:after{position:absolute;content:"";background:var(--rose);height:3px;border-radius:3px;left:0;right:0;bottom:-23px}
+main{padding:42px 0}
+h1,h2,p{margin:0}
+h1{font-size:clamp(27px,3vw,34px);line-height:1.3;letter-spacing:1px}
+h2{font-size:18px}
+p,.muted,.counter{color:var(--sub);font-size:14px}
+.intro{margin:9px 0 26px}
+section,.summary{border:1px solid var(--line);border-radius:20px;background:var(--surface);min-width:0}
+.summary{padding:18px 23px;margin-bottom:20px;gap:22px}
+.status{background:#2c2d34;color:#cccdd7;padding:5px 12px;border-radius:50px;gap:8px;font-size:13px;white-space:nowrap}
+.status:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.active{background:#15352c;color:var(--mint)}
+.data{flex:1;min-width:0;overflow-wrap:anywhere}
+.data b{display:block}
+.data p{margin-top:3px;font-size:13px}
+.quiet{padding:8px 12px;background:transparent;color:#d6d7de}
+.danger{color:#ff8394}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:20px}
+section{padding:25px 27px}
+.row{justify-content:space-between}
+.label{display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin:19px 0 8px}
+.counter{font-size:13px;font-weight:400;font-variant-numeric:tabular-nums}
+input,textarea,select{width:100%;min-width:0;border:1px solid #373940;border-radius:12px;background:#0f1013;padding:11px 14px;outline:none}
+textarea{line-height:1.7;min-height:158px;resize:vertical;display:block}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--rose);box-shadow:0 0 0 3px #ff496818}
+input::placeholder,textarea::placeholder{color:#767985}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.actions{justify-content:flex-end;margin-top:24px;gap:8px}
+.primary{background:#f33154;color:white;padding:10px 24px}
+.tabs{gap:2px;background:#090a0d;border-radius:11px;padding:4px}
+.tabs button{font-size:13px;min-height:30px;padding:3px 14px;border-radius:8px;background:transparent;color:var(--sub)}
+.tabs [aria-pressed="true"]{color:white;background:#33353d}
+.preview{display:flex;flex-direction:column}
+.stage{flex:1;min-height:365px;display:grid;place-items:center;padding:32px 0}
+.watch{width:min(100%,306px);aspect-ratio:1;border-radius:50%;border:7px solid #303138;box-shadow:0 0 0 1px #46484f,0 14px 44px #0006;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:10% 11%;background:#000;overflow:hidden}
+.watch.square{border-radius:24%;padding:8% 7%}
+.watch strong{font-size:16px;text-align:center;line-height:1.4;overflow-wrap:anywhere}
+#sample b{display:block;color:var(--rose);font-size:15px;margin:0 0 4px}
+#sampleWelcome{font-size:13px;margin-top:8px}
+.toggle{display:flex;gap:7px;align-items:center;justify-content:center;margin:0 0 14px;color:#c6c7ce;font-size:13px}
+.toggle input{width:16px;height:16px;accent-color:var(--rose)}
+#sample{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 10px;color:#e6e6e9;min-height:0;overflow:auto;font-size:14px;line-height:1.6;scrollbar-width:thin}
+.watch span{display:block;padding:6px 12px;background:var(--rose);border-radius:60px;font-size:13px;text-align:center;font-weight:bold}
+.hint{font-size:13px;border-top:1px solid var(--line);padding-top:16px}
+#result{min-height:24px;margin-top:16px;color:var(--mint)}
+#result.error,.counter.error{color:#ff8fa1}
+dialog{width:min(420px,calc(100% - 32px));background:#191a1f;color:white;padding:25px;border:1px solid #383a42;border-radius:20px}
+dialog::backdrop{background:#000a}
+dialog p{margin-top:12px;white-space:pre-line;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+@media(max-width:820px){
+ nav,main{width:calc(100% - 32px)}
+ nav{gap:16px;height:auto;padding:16px 0;flex-wrap:wrap}
+ nav strong{width:100%}
+ a.current:after{bottom:-16px}
+ main{padding:26px 0}
+ .summary{align-items:flex-start;flex-wrap:wrap;gap:12px}
+ .data{flex-basis:62%}
+ .grid{grid-template-columns:1fr}
+ section{padding:20px 18px}
+ .pair{gap:11px}
+ select{padding:10px 7px;font-size:14px}
+ .stage{min-height:300px}
+ .watch{padding:36px}
+ .watch.square{padding:23px}
+}
+</style>
+</head>
+<body>
+<header><nav aria-label="控制台">
+<strong><i class="mark" aria-hidden="true"></i>红果终端</strong>
+<a href="/analytics/">活跃统计</a><a href="/">AI 诊断中心</a><a class="current" aria-current="page" href="/analytics/notices/">启动公告</a><a href="/auth/logout">退出</a>
+</nav></header>
+<main>
+<h1>启动公告</h1>
+<p class="intro">应用完全退出后再次打开时显示。用户确认后，同一条公告不会重复弹出。</p>
+<div class="summary flex">
+ <span class="status" id="status">暂无公告</span>
+ <div class="data"><b id="live"></b><p id="details"></p></div>
+ <button id="load" class="quiet" hidden>载入编辑</button>
+ <button id="withdraw" class="quiet danger" hidden>撤回</button>
+</div>
+<div class="grid">
+<section>
+ <div class="row"><h2 id="heading">新建公告</h2><span class="muted">仅纯文本</span></div>
+ <label class="label" for="title">标题<span id="titleCount" class="counter"></span></label>
+ <input id="title" placeholder="例如，今晚线路维护" autocomplete="off" required>
+ <label class="label" for="message">正文<span id="messageCount" class="counter"></span></label>
+ <textarea id="message" placeholder="写明影响范围、预计恢复时间和用户需要做的事。" required></textarea>
+ <div class="pair">
+  <div><label class="label" for="audience">接收范围</label>
+  <select id="audience"><option value="all">全部用户</option><option value="first_run">仅首次打开</option></select></div>
+  <div><label class="label" for="days">有效期</label>
+  <select id="days"><option value="1">1 天</option><option value="3">3 天</option><option value="7" selected>7 天</option><option value="14">14 天</option><option value="30">30 天</option></select></div>
+ </div>
+ <div class="actions"><button id="clear" class="quiet">清空草稿</button><button class="primary" id="publish" disabled>发布公告</button></div>
+ <p role="status" aria-live="polite" id="result"></p>
+</section>
+<section class="preview">
+ <div class="row"><h2>手表预览</h2><div class="tabs" aria-label="选择表盘">
+  <button id="round" aria-pressed="true">圆屏</button><button id="square" aria-pressed="false">方屏</button>
+ </div></div>
+ <div class="stage">
+  <div class="watch" id="watch"><strong>终端公告</strong><div id="sample" tabindex="0"><b id="sampleTitle"></b><div id="sampleMessage"></div><div id="sampleWelcome" hidden><b>免费软件，欢迎转载</b>软件免费，欢迎上传到其他应用商店。<br>按 GPL-3.0 分享时请注明作者张の梦想并保留许可声明，修改版请注明改动并提供源码。<br>项目链接和 QQ 群号见设置。</div></div><span>我知道了</span></div>
+ </div>
+ <label class="toggle"><input id="previewFirst" type="checkbox">预览首次打开时的免费声明</label>
+ <p class="hint">这是排版示意，实际字号随手表设置变化。首次打开时仍会保留免费声明和群号。公告对外公开，请勿填写私人信息。</p>
+</section>
+</div>
+</main>
+<dialog id="confirmBox" aria-labelledby="actionTitle">
+ <h2 id="actionTitle"></h2><p id="actionHint"></p>
+ <div class="actions"><button class="quiet" id="cancel" autofocus>取消</button><button id="confirm" class="primary">确认发布</button></div>
+</dialog>
+<script type="application/json" id="state" nonce="__NONCE__">__STATE__</script>
+<script nonce="__NONCE__">
+const el = id => document.getElementById(id)
+let state = JSON.parse(el('state').textContent)
+let loadedAt = Date.now(), pending = null, busy = false
+const audiences = {all:'全部用户',first_run:'仅首次打开'}
+const date = seconds => new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Shanghai'}).format(seconds*1000)
+const now = () => state.now + (Date.now()-loadedAt)/1000
+const active = () => state.notice && now() < state.notice.expires_at
+const status = (message,error=false) => {
+  el('result').textContent = message
+  el('result').classList.toggle('error',error)
+}
+function summary(){
+  const n=state.notice, live=active()
+  el('status').textContent = live?'展示中': n?'已过期':'未发布'
+  el('status').classList.toggle('active',!!live)
+  el('live').textContent = n?n.title:'当前没有生效的公告'
+  el('details').textContent = n ? audiences[n.audience]+' · 北京时间 '+date(n.expires_at)+' 到期' : '应用正常启动，不显示额外通知。'
+  el('load').hidden=!n
+  el('withdraw').hidden=!live
+  el('publish').textContent=live?'更新公告':'发布公告'
+}
+function draft(){
+  return {title:el('title').value.trim(),message:el('message').value.trim(),days:Number(el('days').value),audience:el('audience').value}
+}
+function preview(){
+  const data=draft()
+  let valid=true
+  for(const [key,limit] of [['title',20],['message',400]]){
+    const length=Array.from(data[key]).length
+    const counter=el(key+'Count')
+    counter.textContent=length+' / '+limit
+    counter.classList.toggle('error',length>limit)
+    if(!length||length>limit)valid=false
+  }
+  el('sampleTitle').textContent=data.title||'公告标题'
+  el('sampleMessage').textContent=data.message||'输入正文后，这里会同步展示。'
+  const first=data.audience==='first_run'
+  if(first)el('previewFirst').checked=true
+  el('previewFirst').disabled=first
+  el('sampleWelcome').hidden=!el('previewFirst').checked
+  el('publish').disabled=busy||!valid
+}
+function fill(data){
+  el('title').value=data?.title||''
+  el('message').value=data?.message||''
+  el('audience').value=data?.audience||'all'
+  el('days').value=String(data?.days||7)
+  el('heading').textContent=data?'编辑公告':'新建公告'
+  el('previewFirst').checked=data?.audience==='first_run'
+  el('sample').scrollTop=0
+  status('')
+  preview()
+}
+for(const key of ['title','message','days','audience','previewFirst'])el(key).oninput=preview
+for(const key of ['round','square'])el(key).onclick=()=>{
+  el('watch').classList.toggle('square',key==='square')
+  for(const opt of ['round','square'])el(opt).setAttribute('aria-pressed',String(opt===key))
+}
+el('load').onclick=()=>fill(state.notice)
+el('clear').onclick=()=>fill(null)
+el('cancel').onclick=()=>el('confirmBox').close()
+el('confirmBox').onclose=()=>{pending=null}
+function confirmAction(action){
+  if(busy)return
+  summary()
+  const publish=action==='publish', n=state.notice
+  const item=publish?draft():n
+  if(!item)return
+  const repeat=active()&&['title','message','audience'].every(k=>item[k]===n[k])
+  pending={revision:state.revision,action,...(publish?item:{})}
+  el('actionTitle').textContent=publish?'发布这条公告？':'撤回当前公告？'
+  el('confirm').textContent=publish?'确认发布':'确认撤回'
+  let explain='撤回后，下次启动不再获取这条公告。已经打开的弹窗不会被强行关闭。'
+  if(publish)explain=audiences[item.audience]+' · 有效期 '+item.days+' 天\n'+
+      (repeat?'仅更新有效期，已经确认过的用户不会重复收到。':active()?'将替换当前公告，符合范围的用户会看到新消息。':'确认后立即生效。')
+  el('actionHint').textContent='「'+item.title+'」\n'+explain
+  el('confirmBox').showModal()
+}
+el('publish').onclick=()=>confirmAction('publish')
+el('withdraw').onclick=()=>confirmAction('withdraw')
+el('confirm').onclick=async()=>{
+  if(busy||!pending)return
+  const body=pending
+  el('confirmBox').close()
+  busy=true
+  for(const id of ['withdraw','load','clear','title','message','days','audience'])el(id).disabled=true
+  preview()
+  status('提交中…')
+  try{
+    const response=await fetch(location.pathname,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','X-HG-CSRF':state.csrf},body:JSON.stringify(body)})
+    const result=await response.json()
+    if(!response.ok){status(result.error||'操作未成功，请刷新重试。',true);return}
+    state={...state,...result}
+    loadedAt=Date.now()
+    summary()
+    if(body.action==='publish')fill(result.notice)
+    status(body.action==='publish'?'公告已发布。':'公告已撤回。')
+  }catch{status('没有收到确认，请刷新页面核对当前状态。',true)}
+  finally{
+    busy=false
+    for(const id of ['withdraw','load','clear','title','message','days','audience'])el(id).disabled=false
+    preview()
+  }
+}
+summary()
+preview()
+setInterval(summary,30000)
+</script>
+</body>
+</html>

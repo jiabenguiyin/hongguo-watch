@@ -7,6 +7,7 @@ import com.hongguo.watch.data.model.StreamInfo
 internal class DownloadStreamSelector(
     private val settingsCap: Int,
     private val confirmAboveCap: suspend (Int) -> Boolean,
+    private val selectFromLadder: (NoPlayableRenditionException, Int) -> StreamInfo,
     private val resolve: suspend (episodeId: String, maxHeight: Int) -> StreamInfo,
 ) {
     data class Pick(val stream: StreamInfo, val usedMax: Int)
@@ -27,7 +28,9 @@ internal class DownloadStreamSelector(
                 allowHigherQuality = it
             }
             if (!allowed) return null
-            Pick(resolve(episodeId, fallback), fallback)
+            // The rejected selection already carries this episode's complete playable ladder.
+            // Reuse it only after consent, at the lowest available higher rung.
+            Pick(selectFromLadder(error, fallback), fallback)
         }
     }
 

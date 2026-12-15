@@ -3,10 +3,11 @@
     <style name="Widget.HongguoWatch.SettingsHeading" parent="">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">8dp</item>
-        <item name="android:layout_marginBottom">4dp</item>
-        <item name="android:paddingHorizontal">8dp</item>
-        <item name="android:textColor">@color/accent</item>
+        <item name="android:layout_marginTop">10dp</item>
+        <item name="android:layout_marginBottom">5dp</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:textColor">@color/watch_label</item>
         <item name="android:textSize">@dimen/watch_meta</item>
         <item name="android:textStyle">bold</item>
     </style>
@@ -27,7 +28,8 @@
         <item name="android:minHeight">@dimen/watch_control_h</item>
         <item name="android:gravity">center_vertical</item>
         <item name="android:orientation">horizontal</item>
-        <item name="android:paddingHorizontal">10dp</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">10dp</item>
     </style>
 
     <style name="Widget.HongguoWatch.SettingsAction" parent="Widget.HongguoWatch.SettingsRow">
@@ -47,7 +49,8 @@
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_weight">1</item>
-        <item name="android:paddingVertical">4dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
         <item name="android:textColor">@color/text_primary</item>
         <item name="android:textSize">@dimen/watch_body</item>
     </style>
@@ -90,7 +93,7 @@
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
         <item name="android:gravity">center_vertical</item>
-        <item name="android:paddingStart">36dp</item>
+        <item name="android:paddingStart">44dp</item>
         <item name="android:paddingEnd">10dp</item>
         <item name="android:textColor">@color/text_primary</item>
         <item name="android:textSize">@dimen/watch_body</item>
@@ -99,10 +102,61 @@
     <style name="Widget.HongguoWatch.SettingsHint" parent="">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:paddingStart">36dp</item>
+        <item name="android:paddingStart">44dp</item>
         <item name="android:paddingEnd">10dp</item>
         <item name="android:paddingBottom">8dp</item>
         <item name="android:textColor">@color/text_secondary</item>
         <item name="android:textSize">@dimen/watch_meta</item>
+    </style>
+
+    <style name="WatchSettingsSwitch" parent="Widget.HongguoWatch.SettingsSwitch">
+        <item name="switchPadding">4dp</item>
+        <item name="switchMinWidth">34dp</item>
+    </style>
+    <style name="WatchSettingsPanel" parent="Widget.HongguoWatch.SettingsGroup">
+        <item name="android:background">@drawable/bg_watch_surface</item>
+        <item name="android:divider">@drawable/bg_watch_divider</item>
+    </style>
+    <style name="WatchSettingsIcon" parent="Widget.HongguoWatch.SettingsIcon">
+        <item name="android:layout_width">26dp</item>
+        <item name="android:layout_height">26dp</item>
+        <item name="android:padding">5dp</item>
+    </style>
+    <style name="WatchSettingsIcon.blue" parent="WatchSettingsIcon">
+        <item name="android:background">@drawable/bg_watch_blue_circle</item>
+        <item name="tint">@color/watch_blue</item>
+    </style>
+    <style name="WatchSettingsIcon.rose" parent="WatchSettingsIcon">
+        <item name="android:background">@drawable/bg_watch_rose_circle</item>
+        <item name="tint">@color/watch_rose</item>
+    </style>
+    <style name="WatchSettingsIcon.violet" parent="WatchSettingsIcon">
+        <item name="android:background">@drawable/bg_watch_violet_circle</item>
+        <item name="tint">@color/watch_violet</item>
+    </style>
+    <style name="WatchSettingsIcon.gold" parent="WatchSettingsIcon">
+        <item name="android:background">@drawable/bg_watch_gold_circle</item>
+        <item name="tint">@color/watch_gold</item>
+    </style>
+    <style name="WatchSettingsIcon.teal" parent="WatchSettingsIcon">
+        <item name="android:background">@drawable/bg_watch_teal_circle</item>
+        <item name="tint">@color/watch_teal</item>
+    </style>
+    <style name="WatchSettingsLabels" parent="">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
+    </style>
+    <style name="WatchSettingsTitle" parent="Widget.HongguoWatch.SettingsRowTitle">
+        <item name="android:paddingTop">0dp</item>
+        <item name="android:paddingBottom">0dp</item>
+    </style>
+    <style name="WatchSettingsValue" parent="Widget.HongguoWatch.SettingsValue">
+        <item name="android:maxLines">2</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textColor">@color/watch_label</item>
     </style>
 </resources>

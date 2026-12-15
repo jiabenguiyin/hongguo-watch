@@ -3,8 +3,6 @@
     <string name="player_episode_compact">第 %1$d 集</string>
     <string name="player_more_danmaku_active">弹幕设置 · 开</string>
     <string name="player_more_danmaku_inactive">弹幕设置 · 关</string>
-    <string name="player_more_danmaku_compact_active">弹幕 · 开</string>
-    <string name="player_more_danmaku_compact_inactive">弹幕 · 关</string>
     <string name="player_more_close">关闭更多选项</string>
 
     <style name="PlayerMenuAction">
@@ -36,4 +34,26 @@
         <item name="android:gravity">center_vertical</item>
         <item name="android:orientation">horizontal</item>
     </style>
+    <style name="PlayerPanelBack" parent="">
+        <item name="android:layout_width">34dp</item>
+        <item name="android:layout_height">34dp</item>
+        <item name="android:background">@drawable/bg_icon_borderless</item>
+        <item name="android:src">@drawable/ic_nav_back</item>
+        <item name="android:padding">7dp</item>
+        <item name="android:contentDescription">@string/settings_back</item>
+        <item name="android:visibility">gone</item>
+    </style>
+    <string name="quality_360" translatable="false">360p</string>
+    <string name="quality_default_short" translatable="false">480p</string>
+    <string name="quality_540" translatable="false">540p</string>
+    <string name="player_speed_100" translatable="false">1.0x</string>
+    <string name="player_speed_075" translatable="false">0.75x</string>
+    <string name="player_speed_125" translatable="false">1.25x</string>
+    <string name="player_speed_150" translatable="false">1.5x</string>
+    <string name="player_speed_200" translatable="false">2.0x</string>
+    <string name="player_speed_300" translatable="false">3.0x</string>
+    <string name="player_time_start" translatable="false">0:00</string>
+    <string name="player_opacity_60" translatable="false">60%</string>
+    <string name="player_opacity_85" translatable="false">85%</string>
+    <string name="player_opacity_100" translatable="false">100%</string>
 </resources>

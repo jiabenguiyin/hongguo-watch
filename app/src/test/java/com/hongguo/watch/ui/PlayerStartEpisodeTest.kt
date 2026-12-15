@@ -64,5 +64,12 @@ class PlayerStartEpisodeTest {
             listOf("ep-2", "ep-3"),
             offlineCacheEpisodes(entries, "series").map { it.episodeId },
         )
+        val cached = cachedResumeEpisodes(entries, "series", "ep-3", 3)
+        assertEquals(listOf("ep-2", "ep-3"), cached.map { it.episodeId })
+        assertEquals(cached, cachedResumeEpisodes(entries, "series", null, 2))
+        assertEquals(emptyList<VideoCacheEntry>(), cachedResumeEpisodes(entries, "series", "ep-pending", 4))
+        assertEquals(emptyList<VideoCacheEntry>(), cachedResumeEpisodes(entries, "series", "ep-1", 1))
+        assertEquals(emptyList<VideoCacheEntry>(), cachedResumeEpisodes(entries, "series", "another-id", 2))
+        assertEquals(emptyList<VideoCacheEntry>(), cachedResumeEpisodes(entries, "series", null, 0))
     }
 }

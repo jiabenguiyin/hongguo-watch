@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.security.MessageDigest
@@ -31,13 +32,23 @@ class TimeLockStore(context: Context) {
     private val unlockedTodayKey = booleanPreferencesKey("unlocked_today")
     private val restReminderKey = booleanPreferencesKey("rest_reminder")
     private val sleepReminderKey = booleanPreferencesKey("sleep_reminder")
+    private val restMinutesKey = intPreferencesKey("rest_reminder_minutes")
+    private val sleepMinuteKey = intPreferencesKey("sleep_reminder_minute_of_day")
+    private val lastSleepDayKey = intPreferencesKey("sleep_reminder_last_day")
 
     val enabled: Flow<Boolean> = appContext.timeLockStore.data.map { it[enabledKey] ?: false }
     val dailyLimitMinutes: Flow<Int> = appContext.timeLockStore.data.map {
         normalizeLimit(it[dailyLimitMinutesKey] ?: DEFAULT_LIMIT_MINUTES)
     }
-    val restReminder: Flow<Boolean> = appContext.timeLockStore.data.map { it[restReminderKey] ?: false }
-    val sleepReminder: Flow<Boolean> = appContext.timeLockStore.data.map { it[sleepReminderKey] ?: false }
+    internal val reminders: Flow<ViewingReminders> = appContext.timeLockStore.data.map { prefs ->
+        ViewingReminders(
+            restEnabled = prefs[restReminderKey] ?: false,
+            restMinutes = ViewingReminders.intervalOrDefault(prefs[restMinutesKey] ?: ViewingReminders.DEFAULT_REST),
+            bedtimeEnabled = prefs[sleepReminderKey] ?: false,
+            bedtime = ViewingReminders.bedtimeOrDefault(prefs[sleepMinuteKey] ?: ViewingReminders.DEFAULT_BEDTIME),
+            lastBedtimeDay = prefs[lastSleepDayKey] ?: 0,
+        )
+    }.distinctUntilChanged()
 
     suspend fun enabledNow(): Boolean = enabled.first()
     suspend fun dailyLimitMinutesNow(): Int = dailyLimitMinutes.first()
@@ -49,6 +60,18 @@ class TimeLockStore(context: Context) {
 
     suspend fun setSleepReminder(enabled: Boolean) {
         appContext.timeLockStore.edit { it[sleepReminderKey] = enabled }
+    }
+
+    suspend fun setRestMinutes(minutes: Int) {
+        appContext.timeLockStore.edit { it[restMinutesKey] = ViewingReminders.intervalOrDefault(minutes) }
+    }
+
+    suspend fun setSleepMinute(minuteOfDay: Int) {
+        appContext.timeLockStore.edit { it[sleepMinuteKey] = ViewingReminders.bedtimeOrDefault(minuteOfDay) }
+    }
+
+    suspend fun markSleepReminderShown(day: Int) {
+        appContext.timeLockStore.edit { it[lastSleepDayKey] = day }
     }
 
     suspend fun setDailyLimitMinutes(minutes: Int) {

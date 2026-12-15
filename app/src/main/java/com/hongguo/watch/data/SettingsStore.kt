@@ -22,6 +22,7 @@ private val Context.dataStore by preferencesDataStore("settings")
 class SettingsStore(private val context: Context) {
     internal val playbackQualityConsent = PlaybackQualityConsent()
     private val wifiOnlyKey = booleanPreferencesKey("wifi_only")
+    private val analyticsEnabledKey = booleanPreferencesKey("analytics_enabled")
     private val maxQualityKey = intPreferencesKey("max_quality")
     private val playbackSpeedKey = floatPreferencesKey("playback_speed")
     /** 0=跟随检测 · 1=强制开 · 2=强制关 */
@@ -60,6 +61,8 @@ class SettingsStore(private val context: Context) {
     private val downloadWithDanmakuKey = booleanPreferencesKey("download_with_danmaku")
 
     val wifiOnly: Flow<Boolean> = context.dataStore.data.map { it[wifiOnlyKey] ?: false }
+    // 只读兼容早期测试包里明确关闭统计的安装。正式版沿用原有前台心跳。
+    internal val analyticsEnabled: Flow<Boolean> = context.dataStore.data.map { it[analyticsEnabledKey] ?: true }
     val downloadWithDanmaku: Flow<Boolean> = context.dataStore.data.map {
         it[downloadWithDanmakuKey] ?: true
     }
@@ -176,12 +179,17 @@ class SettingsStore(private val context: Context) {
         setPlaybackSetting(playbackRouteKey, preference.name)
     }
 
-    suspend fun setPlaybackProxyUrl(url: String) {
-        setPlaybackSetting(playbackProxyUrlKey, normalizeProxyUrl(url))
-    }
-
-    suspend fun setPlaybackProxyToken(token: String) {
-        setPlaybackSetting(playbackProxyTokenKey, token.trim())
+    /** 在同一次写入中更新地址和令牌，避免切换代理时短暂混用两个配置。 */
+    suspend fun setPlaybackProxy(url: String, token: String) {
+        val normalized = normalizeProxyUrl(url)
+        val value = token.trim()
+        context.dataStore.edit { preferences ->
+            if (preferences[playbackProxyUrlKey] != normalized || preferences[playbackProxyTokenKey] != value) {
+                preferences[playbackProxyUrlKey] = normalized
+                preferences[playbackProxyTokenKey] = value
+                playbackQualityConsent.clear()
+            }
+        }
     }
 
     suspend fun setMetasecExperimental(enabled: Boolean) {

@@ -99,7 +99,7 @@ object CommentEmoji {
                 if (idx < 0) break
                 val end = idx + glyph.length
                 // 已是 ImageSpan 覆盖则跳过
-                if (out.getSpans(idx, end, ImageSpan::class.java).isEmpty()) {
+                if (!splitsEmoji(out, idx, end) && out.getSpans(idx, end, ImageSpan::class.java).isEmpty()) {
                     applySpan(context, out, idx, end, file, spanSize)
                 }
                 from = end
@@ -260,6 +260,14 @@ object CommentEmoji {
         return mergeAdjacentText(out)
     }
 
+    /** 只替换完整字形。系统需把肤色修饰符和 ZWJ 两侧字符作为一个表情渲染。 */
+    private fun splitsEmoji(text: CharSequence, start: Int, end: Int): Boolean {
+        if (start > 0 && text[start - 1] == '\u200D') return true
+        if (end >= text.length) return false
+        val next = Character.codePointAt(text, end)
+        return next in 0x1F3FB..0x1F3FF || next == 0x200D || next == 0xFE0F
+    }
+
     private fun splitTextByGlyphs(
         text: String,
         glyphToFile: Map<String, String>,
@@ -279,7 +287,7 @@ object CommentEmoji {
                 if (idx < 0) break
                 val end = idx + glyph.length
                 val overlaps = hits.any { idx < it.end && end > it.start }
-                if (!overlaps) hits += Hit(idx, end, file)
+                if (!overlaps && !splitsEmoji(text, idx, end)) hits += Hit(idx, end, file)
                 from = end
             }
         }

@@ -25,16 +25,19 @@ class ReleaseNotesActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityReleaseNotesBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.releaseNotesScroll.useRoundScroll(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.releaseNotesRoot, topChrome = binding.releaseNotesToolbar)
         WatchToolbarClock(this, binding.toolbarClock)
+        if (WatchUi.useRoundLayout(this)) binding.toolbarClock.visibility = View.GONE
 
         binding.backButton.setOnClickListener { finish() }
 
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val body = intent.getStringExtra(EXTRA_BODY)
         if (title.isNotBlank()) {
-            binding.releaseNotesTitle.text = title
+            binding.releaseHeading.visibility = View.VISIBLE
+            binding.releaseHeading.text = title
         }
         if (body != null) {
             showBody(body)
@@ -57,7 +60,9 @@ class ReleaseNotesActivity : WatchDisplayActivity() {
 
     private fun loadLatest() {
         binding.releaseNotesProgress.visibility = View.VISIBLE
-        binding.releaseNotesBody.text = getString(R.string.loading)
+        binding.releaseNotesScroll.visibility = View.GONE
+        binding.releaseNotesBody.setOnClickListener(null)
+        binding.releaseNotesBody.isClickable = false
         lifecycleScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
@@ -71,16 +76,20 @@ class ReleaseNotesActivity : WatchDisplayActivity() {
                 }
             }
             binding.releaseNotesProgress.visibility = View.GONE
+            binding.releaseNotesScroll.visibility = View.VISIBLE
             result.onSuccess { release ->
-                binding.releaseNotesTitle.text = release.releaseName.ifBlank {
+                binding.releaseHeading.visibility = View.VISIBLE
+                binding.releaseHeading.text = release.releaseName.ifBlank {
                     getString(R.string.about_release_notes_version, release.versionName)
                 }
                 showBody(release.body)
-            }.onFailure {
+            }.onFailure { failure ->
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                binding.releaseNotesBody.setOnClickListener { loadLatest() }
                 binding.releaseNotesBody.setTextColor(
                     ContextCompat.getColor(this@ReleaseNotesActivity, R.color.text_secondary),
                 )
-                binding.releaseNotesBody.text = getString(R.string.about_notes_load_failed)
+                binding.releaseNotesBody.text = getString(R.string.menu_release_retry)
             }
         }
     }

@@ -1,0 +1,4 @@
+<rotate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_library_expand"
+    android:fromDegrees="180"
+    android:toDegrees="180" />

@@ -1,6 +1,7 @@
 package com.hongguo.watch.data
 
 import android.content.Context
+import android.os.Process
 import android.os.SystemClock
 import com.hongguo.watch.data.model.CatalogPage
 import com.hongguo.watch.data.model.HomeCategory
@@ -11,13 +12,15 @@ import com.hongguo.watch.data.model.SeriesDetail
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.player.PlayerDiagLog
-import android.os.Process
+import com.hongguo.watch.player.deviceByteVc2Policy
+import com.hongguo.watch.upstream.ByteVc2Policy
 import com.hongguo.watch.upstream.DanmakuIdentityException
 import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.DeviceRegister
 import com.hongguo.watch.upstream.EmptyPlaybackResponseException
 import com.hongguo.watch.upstream.EpisodeCommentPage
 import com.hongguo.watch.upstream.EpisodeComments
+import com.hongguo.watch.upstream.HevcSearch
 import com.hongguo.watch.upstream.SeriesReviewPage
 import com.hongguo.watch.upstream.SeriesReviews
 import com.hongguo.watch.upstream.LadderParseResult
@@ -217,9 +220,7 @@ class AppSourceClient(
             try {
                 val signed = signer.sign("https://$host/reading/bookapi/bookmall/tab/v1/", values)
                 val root = JSONObject(execute(signed))
-                if (root.optInt("code", -1) != 0) {
-                    throw IllegalStateException("推荐暂不可用（code=${root.optInt("code")}）")
-                }
+                root.requireAppSuccess("推荐暂不可用")
                 val tab = root.optJSONObject("data")?.optJSONArray("tab_item")?.objects()
                     ?.firstOrNull { it.str("tab_type") == "16" || it.optInt("tab_type") == 16 }
                     ?: throw IllegalStateException("推荐数据格式已变化")
@@ -287,9 +288,7 @@ class AppSourceClient(
                 try {
                     val signed = signer.sign("https://$host$path", values)
                     val root = JSONObject(execute(signed))
-                    if (root.optInt("code", -1) != 0) {
-                        throw IllegalStateException("榜单暂不可用（code=${root.optInt("code")}）")
-                    }
+                    root.requireAppSuccess("榜单暂不可用")
                     val data = root.optJSONObject("data")
                         ?: throw IllegalStateException("榜单数据缺失")
                     val items = parseRankCellView(data, selectors)
@@ -368,9 +367,7 @@ class AppSourceClient(
                     body = body,
                 )
                 val root = JSONObject(execute(signed))
-                if (root.optInt("code", -1) != 0) {
-                    throw IllegalStateException("分类暂不可用（code=${root.optInt("code")}）")
-                }
+                root.requireAppSuccess("分类暂不可用")
                 val data = root.optJSONObject("data")
                     ?: throw IllegalStateException("分类数据缺失")
                 val items = parseLandpageVideos(data)
@@ -395,19 +392,35 @@ class AppSourceClient(
         throw IllegalStateException(last?.message ?: "分类暂时无法加载", last)
     }
 
-    fun fetchDetail(seriesId: String): SeriesDetail {
+    fun fetchDetail(seriesId: String): SeriesDetail =
+        RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(12)) {
+            fetchDetailWithinBudget(seriesId)
+        }
+
+    // Detail hosts, fallback directory and optional metadata share a deadline.
+    // In particular, a stalled first host must not use the generic 30s call timeout.
+    private fun executeDetail(signed: Signer.Request, cookies: Map<String, String> = emptyMap()): String =
+        RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500)) {
+            RequestScope.ensureWithinDeadline()
+            execute(signed, cookies)
+        }
+
+    private fun fetchDetailWithinBudget(seriesId: String): SeriesDetail {
         val id = seriesId.trim()
         require(SERIES_ID.matches(id)) { "无效剧集 ID" }
         ensureDevice()
+        RequestScope.ensureWithinDeadline()
         // 主路径：video_detail/v1（2026-12-07 探针同身份下稳定有分集体；preload 全空）
         val detail = try {
             fetchDetailFromVideoDetail(id)
         } catch (primary: Exception) {
+            RequestScope.ensureWithinDeadline()
             if (!BookapiDirectoryDetailParser.shouldUseDirectoryFallback(primary)) throw primary
             PlayerDiagLog.w("video_detail unavailable → bookapi directory (${primary.message})")
             return try {
                 fetchDetailFromBookapiDirectory(id)
             } catch (directory: Exception) {
+                RequestScope.ensureWithinDeadline()
                 // 末位廉价再试旧 preload；不作为主路径
                 PlayerDiagLog.w(
                     "bookapi directory failed → multi_video_detail/preload last try (${directory.message})",
@@ -431,7 +444,7 @@ class AppSourceClient(
             } catch (error: Exception) {
                 if (error is java.util.concurrent.CancellationException) throw error
                 PlayerDiagLog.w(
-                    "episode directory unavailable seriesId=$id " +
+                    "episode directory unavailable " +
                         "episodes=${detail.episodes.size} expected=${detail.series.episodeCount}",
                 )
                 null
@@ -439,7 +452,7 @@ class AppSourceClient(
             if (directory != null) {
                 val merged = BookapiDirectoryDetailParser.preferFullDirectory(detail, directory)
                 PlayerDiagLog.i(
-                    "episode directory check seriesId=$id primary=${detail.episodes.size} " +
+                    "episode directory check primary=${detail.episodes.size} " +
                         "first=${detail.episodes.firstOrNull()?.number} " +
                         "directory=${directory.episodes.size} adopted=${merged !== detail}",
                 )
@@ -498,24 +511,25 @@ class AppSourceClient(
 
         var last: Exception? = null
         for (host in FEED_HOSTS) {
+            RequestScope.ensureWithinDeadline()
             try {
                 val signed = signer.sign(
                     "https://$host/novel/player/video_detail/v1/",
                     identityQuery(),
                     body = body,
                 )
-                val text = execute(signed)
+                val text = executeDetail(signed)
                 val root = JSONObject(text)
                 val detail = VideoDetailParser.parseSingle(root, id)
                 PlayerDiagLog.i(
-                    "video_detail ok host=$host seriesId=$id bodyLen=${text.length} " +
+                    "video_detail ok host=$host bodyLen=${text.length} " +
                         "episodes=${detail.episodes.size}",
                 )
                 return detail
             } catch (e: Exception) {
                 last = e
                 PlayerDiagLog.w(
-                    "video_detail failed host=$host seriesId=$id " +
+                    "video_detail failed host=$host " +
                         "store-region=${storeRegionLabel()} err=${e.message}",
                 )
             }
@@ -551,7 +565,7 @@ class AppSourceClient(
             values,
             body = body,
         )
-        return VideoDetailParser.parseKeyed(JSONObject(execute(signed)), id)
+        return VideoDetailParser.parseKeyed(JSONObject(executeDetail(signed)), id)
     }
 
     /**
@@ -561,7 +575,11 @@ class AppSourceClient(
     private fun fetchDetailFromBookapiDirectory(id: String, knownSeries: Series? = null): SeriesDetail {
         val cookies = registerCookies()
         val meta = if (knownSeries == null) {
-            runCatching { fetchBookapiMultiDetailMeta(id, cookies) }.getOrNull()
+            runCatching {
+                RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500)) {
+                    fetchBookapiMultiDetailMeta(id, cookies)
+                }
+            }.getOrNull()
         } else {
             null
         }
@@ -576,13 +594,13 @@ class AppSourceClient(
                     "https://$host/reading/bookapi/directory/all_items/v/",
                     values,
                 )
-                val root = JSONObject(execute(signed, cookies))
+                val root = JSONObject(executeDetail(signed, cookies))
                 val code = root.optInt("code", -1)
                 val message = root.str("message").ifBlank { root.str("msg") }
                 if (code != 0) {
                     PlayerDiagLog.w(
                         "bookapi directory failed code=$code message=${message.ifBlank { "-" }} " +
-                            "host=$host seriesId=$id store-region=${storeRegionLabel(cookies)}",
+                            "host=$host store-region=${storeRegionLabel(cookies)}",
                     )
                     throw IllegalStateException(
                         "目录接口暂不可用（code=$code message=${message.ifBlank { "-" }}）",
@@ -595,11 +613,12 @@ class AppSourceClient(
                     seriesId = id,
                     seriesTitle = title,
                     cover = cover,
+                    declaredEpisodeCount = knownSeries?.episodeCount ?: meta?.declaredEpisodeCount ?: 0,
                 )
                 if (episodes.isEmpty()) {
                     PlayerDiagLog.w(
                         "bookapi directory failed code=$code message=分集列表为空 " +
-                            "host=$host seriesId=$id store-region=${storeRegionLabel(cookies)}",
+                            "host=$host store-region=${storeRegionLabel(cookies)}",
                     )
                     throw IllegalStateException("分集列表为空")
                 }
@@ -614,7 +633,7 @@ class AppSourceClient(
                 ) {
                     PlayerDiagLog.w(
                         "bookapi directory failed code=- message=${e.message ?: "-"} " +
-                            "host=$host seriesId=$id store-region=${storeRegionLabel(cookies)}",
+                            "host=$host store-region=${storeRegionLabel(cookies)}",
                     )
                 }
                 last = e
@@ -636,6 +655,7 @@ class AppSourceClient(
         val paths = listOf("/reading/bookapi/multi-detail/v", "/reading/bookapi/multi-detail/v1/")
         for (host in FEED_HOSTS) {
             for (path in paths) {
+                RequestScope.ensureWithinDeadline()
                 try {
                     val values = identityQuery().toMutableMap()
                     values["book_id"] = id
@@ -643,10 +663,8 @@ class AppSourceClient(
                         "https://$host$path",
                         values,
                     )
-                    val root = JSONObject(execute(signed, cookies))
-                    if (root.optInt("code", -1) != 0) {
-                        throw IllegalStateException("multi-detail code=${root.optInt("code")}")
-                    }
+                    val root = JSONObject(executeDetail(signed, cookies))
+                    root.requireAppSuccess("multi-detail")
                     return BookapiDirectoryDetailParser.parseMeta(root, id)
                         ?: throw IllegalStateException("multi-detail 无匹配剧集")
                 } catch (e: Exception) {
@@ -851,6 +869,7 @@ class AppSourceClient(
         metasecExperimental: Boolean = false,
         allowAboveCap: Boolean = false,
         allowByteVc2: Boolean = false,
+        hevcSearch: HevcSearch = HevcSearch.FULL,
     ): StreamSelection {
         require(SERIES_ID.matches(seriesId.trim())) { "无效剧集 ID" }
         val vid = episodeId.trim()
@@ -882,6 +901,7 @@ class AppSourceClient(
                 excludeKeys = excludeKeys,
                 metasecExperimental = metasecExperimental,
                 allowByteVc2 = allowByteVc2,
+                hevcSearch = hevcSearch,
             )
         }
         val parse = ladder.parseResult().let {
@@ -1075,11 +1095,12 @@ class AppSourceClient(
         excludeKeys: Set<String> = emptySet(),
         metasecExperimental: Boolean = false,
         allowByteVc2: Boolean = false,
+        hevcSearch: HevcSearch = HevcSearch.FULL,
     ): StreamLadder {
         ensureDevice()
         MetaSecPlayback.setExperimentalEnabled(metasecExperimental)
         var usingMetaSec = false
-        var signer = if (metasecExperimental) {
+        var signer = if (metasecExperimental && MetaSecPlayback.isExperimentalEnabled()) {
             MetaSecPlayback.signerOrNull(identityQuery())?.also {
                 usingMetaSec = true
                 PlayerDiagLog.i("playback signer=metasec-experimental")
@@ -1091,6 +1112,7 @@ class AppSourceClient(
         } else {
             MobilePlayback.signer
         }
+        val byteVc2 = if (allowByteVc2) deviceByteVc2Policy else ByteVc2Policy.DISABLED
         fun requestLadder(round: Int) =
             MobilePlayback.ladder(
                 vid,
@@ -1104,18 +1126,20 @@ class AppSourceClient(
                 preferAvc = preferAvc,
                 avcOnly = avcOnly,
                 excludeKeys = excludeKeys,
-                allowByteVc2 = allowByteVc2,
+                hevcSearch = hevcSearch,
+                byteVc2 = byteVc2,
                 onAttempt = { attempt ->
                     PlayerDiagLog.i(
                         "playback attempt round=$round preference=${preference.name} route=${attempt.route} " +
                             "result=${attempt.outcome} ms=${attempt.elapsedMs} leftMs=${attempt.remainingMs ?: "-"} " +
                             "code=${attempt.code ?: "-"}" +
-                            (attempt.modelIssue?.let { " modelIssue=${it.name}" } ?: ""),
+                            (attempt.modelIssue?.let { " modelIssue=${it.name}" } ?: "") +
+                            (attempt.drops?.let { " ${it.summary()} bvc2Policy=$byteVc2" } ?: ""),
                     )
                 },
                 onRoute = { route ->
                     val label =
-                        if (preference == PlaybackRoutePreference.AUTO && route != "primary-b") "fallback" else "route"
+                        if (preference == PlaybackRoutePreference.AUTO && route != "preload") "fallback" else "route"
                     PlayerDiagLog.i("playback model $label=$route preference=${preference.name}")
                 },
             )

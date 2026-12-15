@@ -13,7 +13,6 @@ import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SwitchCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -78,8 +77,10 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         // 与设置/显示设置同一套：顶栏 + 底栏交给 WatchUi 大圆角安全边
         applyFoldersChrome()
         WatchToolbarClock(this, binding.toolbarClock)
+        if (WatchUi.useRoundLayout(this) || WatchUi.availableWidthDp(this) < 212) binding.toolbarClock.visibility = View.GONE
 
-        binding.folderList.layoutManager = LinearLayoutManager(this)
+        binding.folderList.layoutManager = watchListLayout(binding.root)
+        if (WatchUi.useRoundLayout(this)) binding.folderList.itemAnimator = null
         binding.folderList.adapter = folderAdapter
         binding.backButton.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         binding.swipeRefresh.setColorSchemeResources(R.color.accent)
@@ -466,33 +467,31 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         val folder = openFolder ?: return
         val toRemove = selectedFolderItems()
         if (toRemove.isEmpty()) return
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.favorites_folder_items_delete_confirm_title)
-            .setMessage(getString(R.string.favorites_folder_items_delete_confirm_body, toRemove.size))
-            .setPositiveButton(R.string.library_delete) { _, _ ->
-                lifecycleScope.launch {
-                    try {
-                        container.redfruitAccount.removeBookshelfFolderItems(folder.id, toRemove)
-                        Toast.makeText(
-                            this@FavoritesFoldersActivity,
-                            getString(R.string.favorites_folder_items_deleted_count, toRemove.size),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        exitItemEditMode(reload = true)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        Toast.makeText(
-                            this@FavoritesFoldersActivity,
-                            error.message ?: getString(R.string.favorites_folder_save_failed),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
+        confirmWatchAction(
+            R.string.favorites_folder_items_delete_confirm_title,
+            getString(R.string.favorites_folder_items_delete_confirm_body, toRemove.size),
+            R.string.library_delete,
+        ) {
+            lifecycleScope.launch {
+                try {
+                    container.redfruitAccount.removeBookshelfFolderItems(folder.id, toRemove)
+                    Toast.makeText(
+                        this@FavoritesFoldersActivity,
+                        getString(R.string.favorites_folder_items_deleted_count, toRemove.size),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    exitItemEditMode(reload = true)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Toast.makeText(
+                        this@FavoritesFoldersActivity,
+                        error.message ?: getString(R.string.favorites_folder_save_failed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     /** 官方「选择收藏夹」：列表 + 新建；手表深色对话框。 */
@@ -525,9 +524,8 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         val view = layoutInflater.inflate(R.layout.dialog_favorites_folder_pick, null)
         val list = view.findViewById<RecyclerView>(R.id.pickList)
         val empty = view.findViewById<TextView>(R.id.pickEmpty)
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setView(view)
-            .create()
+        val dialog = WatchPanel(this, getText(R.string.favorites_folder_pick_title))
+        dialog.listBody(view)
         list.layoutManager = LinearLayoutManager(this)
         fun bindDestinations(rows: List<RedfruitBookshelfFolder>) {
             empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
@@ -537,15 +535,13 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
             }
         }
         bindDestinations(destinations)
-        view.findViewById<TextView>(R.id.pickClose).setOnClickListener { dialog.dismiss() }
-        view.findViewById<TextView>(R.id.pickCreate).setOnClickListener {
-            dialog.dismiss()
+        dialog.confirm(getText(R.string.favorites_folder_create)) {
             showCreateOrEditDialog(existing = null) {
                 // 新建后重新打开选择表，便于立刻移入新夹
                 showMoveSheet()
             }
         }
-        showWatchDialog(dialog)
+        dialog.show()
     }
 
     private fun moveSelectedItems(
@@ -577,24 +573,27 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
     private fun applyListLayout() {
         val current = binding.folderList.layoutManager
         if (current !is LinearLayoutManager || current is GridLayoutManager) {
-            binding.folderList.layoutManager = LinearLayoutManager(this)
+            binding.folderList.layoutManager = watchListLayout(binding.root)
         }
     }
 
     private fun applyPosterLayout() {
         val current = binding.folderList.layoutManager as? GridLayoutManager
-        if (current != null && current.spanCount == POSTER_SPAN) {
+        if (current != null && current.spanCount == posterSpan) {
             current.spanSizeLookup = posterSpanLookup
             return
         }
-        binding.folderList.layoutManager = GridLayoutManager(this, POSTER_SPAN).apply {
+        binding.folderList.layoutManager = GridLayoutManager(this, posterSpan).apply {
             spanSizeLookup = posterSpanLookup
         }
     }
 
+    private val posterSpan get() =
+        WatchPresentation.posterColumns(WatchUi.useRoundLayout(this), WatchUi.availableWidthDp(this))
+
     private val posterSpanLookup = object : GridLayoutManager.SpanSizeLookup() {
         override fun getSpanSize(position: Int): Int =
-            itemAdapter.spanSizeFor(position, POSTER_SPAN)
+            itemAdapter.spanSizeFor(position, (binding.folderList.layoutManager as? GridLayoutManager)?.spanCount ?: 1)
     }
 
     private fun openFolder(folder: RedfruitBookshelfFolder) {
@@ -605,26 +604,14 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
 
     private fun showManageSheet(folder: RedfruitBookshelfFolder): Boolean {
         if (itemEditMode) return true
-        val options = arrayOf(
-            getString(R.string.favorites_folder_rename),
-            getString(
-                if (folder.published) R.string.favorites_folder_set_private
-                else R.string.favorites_folder_set_public,
-            ),
-            getString(R.string.favorites_folder_delete),
-        )
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(folder.name)
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showCreateOrEditDialog(existing = folder)
-                    1 -> togglePrivacy(folder)
-                    2 -> confirmDelete(folder)
-                }
-            }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        WatchPanel(this, folder.name).apply {
+            option(getString(R.string.favorites_folder_rename)) { showCreateOrEditDialog(existing = folder) }
+            option(getString(
+                if (folder.published) R.string.favorites_folder_set_private else R.string.favorites_folder_set_public,
+            )) { togglePrivacy(folder) }
+            option(getString(R.string.favorites_folder_delete)) { confirmDelete(folder) }
+            show()
+        }
         return true
     }
 
@@ -652,17 +639,13 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) = refreshCounter()
         })
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(
-                if (existing == null) R.string.favorites_folder_create
-                else R.string.favorites_folder_rename,
-            )
-            .setView(view)
-            .setPositiveButton(R.string.favorites_folder_confirm, null)
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+        val title = if (existing == null) R.string.favorites_folder_create else R.string.favorites_folder_rename
+        val dialog = WatchPanel(this, getText(title))
+        dialog.body(view)
+        var saving = false
+        dialog.actions(getText(R.string.favorites_folder_confirm)) {
+            if (saving) return@actions
+            saving = true
             val name = input.text?.toString().orEmpty()
             val publish = publishSwitch.isChecked
             lifecycleScope.launch {
@@ -692,9 +675,12 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
                     throw error
                 } catch (error: Exception) {
                     toastFolderError(error)
+                } finally {
+                    saving = false
                 }
             }
         }
+        dialog.show()
     }
 
     private fun togglePrivacy(folder: RedfruitBookshelfFolder) {
@@ -721,34 +707,32 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
     }
 
     private fun confirmDelete(folder: RedfruitBookshelfFolder) {
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.favorites_folder_delete)
-            .setMessage(getString(R.string.favorites_folder_delete_confirm, folder.name))
-            .setPositiveButton(R.string.favorites_folder_delete) { _, _ ->
-                lifecycleScope.launch {
-                    try {
-                        container.redfruitAccount.deleteBookshelfFolder(folder.id)
-                        Toast.makeText(
-                            this@FavoritesFoldersActivity,
-                            R.string.favorites_folder_deleted,
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        if (openFolder?.id == folder.id) {
-                            openFolder = null
-                            folderItems = emptyList()
-                            exitItemEditMode(reload = false)
-                        }
-                        reload(fromSwipe = false)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        toastFolderError(error)
+        confirmWatchAction(
+            R.string.favorites_folder_delete,
+            getString(R.string.favorites_folder_delete_confirm, folder.name),
+            R.string.favorites_folder_delete,
+        ) {
+            lifecycleScope.launch {
+                try {
+                    container.redfruitAccount.deleteBookshelfFolder(folder.id)
+                    Toast.makeText(
+                        this@FavoritesFoldersActivity,
+                        R.string.favorites_folder_deleted,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    if (openFolder?.id == folder.id) {
+                        openFolder = null
+                        folderItems = emptyList()
+                        exitItemEditMode(reload = false)
                     }
+                    reload(fromSwipe = false)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    toastFolderError(error)
                 }
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun showAddItemsPicker(folder: RedfruitBookshelfFolder) {
@@ -765,37 +749,40 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
                     ).show()
                     return@launch
                 }
-                val labels = candidates.map { it.seriesTitle.ifBlank { it.seriesId } }.toTypedArray()
-                val checked = BooleanArray(labels.size)
-                val dialog = AlertDialog.Builder(this@FavoritesFoldersActivity, R.style.Theme_HongguoWatch_AlertDialog)
-                    .setTitle(R.string.favorites_folder_add)
-                    .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
-                        checked[which] = isChecked
+                val labels = candidates.map { it.seriesTitle.ifBlank { it.seriesId } }
+                val panel = WatchPanel(this@FavoritesFoldersActivity, getText(R.string.favorites_folder_add))
+                val list = android.widget.ListView(panel.context).apply {
+                    choiceMode = android.widget.ListView.CHOICE_MODE_MULTIPLE
+                    adapter = android.widget.ArrayAdapter(
+                        context, R.layout.watch_select_dialog_multichoice, android.R.id.text1, labels,
+                    )
+                    dividerHeight = WatchUi.dp(context, 4f)
+                    cacheColorHint = android.graphics.Color.TRANSPARENT
+                }
+                panel.listBody(list)
+                panel.actions(getText(R.string.favorites_folder_confirm)) {
+                    val ids = candidates.mapIndexedNotNull { index, fav ->
+                        fav.seriesId.takeIf { list.isItemChecked(index) }
                     }
-                    .setPositiveButton(R.string.favorites_folder_confirm) { _, _ ->
-                        val ids = candidates.mapIndexedNotNull { index, fav ->
-                            fav.seriesId.takeIf { checked[index] }
-                        }
-                        if (ids.isEmpty()) return@setPositiveButton
-                        lifecycleScope.launch {
-                            try {
-                                container.redfruitAccount.addBookshelfFolderItems(folder.id, ids)
-                                Toast.makeText(
-                                    this@FavoritesFoldersActivity,
-                                    getString(R.string.favorites_folder_added_count, ids.size),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                                reload(fromSwipe = false)
-                            } catch (error: CancellationException) {
-                                throw error
-                            } catch (error: Exception) {
-                                toastFolderError(error)
-                            }
+                    if (ids.isEmpty()) return@actions
+                    panel.dismiss()
+                    lifecycleScope.launch {
+                        try {
+                            container.redfruitAccount.addBookshelfFolderItems(folder.id, ids)
+                            Toast.makeText(
+                                this@FavoritesFoldersActivity,
+                                getString(R.string.favorites_folder_added_count, ids.size),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            reload(fromSwipe = false)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            toastFolderError(error)
                         }
                     }
-                    .setNegativeButton(R.string.update_cancel, null)
-                    .create()
-                showWatchDialog(dialog)
+                }
+                panel.show()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -831,10 +818,6 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
     }
 
     /** 与设置/更新弹窗一致：近全宽减圆角安全边 + 深色底。 */
-    private fun showWatchDialog(dialog: AlertDialog) {
-        WatchAlertDialogs.show(this, dialog)
-    }
-
     private class FolderPickAdapter(
         private val rows: List<RedfruitBookshelfFolder>,
         private val onClick: (RedfruitBookshelfFolder) -> Unit,
@@ -950,7 +933,4 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         }
     }
 
-    companion object {
-        private const val POSTER_SPAN = 3
-    }
 }

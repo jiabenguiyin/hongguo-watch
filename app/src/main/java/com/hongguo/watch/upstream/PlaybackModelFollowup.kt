@@ -29,6 +29,7 @@ internal object PlaybackModelFollowup {
         http: OkHttpClient,
         routeDeadlineNanos: Long,
         episodeId: String?,
+        byteVc2: ByteVc2Policy = ByteVc2Policy.DISABLED,
         claimAttempt: () -> Boolean,
     ): StreamLadder? {
         if (!PlaybackModels.statusIsValid(model)) return null
@@ -103,7 +104,7 @@ internal object PlaybackModelFollowup {
             ) {
                 return@execute null
             }
-            val parsed = PlaybackModels.parseLadder(data, requireOfficialMedia = true)
+            val parsed = PlaybackModels.parseLadder(data, requireOfficialMedia = true, byteVc2 = byteVc2)
             if (parsed.accepted.isEmpty()) null else StreamLadder(parsed.accepted, parsed.diag)
         }
     }

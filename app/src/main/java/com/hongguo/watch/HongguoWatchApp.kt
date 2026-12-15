@@ -11,6 +11,7 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import com.hongguo.watch.data.ActiveHeartbeatTracker
 import com.hongguo.watch.data.AppContainer
+import com.hongguo.watch.data.AppNoticeSession
 import com.hongguo.watch.data.AppUpdateSession
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
@@ -33,6 +34,7 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val notices by lazy { AppNoticeSession(appScope) }
     internal val appUpdates = AppUpdateSession(appScope) {
         withContext(Dispatchers.IO) {
             val preference = container.settings.updateMirrorPreferenceNow()
@@ -51,8 +53,8 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         logAbiPackaging()
         // 诊断本机落盘：杀进程后仍可上传近期播放日志
         PlayerDiagLog.initialize(this)
-        ActiveHeartbeatTracker(this, appScope).start()
         container = AppContainer(this)
+        ActiveHeartbeatTracker(this, appScope, container.settings.analyticsEnabled).start()
         MetaSecPlayback.bindApp(this)
         // 覆盖安装后冷启动：扫 files/external/cache 下残留更新包（含 .part）
         appScope.launch(Dispatchers.IO) {

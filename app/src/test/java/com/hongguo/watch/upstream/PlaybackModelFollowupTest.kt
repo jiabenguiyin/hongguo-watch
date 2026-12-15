@@ -83,6 +83,25 @@ class PlaybackModelFollowupTest {
     }
 
     @Test
+    fun verifiedFollowupInheritsByteVc2CapabilityAndStillChecksTheMediaHost() {
+        fun fetch(allowed: Boolean, text: String): StreamLadder? {
+            val transport = OkHttpClient.Builder().addInterceptor { chain ->
+                reply(chain, text = text).build()
+            }.build()
+            return PlaybackModelFollowup.read(
+                stub(), transport, System.nanoTime() + TimeUnit.SECONDS.toNanos(3),
+                episodeId = episodeId, byteVc2 = if (allowed) ByteVc2Policy.ARM64 else ByteVc2Policy.DISABLED,
+                claimAttempt = { true },
+            )
+        }
+        val bvc2 = result().replace("h264", "bytevc2")
+        assertNull(fetch(false, bvc2))
+        assertEquals(480, fetch(true, bvc2)?.renditions?.single()?.quality)
+        assertNull(fetch(true, bvc2.replace("480p", "1080p")))
+        assertNull(fetch(true, bvc2.replace("v1.qznovelvod.com", "media.example.org")))
+    }
+
+    @Test
     fun doesNotRequestUntrustedAddressesOrReplaceInlineRenditions() {
         var attempts = 0
         val blocked = listOf(

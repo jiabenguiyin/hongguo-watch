@@ -13,9 +13,10 @@ import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.EpisodeCommentPage
-import com.hongguo.watch.upstream.SeriesReviewPage
+import com.hongguo.watch.upstream.HevcSearch
 import com.hongguo.watch.upstream.Rendition
 import com.hongguo.watch.upstream.RequestScope
+import com.hongguo.watch.upstream.SeriesReviewPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -81,8 +82,16 @@ class ContentRepository internal constructor(
     }
 
     suspend fun detail(seriesId: String): SeriesDetail = withContext(Dispatchers.IO) {
-        appSource.fetchDetail(seriesId)
+        cancellableRequest { appSource.fetchDetail(seriesId) }
     }
+
+    /** Abort only this screen's in-flight call, including blocked response reads. */
+    private suspend fun <T> cancellableRequest(block: () -> T): T =
+        suspendCancellableCoroutine { continuation ->
+            val request = RequestScope()
+            continuation.invokeOnCancellation { request.cancel() }
+            continuation.resumeWith(runCatching { request.run(block) })
+        }
 
     /** 时间轴弹幕窗口（只读）；失败由调用方静默处理，勿阻塞起播。 */
     suspend fun danmakuWindow(
@@ -172,33 +181,29 @@ class ContentRepository internal constructor(
         excludeKeys: Set<String> = emptySet(),
         allowAboveCap: Boolean = false,
         allowByteVc2: Boolean = false,
+        hevcSearch: HevcSearch = HevcSearch.FULL,
     ): StreamSelection = withContext(Dispatchers.IO) {
         val quality = maxHeight ?: settings.maxQualityNow()
         val route = settings.playbackRouteNow()
         val proxyUrl = settings.playbackProxyUrlNow()
         val proxyToken = settings.playbackProxyTokenNow()
         val metasecExperimental = settings.metasecExperimentalNow()
-        suspendCancellableCoroutine { continuation ->
-            val request = RequestScope()
-            continuation.invokeOnCancellation { request.cancel() }
-            continuation.resumeWith(runCatching {
-                request.run {
-                    appSource.fetchStreamSelection(
-                        seriesId = seriesId,
-                        episodeId = episodeId,
-                        maxHeight = quality,
-                        preferAvc = preferAvc,
-                        avcOnly = avcOnly,
-                        excludeKeys = excludeKeys,
-                        routePreference = route,
-                        playbackProxyBaseUrl = proxyUrl,
-                        playbackProxyToken = proxyToken,
-                        metasecExperimental = metasecExperimental,
-                        allowAboveCap = allowAboveCap,
-                        allowByteVc2 = allowByteVc2,
-                    )
-                }
-            })
+        cancellableRequest {
+            appSource.fetchStreamSelection(
+                seriesId = seriesId,
+                episodeId = episodeId,
+                maxHeight = quality,
+                preferAvc = preferAvc,
+                avcOnly = avcOnly,
+                excludeKeys = excludeKeys,
+                routePreference = route,
+                playbackProxyBaseUrl = proxyUrl,
+                playbackProxyToken = proxyToken,
+                metasecExperimental = metasecExperimental,
+                allowAboveCap = allowAboveCap,
+                allowByteVc2 = allowByteVc2,
+                hevcSearch = hevcSearch,
+            )
         }
     }
 

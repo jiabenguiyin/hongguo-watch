@@ -5,14 +5,15 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.addCallback
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.LinearLayoutManager
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.db.FavoriteEntity
@@ -52,8 +53,17 @@ class AccountSyncActivity : WatchDisplayActivity() {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) resizeQr()
         }
         WatchToolbarClock(this, binding.toolbarClock)
+        if (WatchUi.useRoundLayout(this)) {
+            for (field in listOf(binding.phoneNumber, binding.smsCode, binding.sendSmsButton)) {
+                field.updateLayoutParams { height = WatchUi.dp(this@AccountSyncActivity, 36f) }
+            }
+            binding.cancelPhoneButton.updateLayoutParams { height = WatchUi.dp(this@AccountSyncActivity, 32f) }
+        }
+        binding.accountScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLoginBrand() }
 
-        binding.cloudLibraryList.layoutManager = LinearLayoutManager(this)
+        binding.accountScroll.useRoundScroll(binding.root)
+        binding.cloudLibraryList.layoutManager = watchListLayout(binding.root)
+        if (WatchUi.useRoundLayout(this)) binding.cloudLibraryList.itemAnimator = null
         binding.cloudLibraryList.adapter = cloudAdapter
         onBackPressedDispatcher.addCallback(this) { navigateBack() }
         binding.backButton.setOnClickListener { navigateBack() }
@@ -155,6 +165,11 @@ class AccountSyncActivity : WatchDisplayActivity() {
         finish()
     }
 
+    private fun fitLoginBrand() {
+        binding.loginBrand.isVisible = binding.loginMethods.isVisible &&
+            binding.accountScroll.height >= WatchUi.dp(this, 220f)
+    }
+
     private fun render(state: RedfruitAccountState) {
         if (!::binding.isInitialized) return
         val signedIn = !state.accountName.isNullOrBlank()
@@ -170,12 +185,14 @@ class AccountSyncActivity : WatchDisplayActivity() {
         binding.accountStatus.setText(
             if (state.restoring) R.string.account_sync_busy else R.string.redfruit_login_prompt,
         )
-        binding.syncBusy.isVisible = !signedIn && state.busy && !hasQr
+        binding.syncBusy.isVisible = !signedIn && state.busy && !hasQr && !state.restoring
         binding.syncBusy.setText(if (qrMode) R.string.redfruit_qr_loading else R.string.account_sync_busy)
         binding.syncError.isVisible = state.error != null
         state.error?.let { binding.syncError.setText(errorText(it)) }
 
         binding.loginMethods.isVisible = !signedIn && !state.restoring && state.mode == RedfruitLoginMode.CHOICE
+        binding.accountContent.gravity = if (binding.loginMethods.isVisible) Gravity.CENTER_VERTICAL else Gravity.TOP
+        fitLoginBrand()
         binding.pairButton.isEnabled = !state.busy
         binding.phoneButton.isEnabled = !state.busy
         binding.pairButton.alpha = if (state.busy) 0.55f else 1f
@@ -280,7 +297,7 @@ class AccountSyncActivity : WatchDisplayActivity() {
             if (state.autoSyncEnabled) R.string.account_sync_sync_now else R.string.redfruit_cloud_refresh,
         )
         binding.syncButton.setBackgroundResource(
-            if (state.autoSyncEnabled) R.drawable.bg_top_tab_active else R.drawable.bg_setting_block,
+            if (state.autoSyncEnabled) R.drawable.bg_watch_primary else R.drawable.bg_watch_quiet,
         )
         binding.syncButton.paint.isFakeBoldText = state.autoSyncEnabled
         binding.syncButton.isEnabled = !state.busy && !syncBusy
@@ -322,54 +339,38 @@ class AccountSyncActivity : WatchDisplayActivity() {
             state.localHistoryCount,
             state.localFavoriteCount,
         )
-        val dialog = WatchAlertDialogs.builder(this)
-            .setTitle(R.string.redfruit_initial_merge_title)
-            .setMessage(message)
-            .setPositiveButton(R.string.redfruit_initial_merge) { _, _ ->
+        WatchPanel(this, getText(R.string.redfruit_initial_merge_title)).apply {
+            message(message)
+            option(context.getText(R.string.redfruit_initial_merge)) {
                 account.resolveInitialMerge(RedfruitInitialMergeChoice.MERGE)
             }
-            .setNegativeButton(R.string.redfruit_cloud_only) { _, _ ->
+            option(context.getText(R.string.redfruit_cloud_only)) {
                 account.resolveInitialMerge(RedfruitInitialMergeChoice.CLOUD_ONLY)
             }
-            .setNeutralButton(R.string.redfruit_initial_merge_later, null)
-            .create()
-        WatchAlertDialogs.show(this, dialog)
+            option(context.getText(R.string.redfruit_initial_merge_later)) {}
+            show()
+        }
     }
 
     private fun confirmSignOut() {
-        WatchAlertDialogs.show(
-            this,
-            WatchAlertDialogs.builder(this)
-                .setTitle(R.string.redfruit_cloud_sign_out_confirm)
-                .setMessage(R.string.redfruit_cloud_sign_out_message)
-                .setNegativeButton(R.string.update_cancel, null)
-                .setPositiveButton(R.string.account_sync_sign_out) { _, _ -> account.signOut() }
-                .create(),
-        )
+        confirmWatchAction(
+            R.string.redfruit_cloud_sign_out_confirm, getText(R.string.redfruit_cloud_sign_out_message),
+            R.string.account_sync_sign_out,
+        ) { account.signOut() }
     }
 
     private fun confirmEnableAutoSync() {
-        WatchAlertDialogs.show(
-            this,
-            WatchAlertDialogs.builder(this)
-                .setTitle(R.string.redfruit_auto_sync_confirm_title)
-                .setMessage(R.string.redfruit_auto_sync_confirm_message)
-                .setNegativeButton(R.string.update_cancel, null)
-                .setPositiveButton(R.string.redfruit_auto_sync) { _, _ -> account.setAutoSyncEnabled(true) }
-                .create(),
-        )
+        confirmWatchAction(
+            R.string.redfruit_auto_sync_confirm_title, getText(R.string.redfruit_auto_sync_confirm_message),
+            R.string.redfruit_auto_sync,
+        ) { account.setAutoSyncEnabled(true) }
     }
 
     private fun confirmLocalSync() {
-        WatchAlertDialogs.show(
-            this,
-            WatchAlertDialogs.builder(this)
-                .setTitle(R.string.redfruit_sync_local_confirm_title)
-                .setMessage(R.string.redfruit_sync_local_confirm_message)
-                .setNegativeButton(R.string.update_cancel, null)
-                .setPositiveButton(R.string.redfruit_sync_local) { _, _ -> account.syncLocalNow() }
-                .create(),
-        )
+        confirmWatchAction(
+            R.string.redfruit_sync_local_confirm_title, getText(R.string.redfruit_sync_local_confirm_message),
+            R.string.redfruit_sync_local,
+        ) { account.syncLocalNow() }
     }
 
     private fun updateSmsButton(state: RedfruitAccountState) {

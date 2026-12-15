@@ -15,16 +15,16 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="4dp">
+        android:paddingBottom="2dp">
 
         <ImageButton
             android:id="@+id/backButton"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="@drawable/bg_icon_borderless"
             android:contentDescription="@string/settings_back"
             android:focusable="true"
-            android:padding="10dp"
+            android:padding="7dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_nav_back" />
 
@@ -33,6 +33,8 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="1"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="@string/time_lock_title"
             android:textColor="@color/text_primary"
             android:textSize="@dimen/watch_title"
@@ -51,6 +53,7 @@
     </LinearLayout>
 
     <ScrollView
+        android:id="@+id/timeLockScroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -62,28 +65,45 @@
             android:orientation="vertical"
             android:paddingBottom="@dimen/watch_pad">
 
-            <LinearLayout style="@style/Widget.HongguoWatch.SettingsGroup">
+            <LinearLayout
+                style="@style/WatchSettingsPanel"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/bg_watch_profile"
+                android:padding="10dp"
+                android:showDividers="none">
 
-                <LinearLayout
+                <TextView
+                    android:id="@+id/usageLabel"
+                    style="@style/WatchTextSingle"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/usageLimit"
+                    style="@style/WatchTextSingle.Sub" />
+
+                <ProgressBar
+                    android:id="@+id/usageBar"
+                    style="?android:attr/progressBarStyleHorizontal"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical">
+                    android:layout_height="4dp"
+                    android:layout_marginTop="7dp"
+                    android:max="100"
+                    android:progressDrawable="@drawable/bg_watch_track"
+                    android:visibility="gone" />
+            </LinearLayout>
 
-                    <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
+            <LinearLayout style="@style/WatchSettingsPanel">
+                <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
 
-                        <ImageView
-                            style="@style/Widget.HongguoWatch.SettingsIcon"
-                            android:src="@drawable/ic_lock" />
+                    <ImageView
+                        style="@style/WatchSettingsIcon.rose"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_lock" />
 
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/timeLockSwitch"
-                            style="@style/Widget.HongguoWatch.SettingsSwitch"
-                            android:text="@string/time_lock_label" />
-                    </LinearLayout>
-
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsHint"
-                        android:text="@string/time_lock_hint" />
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/timeLockSwitch"
+                        style="@style/WatchSettingsSwitch"
+                        android:text="@string/time_lock_label" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -91,87 +111,114 @@
                     style="@style/Widget.HongguoWatch.SettingsAction">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
-                        android:src="@drawable/ic_settings_screen_off" />
+                        style="@style/WatchSettingsIcon.gold"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_watch_history" />
 
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:text="@string/time_lock_daily_limit" />
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                    <TextView
-                        android:id="@+id/dailyLimitStatus"
-                        style="@style/Widget.HongguoWatch.SettingsValue" />
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/time_lock_daily_limit" />
+
+                        <TextView
+                            android:id="@+id/dailyLimitStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
+                    <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                style="@style/WatchMenuLabel"
+                android:layout_marginTop="5dp"
+                android:text="@string/menu_time_hint"
+                android:textSize="@dimen/watch_meta" />
+
+            <TextView
+                style="@style/Widget.HongguoWatch.SettingsHeading"
+                android:text="@string/menu_reminders" />
+
+            <LinearLayout style="@style/WatchSettingsPanel">
+
+                <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.teal"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_settings_update" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/restReminderSwitch"
+                        style="@style/WatchSettingsSwitch"
+                        android:text="@string/time_lock_rest_reminder" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/restIntervalButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction">
+
+                    <com.hongguo.watch.ui.WatchSettingLabels
+                        style="@style/WatchSettingsLabels"
+                        android:layout_marginStart="5dp">
+
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/time_lock_rest_interval" />
+
+                        <TextView
+                            android:id="@+id/restIntervalValue"
+                            style="@style/WatchSettingsValue"
+                            android:textColor="@color/watch_teal" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
 
                     <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
                 </LinearLayout>
             </LinearLayout>
 
             <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup"
-                android:layout_marginTop="@dimen/watch_pad_tight">
+                style="@style/WatchSettingsPanel"
+                android:layout_marginTop="5dp">
 
                 <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
-                        android:src="@drawable/ic_settings_update" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/restReminderSwitch"
-                        style="@style/Widget.HongguoWatch.SettingsSwitch"
-                        android:text="@string/time_lock_rest_reminder" />
-                </LinearLayout>
-
-                <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
-
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:layout_marginStart="26dp"
-                        android:text="@string/time_lock_rest_interval" />
-
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsValue"
-                        android:text="@string/time_lock_smart" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup"
-                android:layout_marginTop="@dimen/watch_pad_tight">
-
-                <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
-
-                    <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
+                        style="@style/WatchSettingsIcon.violet"
+                        android:contentDescription="@null"
                         android:src="@drawable/ic_settings_screen_off" />
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/sleepReminderSwitch"
-                        style="@style/Widget.HongguoWatch.SettingsSwitch"
+                        style="@style/WatchSettingsSwitch"
                         android:text="@string/time_lock_sleep_reminder" />
                 </LinearLayout>
 
-                <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
+                <LinearLayout
+                    android:id="@+id/sleepTimeButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction">
 
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:layout_marginStart="26dp"
-                        android:text="@string/time_lock_sleep_time" />
+                    <com.hongguo.watch.ui.WatchSettingLabels
+                        style="@style/WatchSettingsLabels"
+                        android:layout_marginStart="5dp">
 
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsValue"
-                        android:text="@string/time_lock_smart" />
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/time_lock_sleep_time" />
+
+                        <TextView
+                            android:id="@+id/sleepTimeValue"
+                            style="@style/WatchSettingsValue"
+                            android:textColor="@color/watch_teal" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
+
+                    <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
                 </LinearLayout>
             </LinearLayout>
 
             <TextView
-                android:id="@+id/usageLabel"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/watch_pad"
-                android:gravity="center"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/watch_meta" />
+                style="@style/WatchMenuLabel"
+                android:layout_marginTop="6dp"
+                android:text="@string/menu_reminder_description" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

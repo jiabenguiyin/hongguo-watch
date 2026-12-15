@@ -7,6 +7,12 @@ import org.junit.Test
 
 class ReleaseNotesFormatterTest {
     @Test
+    fun removesPairedMarkdownMarkersWithoutTouchingOtherPunctuation() {
+        val message = "- **离线弹幕** 支持 `480p`\n保留 2*3 和未闭合的 **"
+        assertEquals("· 离线弹幕 支持 480p\n保留 2*3 和未闭合的 **", ReleaseNotesFormatter.formatPlain(message))
+    }
+
+    @Test
     fun prepareFocusesUpdateSection() {
         val raw = """
             ## 更新内容

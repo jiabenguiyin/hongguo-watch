@@ -11,13 +11,13 @@
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
-    <uses-feature
-        android:name="android.hardware.type.watch"
-        android:required="false" />
+    <!-- 通用侧载包同时支持普通安卓手表和小屏安卓设备，不声明仅限 Wear OS 的硬件要求。 -->
 
     <application
         android:name=".HongguoWatchApp"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"

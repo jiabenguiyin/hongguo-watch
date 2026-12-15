@@ -1,18 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_section_library">布局</string>
-    <string name="settings_section_playback">播放</string>
-    <string name="settings_section_experimental">实验性</string>
+    <string name="settings_section_library">显示与布局</string>
+    <string name="settings_section_playback">播放与弹幕</string>
+    <string name="settings_section_network">网络</string>
     <string name="settings_section_danmaku">弹幕</string>
     <string name="settings_danmaku_title">弹幕设置</string>
     <string name="settings_danmaku_on">开启</string>
     <string name="settings_danmaku_off">关闭</string>
     <string name="settings_playback_proxy">播放代理</string>
     <string name="settings_metasec_experimental">MetaSec 真签</string>
-    <string name="settings_section_time">时间管理</string>
-    <string name="settings_section_compatibility">播放兼容性</string>
+    <string name="settings_section_compatibility">兼容与实验</string>
     <string name="settings_section_storage">存储与记录</string>
-    <string name="settings_section_help">关于与反馈</string>
+    <string name="settings_section_help">更新与帮助</string>
     <string name="settings_back">返回</string>
     <string name="settings_display_custom">已自定义</string>
     <string name="settings_screen_off_hint">屏幕关闭后继续播放声音，开启会增加耗电。</string>
@@ -25,11 +24,8 @@
     <string name="about_blurb">手表轻量客户端 · 免费软件</string>
     <string name="about_version_line">版本 %1$s（%2$d）</string>
     <string name="about_features_title">功能介绍</string>
-    <string name="about_features_body">· 首页分类浏览与搜索\n· 收藏 / 历史 / 离线缓存三列管理\n· 详情选集、分段缓存、本地续播\n· 播放手势、倍速、亮度音量、防误触锁屏\n· 时间锁与显示适配（圆屏 / 大圆角）\n· 应用内检查更新并本地下载安装</string>
-    <string name="about_release_notes">最新更新说明</string>
+    <string name="about_features_body">· 推荐、榜单、分类与搜索\n· 收藏、观看历史与离线缓存\n· 分集下载、断点续播和倍速\n· 弹幕、本集评论和整剧剧评\n· 观看提醒、定时关闭和时间锁\n· 圆屏和方屏适配、界面缩放</string>
     <string name="about_release_notes_version">v%1$s 更新说明</string>
-    <string name="about_release_history">历史版本与更新日志</string>
     <string name="about_notes_empty">暂无更新说明</string>
-    <string name="about_notes_load_failed">无法拉取更新日志，请稍后重试</string>
 </resources>
 

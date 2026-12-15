@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
-#include <mutex>
 #include <new>
 
 extern "C" {
@@ -27,10 +26,42 @@ constexpr int kTimeBase = 1000000;
 struct Decoder {
     AVCodecContext* codec = nullptr;
     AVFrame* frame = nullptr;
+    AVPacket* packet = nullptr;
     SwsContext* toYuv420 = nullptr;
     bool hasFrame = false;
     bool eosSent = false;
     int64_t lastSubmittedPtsUs = AV_NOPTS_VALUE;
+};
+
+// Owned only by the Media3 renderer thread. Never retain a Java Surface or a
+// window reference across seeks, backgrounding or display replacement.
+struct SurfaceConverter {
+    SwsContext* rgba = nullptr;
+    int width = 0;
+    int height = 0;
+    int outWidth = 0;
+    int outHeight = 0;
+    int colorSpace = 0;
+
+    ~SurfaceConverter() { sws_freeContext(rgba); }
+
+    SwsContext* forFrame(int w, int h, const ANativeWindow_Buffer& out, int color) {
+        if (rgba != nullptr && width == w && height == h && outWidth == out.width &&
+                outHeight == out.height && colorSpace == color) return rgba;
+        rgba = sws_getCachedContext(rgba, w, h, AV_PIX_FMT_YUV420P,
+                                    out.width, out.height, AV_PIX_FMT_RGBA,
+                                    SWS_BILINEAR, nullptr, nullptr, nullptr);
+        if (rgba == nullptr) return nullptr;
+        width = w;
+        height = h;
+        outWidth = out.width;
+        outHeight = out.height;
+        colorSpace = color;
+        const int* coefficients = sws_getCoefficients(color);
+        (void)sws_setColorspaceDetails(rgba, coefficients, 0, coefficients, 1,
+                                      0, 1 << 16, 1 << 16);
+        return rgba;
+    }
 };
 
 Decoder* fromHandle(jlong handle) {
@@ -65,6 +96,7 @@ int swsColorSpace(int colorSpace) {
 void destroy(Decoder* decoder) {
     if (decoder == nullptr) return;
     sws_freeContext(decoder->toYuv420);
+    av_packet_free(&decoder->packet);
     av_frame_free(&decoder->frame);
     avcodec_free_context(&decoder->codec);
     delete decoder;
@@ -82,11 +114,14 @@ Java_com_hongguo_watch_player_ByteVc2Native_create(
     if (decoder == nullptr) return 0;
     decoder->codec = avcodec_alloc_context3(implementation);
     decoder->frame = av_frame_alloc();
-    if (decoder->codec == nullptr || decoder->frame == nullptr) {
+    decoder->packet = av_packet_alloc();
+    if (decoder->codec == nullptr || decoder->frame == nullptr || decoder->packet == nullptr) {
         destroy(decoder);
         return 0;
     }
 
+    // Limit allocation even when a stream is mislabeled. Include coded-frame padding.
+    decoder->codec->max_pixels = sizeof(void*) == 4 ? 1024 * 640 : 1536 * 832;
     decoder->codec->pkt_timebase = AVRational{1, kTimeBase};
     decoder->codec->time_base = AVRational{1, kTimeBase};
     decoder->codec->thread_count = std::clamp(static_cast<int>(threads), 1, 4);
@@ -133,8 +168,7 @@ Java_com_hongguo_watch_player_ByteVc2Native_decode(
     if (!directBuffer(env, input, &address, &capacity)
             || static_cast<jlong>(offset) + size > capacity) return AVERROR(EINVAL);
 
-    AVPacket* packet = av_packet_alloc();
-    if (packet == nullptr) return AVERROR(ENOMEM);
+    AVPacket* packet = decoder->packet;
     int result = av_new_packet(packet, size);
     if (result >= 0) {
         std::copy(address + offset, address + offset + size, packet->data);
@@ -143,7 +177,7 @@ Java_com_hongguo_watch_player_ByteVc2Native_decode(
         decoder->lastSubmittedPtsUs = presentationTimeUs;
         result = avcodec_send_packet(decoder->codec, packet);
     }
-    av_packet_free(&packet);
+    av_packet_unref(packet);
     return sendResult(result);
 }
 
@@ -226,7 +260,15 @@ Java_com_hongguo_watch_player_ByteVc2Native_copyYuv(
     const jlong uvNeeded = static_cast<jlong>(uvStride) * ((height + 1) / 2);
     if (yCapacity < yNeeded || uCapacity < uvNeeded || vCapacity < uvNeeded) return JNI_FALSE;
 
+    uint8_t* outputData[4] = {y, u, v, nullptr};
+    const int outputLinesize[4] = {yStride, uvStride, uvStride, 0};
     const AVPixelFormat outputFormat = AV_PIX_FMT_YUV420P;
+    if (decoder->frame->format == outputFormat) {
+        av_image_copy(outputData, outputLinesize, decoder->frame->data, decoder->frame->linesize,
+                      outputFormat, width, height);
+        decoder->hasFrame = false;
+        return JNI_TRUE;
+    }
     decoder->toYuv420 = sws_getCachedContext(
             decoder->toYuv420,
             width, height, static_cast<AVPixelFormat>(decoder->frame->format),
@@ -234,8 +276,6 @@ Java_com_hongguo_watch_player_ByteVc2Native_copyYuv(
             nullptr, nullptr, nullptr);
     if (decoder->toYuv420 == nullptr) return JNI_FALSE;
 
-    uint8_t* outputData[4] = {y, u, v, nullptr};
-    const int outputLinesize[4] = {yStride, uvStride, uvStride, 0};
     const int rows = sws_scale(
             decoder->toYuv420,
             decoder->frame->data, decoder->frame->linesize,
@@ -256,12 +296,24 @@ Java_com_hongguo_watch_player_ByteVc2Native_discardFrame(
     return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_hongguo_watch_player_ByteVc2Native_createSurfaceConverter(JNIEnv*, jclass) {
+    auto* converter = new (std::nothrow) SurfaceConverter();
+    return static_cast<jlong>(reinterpret_cast<intptr_t>(converter));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_hongguo_watch_player_ByteVc2Native_releaseSurfaceConverter(JNIEnv*, jclass, jlong handle) {
+    delete reinterpret_cast<SurfaceConverter*>(static_cast<intptr_t>(handle));
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hongguo_watch_player_ByteVc2Native_renderYuvToSurface(
-        JNIEnv* env, jclass, jobject surface,
+        JNIEnv* env, jclass, jlong handle, jobject surface,
         jobject yBuffer, jobject uBuffer, jobject vBuffer,
         jint yStride, jint uvStride, jint width, jint height, jint colorSpace) {
-    if (surface == nullptr || width <= 0 || height <= 0
+    auto* converter = reinterpret_cast<SurfaceConverter*>(static_cast<intptr_t>(handle));
+    if (converter == nullptr || surface == nullptr || width <= 0 || height <= 0
             || yStride < width || uvStride < (width + 1) / 2) return JNI_FALSE;
 
     uint8_t* y = nullptr;
@@ -279,7 +331,11 @@ Java_com_hongguo_watch_player_ByteVc2Native_renderYuvToSurface(
 
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     if (window == nullptr) return JNI_FALSE;
-    if (ANativeWindow_setBuffersGeometry(window, width, height, WINDOW_FORMAT_RGBA_8888) != 0) {
+    const bool geometryChanged = ANativeWindow_getWidth(window) != width ||
+            ANativeWindow_getHeight(window) != height ||
+            ANativeWindow_getFormat(window) != WINDOW_FORMAT_RGBA_8888;
+    if (geometryChanged &&
+            ANativeWindow_setBuffersGeometry(window, width, height, WINDOW_FORMAT_RGBA_8888) != 0) {
         ANativeWindow_release(window);
         return JNI_FALSE;
     }
@@ -290,7 +346,7 @@ Java_com_hongguo_watch_player_ByteVc2Native_renderYuvToSurface(
         return JNI_FALSE;
     }
     if (buffer.bits == nullptr || buffer.width <= 0 || buffer.height <= 0
-            || buffer.stride < buffer.width) {
+            || buffer.stride < buffer.width || buffer.format != WINDOW_FORMAT_RGBA_8888) {
         (void)ANativeWindow_unlockAndPost(window);
         ANativeWindow_release(window);
         return JNI_FALSE;
@@ -298,20 +354,13 @@ Java_com_hongguo_watch_player_ByteVc2Native_renderYuvToSurface(
 
     const int outputLinesize[4] = {buffer.stride * 4, 0, 0, 0};
     uint8_t* outputData[4] = {static_cast<uint8_t*>(buffer.bits), nullptr, nullptr, nullptr};
-    SwsContext* scaler = sws_getContext(
-            width, height, AV_PIX_FMT_YUV420P,
-            buffer.width, buffer.height, AV_PIX_FMT_RGBA,
-            SWS_BILINEAR, nullptr, nullptr, nullptr);
+    SwsContext* scaler = converter->forFrame(width, height, buffer, swsColorSpace(colorSpace));
     bool success = false;
     if (scaler != nullptr) {
-        const int* coefficients = sws_getCoefficients(swsColorSpace(colorSpace));
-        (void)sws_setColorspaceDetails(scaler, coefficients, 0, coefficients, 1,
-                                      0, 1 << 16, 1 << 16);
         const uint8_t* inputData[4] = {y, u, v, nullptr};
         const int inputLinesize[4] = {yStride, uvStride, uvStride, 0};
         success = sws_scale(scaler, inputData, inputLinesize, 0, height,
                             outputData, outputLinesize) == buffer.height;
-        sws_freeContext(scaler);
     }
     const int postResult = ANativeWindow_unlockAndPost(window);
     ANativeWindow_release(window);

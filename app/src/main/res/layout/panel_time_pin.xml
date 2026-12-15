@@ -1,0 +1,28 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/pinHint"
+        style="@style/WatchMenuLabel"
+        android:gravity="center"
+        android:text="@string/time_lock_set_pin_hint"
+        android:labelFor="@id/pinInput" />
+
+    <androidx.appcompat.widget.AppCompatEditText
+        android:id="@+id/pinInput"
+        style="@style/WatchPanelField"
+        android:gravity="center"
+        android:hint="@string/menu_pin_short"
+        android:imeOptions="actionDone|flagNoPersonalizedLearning"
+        android:inputType="numberPassword"
+        android:maxLength="4"
+        android:textSize="15sp" />
+
+    <TextView
+        android:id="@+id/pinError"
+        style="@style/WatchMenuError"
+        android:gravity="center"
+        android:text="@string/time_lock_set_pin_hint" />
+</LinearLayout>

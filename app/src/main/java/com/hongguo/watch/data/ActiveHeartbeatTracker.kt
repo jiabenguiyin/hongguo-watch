@@ -6,32 +6,50 @@ import android.app.Application
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.player.PlayerDiagLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 /**
- * 0.7.1+ 极轻匿名活跃心跳（仅在线人数 / DAU / MAU 统计）：
+ * 0.7.1+ 匿名活跃心跳与设备适配统计：
  * - 仅在前台有可见页面时运行，退后台立刻停止，零后台唤醒与保活；
- * - 仅上报本机随机 `install_id`、版本号、屏幕形态（round/rect）、Android SDK 与主 ABI；
+ * - 保留随机 install_id，0.7.3 增加可选设备摘要及用于屏幕、内存和芯片适配的字段；
  * - 不含红果账号、手机号、Cookie、剧名或观看历史；失败静默忽略。
  */
 internal class ActiveHeartbeatTracker(
     private val app: Application,
     private val scope: CoroutineScope,
-    private val endpointUrl: String? = ActiveHeartbeatEndpoint.resolve(BuildConfig.ANALYTICS_URL),
+    private val enabled: Flow<Boolean>,
 ) : Application.ActivityLifecycleCallbacks {
+    private val endpointUrl = ActiveHeartbeatEndpoint.resolve(BuildConfig.ANALYTICS_URL)
+    private val hardwareSamples = HardwareSampleSchedule { HeartbeatHardware.read(app) }
+    // Resolve on the first enabled foreground send, never persist the raw value or the digest.
+    private val deviceId: String? by lazy {
+        AnalyticsDeviceId.derive(app.packageName) {
+            Settings.Secure.getString(app.contentResolver, Settings.Secure.ANDROID_ID)
+        }
+    }
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -39,6 +57,7 @@ internal class ActiveHeartbeatTracker(
             .writeTimeout(6, TimeUnit.SECONDS)
             .callTimeout(8, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
+            .followRedirects(false)
             .build()
     }
     private var startedActivities = 0
@@ -61,7 +80,7 @@ internal class ActiveHeartbeatTracker(
 
     override fun onActivityStopped(activity: Activity) {
         startedActivities = (startedActivities - 1).coerceAtLeast(0)
-        if (startedActivities == 0 && !activity.isChangingConfigurations) {
+        if (startedActivities == 0) {
             heartbeatJob?.cancel()
             heartbeatJob = null
         }
@@ -77,22 +96,20 @@ internal class ActiveHeartbeatTracker(
         val url = endpointUrl ?: return
         if (heartbeatJob?.isActive == true) return
         heartbeatJob = scope.launch(Dispatchers.IO) {
+            if (!enabled.catch { emit(false) }.first()) return@launch
             while (isActive) {
-                val now = SystemClock.elapsedRealtime()
-                val sinceLast = now - lastSuccessElapsedMs
-                if (sinceLast >= MIN_FOREGROUND_INTERVAL_MS) {
-                    if (sendOnce(url)) {
-                        lastSuccessElapsedMs = SystemClock.elapsedRealtime()
-                    }
-                    delay(HEARTBEAT_INTERVAL_MS)
-                } else {
+                val sinceLast = SystemClock.elapsedRealtime() - lastSuccessElapsedMs
+                if (sinceLast < MIN_FOREGROUND_INTERVAL_MS) {
                     delay((MIN_FOREGROUND_INTERVAL_MS - sinceLast).coerceAtLeast(1_000L))
+                    continue
                 }
+                if (sendOnce(url)) lastSuccessElapsedMs = SystemClock.elapsedRealtime()
+                delay(HEARTBEAT_INTERVAL_MS)
             }
         }
     }
 
-    private fun sendOnce(url: String): Boolean {
+    private suspend fun sendOnce(url: String): Boolean {
         val installId = PlayerDiagLog.installId().trim()
         if (installId.isEmpty()) return false
         val shape = if (app.resources.configuration.isScreenRound) "round" else "rect"
@@ -101,6 +118,7 @@ internal class ActiveHeartbeatTracker(
             brand = Build.BRAND.orEmpty(),
             model = Build.MODEL.orEmpty(),
         )
+        val hardware = hardwareSamples.forHeartbeat(SystemClock.elapsedRealtime())
         val payload = JSONObject()
             .put("install_id", installId)
             .put("version", BuildConfig.VERSION_NAME)
@@ -109,6 +127,8 @@ internal class ActiveHeartbeatTracker(
             .put("sdk", Build.VERSION.SDK_INT)
             .put("abi", abi)
             .put("model", model)
+            .apply { deviceId?.let { put("analytics_device_id", it) } }
+            .apply { if (hardware != null) put("hardware", hardware) }
             .toString()
         val request = Request.Builder()
             .url(url)
@@ -116,9 +136,18 @@ internal class ActiveHeartbeatTracker(
             .header("Accept", "application/json")
             .post(payload.toRequestBody(JSON_MEDIA))
             .build()
-        return runCatching {
-            http.newCall(request).execute().use { it.isSuccessful }
-        }.getOrDefault(false)
+        val sent = suspendCancellableCoroutine<Boolean> { continuation ->
+            val call = http.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = continuation.resume(false)
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resume(response.use { it.isSuccessful })
+                }
+            })
+        }
+        if (sent) hardwareSamples.acknowledged(hardware)
+        return sent
     }
 
     private companion object {

@@ -12,7 +12,9 @@ import android.os.SystemClock
 import android.text.format.DateFormat
 import android.view.View
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
@@ -52,6 +54,7 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityUpdateMirrorsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.mirrorScroll.useRoundScroll(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(binding.mirrorRoot, topChrome = binding.mirrorToolbar)
         target = readTarget()
@@ -95,39 +98,28 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
 
     private fun showModePicker() {
         val modes = listOf(UpdateMirrorPolicy.Mode.AUTO, UpdateMirrorPolicy.Mode.OFFICIAL)
-        val dialog = WatchAlertDialogs.builder(this)
-            .setTitle(R.string.update_mirror_mode)
-            .setSingleChoiceItems(
-                arrayOf(getText(R.string.update_mirror_auto), getText(R.string.update_mirror_official_only)),
-                modes.indexOfFirst { it == preference?.mode },
-            ) { chooser, index ->
-                chooser.dismiss()
-                choose(modes[index], UpdateMirrorPolicy.DEFAULT_MIRROR_BASE)
-            }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        WatchAlertDialogs.show(this, dialog)
+        showWatchChoice(
+            R.string.menu_mirror_method,
+            listOf(getText(R.string.update_mirror_auto), getText(R.string.update_mirror_official_only)),
+            modes.indexOfFirst { it == preference?.mode },
+        ) { index -> choose(modes[index], UpdateMirrorPolicy.DEFAULT_MIRROR_BASE) }
     }
 
     private fun confirmSpeedTest() {
         val connection = UpdateTestNetwork.capture(this)
         if (connection == null) {
-            notify(R.string.update_mirror_test_offline)
+            statusMessage = R.string.update_mirror_test_offline
+            render()
             return
         }
         if (!connection.metered) {
             startSpeedTest(connection)
             return
         }
-        WatchAlertDialogs.show(
-            this,
-            WatchAlertDialogs.builder(this)
-                .setTitle(R.string.update_mirror_test_metered_title)
-                .setMessage(R.string.update_mirror_test_metered_message)
-                .setNegativeButton(R.string.update_cancel, null)
-                .setPositiveButton(R.string.update_mirror_test_continue) { _, _ -> startSpeedTest(connection) }
-                .create(),
-        )
+        confirmWatchAction(
+            R.string.update_mirror_test_metered_title, getText(R.string.update_mirror_test_metered_message),
+            R.string.update_mirror_test_continue,
+        ) { startSpeedTest(connection) }
     }
 
     private fun startSpeedTest(connection: UpdateTestNetwork) {
@@ -241,6 +233,7 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
                 else -> R.string.update_mirror_speed_test
             },
         )
+        binding.mirrorMode.contentDescription = getString(R.string.menu_mirror_method)
         binding.mirrorSortSpeed.isSelected = speedSort
         binding.mirrorSortLatency.isSelected = !speedSort
         binding.mirrorSummary.text = when {
@@ -254,6 +247,7 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
                 val sampleMb = UpdateMirrorSpeedTest.WIFI_SAMPLE_BYTES / 1_000_000
                 getString(R.string.update_mirror_test_wifi_hint, sampleMb, sampleMb * nodes.size)
             }
+            connection == null -> getText(R.string.update_mirror_test_offline)
             else -> getText(R.string.update_mirror_test_pending)
         }
 
@@ -271,7 +265,12 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
             } else {
                 node.key
             }
-            row.mirrorMetrics.text = metricLabel(results[node.base])
+            val result = results[node.base]
+            row.mirrorMetrics.isVisible = result != null || running
+            row.mirrorMetrics.text = metricLabel(result)
+            row.mirrorMetrics.setTextColor(ContextCompat.getColor(
+                this, if (result?.elapsedMs != null) R.color.watch_teal else R.color.watch_label,
+            ))
             val isSelected = node.base == selected
             row.mirrorSelected.visibility = if (isSelected) View.VISIBLE else View.GONE
             row.root.isSelected = isSelected

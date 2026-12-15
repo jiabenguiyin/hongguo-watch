@@ -14,7 +14,7 @@ import org.junit.Test
 
 class DownloadStreamSelectorTest {
     @Test
-    fun acceptsOnceAcrossFiftyEpisodesAndRetriesUsingEachEpisodesLowestHigherQuality() = runBlocking {
+    fun acceptsOnceAndUsesOneLookupPerEpisodeAcrossFiftyDownloads() = runBlocking {
         val expectedQualities = List(50) { index ->
             when (index % 5) {
                 0 -> 480
@@ -37,11 +37,8 @@ class DownloadStreamSelectorTest {
         }
 
         assertEquals(listOf(720), fixture.prompts)
-        assertEquals(expectedQualities.flatMapIndexed { index, quality ->
-            val episodeId = index.toString()
-            if (quality > 480) listOf(episodeId to 480, episodeId to quality)
-            else listOf(episodeId to 480)
-        }, fixture.requests)
+        assertEquals(expectedQualities.indices.map { it.toString() to 480 }, fixture.requests)
+        assertEquals(expectedQualities.filter { it > 480 }, fixture.reselected)
     }
 
     @Test
@@ -62,7 +59,8 @@ class DownloadStreamSelectorTest {
         val nextBatch = fixture.selector(accept = true)
         assertEquals(1080, nextBatch.select("third")?.usedMax)
         assertEquals(listOf(720, 1080), fixture.prompts)
-        assertEquals(listOf("third" to 480, "third" to 1080), fixture.requests.takeLast(2))
+        assertEquals("third" to 480, fixture.requests.last())
+        assertEquals(listOf(1080), fixture.reselected)
     }
 
     @Test
@@ -76,6 +74,7 @@ class DownloadStreamSelectorTest {
             val selector = DownloadStreamSelector(
                 settingsCap = 480,
                 confirmAboveCap = { error("No usable higher quality to confirm") },
+                selectFromLadder = { _, _ -> error("No ladder should be reused") },
                 resolve = { _, cap ->
                     assertEquals(480, cap)
                     throw failure
@@ -92,12 +91,18 @@ class DownloadStreamSelectorTest {
     private class BatchFixture(private val available: Map<String, List<Int>>) {
         val prompts = mutableListOf<Int>()
         val requests = mutableListOf<Pair<String, Int>>()
+        val reselected = mutableListOf<Int>()
 
         fun selector(accept: Boolean) = DownloadStreamSelector(
             settingsCap = 480,
             confirmAboveCap = { quality ->
                 prompts += quality
                 accept
+            },
+            selectFromLadder = { error, cap ->
+                reselected += cap
+                val selected = error.renditions.single { it.quality == cap }
+                StreamInfo(url = selected.url, quality = "${selected.quality}p")
             },
             resolve = { episodeId, cap ->
                 requests += episodeId to cap

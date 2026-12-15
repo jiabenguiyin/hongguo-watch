@@ -4,6 +4,7 @@
   不用 BottomSheet：真机上 Behavior 首测仍会叠底栏；全屏 Dialog + WatchUi.applySafePadding。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/historyFilterRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -13,40 +14,36 @@
     android:paddingTop="@dimen/watch_pad_tight"
     android:paddingBottom="@dimen/watch_pad_tight">
 
-    <!-- 顶栏：对齐设置 settingsToolbar（44dp 关闭钮 + 标题） -->
     <LinearLayout
         android:id="@+id/historyFilterHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="4dp">
+        android:paddingBottom="2dp">
 
         <ImageButton
             android:id="@+id/historyFilterDismiss"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="@drawable/bg_icon_borderless"
             android:contentDescription="@string/history_filter_close"
-            android:padding="10dp"
+            android:padding="7dp"
             android:scaleType="centerInside"
-            android:src="@drawable/ic_close"
-            android:tint="@color/text_primary" />
+            android:src="@drawable/ic_nav_back"
+            app:tint="@color/text_primary" />
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="1"
-            android:gravity="center"
+            android:gravity="center_vertical"
             android:text="@string/history_filter"
             android:textColor="@color/text_primary"
             android:textSize="@dimen/watch_title"
             android:textStyle="bold" />
 
-        <View
-            android:layout_width="44dp"
-            android:layout_height="44dp" />
     </LinearLayout>
 
     <androidx.core.widget.NestedScrollView
@@ -146,7 +143,7 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_history_filter_clear"
+            android:background="@drawable/bg_watch_quiet"
             android:gravity="center"
             android:minHeight="@dimen/watch_control_h"
             android:text="@string/history_filter_clear"
@@ -159,7 +156,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:background="@drawable/bg_history_filter_confirm"
+            android:background="@drawable/bg_watch_primary"
             android:gravity="center"
             android:minHeight="@dimen/watch_control_h"
             android:text="@string/history_filter_confirm"

@@ -12,6 +12,7 @@ class PlaybackSourceException(
     val reason: Reason,
     val upstreamCode: Int? = null,
     val modelIssue: ModelIssue? = null,
+    val drops: RenditionDrops? = null,
 ) : IOException(
     when (reason) {
         Reason.REJECTED -> "上游拒绝播放请求（错误码 $upstreamCode），请稍后手动重试"
@@ -22,7 +23,9 @@ class PlaybackSourceException(
         Reason.TEMPORARY_UNAVAILABLE -> "播放服务暂时不可用（HTTP $upstreamCode），请稍后重试"
         Reason.NO_CONTENT -> "官方接口限流，暂未返回播放信息，请稍后重试"
         Reason.INVALID_RESPONSE -> "播放信息格式异常，请稍后手动重试"
-        Reason.NO_PLAYABLE_SOURCE -> "片源服务暂未提供可播放地址，请换一集或稍后再试"
+        Reason.NO_PLAYABLE_SOURCE -> if (drops?.onlyByteVc2 == true) {
+            "本次返回的 ByteVC2 画质在此设备上不可用，请稍后重试"
+        } else "片源服务暂未提供可播放地址，请换一集或稍后再试"
     },
 ) {
     enum class Reason { REJECTED, HTTP_REJECTED, TEMPORARY_UNAVAILABLE, NO_CONTENT, INVALID_RESPONSE, NO_PLAYABLE_SOURCE }
@@ -93,7 +96,7 @@ internal object PlaybackModels {
     fun parseLadder(
         model: JSONObject,
         requireOfficialMedia: Boolean = false,
-        allowByteVc2: Boolean = false,
+        byteVc2: ByteVc2Policy = ByteVc2Policy.DISABLED,
     ): LadderParseResult {
         val list = model.opt("video_list")
         val entries = when (list) {
@@ -109,7 +112,7 @@ internal object PlaybackModels {
         val accepted = ArrayList<Rendition>(entries.size)
         val diag = ArrayList<LadderEntryDiag>(entries.size)
         entries.forEachIndexed { index, (name, entry) ->
-            val parsed = parseEntry(model, name, entry, index, requireOfficialMedia, allowByteVc2)
+            val parsed = parseEntry(model, name, entry, index, requireOfficialMedia, byteVc2)
             diag += parsed.diag
             parsed.rendition?.let { accepted += it }
         }
@@ -127,13 +130,12 @@ internal object PlaybackModels {
         entry: JSONObject,
         index: Int,
         requireOfficialMedia: Boolean,
-        allowByteVc2: Boolean,
+        byteVc2: ByteVc2Policy,
     ): ParsedEntry {
         val codecType = entry.str("codec_type")
         val gearDesKey = entry.str("gear_des_key")
         val meta = entry.optJSONObject("video_meta")
         val videoMetaCodec = meta?.str("codec_type").orEmpty()
-        val videoMetaSummary = summarizeMeta(meta)
         val width = sequenceOf(
             entry.optInt("vwidth", 0),
             entry.optInt("width", 0),
@@ -181,11 +183,9 @@ internal object PlaybackModels {
             rendition = null,
             diag = LadderEntryDiag(
                 index = index,
-                listKey = name,
                 codecType = codecType,
                 gearDesKey = gearDesKey,
                 videoMetaCodec = videoMetaCodec,
-                videoMetaSummary = videoMetaSummary,
                 width = width,
                 height = height,
                 quality = quality,
@@ -203,8 +203,14 @@ internal object PlaybackModels {
                 .joinToString(" ")
                 .lowercase()
             val isByteVc2 = CodecLabels.isByteVc2(codecBlob)
-            if (isByteVc2 && (!allowByteVc2 || quality !in 1..720)) {
-                return drop("unsupported_bytevc2")
+            if (isByteVc2 &&
+                (quality !in 1..byteVc2.maxQuality ||
+                    (width != null && height != null && !byteVc2.supportsSize(width, height)))
+            ) {
+                return drop(
+                    "unsupported_bytevc2",
+                    hasUrl = entry.str("main_url").isNotBlank() || entry.str("play_url").isNotBlank(),
+                )
             }
             val seed = model.str("key_seed").takeIf { it.isNotEmpty() }?.let(::decode64)
             val encryption = entry.optJSONObject("encrypt_info")
@@ -256,11 +262,9 @@ internal object PlaybackModels {
                 rendition = rendition,
                 diag = LadderEntryDiag(
                     index = index,
-                    listKey = name,
                     codecType = codecType,
                     gearDesKey = gearDesKey,
                     videoMetaCodec = videoMetaCodec,
-                    videoMetaSummary = videoMetaSummary,
                     width = width,
                     height = height,
                     quality = quality,
@@ -275,26 +279,5 @@ internal object PlaybackModels {
         } catch (err: Exception) {
             drop("parse_exception:${err.javaClass.simpleName}")
         }
-    }
-
-    private fun summarizeMeta(meta: JSONObject?): String {
-        if (meta == null) return "-"
-        val keys = listOf(
-            "codec_type",
-            "definition",
-            "quality",
-            "vwidth",
-            "vheight",
-            "bitrate",
-            "fps",
-            "format",
-        )
-        return keys.mapNotNull { key ->
-            val value = when {
-                meta.isNull(key) -> null
-                else -> meta.opt(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
-            }
-            value?.let { "$key=$it" }
-        }.joinToString(",").ifBlank { "-" }
     }
 }

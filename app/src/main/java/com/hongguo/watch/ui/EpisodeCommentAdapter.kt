@@ -6,8 +6,11 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
+import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
 import coil.load
+import coil.size.Precision
 import coil.transform.CircleCropTransformation
 import com.hongguo.watch.R
 import com.hongguo.watch.data.CoverUrls
@@ -19,7 +22,7 @@ import com.hongguo.watch.upstream.RelativeCommentTime
 
 /**
  * 分集/剧评列表（靠拢官方排版）：
- * 头像 | 昵称 / 正文(短码→官方贴图、>5行展开提示) / 贴纸图 / 附图 / 日期 | 赞/踩；
+ * 作者与日期在首行，正文和附图通栏显示，展开、赞与踩在末行。
  * 列表底部可挂分页状态行（加载中 / 失败重试 / 没有更多了）。
  */
 class EpisodeCommentAdapter(
@@ -49,6 +52,10 @@ class EpisodeCommentAdapter(
     private fun hasFooter(): Boolean = items.isNotEmpty() && footerState != FooterState.HIDDEN
 
     fun commentCount(): Int = items.size
+
+    /** 未翻到底时用接口总数稳定指示条；到末页后以实际可读条目为准。 */
+    internal fun estimatedRows(total: Int): Int =
+        if (footerState == FooterState.END) itemCount else maxOf(itemCount, total)
 
     fun setFooterState(state: FooterState) {
         val hadFooter = hasFooter()
@@ -102,10 +109,8 @@ class EpisodeCommentAdapter(
             val seen = items.mapTo(HashSet()) { it.id }
             val fresh = comments.map(::applyOverride).filter { seen.add(it.id) }
             if (fresh.isEmpty()) return
-            val prevLast = items.lastIndex
             val start = items.size
             items += fresh
-            if (prevLast >= 0) notifyItemChanged(prevLast)
             notifyItemRangeInserted(start, fresh.size)
         } else {
             items += comments.map(::applyOverride)
@@ -169,7 +174,7 @@ class EpisodeCommentAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         when (holder) {
-            is Holder -> holder.bind(items[position], isLast = position == items.lastIndex)
+            is Holder -> holder.bind(items[position])
             is FooterHolder -> holder.bind(footerState)
         }
     }
@@ -214,8 +219,28 @@ class EpisodeCommentAdapter(
     inner class Holder(
         private val binding: ItemEpisodeCommentBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(item: EpisodeComment, isLast: Boolean) {
-            binding.commentDivider.visibility = if (isLast) View.GONE else View.VISIBLE
+        init {
+            binding.commentBottom.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitActions() }
+        }
+
+        /** 极窄或放大字号时把赞踩移到下一行，保留“展开”和实际数量的可读性。 */
+        private fun fitActions() = with(binding) {
+            val gap = (commentActions.layoutParams as LinearLayout.LayoutParams).marginStart
+            val labelWidth = commentExpandToggle.paint.measureText(commentExpandToggle.text.toString())
+            val stack = commentExpandToggle.visibility == View.VISIBLE &&
+                commentActions.visibility == View.VISIBLE && commentBottom.width > 0 &&
+                commentActions.width + gap + labelWidth > commentBottom.width
+            val direction = if (stack) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            if (commentBottom.orientation != direction) {
+                commentBottom.orientation = direction
+                commentExpandToggle.updateLayoutParams<LinearLayout.LayoutParams> {
+                    width = if (stack) LinearLayout.LayoutParams.MATCH_PARENT else 0
+                    weight = if (stack) 0f else 1f
+                }
+            }
+        }
+
+        fun bind(item: EpisodeComment) {
             bindAvatar(item.avatarUrl)
             binding.commentAuthor.text = item.author
             val open = item.id in expanded
@@ -228,7 +253,7 @@ class EpisodeCommentAdapter(
                     CommentEmoji.spannable(binding.commentBody, item.content)
                 val toggleExpand = View.OnClickListener {
                     val pos = bindingAdapterPosition
-                    if (pos == RecyclerView.NO_POSITION) return@OnClickListener
+                    if (pos == RecyclerView.NO_POSITION || binding.commentExpandToggle.visibility != View.VISIBLE) return@OnClickListener
                     if (item.id in expanded) expanded.remove(item.id) else expanded.add(item.id)
                     notifyItemChanged(pos)
                 }
@@ -240,7 +265,7 @@ class EpisodeCommentAdapter(
                     binding.commentExpandToggle.text =
                         binding.root.context.getString(R.string.comment_collapse)
                 } else {
-                    binding.commentExpandToggle.visibility = View.GONE
+                    binding.commentExpandToggle.visibility = View.INVISIBLE
                     binding.commentExpandToggle.text =
                         binding.root.context.getString(R.string.comment_expand)
                     binding.commentBody.post {
@@ -252,14 +277,15 @@ class EpisodeCommentAdapter(
                                 layout.getEllipsisCount(lines - 1) > 0
                             )
                         binding.commentExpandToggle.visibility =
-                            if (ellipsized) View.VISIBLE else View.GONE
+                            if (ellipsized) View.VISIBLE else View.INVISIBLE
+                        fitActions()
                     }
                 }
             } else {
                 binding.commentBody.tag = null
                 binding.commentBody.setOnClickListener(null)
                 binding.commentExpandToggle.setOnClickListener(null)
-                binding.commentExpandToggle.visibility = View.GONE
+                binding.commentExpandToggle.visibility = View.INVISIBLE
             }
             bindSticker(item.stickers.firstOrNull())
             bindImages(item.images)
@@ -275,6 +301,11 @@ class EpisodeCommentAdapter(
                     }
                 val active = ContextCompat.getColor(binding.root.context, R.color.accent)
                 val idle = ContextCompat.getColor(binding.root.context, R.color.text_secondary)
+                binding.commentLikeHit.isSelected = item.userDigged
+                binding.commentDislikeHit.isSelected = item.userDisliked
+                binding.commentLikeHit.contentDescription = if (item.userDigged) {
+                    binding.root.context.getString(R.string.menu_unlike)
+                } else binding.root.context.getString(R.string.comment_like)
                 binding.commentLikeIcon.setColorFilter(if (item.userDigged) active else idle)
                 binding.commentDigg.setTextColor(if (item.userDigged) active else idle)
                 binding.commentDislikeIcon.setColorFilter(if (item.userDisliked) active else idle)
@@ -295,19 +326,21 @@ class EpisodeCommentAdapter(
                 binding.commentLikeHit.setOnClickListener(null)
                 binding.commentDislikeHit.setOnClickListener(null)
             }
+            fitActions()
         }
 
         private fun bindAvatar(url: String) {
             val display = CoverUrls.normalize(url).ifBlank { null }
             if (display == null) {
-                binding.commentAvatar.setImageResource(R.drawable.ic_brand_mark)
+                binding.commentAvatar.dispose()
+                binding.commentAvatar.setImageResource(R.drawable.ic_watch_avatar)
                 return
             }
             binding.commentAvatar.load(display) {
                 size(AVATAR_PX, AVATAR_PX)
                 crossfade(false)
-                placeholder(R.drawable.ic_brand_mark)
-                error(R.drawable.ic_brand_mark)
+                placeholder(R.drawable.ic_watch_avatar)
+                error(R.drawable.ic_watch_avatar)
                 transformations(CircleCropTransformation())
             }
         }
@@ -315,6 +348,8 @@ class EpisodeCommentAdapter(
         private fun bindSticker(sticker: EpisodeCommentImage?) {
             val view = binding.commentSticker
             if (sticker == null) {
+                view.tag = null
+                view.dispose()
                 view.visibility = View.GONE
                 view.setOnClickListener(null)
                 return
@@ -332,6 +367,7 @@ class EpisodeCommentAdapter(
         private fun bindImages(images: List<EpisodeCommentImage>) {
             val row = binding.commentImages
             val scroll = binding.commentImagesScroll
+            scroll.scrollTo(0, 0)
             row.removeAllViews()
             if (images.isEmpty()) {
                 scroll.visibility = View.GONE
@@ -348,6 +384,7 @@ class EpisodeCommentAdapter(
                 val lp = LinearLayout.LayoutParams(sizePx, sizePx)
                 if (index > 0) lp.marginStart = gapPx
                 thumb.layoutParams = lp
+                thumb.clipToOutline = true
                 thumb.contentDescription = row.context.getString(R.string.cd_comment_image)
                 loadWithFallback(
                     view = thumb,
@@ -368,24 +405,24 @@ class EpisodeCommentAdapter(
             index: Int = 0,
         ) {
             val url = urls.getOrNull(index)
+            if (index == 0) view.tag = urls
             if (url == null) {
                 view.setImageResource(R.drawable.bg_cover_failed)
                 return
             }
             view.load(url) {
                 size(widthPx, heightPx)
+                // 已缓存的大图可以直接作为缩略图，避免离线时因尺寸不同又请求网络。
+                precision(Precision.INEXACT)
                 crossfade(false)
                 placeholder(R.drawable.bg_cover_placeholder)
                 error(R.drawable.bg_cover_failed)
                 listener(
-                    onError = { _, result ->
-                        android.util.Log.w(
-                            "CommentImage",
-                            "thumb failed [$index/${urls.size}] host=${runCatching { java.net.URI(url).host }.getOrNull()} " +
-                                "path=${runCatching { java.net.URI(url).path }.getOrNull()} err=${result.throwable}",
-                        )
+                    onError = { _, _ ->
                         if (index + 1 < urls.size) {
-                            loadWithFallback(view, urls, widthPx, heightPx, index + 1)
+                            view.post {
+                                if (view.tag === urls) loadWithFallback(view, urls, widthPx, heightPx, index + 1)
+                            }
                         }
                     },
                 )

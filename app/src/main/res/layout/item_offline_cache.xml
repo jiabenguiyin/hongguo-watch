@@ -29,6 +29,15 @@
             android:src="@drawable/ic_check_white"
             android:visibility="gone" />
 
+        <ImageView
+            android:id="@+id/seriesCover"
+            android:layout_width="34dp"
+            android:layout_height="46dp"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -51,21 +60,29 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/text_secondary"
+                android:maxLines="2"
+                android:textColor="@color/watch_label"
                 android:textSize="@dimen/watch_meta" />
+
+            <ProgressBar
+                android:id="@+id/episodeProgress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="3dp"
+                android:layout_marginTop="4dp"
+                android:max="100"
+                android:progressDrawable="@drawable/bg_watch_track"
+                android:visibility="gone" />
         </LinearLayout>
 
-        <TextView
+        <ImageButton
             android:id="@+id/playHint"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
             android:layout_marginStart="4dp"
-            android:background="@drawable/bg_play_circle"
-            android:gravity="center"
-            android:text="@string/resume_hint"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_meta"
-            android:textStyle="bold" />
+            android:background="@drawable/bg_watch_circle"
+            android:contentDescription="@string/cd_play"
+            android:padding="8dp"
+            android:src="@drawable/ic_watch_play" />
     </LinearLayout>
 </com.hongguo.watch.ui.SwipeRevealRow>

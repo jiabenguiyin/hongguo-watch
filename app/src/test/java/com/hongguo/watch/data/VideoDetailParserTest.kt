@@ -4,10 +4,33 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class VideoDetailParserTest {
     private val seriesId = "7702682740923042841"
+
+    @Test
+    fun bothDetailEndpointsDistinguishMissingInvalidAndRejectedCodes() {
+        val cases = listOf(
+            JSONObject() to "missing",
+            JSONObject().put("code", JSONObject.NULL) to "missing",
+            JSONObject().put("code", "unexpected") to "invalid",
+            JSONObject().put("code", false) to "invalid",
+            JSONObject().put("code", 0.1) to "invalid",
+            JSONObject().put("code", 4294967296L) to "invalid",
+            JSONObject().put("code", "-42") to "-42",
+            JSONObject().put("code", 101) to "101",
+        )
+        for ((root, expected) in cases) {
+            for (parse in listOf(VideoDetailParser::parseSingle, VideoDetailParser::parseKeyed)) {
+                val e = assertThrows(IllegalStateException::class.java) { parse(root, seriesId) }
+                assertTrue(e.message.orEmpty().contains("code=$expected"))
+                assertTrue(BookapiDirectoryDetailParser.shouldUseDirectoryFallback(e))
+            }
+        }
+        JSONObject().put("code", "0").requireAppSuccess("test")
+    }
 
     @Test
     fun parsesSingleVideoDetailShape() {

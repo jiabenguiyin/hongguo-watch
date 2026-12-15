@@ -33,6 +33,9 @@ class EpisodeAdapter(
         checkedIds: Set<String> = this.checkedIds,
         cacheStates: Map<String, EpisodeCacheUi> = this.cacheStates,
     ) {
+        if (items == episodes && this.selectedId == selectedId && this.gridMode == gridMode &&
+            this.selectionMode == selectionMode && this.checkedIds == checkedIds && this.cacheStates == cacheStates
+        ) return
         items.clear()
         items.addAll(episodes)
         this.selectedId = selectedId

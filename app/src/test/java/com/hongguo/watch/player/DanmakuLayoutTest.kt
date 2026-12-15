@@ -8,6 +8,32 @@ import org.junit.Test
 
 class DanmakuLayoutTest {
     @Test
+    fun backfillBeforePreloadedWindowPreservesExistingAndPopulatesEarlierLanes() {
+        fun page(start: Long) = List(6) { DanmakuItem("$start-$it", "text-$start-$it", start + 3_000 + it * 200) }
+        for (lanes in 1..4) {
+            val existing = DanmakuLayout.assign(page(60_000), lanes, 7_500, 400, 8, measureText = { 55f })
+            val result = DanmakuLayout.assignIncremental(existing, page(30_000), lanes, 7_500, 400, 8,
+                nowMs = 31_200, measureText = { 55f })
+            assertEquals(existing, result.filter { it.startMs >= 60_000 })
+            assertEquals(if (lanes == 1) 4 else 6, result.count { it.startMs < 60_000 })
+            assertEquals(result.sortedBy { it.startMs }, result)
+        }
+    }
+
+    @Test
+    fun backfillChecksBothNeighborsOnSameLane() {
+        val existing = listOf(
+            ScheduledDanmaku("one", 0, 0, 7500, 1, 100f),
+            ScheduledDanmaku("two", 4_000, 0, 11500, 1, 100f),
+        )
+        val combined = DanmakuLayout.assignIncremental(existing, listOf(
+            DanmakuItem("gap", "gap", 100), DanmakuItem("too-wide", "wide", 2_100)),
+            1, 7500, 400, 8, nowMs=0, measureText = { if (it == "wide") 400f else 100f })
+        assertEquals(listOf("one", "gap", "two"), combined.map { it.text })
+        assertEquals(1_620L, combined[1].startMs)
+    }
+
+    @Test
     fun mergesSameTextWithinFiveSeconds() {
         val items = listOf(
             DanmakuItem("1", "好看", 1000),

@@ -17,6 +17,16 @@
         android:orientation="horizontal"
         android:paddingBottom="2dp">
 
+        <ImageButton
+            android:id="@+id/offlineBack"
+            android:layout_width="32dp"
+            android:layout_height="34dp"
+            android:background="@drawable/bg_icon_borderless"
+            android:contentDescription="@string/watch_offline_back"
+            android:padding="6dp"
+            android:src="@drawable/ic_nav_back"
+            android:visibility="gone" />
+
         <ImageView
             android:id="@+id/brandIcon"
             android:layout_width="18dp"
@@ -37,16 +47,6 @@
             android:textSize="@dimen/watch_title"
             android:textStyle="bold" />
 
-        <ImageView
-            android:id="@+id/mineToolbarSettings"
-            android:layout_width="34dp"
-            android:layout_height="match_parent"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/mine_settings"
-            android:padding="7dp"
-            android:src="@drawable/ic_settings_gear"
-            android:visibility="gone" />
-
         <TextView
             android:id="@+id/compactLibrarySegment"
             android:layout_width="0dp"
@@ -54,7 +54,7 @@
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/bg_library_segment_picker"
-            android:drawableEnd="@drawable/ic_library_expand"
+            app:drawableEndCompat="@drawable/ic_library_expand"
             android:drawablePadding="2dp"
             android:ellipsize="end"
             android:gravity="center_vertical"
@@ -80,7 +80,7 @@
         <ImageView
             android:id="@+id/compactLibraryOptions"
             android:layout_width="32dp"
-            android:layout_height="match_parent"
+            android:layout_height="32dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/history_filter"
             android:padding="8dp"
@@ -106,7 +106,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:background="@drawable/bg_tab_bar"
+        android:background="@drawable/bg_watch_dock"
         android:orientation="horizontal"
         android:padding="2dp"
         android:visibility="gone">
@@ -462,18 +462,6 @@
             android:paddingBottom="2dp" />
     </HorizontalScrollView>
 
-    <TextView
-        android:id="@+id/pageSubtitle"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:layout_marginBottom="2dp"
-        android:alpha="0.72"
-        android:paddingHorizontal="2dp"
-        android:textColor="@color/text_secondary"
-        android:textSize="10sp"
-        android:visibility="gone" />
-
     <!-- 收藏批量编辑条：全选 | 已选 N | 完成 -->
     <LinearLayout
         android:id="@+id/libraryEditBar"
@@ -517,7 +505,21 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/offlineStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/bg_watch_quiet"
+        android:gravity="center"
+        android:minHeight="30dp"
+        android:paddingHorizontal="4dp"
+        android:textColor="@color/watch_teal"
+        android:textSize="@dimen/watch_meta"
+        android:visibility="gone" />
+
     <FrameLayout
+        android:id="@+id/contentViewport"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="4dp"
@@ -537,10 +539,10 @@
                 android:paddingBottom="6dp" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
-        <!-- 底部柔和渐变羽化，避免列表滚到悬浮底栏上方时生硬截断；置于 deleteBar 与 mineContent 下方 -->
+        <!-- 底部柔和渐变羽化，避免列表滚到悬浮底栏上方时生硬截断；置于 mineContent 下方 -->
         <View
             android:layout_width="match_parent"
-            android:layout_height="18dp"
+            android:layout_height="9dp"
             android:layout_gravity="bottom"
             android:background="@drawable/bg_bottom_fade"
             android:clickable="false"
@@ -554,12 +556,66 @@
             android:layout_gravity="center"
             android:gravity="center"
             android:lineSpacingExtra="3dp"
+            android:drawablePadding="7dp"
             android:paddingHorizontal="20dp"
-            android:paddingVertical="16dp"
+            android:paddingVertical="4dp"
             android:text="@string/empty_search"
             android:textColor="@color/text_secondary"
             android:textSize="@dimen/watch_body"
             android:visibility="gone" />
+
+        <ScrollView
+            android:id="@+id/networkPanel"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fillViewport="true"
+            android:overScrollMode="ifContentScrolls"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp">
+
+                <ImageView
+                    android:id="@+id/networkIcon"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:background="@drawable/bg_watch_circle"
+                    android:importantForAccessibility="no"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_watch_offline" />
+
+                <TextView
+                    android:id="@+id/networkMessage"
+                    style="@style/WatchTextSingle"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/networkRetry"
+                        style="@style/WatchEmptyAction"
+                        android:layout_marginEnd="5dp"
+                        android:text="@string/watch_try_again" />
+                    <TextView
+                        android:id="@+id/networkOffline"
+                        style="@style/WatchEmptyAction"
+                        android:background="@drawable/bg_watch_primary"
+                        android:text="@string/watch_open_offline"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
 
         <ProgressBar
             android:id="@+id/loading"
@@ -570,55 +626,36 @@
             android:indeterminateTint="@color/accent"
             android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/libraryDeleteBar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:background="@color/bg_elevated"
-            android:gravity="center"
-            android:paddingVertical="10dp"
-            android:text="@string/library_delete"
-            android:textColor="@color/accent"
-            android:textSize="@dimen/watch_body"
-            android:textStyle="bold"
-            android:visibility="gone" />
-
         <ScrollView
             android:id="@+id/mineContent"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:fillViewport="true"
-            android:overScrollMode="never"
+            android:overScrollMode="ifContentScrolls"
             android:scrollbars="none"
             android:visibility="gone">
 
             <LinearLayout
+                android:id="@+id/mineBody"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:paddingBottom="4dp">
 
                 <LinearLayout
                     android:id="@+id/mineAccountCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_setting_block"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:foreground="?attr/selectableItemBackground"
-                    android:gravity="center_vertical"
-                    android:minHeight="52dp"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="12dp"
-                    android:paddingVertical="10dp">
+                    style="@style/WatchProfileAction"
+                    android:background="@drawable/bg_watch_profile"
+                    android:minHeight="68dp">
 
                     <ImageView
                         android:id="@+id/mineAccountAvatar"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:contentDescription="@null"
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/ic_brand_mark" />
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_watch_avatar"
+                        android:importantForAccessibility="no"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_watch_avatar" />
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -629,130 +666,128 @@
 
                         <TextView
                             android:id="@+id/mineAccountName"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:maxLines="1"
+                            style="@style/WatchTextSingle"
                             android:text="@string/mine_account_sign_in"
-                            android:textColor="@color/text_primary"
-                            android:textSize="@dimen/watch_body"
+                            android:textSize="15sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/mineAccountHint"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="@string/mine_account_cloud_hint"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="@dimen/watch_meta" />
+                            style="@style/WatchTextSingle.Sub"
+                            android:textColor="#E6BCC6"
+                            android:text="@string/mine_account_cloud_hint" />
                     </LinearLayout>
 
+                    <ImageView style="@style/WatchChevron" android:contentDescription="@null" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/mineShortcuts"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:layout_marginBottom="6dp"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
                     <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:importantForAccessibility="no"
-                        android:text="@string/setting_chevron"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="16sp" />
+                        android:id="@+id/mineQuickFavorites"
+                        style="@style/WatchQuickLink"
+                        app:drawableTopCompat="@drawable/ic_watch_heart"
+                        app:drawableTint="@color/watch_rose"
+                        android:text="@string/segment_favorites" />
+
+                    <TextView
+                        android:id="@+id/mineQuickHistory"
+                        style="@style/WatchQuickLink"
+                        app:drawableTopCompat="@drawable/ic_watch_history"
+                        app:drawableTint="@color/watch_blue"
+                        android:text="@string/segment_history" />
+
+                    <TextView
+                        android:id="@+id/mineQuickOffline"
+                        style="@style/WatchQuickLink"
+                        app:drawableTopCompat="@drawable/ic_watch_download"
+                        app:drawableTint="@color/watch_teal"
+                        android:text="@string/segment_offline" />
+
+                    <TextView
+                        android:id="@+id/mineQuickSettings"
+                        style="@style/WatchQuickLink"
+                        app:drawableTopCompat="@drawable/ic_settings_gear"
+                        app:drawableTint="@color/watch_violet"
+                        android:text="@string/mine_settings" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/mineResumeCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_setting_block"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:foreground="?attr/selectableItemBackground"
-                    android:gravity="center_vertical"
-                    android:minHeight="60dp"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="6dp"
+                    style="@style/WatchProfileAction"
+                    android:layout_marginBottom="6dp"
                     android:visibility="gone">
 
                     <ImageView
                         android:id="@+id/mineResumeCover"
-                        android:layout_width="30dp"
-                        android:layout_height="40dp"
-                        android:contentDescription="@null"
+                        android:layout_width="37dp"
+                        android:layout_height="50dp"
                         android:importantForAccessibility="no"
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/bg_cover_placeholder" />
+                        android:scaleType="centerCrop" />
 
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
+                        android:layout_marginStart="8dp"
+                        android:layout_marginEnd="8dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
 
                         <TextView
                             android:id="@+id/mineResumeLabel"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
+                            style="@style/WatchTextSingle"
                             android:text="@string/mine_resume"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="@dimen/watch_meta" />
+                            android:textSize="11sp"
+                            android:textColor="@color/watch_rose" />
 
                         <TextView
                             android:id="@+id/mineResumeTitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:textColor="@color/text_primary"
-                            android:textSize="@dimen/watch_body"
+                            style="@style/WatchTextSingle"
+                            android:layout_marginTop="2dp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/mineResumeEpisode"
+                            style="@style/WatchTextSingle.Sub" />
+
+                        <ProgressBar
+                            android:id="@+id/mineResumeProgress"
+                            style="?android:attr/progressBarStyleHorizontal"
                             android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="@dimen/watch_meta" />
+                            android:layout_height="3dp"
+                            android:layout_marginTop="4dp"
+                            android:progressDrawable="@drawable/bg_watch_track" />
                     </LinearLayout>
 
-                    <TextView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_marginStart="4dp"
-                        android:background="@drawable/bg_top_tab_active"
-                        android:gravity="center"
+                    <ImageView
+                        android:id="@+id/mineResumePlay"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:background="@drawable/bg_watch_primary"
                         android:importantForAccessibility="no"
-                        android:text="@string/mine_resume_play_mark"
-                        android:textColor="@color/text_primary"
-                        android:textSize="@dimen/watch_meta" />
+                        android:padding="6dp"
+                        android:src="@drawable/ic_watch_play" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/mineSettingsButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_setting_block"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:foreground="?attr/selectableItemBackground"
-                    android:gravity="center_vertical"
-                    android:minHeight="52dp"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="12dp"
-                    android:paddingVertical="10dp">
+                    style="@style/WatchProfileAction">
 
                     <ImageView
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_marginHorizontal="2dp"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_settings_gear" />
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:background="@drawable/bg_watch_violet_circle"
+                        android:importantForAccessibility="no"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_settings_gear"
+                        app:tint="@color/watch_violet" />
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -762,92 +797,62 @@
                         android:orientation="vertical">
 
                         <TextView
-                            android:id="@+id/mineSettingsSummary"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
+                            style="@style/WatchTextSingle"
                             android:text="@string/mine_settings"
-                            android:textColor="@color/text_primary"
-                            android:textSize="@dimen/watch_body"
                             android:textStyle="bold" />
 
                         <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="@string/mine_settings_summary"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="@dimen/watch_meta" />
+                            style="@style/WatchTextSingle.Sub"
+                            android:text="@string/mine_settings_summary" />
                     </LinearLayout>
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:importantForAccessibility="no"
-                        android:text="@string/setting_chevron"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="16sp" />
+                    <ImageView style="@style/WatchChevron" android:contentDescription="@null" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
     </FrameLayout>
 
-    <LinearLayout
-        android:id="@+id/tabBar"
+    <FrameLayout
+        android:id="@+id/bottomChrome"
         android:layout_width="match_parent"
         android:layout_height="@dimen/watch_tab_h"
-        android:layout_marginTop="2dp"
-        android:background="@drawable/bg_tab_bar"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:padding="2dp">
+        android:layout_marginTop="3dp">
+
+        <LinearLayout
+            android:id="@+id/tabBar"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_watch_dock"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:padding="3dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/tabHome"
+                style="@style/WatchDockItem"
+                android:text="@string/tab_home" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/tabLibrary"
+                style="@style/WatchDockItem"
+                android:text="@string/tab_library" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/tabSettings"
+                style="@style/WatchDockItem"
+                android:text="@string/tab_mine" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/tabHome"
-            android:layout_width="0dp"
+            android:id="@+id/libraryDeleteBar"
+            android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_marginEnd="2dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_top_tab_active"
-            android:clickable="true"
-            android:focusable="true"
+            android:background="@drawable/bg_watch_dock"
+            android:foreground="?attr/selectableItemBackground"
             android:gravity="center"
-            android:paddingHorizontal="0dp"
-            android:text="@string/tab_home"
-            android:textColor="@color/text_primary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tabLibrary"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginHorizontal="2dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_top_tab_idle"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:paddingHorizontal="0dp"
-            android:text="@string/tab_library"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/tabSettings"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginStart="2dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_top_tab_idle"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:paddingHorizontal="0dp"
-            android:text="@string/tab_mine"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-    </LinearLayout>
+            android:text="@string/library_delete"
+            android:textColor="@color/watch_rose"
+            android:textSize="@dimen/watch_body"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </FrameLayout>
 </LinearLayout>

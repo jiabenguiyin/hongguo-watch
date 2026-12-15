@@ -1,0 +1,52 @@
+<resources>
+    <color name="watch_surface">#18181C</color>
+    <color name="watch_label">#B2B2BE</color>
+    <color name="watch_line">#28282F</color>
+    <color name="watch_rose">#FF637B</color>
+    <color name="watch_blue">#76B3FD</color>
+    <color name="watch_teal">#4DD6BC</color>
+    <color name="watch_violet">#B49DFF</color>
+    <color name="watch_gold">#FFC565</color>
+    <color name="watch_rose_background">#382129</color>
+    <color name="watch_blue_background">#1B2B41</color>
+    <color name="watch_teal_background">#152F2E</color>
+    <color name="watch_violet_background">#2C243D</color>
+    <color name="watch_gold_background">#352B20</color>
+
+    <string name="watch_open_offline">查看离线</string>
+    <string name="watch_unavailable">暂时无法加载</string>
+    <string name="watch_no_network">网络未连接</string>
+    <string name="watch_try_again">重试</string>
+    <string name="watch_resume_time">第 %1$d 集 · %2$s</string>
+    <string name="watch_mine_signin">登录红果</string>
+    <string name="watch_offline_title">离线管理</string>
+    <string name="watch_offline_resume">续播第 %1$d 集</string>
+    <string name="watch_downloading">正在下载 %1$d 集 · 管理</string>
+    <string name="watch_offline_back">返回离线列表</string>
+    <string name="watch_mine_resume_desc">继续观看 %1$s，%2$s</string>
+    <string name="watch_play_episode">播放第 %1$d 集</string>
+    <string name="watch_retry_details">详情加载失败，点此重试</string>
+    <string name="watch_incomplete">部分分集未加载，点此重试</string>
+    <string name="watch_available_episodes">可选 %1$d/%2$d 集</string>
+    <string name="watch_settings_jump">设置分组</string>
+    <string name="watch_wifi_short">仅 Wi-Fi</string>
+    <string name="watch_screen_off_short">关屏后继续播放声音，会增加耗电。</string>
+    <string name="watch_range_selected">已选中</string>
+    <string name="watch_clear_range">取消勾选当前分段</string>
+    <string-array name="watch_short_sections">
+        <item>显示</item>
+        <item>播放</item>
+        <item>网络</item>
+        <item>存储</item>
+        <item>兼容</item>
+        <item>更新</item>
+    </string-array>
+    <string name="watch_scale_mode">界面大小</string>
+    <string name="watch_scale_system">系统</string>
+    <string name="watch_scale_manual">自定义</string>
+    <string name="watch_scale_follow">跟随系统</string>
+    <string name="watch_scale_dpi">系统 %1$d · 应用 %2$d dpi</string>
+    <string name="watch_scale_auto_note">自动适配，仅本应用生效</string>
+    <string name="watch_scale_system_note">跟随系统 DPI</string>
+    <string name="watch_scale_manual_note">100% 为系统大小</string>
+</resources>

@@ -15,16 +15,16 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="4dp">
+        android:paddingBottom="0dp">
 
         <ImageButton
             android:id="@+id/backButton"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="@drawable/bg_icon_borderless"
             android:contentDescription="@string/settings_back"
             android:focusable="true"
-            android:padding="10dp"
+            android:padding="7dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_nav_back" />
 
@@ -34,10 +34,22 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="1"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:text="@string/tab_settings"
             android:textColor="@color/text_primary"
             android:textSize="@dimen/watch_title"
             android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/sectionPicker"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_icon_borderless"
+            android:contentDescription="@string/watch_settings_jump"
+            android:padding="8dp"
+            android:src="@drawable/ic_watch_grid"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/toolbarClock"
@@ -65,70 +77,58 @@
             android:orientation="vertical"
             android:paddingBottom="@dimen/watch_pad">
 
-            <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup">
+            <TextView
+                android:id="@+id/sectionLibrary"
+                style="@style/Widget.HongguoWatch.SettingsHeading"
+                android:text="@string/settings_section_library" />
+
+            <LinearLayout style="@style/WatchSettingsPanel">
 
                 <LinearLayout
                     android:id="@+id/displaySettingsButton"
                     style="@style/Widget.HongguoWatch.SettingsAction">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
+                        style="@style/WatchSettingsIcon.violet"
+                        android:contentDescription="@null"
                         android:src="@drawable/ic_settings_round" />
 
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:text="@string/display_settings_title" />
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                    <TextView
-                        android:id="@+id/displaySettingsStatus"
-                        style="@style/Widget.HongguoWatch.SettingsValue" />
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/display_settings_title" />
+
+                        <TextView
+                            android:id="@+id/displaySettingsStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
 
                     <TextView
                         style="@style/Widget.HongguoWatch.SettingsArrow" />
                 </LinearLayout>
-            </LinearLayout>
-
-            <TextView
-                style="@style/Widget.HongguoWatch.SettingsHeading"
-                android:text="@string/settings_section_library" />
-
-            <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup">
 
                 <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
+                        style="@style/WatchSettingsIcon.violet"
+                        android:contentDescription="@null"
                         android:src="@drawable/ic_settings_list" />
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/libraryLayoutListSwitch"
-                        style="@style/Widget.HongguoWatch.SettingsSwitch"
+                        style="@style/WatchSettingsSwitch"
                         android:enabled="false"
                         android:text="@string/library_layout_list" />
                 </LinearLayout>
             </LinearLayout>
 
             <TextView
+                android:id="@+id/sectionPlayback"
                 style="@style/Widget.HongguoWatch.SettingsHeading"
                 android:text="@string/settings_section_playback" />
 
-            <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup">
-
-                <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
-
-                    <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
-                        android:src="@drawable/ic_settings_wifi" />
-
-                    <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/wifiOnlySwitch"
-                        style="@style/Widget.HongguoWatch.SettingsSwitch"
-                        android:enabled="false"
-                        android:text="@string/wifi_only" />
-                </LinearLayout>
+            <LinearLayout style="@style/WatchSettingsPanel">
 
                 <LinearLayout
                     android:id="@+id/qualityButton"
@@ -136,16 +136,20 @@
                     android:enabled="false">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
+                        style="@style/WatchSettingsIcon.rose"
+                        android:contentDescription="@null"
                         android:src="@drawable/ic_settings_quality" />
 
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:text="@string/max_quality" />
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                    <TextView
-                        android:id="@+id/qualityStatus"
-                        style="@style/Widget.HongguoWatch.SettingsValue" />
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/max_quality" />
+
+                        <TextView
+                            android:id="@+id/qualityStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
 
                     <TextView
                         style="@style/Widget.HongguoWatch.SettingsArrow" />
@@ -157,19 +161,46 @@
                     android:enabled="false">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
+                        style="@style/WatchSettingsIcon.rose"
+                        android:contentDescription="@null"
                         android:src="@drawable/ic_settings_route" />
 
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:text="@string/playback_route_label" />
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                    <TextView
-                        android:id="@+id/playbackRouteStatus"
-                        style="@style/Widget.HongguoWatch.SettingsValue" />
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/playback_route_label" />
+
+                        <TextView
+                            android:id="@+id/playbackRouteStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
 
                     <TextView
                         style="@style/Widget.HongguoWatch.SettingsArrow" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/danmakuSettingsButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.rose"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_comment" />
+
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/settings_danmaku_title" />
+
+                        <TextView
+                            android:id="@+id/danmakuSettingsStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
+
+                    <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -180,17 +211,19 @@
                     <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
 
                         <ImageView
-                            style="@style/Widget.HongguoWatch.SettingsIcon"
+                            style="@style/WatchSettingsIcon.rose"
+                            android:contentDescription="@null"
                             android:src="@drawable/ic_settings_screen_off" />
 
                         <androidx.appcompat.widget.SwitchCompat
                             android:id="@+id/screenOffContinueSwitch"
-                            style="@style/Widget.HongguoWatch.SettingsSwitch"
+                            style="@style/WatchSettingsSwitch"
                             android:enabled="false"
                             android:text="@string/screen_off_continue" />
                     </LinearLayout>
 
                     <TextView
+                        android:id="@+id/screenOffHint"
                         style="@style/Widget.HongguoWatch.SettingsHint"
                         android:text="@string/settings_screen_off_hint" />
                 </LinearLayout>
@@ -201,34 +234,60 @@
                     android:visibility="gone">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
+                        style="@style/WatchSettingsIcon.rose"
+                        android:contentDescription="@null"
                         android:src="@drawable/ic_next" />
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/episodeWheelSwitch"
-                        style="@style/Widget.HongguoWatch.SettingsSwitch"
+                        style="@style/WatchSettingsSwitch"
                         android:text="@string/settings_episode_wheel" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/timeLockButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.rose"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_lock" />
+
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/time_lock_title" />
+
+                        <TextView
+                            android:id="@+id/timeLockStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
+
+                    <TextView
+                        style="@style/Widget.HongguoWatch.SettingsArrow" />
                 </LinearLayout>
             </LinearLayout>
 
             <TextView
+                android:id="@+id/sectionNetwork"
                 style="@style/Widget.HongguoWatch.SettingsHeading"
-                android:text="@string/settings_section_experimental" />
+                android:text="@string/settings_section_network" />
 
-            <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup">
+            <LinearLayout style="@style/WatchSettingsPanel">
 
                 <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
-                        android:src="@drawable/ic_settings_lab" />
+                        style="@style/WatchSettingsIcon.blue"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_settings_wifi" />
 
                     <androidx.appcompat.widget.SwitchCompat
-                        android:id="@+id/metasecExperimentalSwitch"
-                        style="@style/Widget.HongguoWatch.SettingsSwitch"
+                        android:id="@+id/wifiOnlySwitch"
+                        style="@style/WatchSettingsSwitch"
                         android:enabled="false"
-                        android:text="@string/settings_metasec_experimental" />
+                        android:text="@string/wifi_only" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -237,68 +296,20 @@
                     android:enabled="false">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
+                        style="@style/WatchSettingsIcon.blue"
+                        android:contentDescription="@null"
                         android:src="@drawable/ic_settings_proxy" />
 
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:text="@string/settings_playback_proxy" />
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                    <TextView
-                        android:id="@+id/playbackProxyStatus"
-                        style="@style/Widget.HongguoWatch.SettingsValue" />
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/settings_playback_proxy" />
 
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsArrow" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup"
-                android:layout_marginTop="8dp">
-
-                <LinearLayout
-                    android:id="@+id/danmakuSettingsButton"
-                    style="@style/Widget.HongguoWatch.SettingsAction">
-
-                    <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
-                        android:src="@drawable/ic_comment" />
-
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:text="@string/settings_danmaku_title" />
-
-                    <TextView
-                        android:id="@+id/danmakuSettingsStatus"
-                        style="@style/Widget.HongguoWatch.SettingsValue" />
-
-                    <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <TextView
-                style="@style/Widget.HongguoWatch.SettingsHeading"
-                android:text="@string/settings_section_time" />
-
-            <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup">
-
-                <LinearLayout
-                    android:id="@+id/timeLockButton"
-                    style="@style/Widget.HongguoWatch.SettingsAction">
-
-                    <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
-                        android:src="@drawable/ic_lock" />
-
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:text="@string/time_lock_title" />
-
-                    <TextView
-                        android:id="@+id/timeLockStatus"
-                        style="@style/Widget.HongguoWatch.SettingsValue" />
+                        <TextView
+                            android:id="@+id/playbackProxyStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
 
                     <TextView
                         style="@style/Widget.HongguoWatch.SettingsArrow" />
@@ -306,61 +317,11 @@
             </LinearLayout>
 
             <TextView
-                style="@style/Widget.HongguoWatch.SettingsHeading"
-                android:text="@string/settings_section_compatibility" />
-
-            <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup">
-
-                <LinearLayout
-                    android:id="@+id/kernelButton"
-                    style="@style/Widget.HongguoWatch.SettingsAction"
-                    android:enabled="false">
-
-                    <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
-                        android:src="@drawable/ic_settings_kernel" />
-
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:text="@string/player_kernel_label" />
-
-                    <TextView
-                        android:id="@+id/kernelStatus"
-                        style="@style/Widget.HongguoWatch.SettingsValue" />
-
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsArrow" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/decodeButton"
-                    style="@style/Widget.HongguoWatch.SettingsAction"
-                    android:enabled="false">
-
-                    <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
-                        android:src="@drawable/ic_settings_decode" />
-
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:text="@string/decode_path_label" />
-
-                    <TextView
-                        android:id="@+id/decodeStatus"
-                        style="@style/Widget.HongguoWatch.SettingsValue" />
-
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsArrow" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <TextView
+                android:id="@+id/sectionStorage"
                 style="@style/Widget.HongguoWatch.SettingsHeading"
                 android:text="@string/settings_section_storage" />
 
-            <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup">
+            <LinearLayout style="@style/WatchSettingsPanel">
 
                 <LinearLayout
                     android:id="@+id/manageOfflineButton"
@@ -374,7 +335,8 @@
                         android:orientation="horizontal">
 
                         <ImageView
-                            style="@style/Widget.HongguoWatch.SettingsIcon"
+                            style="@style/WatchSettingsIcon.teal"
+                            android:contentDescription="@null"
                             android:src="@drawable/ic_settings_offline" />
 
                         <TextView
@@ -388,7 +350,7 @@
                         android:id="@+id/videoCacheUsage"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="26dp"
+                        android:layout_marginStart="34dp"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:textColor="@color/text_secondary"
@@ -396,52 +358,109 @@
                 </LinearLayout>
 
                 <TextView
-                    android:id="@+id/clearHistoryButton"
-                    style="@style/Widget.HongguoWatch.SettingsTextAction"
-                    android:text="@string/settings_clear_watch_history" />
-
-                <TextView
                     android:id="@+id/clearCacheButton"
                     style="@style/Widget.HongguoWatch.SettingsTextAction"
                     android:text="@string/settings_clear_temporary_cache" />
+
+                <TextView
+                    android:id="@+id/clearHistoryButton"
+                    style="@style/Widget.HongguoWatch.SettingsTextAction"
+                    android:text="@string/settings_clear_watch_history" />
             </LinearLayout>
 
             <TextView
+                android:id="@+id/sectionCompatibility"
                 style="@style/Widget.HongguoWatch.SettingsHeading"
-                android:text="@string/settings_section_help" />
+                android:text="@string/settings_section_compatibility" />
 
-            <LinearLayout
-                style="@style/Widget.HongguoWatch.SettingsGroup">
+            <LinearLayout style="@style/WatchSettingsPanel">
 
                 <LinearLayout
-                    android:id="@+id/aboutButton"
-                    style="@style/Widget.HongguoWatch.SettingsAction">
+                    android:id="@+id/kernelButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction"
+                    android:enabled="false">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
-                        android:src="@drawable/ic_settings_about" />
+                        style="@style/WatchSettingsIcon.gold"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_settings_kernel" />
 
-                    <TextView
-                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                        android:text="@string/about_title" />
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                    <TextView
-                        android:id="@+id/versionLabel"
-                        style="@style/Widget.HongguoWatch.SettingsValue" />
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/player_kernel_label" />
+
+                        <TextView
+                            android:id="@+id/kernelStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
 
                     <TextView
                         style="@style/Widget.HongguoWatch.SettingsArrow" />
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/decodeButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction"
+                    android:enabled="false">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.gold"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_settings_decode" />
+
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/decode_path_label" />
+
+                        <TextView
+                            android:id="@+id/decodeStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
+
+                    <TextView
+                        style="@style/Widget.HongguoWatch.SettingsArrow" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/metasecExperimentalRow"
+                    style="@style/Widget.HongguoWatch.SettingsRow"
+                    android:visibility="gone">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.gold"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_settings_lab" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/metasecExperimentalSwitch"
+                        style="@style/WatchSettingsSwitch"
+                        android:enabled="false"
+                        android:text="@string/settings_metasec_experimental" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/sectionHelp"
+                style="@style/Widget.HongguoWatch.SettingsHeading"
+                android:text="@string/settings_section_help" />
+
+            <LinearLayout style="@style/WatchSettingsPanel">
+
+                <LinearLayout
                     android:id="@+id/checkUpdateButton"
                     style="@style/Widget.HongguoWatch.SettingsAction">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
+                        style="@style/WatchSettingsIcon.blue"
+                        android:contentDescription="@null"
                         android:src="@drawable/ic_settings_update" />
 
                     <TextView
+                        android:id="@+id/checkUpdateLabel"
                         style="@style/Widget.HongguoWatch.SettingsRowTitle"
                         android:text="@string/check_update" />
 
@@ -459,16 +478,20 @@
                         style="@style/Widget.HongguoWatch.SettingsAction">
 
                         <ImageView
-                            style="@style/Widget.HongguoWatch.SettingsIcon"
+                            style="@style/WatchSettingsIcon.blue"
+                            android:contentDescription="@null"
                             android:src="@drawable/ic_settings_mirror" />
 
-                        <TextView
-                            style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                            android:text="@string/update_mirror_label" />
+                        <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                        <TextView
-                            android:id="@+id/updateMirrorStatus"
-                            style="@style/Widget.HongguoWatch.SettingsValue" />
+                            <TextView
+                                style="@style/WatchSettingsTitle"
+                                android:text="@string/update_mirror_label" />
+
+                            <TextView
+                                android:id="@+id/updateMirrorStatus"
+                                style="@style/WatchSettingsValue" />
+                        </com.hongguo.watch.ui.WatchSettingLabels>
 
                         <TextView
                             style="@style/Widget.HongguoWatch.SettingsArrow" />
@@ -484,14 +507,40 @@
                     style="@style/Widget.HongguoWatch.SettingsAction">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
+                        style="@style/WatchSettingsIcon.blue"
+                        android:contentDescription="@null"
                         android:src="@drawable/ic_settings_diag" />
 
                     <TextView
+                        android:id="@+id/uploadDiagLabel"
                         style="@style/Widget.HongguoWatch.SettingsRowTitle"
                         android:text="@string/upload_diagnostics" />
 
                     <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/aboutButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.blue"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_settings_about" />
+
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/about_title" />
+
+                        <TextView
+                            android:id="@+id/versionLabel"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
+
+                    <TextView
+                        style="@style/Widget.HongguoWatch.SettingsArrow" />
                 </LinearLayout>
 
                 <TextView
@@ -511,17 +560,18 @@
         android:visibility="gone">
 
         <LinearLayout
-            style="@style/Widget.HongguoWatch.SettingsGroup">
+            style="@style/WatchSettingsPanel">
 
             <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
 
                 <ImageView
-                    style="@style/Widget.HongguoWatch.SettingsIcon"
+                    style="@style/WatchSettingsIcon.rose"
+                    android:contentDescription="@null"
                     android:src="@drawable/ic_comment" />
 
                 <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/danmakuEnabledSwitch"
-                    style="@style/Widget.HongguoWatch.SettingsSwitch"
+                    style="@style/WatchSettingsSwitch"
                     android:enabled="false"
                     android:text="@string/danmaku_enabled" />
             </LinearLayout>
@@ -532,16 +582,20 @@
                 android:enabled="false">
 
                 <ImageView
-                    style="@style/Widget.HongguoWatch.SettingsIcon"
+                    style="@style/WatchSettingsIcon.rose"
+                    android:contentDescription="@null"
                     android:src="@drawable/ic_aspect" />
 
-                <TextView
-                    style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                    android:text="@string/danmaku_area" />
+                <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                <TextView
-                    android:id="@+id/danmakuAreaStatus"
-                    style="@style/Widget.HongguoWatch.SettingsValue" />
+                    <TextView
+                        style="@style/WatchSettingsTitle"
+                        android:text="@string/danmaku_area" />
+
+                    <TextView
+                        android:id="@+id/danmakuAreaStatus"
+                        style="@style/WatchSettingsValue" />
+                </com.hongguo.watch.ui.WatchSettingLabels>
 
                 <TextView
                     style="@style/Widget.HongguoWatch.SettingsArrow" />
@@ -553,16 +607,20 @@
                 android:enabled="false">
 
                 <ImageView
-                    style="@style/Widget.HongguoWatch.SettingsIcon"
+                    style="@style/WatchSettingsIcon.rose"
+                    android:contentDescription="@null"
                     android:src="@drawable/ic_settings_opacity" />
 
-                <TextView
-                    style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                    android:text="@string/danmaku_opacity" />
+                <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                <TextView
-                    android:id="@+id/danmakuOpacityStatus"
-                    style="@style/Widget.HongguoWatch.SettingsValue" />
+                    <TextView
+                        style="@style/WatchSettingsTitle"
+                        android:text="@string/danmaku_opacity" />
+
+                    <TextView
+                        android:id="@+id/danmakuOpacityStatus"
+                        style="@style/WatchSettingsValue" />
+                </com.hongguo.watch.ui.WatchSettingLabels>
 
                 <TextView
                     style="@style/Widget.HongguoWatch.SettingsArrow" />
@@ -574,16 +632,20 @@
                 android:enabled="false">
 
                 <ImageView
-                    style="@style/Widget.HongguoWatch.SettingsIcon"
+                    style="@style/WatchSettingsIcon.rose"
+                    android:contentDescription="@null"
                     android:src="@drawable/ic_settings_text_size" />
 
-                <TextView
-                    style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                    android:text="@string/danmaku_text_scale" />
+                <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                <TextView
-                    android:id="@+id/danmakuTextScaleStatus"
-                    style="@style/Widget.HongguoWatch.SettingsValue" />
+                    <TextView
+                        style="@style/WatchSettingsTitle"
+                        android:text="@string/danmaku_text_scale" />
+
+                    <TextView
+                        android:id="@+id/danmakuTextScaleStatus"
+                        style="@style/WatchSettingsValue" />
+                </com.hongguo.watch.ui.WatchSettingLabels>
 
                 <TextView
                     style="@style/Widget.HongguoWatch.SettingsArrow" />
@@ -595,16 +657,20 @@
                 android:enabled="false">
 
                 <ImageView
-                    style="@style/Widget.HongguoWatch.SettingsIcon"
+                    style="@style/WatchSettingsIcon.rose"
+                    android:contentDescription="@null"
                     android:src="@drawable/ic_speed" />
 
-                <TextView
-                    style="@style/Widget.HongguoWatch.SettingsRowTitle"
-                    android:text="@string/danmaku_speed" />
+                <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
 
-                <TextView
-                    android:id="@+id/danmakuSpeedStatus"
-                    style="@style/Widget.HongguoWatch.SettingsValue" />
+                    <TextView
+                        style="@style/WatchSettingsTitle"
+                        android:text="@string/danmaku_speed" />
+
+                    <TextView
+                        android:id="@+id/danmakuSpeedStatus"
+                        style="@style/WatchSettingsValue" />
+                </com.hongguo.watch.ui.WatchSettingLabels>
 
                 <TextView
                     style="@style/Widget.HongguoWatch.SettingsArrow" />
@@ -618,12 +684,13 @@
                 <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
 
                     <ImageView
-                        style="@style/Widget.HongguoWatch.SettingsIcon"
+                        style="@style/WatchSettingsIcon.rose"
+                        android:contentDescription="@null"
                         android:src="@drawable/ic_settings_merge" />
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/danmakuMergeSwitch"
-                        style="@style/Widget.HongguoWatch.SettingsSwitch"
+                        style="@style/WatchSettingsSwitch"
                         android:enabled="false"
                         android:text="@string/danmaku_merge" />
                 </LinearLayout>

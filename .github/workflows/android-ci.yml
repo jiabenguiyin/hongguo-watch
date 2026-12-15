@@ -25,6 +25,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Analytics compatibility and identity tests
+        run: python3 -B -m unittest discover -s server/analytics -p 'test*.py'
+      - name: Startup notice delivery and management tests
+        run: python3 -B -m unittest discover -s server/notices -p 'test*.py'
       - name: Check Android SDK
         shell: bash
         run: |
@@ -52,21 +56,23 @@ jobs:
           test -x "$sdk_root/build-tools/34.0.0/apksigner"
           test -f "$sdk_root/ndk/$ndk_version/source.properties"
           echo "ANDROID_NDK_HOME=$sdk_root/ndk/$ndk_version" >> "$GITHUB_ENV"
-      - name: Build ByteVC2 arm64 decoder
+      - name: Build ByteVC2 decoders for ARM64 and ARM32
         run: bash ./scripts/build-bytevc2-android.sh
-      - name: Unit tests and debug APKs
-        run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Unit tests, lint and preview APK
+        run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Package named APKs
         run: bash ./scripts/package-named-apks.sh debug dist
       - name: Verify universal APK and signature
         shell: bash
         run: |
           cd dist
-          version="$(awk -F'"' '/versionName[[:space:]]*=/ { print $2; exit }' ../app/build.gradle.kts)"
+          version="$(python3 -c 'import json; print(json.load(open("../app/build/outputs/apk/debug/output-metadata.json"))["elements"][0]["versionName"])')"
+          [[ "$version" == *-dev ]]
           tools="$ANDROID_HOME/build-tools/34.0.0"
           expected_signer="33b21e34d819882bc077d90fff825d0a59f7d7c5c2fee42b0fdb8665730d1760"
           apk="hongguo-watch-${version}-universal.apk"
           test -s "$apk"
+          "$tools/aapt" dump badging "$apk" | grep -F "versionName='$version'"
           # 不应再产出单 ABI 发行名
           ! test -e "hongguo-watch-${version}-arm64-v8a.apk"
           ! test -e "hongguo-watch-${version}-armeabi-v7a.apk"
@@ -79,6 +85,9 @@ jobs:
             printf 'Unexpected native ABIs in %s. Expected [%s], got [%s]\n' "$apk" "$expected" "$actual" >&2
             exit 1
           fi
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -tq "$apk" "lib/$abi/libhg_bvc2.so"
+          done
           test -s SHA256SUMS.txt
       - name: Upload test APKs
         uses: actions/upload-artifact@v4

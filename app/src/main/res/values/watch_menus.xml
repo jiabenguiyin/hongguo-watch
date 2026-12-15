@@ -1,0 +1,78 @@
+<resources>
+    <string name="menu_check_failed">暂时无法检查更新</string>
+    <string name="menu_cache_confirm">清除临时缓存？</string>
+    <string name="menu_cache_detail">清除封面等临时文件。已下载的视频和观看历史会保留。</string>
+    <string name="menu_clear">清除</string>
+    <string name="menu_history_detail">清空后无法恢复本机观看记录。</string>
+    <string name="menu_proxy_hint">https://example.com</string>
+    <string name="menu_token_hint">可留空</string>
+    <string name="menu_proxy_clear_title">清除代理设置？</string>
+    <string name="menu_proxy_clear_detail">将同时移除本机保存的地址和令牌。</string>
+    <string name="menu_proxy_clear">清除已保存的代理</string>
+    <string name="menu_proxy_error">请输入完整的 HTTP 或 HTTPS 地址</string>
+    <string name="menu_save_failed">保存失败，请重试</string>
+    <string name="menu_rest_notice">看了一会儿，休息一下吧</string>
+    <string name="menu_bedtime_notice">到睡觉时间了，早点休息吧</string>
+    <string name="menu_rest_minutes">%1$d 分钟</string>
+    <string name="menu_hour">小时</string>
+    <string name="menu_clock_separator" translatable="false">:</string>
+    <string name="menu_minute">分钟</string>
+    <string name="menu_reminders">观看提醒</string>
+    <string name="menu_reminder_description">仅在前台播放时静默提示，不会暂停视频。睡眠提醒每天最多一次。</string>
+    <string name="menu_time_today">今日已用 %1$d 分钟</string>
+    <string name="menu_time_limit">每日上限 %1$s</string>
+    <string name="menu_time_off">时间锁未开启</string>
+    <string name="menu_time_hint">达到每日上限后，输入 4 位密码可继续使用。</string>
+    <string name="menu_pin_short">4 位数字</string>
+    <string name="menu_mirror_method">镜像模式</string>
+    <string name="menu_about_history">历史版本</string>
+    <string name="menu_about_notes">更新说明</string>
+    <string name="menu_release_retry">版本信息加载失败，点按重试</string>
+
+    <style name="WatchPanelField" parent="Widget.AppCompat.EditText">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">34dp</item>
+        <item name="android:background">@drawable/bg_watch_surface</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textColorHint">@color/watch_label</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:paddingStart">9dp</item>
+        <item name="android:paddingEnd">9dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:saveEnabled">false</item>
+    </style>
+    <style name="WatchMenuLabel" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">2dp</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:paddingStart">5dp</item>
+        <item name="android:paddingEnd">5dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/watch_label</item>
+    </style>
+    <style name="WatchMenuError" parent="WatchMenuLabel">
+        <item name="android:layout_marginTop">3dp</item>
+        <item name="android:accessibilityLiveRegion">polite</item>
+        <item name="android:textColor">@color/watch_rose</item>
+        <item name="android:visibility">gone</item>
+    </style>
+    <string name="menu_image_retry">重新加载图片</string>
+    <string name="menu_danmaku_single">单行</string>
+    <string name="menu_episode_comments">本集评论</string>
+    <string name="menu_series_reviews">整剧剧评</string>
+    <string name="menu_fallback_reviews">精选集评</string>
+    <string name="menu_time_header">定时</string>
+    <string name="menu_lock">锁屏</string>
+    <string name="menu_danmaku">弹幕</string>
+    <string name="menu_danmaku_off">弹幕关</string>
+    <string name="menu_picture">画面</string>
+    <string name="menu_previous">上集</string>
+    <string name="menu_sleep_end">本集后</string>
+    <string name="menu_sleep_left">%1$d 分</string>
+    <string name="menu_player_title">播放设置</string>
+    <string name="menu_unlike">取消点赞</string>
+</resources>

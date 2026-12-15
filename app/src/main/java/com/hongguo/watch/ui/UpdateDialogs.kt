@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.view.View
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -32,9 +31,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** The same update, download and install UI for startup and Settings. */
 internal class UpdateDialogs(
     private val activity: WatchDisplayActivity,
-    private val showWatchDialog: (AlertDialog) -> Unit,
 ) : DefaultLifecycleObserver {
-    private var activeDialog: AlertDialog? = null
+    private var activeDialog: WatchPanel? = null
     private var downloadJob: Job? = null
     private var downloadCancellation: AtomicBoolean? = null
 
@@ -49,18 +47,17 @@ internal class UpdateDialogs(
     }
 
     fun showLatest() {
-        show(
-            builder()
-                .setTitle(R.string.update_latest_title)
-                .setMessage(activity.getString(R.string.update_latest, BuildConfig.VERSION_NAME))
-                .setPositiveButton(R.string.update_ok, null)
-                .create(),
-        )
+        val panel = WatchPanel(activity, activity.getText(R.string.update_latest_title))
+        panel.message(activity.getString(R.string.update_latest, BuildConfig.VERSION_NAME))
+        panel.confirm(activity.getText(R.string.update_ok)) {}
+        show(panel)
     }
 
     fun showAvailable(result: UpdateChecker.Result) {
         val views = DialogUpdateAvailableBinding.inflate(activity.layoutInflater)
-        views.updateTitle.text = activity.getString(R.string.update_available_title, result.versionName)
+        val title = activity.getString(R.string.update_available_title, result.versionName)
+        val dialog = WatchPanel(activity, title)
+        dialog.body(views.root)
         views.updateMeta.text = activity.getString(
             R.string.update_available_meta,
             BuildConfig.VERSION_NAME,
@@ -77,16 +74,13 @@ internal class UpdateDialogs(
         }
         views.updateNotes.setLineSpacing(0f, 1.15f)
 
-        val dialog = builder().setView(views.root).create()
         val pageUrl = result.htmlUrl.ifBlank { UpdateChecker.releasesPageUrl() }
+        val later = activity.getText(R.string.update_later)
         if (result.apkUrl.isNullOrBlank()) {
-            views.updatePrimaryButton.setText(R.string.update_open_page)
-            views.updatePrimaryButton.setOnClickListener {
+            dialog.actions(activity.getText(R.string.update_open_page), later) {
                 dialog.dismiss()
                 openUrl(pageUrl)
             }
-            views.updateTertiaryButton.visibility = View.GONE
-            (views.updateSecondaryButton.layoutParams as android.widget.LinearLayout.LayoutParams).marginEnd = 0
         } else {
             val existing = UpdateApkInstaller.resolveLocalFile(activity, result.apkName, result.versionName)
             val downloaded = UpdateApkInstaller.isAcceptableApk(
@@ -94,8 +88,8 @@ internal class UpdateDialogs(
                 expectedSize = result.apkSize,
                 expectedSha256 = result.apkSha256,
             )
-            views.updatePrimaryButton.setText(if (downloaded) R.string.update_install_apk else R.string.update_download_apk)
-            views.updatePrimaryButton.setOnClickListener {
+            val action = if (downloaded) R.string.update_install_apk else R.string.update_download_apk
+            dialog.actions(activity.getText(action), later) {
                 dialog.dismiss()
                 if (downloaded) installApk(existing) else startDownload(result)
             }
@@ -107,16 +101,7 @@ internal class UpdateDialogs(
                 openUrl(pageUrl)
             }
         }
-        views.updateSecondaryButton.setOnClickListener { dialog.dismiss() }
         show(dialog)
-        views.updateNotesScroll.post {
-            val maxHeight = WatchUi.updateNotesMaxHeightPx(activity)
-            if (views.updateNotes.height > maxHeight) {
-                views.updateNotesScroll.layoutParams = views.updateNotesScroll.layoutParams.apply {
-                    height = maxHeight
-                }
-            }
-        }
     }
 
     private fun startDownload(result: UpdateChecker.Result) {
@@ -132,15 +117,16 @@ internal class UpdateDialogs(
 
         val views = DialogUpdateProgressBinding.inflate(activity.layoutInflater)
         views.progressLabel.text = activity.getString(R.string.update_downloading_body, 0)
-        val dialog = builder()
-            .setTitle(R.string.update_downloading_title)
-            .setView(views.root)
-            .setNegativeButton(R.string.update_cancel) { _, _ ->
-                cancel.set(true)
-                downloadJob?.cancel()
-            }
-            .setCancelable(false)
-            .create()
+        val dialog = WatchPanel(activity, activity.getText(R.string.update_downloading_title))
+        dialog.body(views.root)
+        dialog.setOnCancelListener {
+            cancel.set(true)
+            downloadJob?.cancel()
+        }
+        dialog.confirm(activity.getText(R.string.update_cancel)) {
+            cancel.set(true)
+            downloadJob?.cancel()
+        }
         show(dialog)
 
         downloadJob = activity.lifecycleScope.launch {
@@ -217,14 +203,13 @@ internal class UpdateDialogs(
 
     private fun showDownloadDone(file: File) {
         val message = file.name + "\n\n" + activity.getString(R.string.update_signing_note)
-        show(
-            builder()
-                .setTitle(R.string.update_download_done)
-                .setMessage(message)
-                .setNegativeButton(R.string.update_later, null)
-                .setPositiveButton(R.string.update_install_apk) { _, _ -> installApk(file) }
-                .create(),
-        )
+        val dialog = WatchPanel(activity, activity.getText(R.string.update_download_done))
+        dialog.message(message)
+        dialog.actions(activity.getText(R.string.update_install_apk), activity.getText(R.string.update_later)) {
+            dialog.dismiss()
+            installApk(file)
+        }
+        show(dialog)
     }
 
     private fun installApk(file: File) {
@@ -241,11 +226,13 @@ internal class UpdateDialogs(
         }
     }
 
-    private fun builder() = WatchAlertDialogs.builder(activity)
-
-    private fun show(dialog: AlertDialog) {
+    private fun show(dialog: WatchPanel) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        activeDialog?.dismiss()
         activeDialog = dialog
-        showWatchDialog(dialog)
-        WatchAlertDialogs.ensureListContrast(dialog)
+        dialog.setOnDismissListener {
+            if (activeDialog === dialog) activeDialog = null
+        }
+        dialog.show()
     }
 }

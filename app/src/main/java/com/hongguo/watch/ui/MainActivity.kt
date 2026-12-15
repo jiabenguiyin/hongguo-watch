@@ -2,6 +2,7 @@ package com.hongguo.watch.ui
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
@@ -9,8 +10,11 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.addCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -19,6 +23,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
+import com.hongguo.watch.data.AppNotice
 import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.cache.VideoCacheEntry
@@ -31,7 +36,10 @@ import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.redfruit.RedfruitAccountState
 import com.hongguo.watch.databinding.ActivityMainBinding
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -59,11 +67,18 @@ class MainActivity : WatchDisplayActivity() {
     private var categoryChipViews: List<TextView> = emptyList()
     private var visibleChipCategories: List<HomeCategory> = emptyList()
     private var lastDisplaySettings = WatchDisplaySettings()
+    private val roundLayout by lazy { WatchUi.useRoundLayout(this) }
     private val compactRound: Boolean
-        get() = WatchUi.useCompactRoundLayout(this)
+        get() = roundLayout && WatchUi.useCompactRoundLayout(this)
+    private val shortWatch: Boolean
+        get() = roundLayout || WatchUi.heightDp(this) < 330 || WatchUi.availableWidthDp(this) < 230
+    private val useLibraryMenu: Boolean
+        get() = shortWatch || WatchUi.isCompactWatch(this)
     /** 进程内首次 onResume：与 Application 冷启动清盘汇合后再决定是否 toast。 */
     private var startupApkCleanupDone = false
     private var firstResume = true
+    private var startupDialog: CompletableDeferred<Unit>? = null
+    private val windowFocused = MutableStateFlow(false)
 
     /** 首页分类流分页状态（推荐 / 榜单 / 题材）。 */
     private val feedItems = mutableListOf<Series>()
@@ -97,6 +112,7 @@ class MainActivity : WatchDisplayActivity() {
     private var searchChipId: String = SEARCH_CHIP_ALL
     private var hotBatchOffset: Int = 0
     /** 首页+库布局：true=列表模式；false=三列模式（默认）。键 library_layout_classic。 */
+    private var homeLayoutList = false
     private var libraryLayoutList = false
 
     /** 离线三列模式下暂存分组，点海报钻入分集。 */
@@ -117,7 +133,7 @@ class MainActivity : WatchDisplayActivity() {
 
     private val container get() = (application as HongguoWatchApp).container
     private val repo get() = container.repository
-    private val updateDialogs by lazy { UpdateDialogs(this) { showWatchDialog(it) } }
+    private val updateDialogs by lazy { UpdateDialogs(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -126,6 +142,16 @@ class MainActivity : WatchDisplayActivity() {
         // 必须在 setContentView 之后：否则系统栏藏不住，底 Tab 会被挤扁
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
+        if (roundLayout) {
+            binding.mainRoot.clipToPadding = false
+            binding.contentViewport.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                fitRoundViewport(top, bottom)
+            }
+        }
+        binding.tabBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitDockIcons() }
+        binding.mineContent.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) applyCompactMineLayout()
+        }
         applyWatchChrome()
         // 仅进程冷启动盖开屏；配置变更 recreate / 回前台不闪。
         maybeShowColdStartSplash(savedInstanceState)
@@ -136,17 +162,7 @@ class MainActivity : WatchDisplayActivity() {
             },
             onHotWordClick = { openSeries(it) },
             onDiscoveryClick = { openSeries(it) },
-            onHeaderAction = {
-                when {
-                    mode == Mode.HOME -> refreshHotBatch()
-                    mode == Mode.LIBRARY &&
-                        librarySegment == LibrarySegmentPolicy.Segment.OFFLINE &&
-                        !libraryLayoutList -> showOfflinePosterActionsSheet()
-                    mode == Mode.LIBRARY &&
-                        librarySegmentSupportsBatchEdit() &&
-                        !libraryLayoutList -> enterLibraryEditMode()
-                }
-            },
+            onHeaderAction = { if (mode == Mode.HOME) refreshHotBatch() },
             onResumeClick = { resumeHistorySeries(it) },
             onItemLongClick = { series ->
                 when {
@@ -186,15 +202,9 @@ class MainActivity : WatchDisplayActivity() {
         offlineAdapter = OfflineCacheAdapter(
             onOpenSeries = { openOfflineSeries(it) },
             onResumeSeries = { resumeOfflineSeries(it) },
-            onBackToSeries = { closeOfflineSeriesDrillIn() },
-            onEnterEpisodeMultiSelect = { enterLibraryEditMode() },
             onPlay = { playOfflineEntry(it) },
             onDeleteEpisode = { confirmDeleteOfflineEntry(it) },
             onDeleteSeries = { confirmDeleteOfflineSeries(it) },
-            onClearAll = { confirmClearOfflineCache() },
-            onUpdateSeriesDanmaku = { refreshOfflineSeriesDanmaku(it) },
-            onUpdateAllDanmaku = { refreshAllOfflineDanmaku() },
-            onCancelDownloads = { cancelAllOfflineDownloads() },
             onLongPressSeries = { group ->
                 if (mode != Mode.LIBRARY ||
                     librarySegment != LibrarySegmentPolicy.Segment.OFFLINE ||
@@ -228,7 +238,7 @@ class MainActivity : WatchDisplayActivity() {
             onSelectionToggleSeries = { group -> toggleLibrarySelection(group.seriesId) },
             onSelectionToggleEpisode = { entry -> toggleLibrarySelection(entry.episodeId) },
         )
-        binding.seriesList.layoutManager = LinearLayoutManager(this)
+        binding.seriesList.layoutManager = watchListLayout(binding.mainRoot)
         binding.seriesList.adapter = adapter
         binding.seriesList.itemAnimator = null
         libraryRowSwipe = SwipeRevealTouchListener(binding.seriesList)
@@ -277,6 +287,26 @@ class MainActivity : WatchDisplayActivity() {
             if (mode != Mode.LIBRARY) showLibrary()
         }
         binding.tabSettings.setOnClickListener { showMine() }
+        binding.networkRetry.setOnClickListener {
+            if (homeNav == HomeNav.SEARCH) runSearch() else showHome(forceReload = true)
+        }
+        binding.networkOffline.setOnClickListener { openLibraryShortcut(LibrarySegmentPolicy.Segment.OFFLINE) }
+        binding.offlineStatus.setOnClickListener { showOfflineActions() }
+        binding.offlineBack.setOnClickListener {
+            if (libraryEditMode) exitLibraryEditMode(reload = true) else closeOfflineSeriesDrillIn()
+        }
+        onBackPressedDispatcher.addCallback(this) {
+            when {
+                mode == Mode.LIBRARY && libraryEditMode -> exitLibraryEditMode(reload = true)
+                mode == Mode.LIBRARY && offlineAdapter.isDrilledIn() -> closeOfflineSeriesDrillIn()
+                mode == Mode.LIBRARY && (librarySearchOpen || librarySearchQuery.isNotBlank()) ->
+                    closeLibrarySearch(clearQuery = true)
+                else -> {
+                    isEnabled = false
+                    try { onBackPressedDispatcher.onBackPressed() } finally { isEnabled = true }
+                }
+            }
+        }
         binding.segmentFavorites.setOnClickListener {
             showLibrary(segment = LibrarySegmentPolicy.Segment.FAVORITES)
         }
@@ -347,27 +377,17 @@ class MainActivity : WatchDisplayActivity() {
         binding.mineAccountCard.setOnClickListener {
             startActivity(Intent(this, AccountSyncActivity::class.java))
         }
-        binding.mineToolbarSettings.setOnClickListener {
+        binding.mineQuickFavorites.setOnClickListener { openLibraryShortcut(LibrarySegmentPolicy.Segment.FAVORITES) }
+        binding.mineQuickHistory.setOnClickListener { openLibraryShortcut(LibrarySegmentPolicy.Segment.HISTORY) }
+        binding.mineQuickOffline.setOnClickListener { openLibraryShortcut(LibrarySegmentPolicy.Segment.OFFLINE) }
+        val openSettings = View.OnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
-        binding.mineSettingsButton.setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
-        }
+        binding.mineQuickSettings.setOnClickListener(openSettings)
+        binding.mineSettingsButton.setOnClickListener(openSettings)
 
         lifecycleScope.launch {
-            container.settings.libraryLayoutList.collect { stored ->
-                val effective = stored || compactRound
-                if (effective != libraryLayoutList) {
-                    libraryLayoutList = effective
-                    if (!firstResume) {
-                        when (mode) {
-                            Mode.HOME -> applyHomeLayoutChange()
-                            Mode.LIBRARY -> showLibrary(preserveScroll = true)
-                            Mode.MINE -> Unit
-                        }
-                    }
-                }
-            }
+            container.settings.libraryLayoutList.collect { stored -> updateLayoutPreference(stored) }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -397,19 +417,20 @@ class MainActivity : WatchDisplayActivity() {
                 }
             }
         }
+        val app = application as HongguoWatchApp
+        val startupNotices = app.notices
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                // 等开屏、时间锁或其他窗口让出焦点。公告和更新提示只依次显示。
+                windowFocused.first { it }
+                val announcement = startupNotices.takeStartupNotice()
                 if (isFinishing) return@repeatOnLifecycle
-                val noticeShown = showFirstRunNotice {
-                    lifecycleScope.launch {
-                        val release = (application as HongguoWatchApp).appUpdates.takeStartupUpdate()
-                        if (!isFinishing) release?.let(updateDialogs::showAvailable)
-                    }
-                }
-                if (!noticeShown) {
-                    val release = (application as HongguoWatchApp).appUpdates.takeStartupUpdate()
-                    if (!isFinishing) release?.let(updateDialogs::showAvailable)
-                }
+                windowFocused.first { it }
+                showFirstRunNotice(announcement)?.await()
+                windowFocused.first { it }
+                val release = app.appUpdates.takeStartupUpdate() ?: return@repeatOnLifecycle
+                windowFocused.first { it }
+                if (!isFinishing && !isDestroyed) updateDialogs.showAvailable(release)
             }
         }
 
@@ -466,6 +487,7 @@ class MainActivity : WatchDisplayActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        windowFocused.value = hasFocus
         if (hasFocus && WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
     }
 
@@ -533,18 +555,25 @@ class MainActivity : WatchDisplayActivity() {
         super.onPause()
     }
 
-    /** 从设置返回时：同步列表/三列偏好；若当前在首页且偏好变化则立刻重绘。 */
-    private fun refreshHomeLayoutIfNeeded() {
-        lifecycleScope.launch {
-            val listMode = container.settings.libraryLayoutListNow() || compactRound
-            if (listMode == libraryLayoutList) return@launch
-            libraryLayoutList = listMode
-            if (mode == Mode.HOME) {
-                applyHomeLayoutChange()
-            } else if (mode == Mode.LIBRARY) {
-                showLibrary(preserveScroll = true)
-            }
+    /** 圆屏首页使用推荐卡片，库仍可在海报和列表之间切换。各自保存快照布局。 */
+    private fun updateLayoutPreference(preferList: Boolean) {
+        val nextHome = preferList || roundLayout
+        if (nextHome != homeLayoutList) {
+            val repaint = mode == Mode.HOME && !firstResume && adapter.itemCount > 0
+            if (repaint) captureHomeFeedMemory()
+            homeLayoutList = nextHome
+            if (repaint) applyHomeLayoutChange()
         }
+        if (mode == Mode.LIBRARY && !firstResume && preferLibraryList(preferList) != libraryLayoutList) {
+            showLibrary(preserveScroll = true)
+        }
+    }
+
+    private fun preferLibraryList(preferList: Boolean): Boolean =
+        preferList || (compactRound && librarySegment == LibrarySegmentPolicy.Segment.HISTORY)
+
+    private fun refreshHomeLayoutIfNeeded() {
+        lifecycleScope.launch { updateLayoutPreference(container.settings.libraryLayoutListNow()) }
     }
 
     private fun applyHomeLayoutChange() {
@@ -552,7 +581,6 @@ class MainActivity : WatchDisplayActivity() {
             homeNav == HomeNav.SEARCH && lastQuery.isNotBlank() -> runSearch()
             homeNav == HomeNav.SEARCH -> showSearchDiscovery()
             else -> {
-                captureHomeFeedMemory()
                 if (!restoreHomeFeedMemoryIfPresent(forceReload = false)) {
                     showHome(forceReload = true)
                 }
@@ -560,15 +588,59 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
-    /** 设置变化后重算首页边距。 */
+    private fun openLibraryShortcut(segment: LibrarySegmentPolicy.Segment) {
+        offlineAdapter.closeSeries()
+        librarySearchOpen = false
+        librarySearchQuery = ""
+        binding.librarySearchInput.setText("")
+        if (segment == LibrarySegmentPolicy.Segment.HISTORY) historyFilterCriteria = HistoryFilterPolicy.Criteria()
+        showLibrary(segment = segment)
+    }
+
+    private fun fitRoundViewport(top: Int, bottom: Int) = with(binding) {
+        val preferred = WatchUi.preferredInsets(this@MainActivity)
+        val auto = lastDisplaySettings.horizontalPercent == WatchDisplaySettings.AUTO_MARGIN
+        val expand = if (auto && mode != Mode.MINE && mainRoot.paddingLeft == preferred.horizontal &&
+            mainRoot.paddingRight == preferred.horizontal
+        ) {
+            WatchPresentation.middleExpansion(
+                minOf(mainRoot.height, mainRoot.width) / 2,
+                minOf(top, mainRoot.height - bottom),
+                preferred.horizontal,
+                WatchUi.dp(this@MainActivity, 5f),
+            )
+        } else 0
+        val params = contentViewport.layoutParams as android.widget.LinearLayout.LayoutParams
+        if (params.leftMargin != -expand) {
+            params.leftMargin = -expand
+            params.rightMargin = -expand
+            contentViewport.layoutParams = params
+        }
+    }
+
+    private fun fitDockIcons() = with(binding) {
+        val width = minOf(tabHome.width, tabLibrary.width, tabSettings.width)
+        val label = maxOf(
+            tabHome.paint.measureText(tabHome.text.toString()),
+            tabSettings.paint.measureText(tabSettings.text.toString()),
+        )
+        val show = WatchPresentation.showDockIcons(roundLayout, width, label, WatchUi.dp(this@MainActivity, 32f))
+        if ((tabHome.icon != null) == show) return@with
+        tabHome.setIconResource(if (show) R.drawable.ic_watch_home else 0)
+        tabLibrary.setIconResource(if (show) R.drawable.ic_watch_library else 0)
+        tabSettings.setIconResource(if (show) R.drawable.ic_watch_profile else 0)
+    }
+
     private fun applyWatchChrome() {
         lastDisplaySettings = WatchDisplaySettings.load(this)
         val round = WatchUi.useRoundLayout(this)
         val cornerSafe = WatchUi.needsCornerSafeInset(this)
-        WatchUi.applySafePadding(binding.mainRoot, topChrome = binding.brandRow, bottomChrome = binding.tabBar)
-        binding.tabBar.layoutParams = binding.tabBar.layoutParams.apply {
-            height = if (compactRound) WatchUi.dp(this@MainActivity, 34f)
-                else resources.getDimensionPixelSize(R.dimen.watch_tab_h)
+        binding.bottomChrome.layoutParams = binding.bottomChrome.layoutParams.apply {
+            height = when {
+                round -> WatchUi.dp(this@MainActivity, 33f)
+                shortWatch -> WatchUi.dp(this@MainActivity, 36f)
+                else -> resources.getDimensionPixelSize(R.dimen.watch_tab_h)
+            }
         }
         binding.brandRow.layoutParams = binding.brandRow.layoutParams.apply {
             height = if (compactRound) WatchUi.dp(this@MainActivity, 34f)
@@ -578,19 +650,26 @@ class MainActivity : WatchDisplayActivity() {
             width = WatchUi.dp(this@MainActivity, if (compactRound) 32f else 28f)
             height = width
         }
-        binding.homeNavScroll.isFillViewport = compactRound
-        listOf(binding.navRecommend, binding.navRank, binding.navCategory, binding.navSearch).forEach { tab ->
+        binding.homeNavScroll.isFillViewport = true
+        val navTabs = listOf(binding.navRecommend, binding.navRank, binding.navCategory, binding.navSearch)
+        navTabs.forEach { tab ->
             tab.layoutParams = (tab.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
-                width = if (compactRound) 0 else android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                weight = if (compactRound) 1f else 0f
-                marginStart = if (compactRound || tab === binding.navRecommend) 0
-                    else WatchUi.dp(this@MainActivity, 4f)
+                width = 0
+                weight = 1f
+                marginStart = 0
             }
-            tab.minimumHeight = WatchUi.dp(this, if (compactRound) 32f else 36f)
-            val pad = WatchUi.dp(this, if (compactRound) 0f else 12f)
-            tab.setPadding(pad, 0, pad, 0)
+            tab.minHeight = WatchUi.dp(this, if (round) 29f else if (shortWatch) 32f else 36f)
+            tab.minimumHeight = tab.minHeight
+            tab.textSize = if (round) 12f else 13f
+            tab.setPadding(0, 0, 0, 0)
             tab.maxLines = 1
         }
+        val labelWidth = navTabs.maxOf { tab -> kotlin.math.ceil(tab.paint.measureText(tab.text.toString())).toInt() }
+        val navWidth = (labelWidth + WatchUi.dp(this, 7f)) * navTabs.size
+        WatchUi.applySafePadding(
+            binding.mainRoot, topChrome = binding.brandRow, bottomChrome = binding.bottomChrome,
+            roundHomeNavigation = WatchUi.HomeNavigation(binding.homeNavScroll, navWidth),
+        )
         val listBottom = when {
             compactRound -> WatchUi.dp(this, 4f)
             round -> WatchUi.dp(this, 14f)
@@ -670,7 +749,7 @@ class MainActivity : WatchDisplayActivity() {
                         if (adapter.itemCount > 0) {
                             Toast.makeText(this@MainActivity, R.string.error_network, Toast.LENGTH_SHORT).show()
                         } else {
-                            showHomeError(e)
+                            showHomeError()
                         }
                     } finally {
                         if (token == listGeneration) {
@@ -770,7 +849,7 @@ class MainActivity : WatchDisplayActivity() {
                         Toast.makeText(this@MainActivity, R.string.error_network, Toast.LENGTH_SHORT).show()
                     }
                 } else {
-                    showHomeError(e)
+                    showHomeError()
                 }
             } finally {
                 if (token == listGeneration) {
@@ -782,9 +861,10 @@ class MainActivity : WatchDisplayActivity() {
 
     /** 读取与库共用的列表/三列偏好，并套到首页 RecyclerView。 */
     private suspend fun ensureHomeLayoutPreference() {
-        libraryLayoutList = container.settings.libraryLayoutListNow() || compactRound
+        val preferList = container.settings.libraryLayoutListNow()
         if (mode != Mode.HOME) return
-        useSeriesAdapter(posterGrid = LibrarySegmentPolicy.usesPosterGrid(libraryLayoutList))
+        homeLayoutList = preferList || roundLayout
+        useSeriesAdapter(posterGrid = LibrarySegmentPolicy.usesPosterGrid(homeLayoutList))
     }
 
     private suspend fun loadHomeNavigation(token: Int, forceCategories: Boolean = false) {
@@ -860,18 +940,16 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun showHomeError(e: Exception) {
+    private fun showHomeError() {
         adapter.submit(emptyList())
-        binding.emptyView.visibility = View.VISIBLE
-        binding.emptyView.text = e.message ?: getString(R.string.error_network)
-        // 首页在开屏下方加载时，错误留在首页状态文案里。
-        if (hasWindowFocus()) {
-            Toast.makeText(
-                this,
-                binding.emptyView.text,
-                Toast.LENGTH_LONG,
-            ).show()
-        }
+        binding.emptyView.isVisible = false
+        val offline = getSystemService(ConnectivityManager::class.java)?.activeNetwork == null
+        binding.networkMessage.setText(if (offline) R.string.watch_no_network else R.string.watch_unavailable)
+        // 在测量之前决定空态高度，避免隐藏图标后仍占着位置，把两个操作挤出圆屏。
+        if (shortWatch && homeNav == HomeNav.SEARCH) binding.categoryScroll.isVisible = false
+        binding.networkIcon.isVisible = !shortWatch && binding.contentViewport.height >= WatchUi.dp(this, 116f)
+        binding.networkPanel.isVisible = true
+        binding.networkPanel.scrollTo(0, 0)
     }
 
     /** 同一时刻只亮一种加载指示器（中心圈 / 下拉圈 / 无）。 */
@@ -916,13 +994,14 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun applyHomeChrome() {
+        binding.networkPanel.isVisible = false
         val home = mode == Mode.HOME
         binding.mineContent.visibility = View.GONE
         binding.swipeRefresh.visibility = View.VISIBLE
         binding.homeNavScroll.visibility =
             if (HomeNavPolicy.showHomeNavChrome(home)) View.VISIBLE else View.GONE
         restoreBrandChrome()
-        binding.brandRow.visibility = if (compactRound) View.GONE else View.VISIBLE
+        binding.brandRow.visibility = if (roundLayout) View.GONE else View.VISIBLE
         binding.librarySegmentRow.visibility = View.GONE
         binding.favoritesFilterRow.visibility = View.GONE
         binding.searchRow.visibility =
@@ -933,7 +1012,6 @@ class MainActivity : WatchDisplayActivity() {
             } else {
                 View.GONE
             }
-        binding.pageSubtitle.visibility = View.GONE
         if (home && homeNav == HomeNav.SEARCH) {
             renderSearchChips()
         }
@@ -943,10 +1021,10 @@ class MainActivity : WatchDisplayActivity() {
         libraryRowSwipe.closeOpenRow()
         if (mode == Mode.HOME) captureHomeFeedMemory()
         mode = Mode.MINE
+        if (roundLayout) fitRoundViewport(binding.contentViewport.top, binding.contentViewport.bottom)
         restoreBrandChrome()
-        binding.brandRow.visibility = View.VISIBLE
-        binding.toolbarClock.visibility = if (compactRound) View.GONE else View.VISIBLE
-        binding.mineToolbarSettings.visibility = if (compactRound) View.VISIBLE else View.GONE
+        binding.brandRow.isVisible = !roundLayout
+        binding.brandIcon.isVisible = false
         exitLibraryEditMode(reload = false)
         adapter.swipeActionsEnabled = false
         beginListLoad(clearAdapter = false)
@@ -963,20 +1041,24 @@ class MainActivity : WatchDisplayActivity() {
         binding.historyFilterChipScroll.visibility = View.GONE
         binding.libraryEditBar.visibility = View.GONE
         binding.libraryDeleteBar.visibility = View.GONE
-        binding.pageSubtitle.visibility = View.GONE
         binding.swipeRefresh.visibility = View.GONE
         binding.emptyView.visibility = View.GONE
         binding.loading.visibility = View.GONE
+        if (!binding.mineContent.isVisible) binding.mineContent.scrollTo(0, 0)
         binding.mineContent.visibility = View.VISIBLE
         mineLibraryKey = null
-        renderMineAccount(container.redfruitAccount.status.value)
         applyCompactMineLayout()
+        renderMineAccount(container.redfruitAccount.status.value)
     }
 
     private fun renderMineAccount(state: RedfruitAccountState) {
         val name = state.accountName?.takeIf { it.isNotBlank() }
         binding.mineAccountName.text = name ?: getString(
-            if (state.restoring) R.string.mine_account_title else R.string.mine_account_sign_in,
+            when {
+                state.restoring -> R.string.mine_account_title
+                compactRound -> R.string.watch_mine_signin
+                else -> R.string.mine_account_sign_in
+            },
         )
         val accountHint = when {
             name != null && state.writeSyncStatus ==
@@ -995,13 +1077,16 @@ class MainActivity : WatchDisplayActivity() {
                 if (compactRound) R.string.mine_account_compact_sign_in else R.string.mine_account_cloud_hint
         }
         binding.mineAccountHint.setText(accountHint)
+        binding.mineAccountHint.isVisible = !roundLayout || name != null || state.restoring ||
+            resources.configuration.fontScale <= 1.15f
         binding.mineAccountAvatar.bindAccountAvatar(
             if (name != null) state.accountAvatarUrl else null,
+            fallback = R.drawable.ic_watch_avatar,
         )
         val libraryKey = name to state.librarySyncedRevision
         if (state.restoring) {
             binding.mineResumeCard.visibility = View.GONE
-            applyCompactMineLayout()
+            mineLibraryKey = null
             return
         }
         if (mineLibraryKey != libraryKey) {
@@ -1009,45 +1094,61 @@ class MainActivity : WatchDisplayActivity() {
             mineLibraryKey = libraryKey
             loadMineResume()
         }
-        applyCompactMineLayout()
     }
 
-    private fun applyCompactMineLayout() {
-        if (!compactRound) return
-        val compactPadding = WatchUi.dp(this, 2f)
-        binding.mineAccountCard.apply {
-            minimumHeight = WatchUi.dp(this@MainActivity, 32f)
-            setPadding(paddingLeft, compactPadding, paddingRight, compactPadding)
+    private fun applyCompactMineLayout() = with(binding) {
+        fun px(dp: Int) = WatchUi.dp(this@MainActivity, dp.toFloat())
+        // 实际可用高度扣除了表壳圆角、顶部和底栏；有续播时设置也应留在首屏。
+        val compact = shortWatch || mineContent.height in 1 until px(220)
+        val tight = roundLayout || mineContent.height in 1 until px(150)
+        val dense = compact || mineContent.height < px(270)
+        if (roundLayout) {
+            mineBody.gravity = android.view.Gravity.CENTER_VERTICAL
+            mineBody.setPadding(0, px(8), 0, px(5))
         }
-        val avatarSize = WatchUi.dp(this, 22f)
-        binding.mineAccountAvatar.layoutParams = binding.mineAccountAvatar.layoutParams.apply {
-            width = avatarSize
-            height = avatarSize
+        mineSettingsButton.minimumHeight = px(if (dense) 46 else 54)
+        mineSettingsButton.isVisible = !compact
+        mineQuickSettings.isVisible = compact
+        mineAccountCard.minimumHeight = px(if (tight) 39 else if (compact) 50 else if (dense) 56 else 68)
+        mineAccountCard.setPadding(px(8), px(if (tight) 2 else 6), px(7), px(if (tight) 2 else 6))
+        val avatar = px(if (tight) 26 else if (compact) 34 else 42)
+        mineAccountAvatar.updateLayoutParams { width = avatar; height = avatar }
+        mineAccountName.textSize = if (tight) 12f else if (compact) 14f else 15f
+        mineAccountHint.textSize = if (tight) 10f else 11f
+        mineShortcuts.updateLayoutParams<android.widget.LinearLayout.LayoutParams> {
+            topMargin = px(when {
+                roundLayout && mineContent.height >= px(156) -> 6
+                compact -> 2
+                dense -> 3
+                else -> 6
+            })
+            bottomMargin = topMargin
         }
-        binding.mineAccountName.textSize = 12f
-        binding.mineAccountHint.textSize = 10f
-        (binding.mineAccountHint.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { params ->
-            params.topMargin = 0
-            binding.mineAccountHint.layoutParams = params
-        }
-        binding.mineSettingsButton.visibility = View.GONE
-        binding.mineResumeCard.apply {
-            minimumHeight = WatchUi.dp(this@MainActivity, 32f)
-            (layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { params ->
-                params.topMargin = WatchUi.dp(this@MainActivity, 2f)
-                layoutParams = params
+        for (link in listOf(mineQuickFavorites, mineQuickHistory, mineQuickOffline, mineQuickSettings)) {
+            link.minHeight = px(if (tight) 40 else if (dense) 46 else 54)
+            link.minimumHeight = link.minHeight
+            link.textSize = if (compact) 11f else 12f
+            link.compoundDrawablePadding = px(if (compact) 2 else 4)
+            val inset = px(if (tight) 3 else 5)
+            link.setPadding(0, inset, 0, inset)
+            link.compoundDrawablesRelative[1]?.let { icon ->
+                val size = px(if (tight) 17 else 20)
+                icon.setBounds(0, 0, size, size)
+                link.setCompoundDrawablesRelative(null, icon, null, null)
             }
-            val sidePadding = WatchUi.dp(this@MainActivity, 6f)
-            setPadding(sidePadding, compactPadding, sidePadding, compactPadding)
         }
-        binding.mineResumeCover.layoutParams =
-            binding.mineResumeCover.layoutParams.apply {
-                width = WatchUi.dp(this@MainActivity, 20f)
-                height = WatchUi.dp(this@MainActivity, 27f)
-            }
-        binding.mineResumeLabel.visibility = View.GONE
-        binding.mineResumeTitle.textSize = 11f
-        binding.mineResumeEpisode.textSize = 10f
+        val y = px(if (tight) 2 else if (dense) 4 else 7)
+        mineResumeCard.minimumHeight = px(if (tight) 36 else if (compact) 42 else 54)
+        mineResumeCard.setPadding(px(8), y, px(8), y)
+        mineResumeCover.updateLayoutParams {
+            width = px(if (tight) 21 else if (dense) 30 else 37)
+            height = px(if (tight) 28 else if (dense) 40 else 50)
+        }
+        mineResumeLabel.isVisible = !compact
+        mineResumeTitle.textSize = if (tight) 11f else 13f
+        mineResumeEpisode.textSize = if (tight) 10f else 11f
+        val play = px(if (tight) 24 else 30)
+        mineResumePlay.updateLayoutParams { width = play; height = play }
     }
 
     private fun loadMineResume() {
@@ -1059,37 +1160,34 @@ class MainActivity : WatchDisplayActivity() {
                 }
                 if (mode != Mode.MINE) return@launch
                 binding.mineResumeCard.visibility = if (item != null) View.VISIBLE else View.GONE
-                if (item == null) {
-                    applyCompactMineLayout()
-                    return@launch
-                }
+                if (item == null) return@launch
                 val series = historyClassicRow(item, item.episodeCount).series
                 binding.mineResumeCover.loadCoverFast(
                     series.cover,
-                    width = WatchUi.dp(this@MainActivity, 30f),
-                    height = WatchUi.dp(this@MainActivity, 40f),
+                    width = binding.mineResumeCover.layoutParams.width,
+                    height = binding.mineResumeCover.layoutParams.height,
                     radiusDp = 5f,
                 )
                 binding.mineResumeTitle.text = series.title
-                val progress = HistoryFilterPolicy.coverProgressPercent(
-                    item,
-                    item.episodeCount.takeIf { it > 0 },
-                )?.takeIf { it > 0 }
+                val position = repo.resumePositionMs(item)
+                val progress = WatchPresentation.episodeProgress(position, item.durationMs)
+                binding.mineResumeProgress.isVisible = progress != null && position > 0
+                binding.mineResumeProgress.progress = progress ?: 0
                 binding.mineResumeEpisode.text = when {
-                    item.episodeNumber > 0 && progress != null ->
-                        getString(R.string.mine_resume_episode_progress, item.episodeNumber, progress)
-                    item.episodeNumber > 0 ->
-                        getString(R.string.redfruit_cloud_episode, item.episodeNumber)
+                    item.episodeNumber > 0 && position > 0 ->
+                        getString(R.string.watch_resume_time, item.episodeNumber, WatchPresentation.episodeTime(position))
+                    item.episodeNumber > 0 -> getString(R.string.redfruit_cloud_episode, item.episodeNumber)
                     else -> getString(R.string.redfruit_cloud_action_resume)
                 }
+                binding.mineResumeCard.contentDescription = getString(
+                    R.string.watch_mine_resume_desc, series.title, binding.mineResumeEpisode.text,
+                )
                 binding.mineResumeCard.setOnClickListener { resumeHistorySeries(series) }
-                applyCompactMineLayout()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 binding.mineResumeCard.visibility = View.GONE
                 mineLibraryKey = null
-                applyCompactMineLayout()
                 android.util.Log.w("MainActivity", "Failed to load the most recent viewing record", failure)
             }
         }
@@ -1114,6 +1212,7 @@ class MainActivity : WatchDisplayActivity() {
 
     /** 切换列表内容源时调用：作废首页 feed 与进行中的列表协程。 */
     private fun beginListLoad(clearAdapter: Boolean): Int {
+        binding.networkPanel.isVisible = false
         listJob?.cancel()
         resetFeedState()
         val token = ++listGeneration
@@ -1227,7 +1326,7 @@ class MainActivity : WatchDisplayActivity() {
             feedSession = feedSession,
             feedHasMore = feedHasMore,
             feedRankBase = feedRankBase,
-            layoutList = libraryLayoutList,
+            layoutList = homeLayoutList,
             firstVisiblePosition = pos,
             scrollOffsetPx = offset,
         )
@@ -1268,13 +1367,13 @@ class MainActivity : WatchDisplayActivity() {
         feedHasMore = mem.feedHasMore
         feedRankBase = mem.feedRankBase
 
-        useSeriesAdapter(posterGrid = LibrarySegmentPolicy.usesPosterGrid(libraryLayoutList))
-        val rows = if (mem.layoutList == libraryLayoutList) {
+        useSeriesAdapter(posterGrid = LibrarySegmentPolicy.usesPosterGrid(homeLayoutList))
+        val rows = if (mem.layoutList == homeLayoutList) {
             mem.rows
         } else {
             // 布局偏好变了：用条目重建行，并更新快照中的布局标记
             buildHomeRowsForRestore(mem).also { rebuilt ->
-                homeFeedMemory[key] = mem.copy(rows = rebuilt, layoutList = libraryLayoutList)
+                homeFeedMemory[key] = mem.copy(rows = rebuilt, layoutList = homeLayoutList)
             }
         }
         adapter.submit(rows)
@@ -1302,13 +1401,13 @@ class MainActivity : WatchDisplayActivity() {
         val fresh = mem.feedItems
         val rows = mutableListOf<HomeRow>()
         if (cat.isRecommend) {
-            val banners = if (compactRound) emptyList() else HomeNavPolicy.bannerSeriesList(fresh)
+            val banners = if (roundLayout) emptyList() else HomeNavPolicy.bannerSeriesList(fresh)
             if (banners.isNotEmpty()) {
                 rows += HomeRow.Banner(banners, pageIndex = 0)
             }
-            val recommendations = if (compactRound) fresh else HomeNavPolicy.listSeriesAfterBanner(fresh)
+            val recommendations = if (roundLayout) fresh else HomeNavPolicy.listSeriesAfterBanner(fresh)
             if (recommendations.isNotEmpty()) {
-                if (!compactRound) rows += HomeRow.Header(title = getString(R.string.section_for_you))
+                if (!shortWatch) rows += HomeRow.Header(title = getString(R.string.section_for_you))
                 rows += recommendations.map { homeContentRow(it) }
             }
         } else {
@@ -1484,7 +1583,7 @@ class MainActivity : WatchDisplayActivity() {
                 // 推荐 Banner 已占首条：续页跟当前布局（三列海报或列表）
                 fresh.map { homeContentRow(it) }
             }
-            val needsRecommendHeader = cat.isRecommend && startRank <= 1
+            val needsRecommendHeader = !shortWatch && cat.isRecommend && startRank <= 1
             adapter.appendRows(
                 if (needsRecommendHeader) listOf(HomeRow.Header(getString(R.string.section_for_you))) + rows
                 else rows,
@@ -1500,13 +1599,13 @@ class MainActivity : WatchDisplayActivity() {
             feedRankBase = 0
             val rows = mutableListOf<HomeRow>()
             if (cat.isRecommend) {
-                val banners = if (compactRound) emptyList() else HomeNavPolicy.bannerSeriesList(fresh)
+                val banners = if (roundLayout) emptyList() else HomeNavPolicy.bannerSeriesList(fresh)
                 if (banners.isNotEmpty()) {
                     rows += HomeRow.Banner(banners, pageIndex = 0)
                 }
-                val recommendations = if (compactRound) fresh else HomeNavPolicy.listSeriesAfterBanner(fresh)
+                val recommendations = if (roundLayout) fresh else HomeNavPolicy.listSeriesAfterBanner(fresh)
                 if (recommendations.isNotEmpty()) {
-                    if (!compactRound) rows += HomeRow.Header(title = getString(R.string.section_for_you))
+                    if (!shortWatch) rows += HomeRow.Header(title = getString(R.string.section_for_you))
                     rows += recommendations.map { homeContentRow(it) }
                 }
             } else {
@@ -1543,8 +1642,8 @@ class MainActivity : WatchDisplayActivity() {
         series: com.hongguo.watch.data.model.Series,
         rank: Int? = null,
     ): HomeRow {
-        if (libraryLayoutList) {
-            return HomeRow.Item(series, rank = rank)
+        if (homeLayoutList) {
+            return HomeRow.Item(series, rank = rank, roundFeed = roundLayout)
         }
         return HomeRow.Poster(
             series = series,
@@ -1632,19 +1731,7 @@ class MainActivity : WatchDisplayActivity() {
                 loadSelectedCategory(token)
             } catch (e: Exception) {
                 if (token != listGeneration || mode != Mode.HOME) return@launch
-                adapter.submit(
-                    listOf(
-                        HomeRow.Header(
-                            title = category.label,
-                            subtitle = if (category.isRank) getString(R.string.rank_header_hint) else "",
-                        ),
-                    ),
-                )
-                binding.emptyView.visibility = View.VISIBLE
-                binding.emptyView.text = when {
-                    category.isRank -> e.message ?: getString(R.string.empty_rank)
-                    else -> e.message ?: getString(R.string.error_network)
-                }
+                showHomeError()
             } finally {
                 if (token == listGeneration) {
                     applyListLoading(ListLoadingPolicy.Indicator.NONE)
@@ -1766,14 +1853,7 @@ class MainActivity : WatchDisplayActivity() {
                     if (page.items.isEmpty()) getString(R.string.empty_search_result) else ""
             } catch (e: Exception) {
                 if (token != listGeneration || mode != Mode.HOME) return@launch
-                adapter.submit(emptyList())
-                binding.emptyView.visibility = View.VISIBLE
-                binding.emptyView.text = e.message ?: getString(R.string.error_network)
-                Toast.makeText(
-                    this@MainActivity,
-                    e.message ?: getString(R.string.error_network),
-                    Toast.LENGTH_LONG,
-                ).show()
+                showHomeError()
             } finally {
                 if (token == listGeneration) {
                     applyListLoading(ListLoadingPolicy.Indicator.NONE)
@@ -1865,9 +1945,7 @@ class MainActivity : WatchDisplayActivity() {
                 binding.emptyView.text = getString(R.string.empty_search)
             } catch (e: Exception) {
                 if (token != listGeneration || mode != Mode.HOME) return@launch
-                adapter.submit(emptyList())
-                binding.emptyView.visibility = View.VISIBLE
-                binding.emptyView.text = e.message ?: getString(R.string.error_network)
+                showHomeError()
             } finally {
                 if (token == listGeneration) {
                     applyListLoading(ListLoadingPolicy.Indicator.NONE)
@@ -1980,47 +2058,34 @@ class MainActivity : WatchDisplayActivity() {
         binding.searchRow.visibility = View.GONE
         binding.categoryScroll.visibility = View.GONE
         binding.brandRow.visibility = View.VISIBLE
-        binding.librarySegmentRow.visibility = if (compactRound) View.GONE else View.VISIBLE
-        binding.librarySearchToggle.visibility = View.VISIBLE
-        updateCompactLibraryHeader()
+        updateLibraryHeader()
         refreshLibrarySearchRowVisibility()
         highlightLibrarySegment(librarySegment)
         refreshFavoritesFilterRow()
-        binding.brandTitle.text = getString(R.string.tab_library)
         val keepScroll = preserveScroll && !fromSwipe && !switchingSegment
         lifecycleScope.launch {
             val prevLayoutList = libraryLayoutList
             if (mode != Mode.LIBRARY) return@launch
             val preferList = container.settings.libraryLayoutListNow()
             if (mode != Mode.LIBRARY) return@launch
-            libraryLayoutList = preferList ||
-                (compactRound && librarySegment == LibrarySegmentPolicy.Segment.HISTORY)
+            libraryLayoutList = preferLibraryList(preferList)
             val effectiveKeepScroll = keepScroll && prevLayoutList == libraryLayoutList
             adapter.swipeActionsEnabled = libraryLayoutList && !libraryEditMode
             val poster = LibrarySegmentPolicy.usesPosterGrid(librarySegment, libraryLayoutList)
             when (librarySegment) {
                 LibrarySegmentPolicy.Segment.OFFLINE -> {
                     binding.historyFilterChipScroll.visibility = View.GONE
-                    binding.pageSubtitle.visibility =
-                        if (compactRound || libraryEditMode) View.GONE else View.VISIBLE
-                    binding.pageSubtitle.text = getString(R.string.offline_subtitle)
                     loadOfflineCacheList(fromSwipe, preserveScroll = effectiveKeepScroll)
                 }
                 LibrarySegmentPolicy.Segment.HISTORY -> {
-                    binding.pageSubtitle.visibility =
-                        if (!compactRound && libraryLayoutList && !libraryEditMode) View.VISIBLE else View.GONE
-                    binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
                     refreshHistoryFilterChips()
                     binding.historyFilterChipScroll.visibility =
-                        if (compactRound || libraryEditMode) View.GONE else View.VISIBLE
+                        if (useLibraryMenu || libraryEditMode) View.GONE else View.VISIBLE
                     useSeriesAdapter(posterGrid = poster)
                     loadHistoryList(fromSwipe, preserveScroll = effectiveKeepScroll)
                 }
                 LibrarySegmentPolicy.Segment.FAVORITES -> {
                     binding.historyFilterChipScroll.visibility = View.GONE
-                    binding.pageSubtitle.visibility =
-                        if (!compactRound && libraryLayoutList && !libraryEditMode) View.VISIBLE else View.GONE
-                    binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
                     useSeriesAdapter(posterGrid = poster)
                     loadFavoritesList(fromSwipe, preserveScroll = effectiveKeepScroll)
                 }
@@ -2061,25 +2126,28 @@ class MainActivity : WatchDisplayActivity() {
         applyLibraryLayoutManager(posterGrid = false)
     }
 
+    private val posterColumns: Int
+        get() = WatchPresentation.posterColumns(roundLayout, WatchUi.availableWidthDp(this))
+
     private fun applyLibraryLayoutManager(posterGrid: Boolean) {
         val current = binding.seriesList.layoutManager
         if (posterGrid) {
             val existing = current as? GridLayoutManager
-            if (existing != null && existing.spanCount == LIBRARY_POSTER_SPAN) {
+            if (existing != null && existing.spanCount == posterColumns) {
                 existing.spanSizeLookup = libraryPosterSpanLookup
                 return
             }
-            binding.seriesList.layoutManager = GridLayoutManager(this, LIBRARY_POSTER_SPAN).apply {
+            binding.seriesList.layoutManager = GridLayoutManager(this, posterColumns).apply {
                 spanSizeLookup = libraryPosterSpanLookup
             }
         } else if (current !is LinearLayoutManager || current is GridLayoutManager) {
-            binding.seriesList.layoutManager = LinearLayoutManager(this)
+            binding.seriesList.layoutManager = watchListLayout(binding.mainRoot)
         }
     }
 
     private val libraryPosterSpanLookup = object : GridLayoutManager.SpanSizeLookup() {
         override fun getSpanSize(position: Int): Int =
-            adapter.spanSizeFor(position, LIBRARY_POSTER_SPAN)
+            adapter.spanSizeFor(position, (binding.seriesList.layoutManager as? GridLayoutManager)?.spanCount ?: 1)
     }
 
     private fun loadOfflineCacheList(fromSwipe: Boolean, preserveScroll: Boolean = false) {
@@ -2090,7 +2158,7 @@ class MainActivity : WatchDisplayActivity() {
             ListLoadingPolicy.choose(
                 swipeRefreshing = fromSwipe || binding.swipeRefresh.isRefreshing,
                 clearingList = !keepScroll,
-                hasVisibleContent = offlineAdapter.itemCount > 1 || adapter.itemCount > 0,
+                hasVisibleContent = offlineAdapter.itemCount > 0 || adapter.itemCount > 0,
             ),
         )
         val token = beginListLoad(clearAdapter = false)
@@ -2099,7 +2167,6 @@ class MainActivity : WatchDisplayActivity() {
         }
         listJob = lifecycleScope.launch {
             try {
-                val summary = withContext(Dispatchers.IO) { container.videoCache.spaceSummary() }
                 val groups = withContext(Dispatchers.IO) { container.videoCache.listSeriesGroups() }
                     .filter { matchesLibrarySearch(it.seriesTitle) }
                 val historyBySeries = withContext(Dispatchers.IO) {
@@ -2121,6 +2188,11 @@ class MainActivity : WatchDisplayActivity() {
                 }
                 offlineGroupsSnapshot = groups
                 val activeDownloads = container.videoCache.activeDownloadCount()
+                val openId = offlineAdapter.currentDrilledGroup()?.seriesId
+                if (openId != null && groups.none { it.seriesId == openId }) {
+                    offlineAdapter.closeSeries()
+                    exitLibraryEditMode(reload = false)
+                }
                 val drilled = offlineAdapter.isDrilledIn()
                 val usePoster = !libraryLayoutList && !drilled
                 if (usePoster) {
@@ -2137,14 +2209,12 @@ class MainActivity : WatchDisplayActivity() {
                     useSeriesAdapter(posterGrid = true)
                     val posters = groups.map { group ->
                         val target = resumeTargets[group.seriesId]
-                        val meta = if (target?.fromHistory == true) {
-                            getString(
-                                R.string.offline_poster_resume_meta,
-                                target.entry.episodeNumber,
-                                group.sizeLabel,
+                        val meta = when {
+                            target?.fromHistory != true -> group.sizeLabel
+                            roundLayout -> getString(R.string.redfruit_cloud_episode, target.entry.episodeNumber)
+                            else -> getString(
+                                R.string.offline_poster_resume_meta, target.entry.episodeNumber, group.sizeLabel,
                             )
-                        } else {
-                            group.sizeLabel
                         }
                         HomeRow.Poster(
                             series = Series(
@@ -2162,31 +2232,7 @@ class MainActivity : WatchDisplayActivity() {
                         )
                     }
                     libraryPosterSnapshot = posters
-                    val usageText = getString(
-                        R.string.library_cache_hook,
-                        "${summary.usedLabel}/${summary.budgetLabel}",
-                    )
-                    val header = HomeRow.Header(
-                        title = getString(R.string.segment_offline),
-                        subtitle = when {
-                            libraryEditMode ->
-                                getString(R.string.library_selected_count, librarySelectedIds.size)
-                            offlineDanmakuStatusText != null -> offlineDanmakuStatusText.orEmpty()
-                            activeDownloads > 0 ->
-                                getString(R.string.offline_downloading_subtitle, usageText, activeDownloads)
-                            else -> usageText
-                        },
-                        actionLabel = if (libraryEditMode) {
-                            ""
-                        } else {
-                            getString(R.string.library_edit)
-                        },
-                    )
-                    adapter.submit(listOf(header) + posters)
-                    binding.emptyView.visibility =
-                        if (posters.isEmpty() && activeDownloads == 0) View.VISIBLE else View.GONE
-                    binding.emptyView.text = libraryEmptyText(R.string.offline_empty)
-                    refreshLibraryEditChrome()
+                    adapter.submit(posters)
                 } else {
                     val canSelectOffline = (libraryLayoutList && !drilled) || drilled
                     if (libraryEditMode && !canSelectOffline) {
@@ -2207,29 +2253,16 @@ class MainActivity : WatchDisplayActivity() {
                         container.danmakuCache.snapshotMeta()
                     }
                     offlineAdapter.submit(
-                        summary = summary,
                         groups = groups,
                         resumeTargets = resumeTargets,
                         danmakuMeta = danmakuMeta,
-                        danmakuRefreshStatus = offlineDanmakuStatusText,
-                        activeDownloadCount = activeDownloads,
                     )
-                    if (!offlineAdapter.isDrilledIn()) {
-                        binding.pageSubtitle.text = getString(R.string.offline_subtitle)
-                        if (libraryEditMode && drilled) {
-                            exitLibraryEditMode(reload = false)
-                        }
-                    } else {
-                        offlineAdapter.currentDrilledGroup()?.let { openGroup ->
-                            binding.pageSubtitle.text =
-                                getString(R.string.offline_series_subtitle, openGroup.seriesTitle)
-                        }
-                    }
-                    if (keepScroll) restoreListScrollPosition(savedScroll)
-                    // 空态写在列表头内，避免盖住占用进度
-                    binding.emptyView.visibility = View.GONE
-                    refreshLibraryEditChrome()
                 }
+                updateLibraryHeader()
+                if (keepScroll) restoreListScrollPosition(savedScroll)
+                binding.emptyView.isVisible = groups.isEmpty() && activeDownloads == 0
+                binding.emptyView.text = libraryEmptyText(R.string.offline_empty)
+                refreshLibraryEditChrome()
                 ensureOfflineDownloadPollingIfNeeded(activeDownloads)
             } finally {
                 if (token == listGeneration) {
@@ -2242,9 +2275,8 @@ class MainActivity : WatchDisplayActivity() {
     private fun openOfflineSeries(group: VideoCacheSeriesGroup) {
         if (libraryEditMode) exitLibraryEditMode(reload = false)
         offlineAdapter.openSeries(group)
+        updateLibraryHeader()
         useOfflineAdapter()
-        binding.pageSubtitle.visibility = if (compactRound) View.GONE else View.VISIBLE
-        binding.pageSubtitle.text = getString(R.string.offline_series_subtitle, group.seriesTitle)
         binding.seriesList.scrollToPosition(0)
         binding.emptyView.visibility = View.GONE
         loadOfflineCacheList(fromSwipe = false)
@@ -2253,7 +2285,7 @@ class MainActivity : WatchDisplayActivity() {
     private fun closeOfflineSeriesDrillIn() {
         if (libraryEditMode) exitLibraryEditMode(reload = false)
         offlineAdapter.closeSeries()
-        binding.pageSubtitle.text = getString(R.string.offline_subtitle)
+        updateLibraryHeader()
         // 退出钻入后按当前布局模式重载（三列回海报）
         loadOfflineCacheList(fromSwipe = false)
     }
@@ -2338,64 +2370,55 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun confirmDeleteOfflineEntry(entry: VideoCacheEntry) {
         val size = VideoCacheManager.formatBytes(entry.sizeBytes)
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.offline_delete_confirm_title)
-            .setMessage(
-                getString(
-                    R.string.offline_delete_confirm_body,
-                    entry.seriesTitle.ifBlank { entry.seriesId },
-                    entry.episodeNumber,
-                    size,
-                ),
-            )
-            .setPositiveButton(R.string.offline_delete) { _, _ ->
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) {
-                        container.videoCache.remove(entry.seriesId, entry.episodeId)
-                    }
-                    Toast.makeText(this@MainActivity, R.string.offline_deleted, Toast.LENGTH_SHORT)
-                        .show()
-                    if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
-                        loadOfflineCacheList(fromSwipe = false)
-                    }
+        confirmWatchAction(
+            R.string.offline_delete_confirm_title,
+            getString(
+                R.string.offline_delete_confirm_body,
+                entry.seriesTitle.ifBlank { entry.seriesId },
+                entry.episodeNumber,
+                size,
+            ),
+            R.string.offline_delete,
+        ) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    container.videoCache.remove(entry.seriesId, entry.episodeId)
+                }
+                Toast.makeText(this@MainActivity, R.string.offline_deleted, Toast.LENGTH_SHORT)
+                    .show()
+                if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+                    loadOfflineCacheList(fromSwipe = false)
                 }
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun confirmDeleteOfflineSeries(group: VideoCacheSeriesGroup) {
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.offline_delete_series_confirm_title)
-            .setMessage(
-                getString(
-                    R.string.offline_delete_series_confirm_body,
-                    group.seriesTitle,
-                    group.episodeCount,
-                    group.sizeLabel,
-                ),
-            )
-            .setPositiveButton(R.string.offline_delete_series) { _, _ ->
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) {
-                        container.videoCache.removeSeries(group.seriesId)
-                    }
-                    Toast.makeText(
-                        this@MainActivity,
-                        R.string.offline_series_deleted,
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    offlineAdapter.closeSeries()
-                    if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
-                        binding.pageSubtitle.text = getString(R.string.offline_subtitle)
-                        loadOfflineCacheList(fromSwipe = false)
-                    }
+        confirmWatchAction(
+            R.string.offline_delete_series_confirm_title,
+            getString(
+                R.string.offline_delete_series_confirm_body,
+                group.seriesTitle,
+                group.episodeCount,
+                group.sizeLabel,
+            ),
+            R.string.offline_delete_series,
+        ) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    container.videoCache.removeSeries(group.seriesId)
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.offline_series_deleted,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                offlineAdapter.closeSeries()
+                if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+                    loadOfflineCacheList(fromSwipe = false)
                 }
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun refreshOfflineSeriesDanmaku(group: VideoCacheSeriesGroup) {
@@ -2408,32 +2431,31 @@ class MainActivity : WatchDisplayActivity() {
         startOfflineDanmakuRefresh(targets)
     }
 
+    private fun cancelOfflineDanmakuRefresh() {
+        val job = offlineDanmakuRefreshJob?.takeIf { it.isActive } ?: return
+        job.cancel()
+        offlineDanmakuStatusText = null
+        refreshOfflineStatus()
+        Toast.makeText(this, R.string.offline_danmaku_update_cancelled, Toast.LENGTH_SHORT).show()
+    }
+
     private fun startOfflineDanmakuRefresh(targets: List<Pair<String, String>>) {
-        if (offlineDanmakuRefreshJob?.isActive == true) {
-            offlineDanmakuRefreshJob?.cancel()
-            offlineDanmakuRefreshJob = null
-            offlineDanmakuStatusText = null
-            offlineAdapter.setDanmakuRefreshStatus(null)
-            Toast.makeText(this, R.string.offline_danmaku_update_cancelled, Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (offlineDanmakuRefreshJob?.isCompleted == false) return
         if (targets.isEmpty()) {
             Toast.makeText(this, R.string.offline_empty, Toast.LENGTH_SHORT).show()
             return
         }
         offlineDanmakuStatusText = getString(R.string.offline_danmaku_updating, 0, targets.size)
-        offlineAdapter.setDanmakuRefreshStatus(offlineDanmakuStatusText)
+        refreshOfflineStatus()
         offlineDanmakuRefreshJob = lifecycleScope.launch {
             try {
                 val result = container.offlineDanmaku.refreshBatch(targets) { done, total, _ ->
                     runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (isFinishing || isDestroyed || !isActive) return@runOnUiThread
                         offlineDanmakuStatusText = getString(R.string.offline_danmaku_updating, done, total)
-                        offlineAdapter.setDanmakuRefreshStatus(offlineDanmakuStatusText)
+                        refreshOfflineStatus()
                     }
                 }
-                offlineDanmakuStatusText = null
-                offlineAdapter.setDanmakuRefreshStatus(null)
                 val msg = when {
                     result.succeeded == 0 -> getString(R.string.offline_danmaku_update_failed)
                     result.failed > 0 -> getString(
@@ -2457,14 +2479,14 @@ class MainActivity : WatchDisplayActivity() {
             } finally {
                 offlineDanmakuRefreshJob = null
                 offlineDanmakuStatusText = null
-                offlineAdapter.setDanmakuRefreshStatus(null)
+                refreshOfflineStatus()
             }
         }
     }
 
     private fun cancelAllOfflineDownloads() {
         val stopped = container.videoCache.cancelAllDownloads()
-        offlineAdapter.setActiveDownloadCount(0)
+        refreshOfflineStatus()
         if (stopped > 0) {
             Toast.makeText(this, getString(R.string.download_stopped, stopped), Toast.LENGTH_SHORT).show()
         }
@@ -2498,34 +2520,66 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun showOfflinePosterActionsSheet() {
-        val activeDownloads = container.videoCache.activeDownloadCount()
-        val hasCached = container.videoCache.listReady().isNotEmpty()
-        if (!hasCached && activeDownloads == 0) {
-            Toast.makeText(this, R.string.offline_empty, Toast.LENGTH_SHORT).show()
-            return
+    private fun refreshOfflineStatus() = with(binding.offlineStatus) {
+        if (mode != Mode.LIBRARY || librarySegment != LibrarySegmentPolicy.Segment.OFFLINE || libraryEditMode) {
+            isVisible = false
+            return@with
         }
-        RoundWatchPanel(this, getString(R.string.offline_actions_title)).apply {
-            if (hasCached) {
-                option(
-                    getString(
-                        if (offlineDanmakuRefreshJob?.isActive == true) {
-                            R.string.offline_action_cancel_danmaku_refresh
-                        } else {
-                            R.string.offline_danmaku_update_all
-                        },
-                    ),
-                ) { refreshAllOfflineDanmaku() }
-            }
-            if (activeDownloads > 0) {
-                option(getString(R.string.offline_action_stop_downloads, activeDownloads)) {
-                    cancelAllOfflineDownloads()
+        val active = container.videoCache.activeDownloadCount()
+        val label = offlineDanmakuStatusText ?: if (active > 0) {
+            getString(R.string.watch_downloading, active)
+        } else null
+        isVisible = label != null
+        text = label
+    }
+
+    private fun showOfflineActions() {
+        val group = offlineAdapter.currentDrilledGroup()
+        lifecycleScope.launch {
+            val summary = withContext(Dispatchers.IO) { container.videoCache.spaceSummary() }
+            if (mode != Mode.LIBRARY || librarySegment != LibrarySegmentPolicy.Segment.OFFLINE ||
+                libraryEditMode || isFinishing || offlineAdapter.currentDrilledGroup()?.seriesId != group?.seriesId
+            ) return@launch
+            val active = container.videoCache.activeDownloadCount()
+            val refreshing = offlineDanmakuRefreshJob?.isActive == true
+            WatchPanel(this@MainActivity, group?.seriesTitle ?: getString(R.string.watch_offline_title)).apply {
+                if (group == null) {
+                    message(getString(R.string.video_cache_usage, summary.usedLabel, summary.budgetLabel))
+                    message(getString(R.string.offline_free_space, summary.freeLabel))
+                } else {
+                    val count = offlineAdapter.cachedDanmakuCount(group)
+                    message(getString(R.string.offline_series_meta, group.episodeCount, group.sizeLabel) +
+                        getString(R.string.offline_danmaku_series_summary, count, group.episodeCount))
                 }
+                if (group != null || offlineGroupsSnapshot.isNotEmpty()) {
+                    option(getString(R.string.offline_multi_select)) { enterLibraryEditMode() }
+                }
+                if (refreshing || summary.entryCount > 0) {
+                    val label = when {
+                        refreshing -> R.string.offline_action_cancel_danmaku_refresh
+                        group != null && offlineAdapter.cachedDanmakuCount(group) == 0 ->
+                            R.string.offline_danmaku_download_series
+                        group != null -> R.string.offline_danmaku_update_series
+                        else -> R.string.offline_danmaku_update_all
+                    }
+                    option(getString(label)) {
+                        if (refreshing) {
+                            cancelOfflineDanmakuRefresh()
+                        } else if (group != null) {
+                            refreshOfflineSeriesDanmaku(group)
+                        } else {
+                            refreshAllOfflineDanmaku()
+                        }
+                    }
+                }
+                if (active > 0) {
+                    option(getString(R.string.offline_action_stop_downloads, active)) { cancelAllOfflineDownloads() }
+                }
+                if (group == null && summary.entryCount > 0) {
+                    option(getString(R.string.clear_video_cache)) { confirmClearOfflineCache() }
+                }
+                show()
             }
-            if (hasCached) {
-                option(getString(R.string.library_edit)) { enterLibraryEditMode() }
-            }
-            show()
         }
     }
 
@@ -2535,34 +2589,45 @@ class MainActivity : WatchDisplayActivity() {
             Toast.makeText(this, R.string.offline_empty, Toast.LENGTH_SHORT).show()
             return
         }
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.offline_clear_confirm_title)
-            .setMessage(getString(R.string.offline_clear_confirm_body, used))
-            .setPositiveButton(R.string.clear_video_cache) { _, _ ->
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { container.videoCache.clearAll() }
-                    Toast.makeText(this@MainActivity, R.string.video_cache_cleared, Toast.LENGTH_SHORT)
-                        .show()
-                    if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
-                        loadOfflineCacheList(fromSwipe = false)
-                    }
+        confirmWatchAction(
+            R.string.offline_clear_confirm_title,
+            getString(R.string.offline_clear_confirm_body, used),
+            R.string.clear_video_cache,
+        ) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { container.videoCache.clearAll() }
+                Toast.makeText(this@MainActivity, R.string.video_cache_cleared, Toast.LENGTH_SHORT)
+                    .show()
+                if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.OFFLINE) {
+                    loadOfflineCacheList(fromSwipe = false)
                 }
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun showWatchDialog(dialog: AlertDialog) {
         WatchAlertDialogs.show(this, dialog)
     }
 
-    private fun showFirstRunNotice(onDismiss: () -> Unit): Boolean {
+    private fun showFirstRunNotice(announcement: AppNotice?): CompletableDeferred<Unit>? {
+        startupDialog?.let { return it }
         val preferences = getSharedPreferences(FIRST_RUN_NOTICE_PREFS, Context.MODE_PRIVATE)
-        if (preferences.getBoolean(FIRST_RUN_NOTICE_SHOWN, false)) return false
+        val firstRun = !preferences.getBoolean(FIRST_RUN_NOTICE_SHOWN, false)
+        val notice = announcement?.takeIf { it.shouldShow(firstRun, preferences.getString(LAST_READ_NOTICE, null)) }
+        if (!firstRun && notice == null) return null
+        val done = CompletableDeferred<Unit>()
+        startupDialog = done
+        fun closed() {
+            startupDialog = null
+            done.complete(Unit)
+        }
+        if (notice != null) {
+            showAppNotice(notice, includeWelcome = firstRun, onClosed = ::closed)
+            return done
+        }
 
         if (WatchUi.useRoundLayout(this)) {
-            RoundWatchPanel(this, getString(R.string.first_run_notice_title)).apply {
+            WatchPanel(this, getString(R.string.first_run_notice_title), showBack = false).apply {
                 setCancelable(false)
                 message(
                     getString(
@@ -2574,10 +2639,10 @@ class MainActivity : WatchDisplayActivity() {
                 confirm(getString(R.string.first_run_notice_acknowledge)) {
                     preferences.edit().putBoolean(FIRST_RUN_NOTICE_SHOWN, true).apply()
                 }
-                setOnDismissListener { onDismiss() }
+                setOnDismissListener { closed() }
                 show()
             }
-            return true
+            return done
         }
 
         val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
@@ -2596,9 +2661,9 @@ class MainActivity : WatchDisplayActivity() {
                 )
             }
         }
-        dialog.setOnDismissListener { onDismiss() }
+        dialog.setOnDismissListener { closed() }
         showWatchDialog(dialog)
-        return true
+        return done
     }
 
     private fun loadHistoryList(fromSwipe: Boolean, preserveScroll: Boolean = false) {
@@ -2680,18 +2745,13 @@ class MainActivity : WatchDisplayActivity() {
                     }
                     val unchanged = keepScroll && posters == libraryPosterSnapshot
                     libraryPosterSnapshot = posters
-                    // 「编辑」只留 chip 行，避免与标题行重复
-                    val header = HomeRow.Header(
-                        title = getString(R.string.segment_history),
-                        subtitle = getString(R.string.favorites_count, history.size),
-                    )
                     if (token != listGeneration || mode != Mode.LIBRARY ||
                         librarySegment != LibrarySegmentPolicy.Segment.HISTORY
                     ) {
                         return@launch
                     }
                     if (!unchanged) {
-                        adapter.submit(listOf(header) + posters)
+                        adapter.submit(posters)
                         if (keepScroll) {
                             restoreListScrollPosition(savedScroll)
                         } else {
@@ -2794,7 +2854,7 @@ class MainActivity : WatchDisplayActivity() {
         styleHistoryChip(binding.historyChipEp10, ep10Selected)
         styleHistoryChip(binding.historyChipFilter, filterActive)
         styleHistoryChip(binding.historyChipEdit, selected = false)
-        if (compactRound && mode == Mode.LIBRARY) updateCompactLibraryHeader()
+        if (mode == Mode.LIBRARY) updateLibraryHeader()
         binding.historyChipEdit.visibility =
             if (libraryLayoutList) View.GONE else View.VISIBLE
     }
@@ -2834,27 +2894,26 @@ class MainActivity : WatchDisplayActivity() {
             else ->
                 R.string.history_delete_confirm_body
         }
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.history_delete_confirm_title)
-            .setMessage(getString(bodyRes, series.title))
-            .setPositiveButton(R.string.history_delete) { _, _ ->
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { repo.deleteHistory(series.id) }
-                    if (mode == Mode.LIBRARY &&
-                        librarySegment == LibrarySegmentPolicy.Segment.HISTORY
-                    ) {
-                        loadHistoryList(fromSwipe = false, preserveScroll = true)
-                    }
-                    Toast.makeText(
-                        this@MainActivity,
-                        R.string.history_deleted,
-                        Toast.LENGTH_SHORT,
-                    ).show()
+        confirmWatchAction(
+            R.string.history_delete_confirm_title,
+            getString(bodyRes, series.title),
+            R.string.history_delete,
+            R.string.download_cancel,
+        ) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { repo.deleteHistory(series.id) }
+                if (mode == Mode.LIBRARY &&
+                    librarySegment == LibrarySegmentPolicy.Segment.HISTORY
+                ) {
+                    loadHistoryList(fromSwipe = false, preserveScroll = true)
                 }
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.history_deleted,
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
-            .setNegativeButton(R.string.download_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun handleLibrarySwipeDelete(series: Series) {
@@ -2870,28 +2929,26 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun confirmRemoveFavoriteItem(series: Series) {
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(R.string.favorite_remove_confirm_title)
-            .setMessage(getString(R.string.favorite_remove_confirm_body, series.title))
-            .setPositiveButton(R.string.favorite_remove_action) { _, _ ->
-                lifecycleScope.launch {
-                    repo.removeFavorite(series.id)
-                    container.chaseUpdates.clear(series.id)
-                    if (mode == Mode.LIBRARY &&
-                        librarySegment == LibrarySegmentPolicy.Segment.FAVORITES
-                    ) {
-                        loadFavoritesList(fromSwipe = false, preserveScroll = true)
-                    }
-                    Toast.makeText(
-                        this@MainActivity,
-                        R.string.favorite_removed,
-                        Toast.LENGTH_SHORT,
-                    ).show()
+        confirmWatchAction(
+            R.string.favorite_remove_confirm_title,
+            getString(R.string.favorite_remove_confirm_body, series.title),
+            R.string.favorite_remove_action,
+        ) {
+            lifecycleScope.launch {
+                repo.removeFavorite(series.id)
+                container.chaseUpdates.clear(series.id)
+                if (mode == Mode.LIBRARY &&
+                    librarySegment == LibrarySegmentPolicy.Segment.FAVORITES
+                ) {
+                    loadFavoritesList(fromSwipe = false, preserveScroll = true)
                 }
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.favorite_removed,
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     /** 历史行 ♡：一键收藏/取消，不打断续播入口。总集数走详情接口，不用进度集号。 */
@@ -2993,18 +3050,13 @@ class MainActivity : WatchDisplayActivity() {
                     }
                     val unchanged = keepScroll && posters == libraryPosterSnapshot
                     libraryPosterSnapshot = posters
-                    // 「编辑」只留 chip 行，避免与标题行重复（对齐历史）
-                    val header = HomeRow.Header(
-                        title = getString(R.string.segment_favorites),
-                        subtitle = getString(R.string.favorites_count, favorites.size),
-                    )
                     if (token != listGeneration || mode != Mode.LIBRARY ||
                         librarySegment != LibrarySegmentPolicy.Segment.FAVORITES
                     ) {
                         return@launch
                     }
                     if (!unchanged) {
-                        adapter.submit(if (compactRound) posters else listOf(header) + posters)
+                        adapter.submit(posters)
                         if (keepScroll) {
                             restoreListScrollPosition(savedScroll)
                         } else {
@@ -3079,7 +3131,7 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun refreshFavoritesFilterRow() {
         // 编辑态隐藏全部/收藏夹/编辑芯片行，只留全选栏（对齐历史）
-        val show = !compactRound && mode == Mode.LIBRARY &&
+        val show = !useLibraryMenu && mode == Mode.LIBRARY &&
             librarySegment == LibrarySegmentPolicy.Segment.FAVORITES &&
             !libraryEditMode
         binding.favoritesFilterRow.visibility = if (show) View.VISIBLE else View.GONE
@@ -3112,7 +3164,7 @@ class MainActivity : WatchDisplayActivity() {
         fun style(view: TextView, selected: Boolean) {
             view.setTextColor(if (selected) active else muted)
             view.setBackgroundResource(
-                if (selected) R.drawable.bg_top_tab_active else R.drawable.bg_top_tab_idle,
+                if (selected) R.drawable.bg_watch_segment else R.drawable.bg_top_tab_idle,
             )
             view.paint.isFakeBoldText = selected
         }
@@ -3124,10 +3176,13 @@ class MainActivity : WatchDisplayActivity() {
     private fun restoreBrandChrome() = with(binding) {
         brandIcon.visibility = View.VISIBLE
         brandTitle.visibility = View.VISIBLE
+        brandTitle.textSize = 15f
         toolbarClock.visibility = View.VISIBLE
         compactLibrarySegment.visibility = View.GONE
         compactLibraryOptions.visibility = View.GONE
-        mineToolbarSettings.visibility = View.GONE
+        offlineBack.visibility = View.GONE
+        offlineStatus.isVisible = false
+        emptyView.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
     }
 
     private fun librarySegmentLabel(segment: LibrarySegmentPolicy.Segment): Int = when (segment) {
@@ -3136,36 +3191,44 @@ class MainActivity : WatchDisplayActivity() {
         LibrarySegmentPolicy.Segment.OFFLINE -> R.string.segment_offline
     }
 
-    private fun updateCompactLibraryHeader() {
-        if (!compactRound) {
-            restoreBrandChrome()
-            return
+    private fun updateLibraryHeader() = with(binding) {
+        if (mode != Mode.LIBRARY) return@with
+        val offline = librarySegment == LibrarySegmentPolicy.Segment.OFFLINE
+        val drilled = if (offline) offlineAdapter.currentDrilledGroup() else null
+        val history = librarySegment == LibrarySegmentPolicy.Segment.HISTORY
+        val picker = roundLayout && drilled == null && !libraryEditMode
+        val label = getString(librarySegmentLabel(librarySegment))
+        brandIcon.isVisible = false
+        offlineBack.isVisible = drilled != null
+        brandTitle.isVisible = !picker
+        brandTitle.text = drilled?.seriesTitle ?: if (libraryEditMode) label else getString(R.string.tab_library)
+        brandTitle.textSize = if (drilled != null) 13f else 15f
+        toolbarClock.isVisible = !roundLayout && drilled == null
+        librarySegmentRow.isVisible = !compactRound && drilled == null && !libraryEditMode
+        compactLibrarySegment.isVisible = picker
+        compactLibrarySegment.text = label
+        compactLibrarySegment.contentDescription = getString(R.string.library_switch_section, label)
+        librarySearchToggle.isVisible = !libraryEditMode && drilled == null
+        compactLibraryOptions.isVisible = !libraryEditMode && (useLibraryMenu || offline)
+        compactLibraryOptions.setImageResource(if (history) R.drawable.ic_library_options else R.drawable.ic_more_vert)
+        compactLibraryOptions.contentDescription = getString(R.string.library_options)
+        refreshOfflineStatus()
+        val emptyIcon = when {
+            compactRound || librarySearchOpen -> 0
+            offline -> R.drawable.ic_watch_offline
+            history -> R.drawable.ic_watch_history
+            else -> R.drawable.ic_watch_heart
         }
-        with(binding) {
-            mineToolbarSettings.visibility = View.GONE
-            brandIcon.visibility = View.GONE
-            brandTitle.visibility = View.GONE
-            toolbarClock.visibility = View.GONE
-            compactLibrarySegment.visibility = View.VISIBLE
-            val label = getString(librarySegmentLabel(librarySegment))
-            compactLibrarySegment.text = label
-            compactLibrarySegment.contentDescription = getString(R.string.library_switch_section, label)
-            compactLibraryOptions.visibility = View.VISIBLE
-            val history = librarySegment == LibrarySegmentPolicy.Segment.HISTORY
-            compactLibraryOptions.setImageResource(
-                if (history) R.drawable.ic_library_options else R.drawable.ic_more_vert,
-            )
-            compactLibraryOptions.contentDescription =
-                getString(if (history) R.string.history_filter else R.string.library_options)
-            compactLibraryOptions.setColorFilter(ContextCompat.getColor(
-                this@MainActivity,
-                if (history && !historyFilterCriteria.isDefault) R.color.accent else R.color.text_primary,
-            ))
-        }
+        emptyView.setCompoundDrawablesRelativeWithIntrinsicBounds(0, emptyIcon, 0, 0)
+        compactLibraryOptions.setColorFilter(ContextCompat.getColor(
+            this@MainActivity,
+            if (history && !historyFilterCriteria.isDefault) R.color.accent else R.color.text_primary,
+        ))
+        refreshLibrarySearchRowVisibility()
     }
 
     private fun showCompactLibrarySegments() {
-        RoundWatchPanel(this, getString(R.string.library_select_section)).apply {
+        WatchPanel(this, getString(R.string.library_select_section)).apply {
             LibrarySegmentPolicy.Segment.entries.forEach { segment ->
                 option(getString(librarySegmentLabel(segment)), selected = segment == librarySegment) {
                     showLibrary(segment = segment)
@@ -3177,34 +3240,23 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun showCompactLibraryOptions() {
         when (librarySegment) {
-            LibrarySegmentPolicy.Segment.HISTORY -> showHistoryFilterSheet()
-            LibrarySegmentPolicy.Segment.FAVORITES -> {
-                RoundWatchPanel(this, getString(R.string.segment_favorites)).apply {
-                    option(getString(R.string.favorites_folders_title)) {
-                        startActivity(Intent(this@MainActivity, FavoritesFoldersActivity::class.java))
-                    }
-                    option(getString(R.string.library_edit)) { enterLibraryEditMode() }
-                    show()
-                }
-            }
-            LibrarySegmentPolicy.Segment.OFFLINE -> {
-                if (offlineAdapter.isDrilledIn()) {
-                    val drilledGroup = offlineAdapter.currentDrilledGroup()
-                    RoundWatchPanel(this, drilledGroup?.seriesTitle ?: getString(R.string.segment_offline)).apply {
-                        if (drilledGroup != null) {
-                            option(getString(R.string.redfruit_cloud_action_resume)) {
-                                resumeOfflineSeries(drilledGroup)
-                            }
-                            option(getString(R.string.offline_danmaku_update_series)) {
-                                refreshOfflineSeriesDanmaku(drilledGroup)
-                            }
+            LibrarySegmentPolicy.Segment.OFFLINE -> showOfflineActions()
+            else -> {
+                WatchPanel(this, getString(librarySegmentLabel(librarySegment))).apply {
+                    if (librarySegment == LibrarySegmentPolicy.Segment.HISTORY) {
+                        option(getString(R.string.history_filter), selected = !historyFilterCriteria.isDefault) {
+                            showHistoryFilterSheet()
                         }
-                        option(getString(R.string.offline_multi_select)) { enterLibraryEditMode() }
-                        option(getString(R.string.offline_back_series)) { closeOfflineSeriesDrillIn() }
-                        show()
+                    } else {
+                        option(getString(R.string.favorites_folders_title)) {
+                            startActivity(Intent(this@MainActivity, FavoritesFoldersActivity::class.java))
+                        }
                     }
-                } else {
-                    showOfflinePosterActionsSheet()
+                    if (selectableLibraryIds().isNotEmpty()) {
+                        if (libraryLayoutList) message(getString(R.string.library_list_gesture_hint), sizeSp = 11f)
+                        option(getString(R.string.library_edit)) { enterLibraryEditMode() }
+                    }
+                    show()
                 }
             }
         }
@@ -3252,13 +3304,13 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun refreshLibrarySearchRowVisibility() {
-        val show = mode == Mode.LIBRARY && librarySearchOpen
+        val show = mode == Mode.LIBRARY && librarySearchOpen && !offlineAdapter.isDrilledIn() && !libraryEditMode
         binding.librarySearchRow.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     private fun applyLibrarySearchQuery(raw: String) {
         librarySearchQuery = raw.trim()
-        if (compactRound) librarySearchOpen = false
+        if (shortWatch) librarySearchOpen = false
         if (mode != Mode.LIBRARY) return
         showLibrary(segment = librarySegment)
     }
@@ -3273,6 +3325,7 @@ class MainActivity : WatchDisplayActivity() {
         val offlineDrilled = librarySegment == LibrarySegmentPolicy.Segment.OFFLINE &&
             offlineAdapter.isDrilledIn()
         libraryEditMode = true
+        updateLibraryHeader()
         librarySelectedIds.clear()
         if (!preselect.isNullOrBlank()) librarySelectedIds += preselect
         adapter.selectionMode = !offlineDrilled && (!libraryLayoutList ||
@@ -3294,7 +3347,6 @@ class MainActivity : WatchDisplayActivity() {
                 binding.favoritesFilterRow.visibility = View.GONE
             LibrarySegmentPolicy.Segment.OFFLINE -> Unit
         }
-        binding.pageSubtitle.visibility = View.GONE
         refreshLibraryEditChrome()
         submitLibrarySelectionRows()
     }
@@ -3303,6 +3355,7 @@ class MainActivity : WatchDisplayActivity() {
         val wasEditing = libraryEditMode
         val segment = librarySegment
         libraryEditMode = false
+        if (wasEditing) updateLibraryHeader()
         librarySelectedIds.clear()
         adapter.selectionMode = false
         offlineAdapter.selectionMode = false
@@ -3311,25 +3364,19 @@ class MainActivity : WatchDisplayActivity() {
         adapter.swipeActionsEnabled = mode == Mode.LIBRARY && libraryLayoutList
         binding.libraryEditBar.visibility = View.GONE
         binding.libraryDeleteBar.visibility = View.GONE
+        binding.tabBar.isVisible = true
         if (wasEditing && reload && mode == Mode.LIBRARY) {
             when (segment) {
                 LibrarySegmentPolicy.Segment.FAVORITES -> {
                     refreshFavoritesFilterRow()
-                    binding.pageSubtitle.visibility =
-                        if (!compactRound && libraryLayoutList) View.VISIBLE else View.GONE
-                    binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
                     loadFavoritesList(fromSwipe = false, preserveScroll = true)
                 }
                 LibrarySegmentPolicy.Segment.HISTORY -> {
-                    binding.historyFilterChipScroll.visibility = if (compactRound) View.GONE else View.VISIBLE
+                    binding.historyFilterChipScroll.visibility = if (useLibraryMenu) View.GONE else View.VISIBLE
                     refreshHistoryFilterChips()
-                    binding.pageSubtitle.visibility =
-                        if (!compactRound && libraryLayoutList) View.VISIBLE else View.GONE
-                    binding.pageSubtitle.text = getString(R.string.library_list_gesture_hint)
                     loadHistoryList(fromSwipe = false, preserveScroll = true)
                 }
                 LibrarySegmentPolicy.Segment.OFFLINE -> {
-                    binding.pageSubtitle.visibility = if (compactRound) View.GONE else View.VISIBLE
                     loadOfflineCacheList(fromSwipe = false, preserveScroll = true)
                 }
             }
@@ -3337,7 +3384,8 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun refreshLibraryEditChrome() {
-        if (!libraryEditMode || !librarySegmentSupportsBatchEdit()) {
+        binding.tabBar.isVisible = !libraryEditMode || !librarySegmentSupportsBatchEdit()
+        if (binding.tabBar.isVisible) {
             binding.libraryEditBar.visibility = View.GONE
             binding.libraryDeleteBar.visibility = View.GONE
             return
@@ -3406,16 +3454,7 @@ class MainActivity : WatchDisplayActivity() {
             row.copy(selected = row.series.id in librarySelectedIds)
         }
         libraryPosterSnapshot = posters
-        val titleRes = when (librarySegment) {
-            LibrarySegmentPolicy.Segment.HISTORY -> R.string.segment_history
-            LibrarySegmentPolicy.Segment.OFFLINE -> R.string.segment_offline
-            else -> R.string.segment_favorites
-        }
-        val header = HomeRow.Header(
-            title = getString(titleRes),
-            subtitle = getString(R.string.library_selected_count, librarySelectedIds.size),
-        )
-        adapter.submit(listOf(header) + posters)
+        adapter.submit(posters)
     }
 
     private fun confirmDeleteSelectedLibrary() {
@@ -3446,54 +3485,52 @@ class MainActivity : WatchDisplayActivity() {
             segment == LibrarySegmentPolicy.Segment.OFFLINE -> R.string.offline_batch_delete_confirm_body
             else -> R.string.library_delete_confirm_body
         }
-        val dialog = AlertDialog.Builder(this, R.style.Theme_HongguoWatch_AlertDialog)
-            .setTitle(titleRes)
-            .setMessage(getString(bodyRes, ids.size))
-            .setPositiveButton(R.string.library_delete) { _, _ ->
-                lifecycleScope.launch {
-                    when {
-                        drilledOffline != null -> {
-                            ids.forEach { epId ->
-                                withContext(Dispatchers.IO) {
-                                    container.videoCache.remove(drilledOffline.seriesId, epId)
-                                }
-                            }
-                        }
-                        segment == LibrarySegmentPolicy.Segment.HISTORY -> {
-                            ids.forEach { id ->
-                                withContext(Dispatchers.IO) { repo.deleteHistory(id) }
-                            }
-                        }
-                        segment == LibrarySegmentPolicy.Segment.OFFLINE -> {
-                            ids.forEach { id ->
-                                withContext(Dispatchers.IO) {
-                                    container.videoCache.removeSeries(id)
-                                }
-                            }
-                        }
-                        else -> {
-                            ids.forEach { id ->
-                                repo.removeFavorite(id)
-                                container.chaseUpdates.clear(id)
+        confirmWatchAction(
+            titleRes,
+            getString(bodyRes, ids.size),
+            R.string.library_delete,
+        ) {
+            lifecycleScope.launch {
+                when {
+                    drilledOffline != null -> {
+                        ids.forEach { epId ->
+                            withContext(Dispatchers.IO) {
+                                container.videoCache.remove(drilledOffline.seriesId, epId)
                             }
                         }
                     }
-                    val toastRes = if (drilledOffline != null) {
-                        R.string.offline_episode_deleted_count
-                    } else {
-                        R.string.library_deleted_count
+                    segment == LibrarySegmentPolicy.Segment.HISTORY -> {
+                        ids.forEach { id ->
+                            withContext(Dispatchers.IO) { repo.deleteHistory(id) }
+                        }
                     }
-                    Toast.makeText(
-                        this@MainActivity,
-                        getString(toastRes, ids.size),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    exitLibraryEditMode(reload = true)
+                    segment == LibrarySegmentPolicy.Segment.OFFLINE -> {
+                        ids.forEach { id ->
+                            withContext(Dispatchers.IO) {
+                                container.videoCache.removeSeries(id)
+                            }
+                        }
+                    }
+                    else -> {
+                        ids.forEach { id ->
+                            repo.removeFavorite(id)
+                            container.chaseUpdates.clear(id)
+                        }
+                    }
                 }
+                val toastRes = if (drilledOffline != null) {
+                    R.string.offline_episode_deleted_count
+                } else {
+                    R.string.library_deleted_count
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(toastRes, ids.size),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                exitLibraryEditMode(reload = true)
             }
-            .setNegativeButton(R.string.update_cancel, null)
-            .create()
-        showWatchDialog(dialog)
+        }
     }
 
     private fun openSeries(series: Series) {
@@ -3550,24 +3587,13 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun highlightBottomTabs(
-        home: Boolean = false,
-        library: Boolean = false,
-        mine: Boolean = false,
-    ) {
-        val active = ContextCompat.getColor(this, R.color.text_primary)
-        val muted = ContextCompat.getColor(this, R.color.text_secondary)
-        fun style(view: TextView, selected: Boolean) {
-            view.setTextColor(if (selected) active else muted)
-            view.setBackgroundResource(
-                if (selected) R.drawable.bg_top_tab_active else R.drawable.bg_top_tab_idle,
-            )
-            view.paint.isFakeBoldText = selected
-            view.invalidate()
-        }
-        style(binding.tabHome, home)
-        style(binding.tabLibrary, library)
-        style(binding.tabSettings, mine)
+    private fun highlightBottomTabs(home: Boolean = false, library: Boolean = false, mine: Boolean = false) {
+        binding.tabHome.isSelected = home
+        binding.tabLibrary.isSelected = library
+        binding.tabSettings.isSelected = mine
+        binding.tabHome.paint.isFakeBoldText = home
+        binding.tabLibrary.paint.isFakeBoldText = library
+        binding.tabSettings.paint.isFakeBoldText = mine
     }
 
     private fun hideKeyboard() {
@@ -3599,15 +3625,12 @@ class MainActivity : WatchDisplayActivity() {
     companion object {
         const val EXTRA_OPEN_LIBRARY_OFFLINE = "open_library_offline"
         const val EXTRA_OPEN_LIBRARY_SEGMENT = "open_library_segment"
-        private const val LIBRARY_POSTER_SPAN = 3
         private const val STATE_MODE = "mode"
         private const val STATE_HOME_NAV = "homeNav"
         private const val STATE_CATEGORY = "selectedCategory"
         private const val STATE_LIBRARY = "showLibrary"
         private const val STATE_LIBRARY_SEGMENT = "librarySegment"
         private const val STATE_SEARCH = "searchQuery"
-        private const val FIRST_RUN_NOTICE_PREFS = "first_run_notice"
-        private const val FIRST_RUN_NOTICE_SHOWN = "free_distribution_notice_shown"
         private const val SEARCH_CHIP_ALL = "all"
         private const val SEARCH_CHIP_SHORT = "short"
         private const val SEARCH_CHIP_COMIC = "comic"

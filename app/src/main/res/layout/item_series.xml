@@ -35,7 +35,7 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:includeFontPadding="false"
-            android:textColor="@color/text_secondary"
+            android:textColor="@color/watch_label"
             android:textSize="13sp"
             android:textStyle="bold"
             android:visibility="gone" />
@@ -88,7 +88,7 @@
                 android:layout_height="3dp"
                 android:layout_marginTop="4dp"
                 android:max="100"
-                android:progressDrawable="@drawable/mini_progress"
+                android:progressDrawable="@drawable/bg_watch_track"
                 android:visibility="gone" />
         </LinearLayout>
 
@@ -111,27 +111,11 @@
             android:layout_marginStart="6dp"
             android:layout_marginEnd="2dp"
             android:alpha="0.88"
-            android:background="@drawable/bg_play_circle"
+            android:background="@drawable/bg_watch_circle"
             android:contentDescription="@string/cd_play"
             android:padding="9dp"
             android:scaleType="centerInside"
-            android:src="@drawable/ic_play"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/actionHint"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginStart="6dp"
-            android:layout_marginEnd="2dp"
-            android:background="@drawable/bg_play_circle"
-            android:gravity="center"
-            android:minWidth="34dp"
-            android:paddingHorizontal="8dp"
-            android:text="@string/open_hint"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_meta"
-            android:textStyle="bold"
+            android:src="@drawable/ic_watch_play"
             android:visibility="gone" />
     </LinearLayout>
 </com.hongguo.watch.ui.SwipeRevealRow>

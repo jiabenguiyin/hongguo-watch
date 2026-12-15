@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,20 +14,36 @@ android {
         applicationId = "com.hongguo.watch"
         minSdk = 24
         targetSdk = 34
-        versionCode = 69
-        versionName = "0.7.2"
+        versionCode = 71
+        versionName = "0.7.3"
         resourceConfigurations += listOf("zh", "en")
-        // 自建诊断服务 base（可含非标准端口）。默认生产：http://121.4.26.60:18766
-        // 环境变量 HG_DIAG_UPLOAD_URL 可覆盖；空字符串强制粘贴降级。切勿把密钥写进仓库 / APK。
-        val diagUrl = (System.getenv("HG_DIAG_UPLOAD_URL") ?: "http://121.4.26.60:18766")
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
+        // 仅显式空字符串选择公开粘贴。错误配置必须在构建时失败。
+        val diagConfig = System.getenv("HG_DIAG_UPLOAD_URL") ?: "https://121.4.26.60:18768"
+        val diagUrl = diagConfig.trim()
+        require(diagConfig.isEmpty() || runCatching {
+            val uri = URI(diagUrl)
+            uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrEmpty() &&
+                uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+                (uri.port == -1 || uri.port in 1..65535)
+        }.getOrDefault(false)) {
+            "HG_DIAG_UPLOAD_URL must be an HTTPS URL without credentials, query or fragment, or empty"
+        }
         buildConfigField("String", "DIAG_UPLOAD_URL", "\"$diagUrl\"")
-        // 0.7.1+ 匿名活跃心跳（仅在线人数 / DAU / MAU，不含账号与观影记录；空字符串可关闭）。
-        val analyticsUrl = (System.getenv("HG_ANALYTICS_URL") ?: "http://121.4.26.60:18766")
+        // 匿名活跃心跳与硬件适配统计，不含账号与观影记录，空字符串可关闭。
+        val analyticsUrl = (System.getenv("HG_ANALYTICS_URL") ?: "https://121.4.26.60:18768")
+            .trim()
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
+        require(analyticsUrl.isEmpty() || analyticsUrl.startsWith("https://", ignoreCase = true)) {
+            "HG_ANALYTICS_URL must be HTTPS or empty"
+        }
         buildConfigField("String", "ANALYTICS_URL", "\"$analyticsUrl\"")
+        // 只读启动公告与心跳独立。空串关闭，测试可指向本地 HTTPS 环境。
+        val noticeOrigin = (System.getenv("HG_NOTICE_URL") ?: "https://121.4.26.60:18768").trim()
+        require(noticeOrigin.isEmpty() || Regex("https://[a-zA-Z0-9.-]+(?::[0-9]+)?/?").matches(noticeOrigin)) {
+            "HG_NOTICE_URL must be an HTTPS origin or empty"
+        }
+        buildConfigField("String", "NOTICE_ORIGIN", "\"$noticeOrigin\"")
         val syncUrl = providers.gradleProperty("hongguoSyncUrl")
             .orElse(providers.environmentVariable("HG_SYNC_URL")).orElse("").get()
         require(syncUrl.isBlank() || Regex("https://[a-zA-Z0-9.-]+(?::[0-9]+)?/?").matches(syncUrl)) {
@@ -115,8 +133,7 @@ android {
             )
         }
         debug {
-            // CI / GitHub Releases 发的是 assembleDebug；对 debug 也开 R8+资源收缩，
-            // 与 release 同规则，避免侧载包比 release 大一截。
+            versionNameSuffix = "-dev"
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
@@ -168,7 +185,16 @@ android {
     // 发行命名见 scripts/package-named-apks.sh → hongguo-watch-<ver>-universal.apk
 }
 
+// Keep the current preview on code 70 and reserve the next code for the stable APK.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        val stableCode = checkNotNull(android.defaultConfig.versionCode)
+        variant.outputs.forEach { it.versionCode.set(stableCode - 1) }
+    }
+}
+
 dependencies {
+    implementation("androidx.startup:startup-runtime:1.1.1")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.2")
@@ -200,6 +226,7 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     // JVM unit tests need a real org.json (android.jar stubs throw).
     testImplementation("org.json:json:20240303")
 }

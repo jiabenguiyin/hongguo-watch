@@ -6,11 +6,11 @@
 
 | 构建任务 | 签名 |
 |----------|------|
-| `:app:assembleDebug`（**GitHub Releases 现行做法**） | 始终 `signing/debug.keystore` |
+| `:app:assembleDebug`（测试包，版本名带 `-dev`） | 始终 `signing/debug.keystore` |
 | `:app:assembleRelease`（未配置正式密钥时） | **同一把** `signing/debug.keystore` |
 | `:app:assembleRelease`（已配置 `WATCH_RELEASE_*` / `keystore.properties`） | 正式 keystore |
 
-这样 **Releases 上的包、本地 debug、无正式钥时的 release 包可互相覆盖安装**，不必反复卸载。
+同签名、版本码不降低时可覆盖安装。0.7.3 起，测试包的版本码比对应正式包低 1。后续每轮发版预留测试版与正式版两个版本码。
 
 证书指纹（SHA-256）：
 
@@ -57,8 +57,8 @@ keytool -genkeypair -v \
 ## 打包发行文件名
 
 ```bash
-./gradlew :app:assembleDebug
-./scripts/package-named-apks.sh debug dist
+./gradlew :app:assembleRelease
+./scripts/package-named-apks.sh release dist
 # 仅：dist/hongguo-watch-<version>-universal.apk（内含 v7a+v8a）
 ```
 

@@ -13,6 +13,22 @@ internal fun offlineCacheEpisodes(
     .sortedWith(compareBy<VideoCacheEntry> { it.episodeNumber }.thenBy { it.episodeId })
     .toList()
 
+/** History intents have no episode list. Never resume an unrelated cached episode. */
+internal fun cachedResumeEpisodes(
+    entries: List<VideoCacheEntry>,
+    seriesId: String,
+    requestedId: String?,
+    requestedNumber: Int,
+): List<VideoCacheEntry> {
+    val cached = offlineCacheEpisodes(entries, seriesId)
+    val found = if (!requestedId.isNullOrBlank()) {
+        cached.any { it.episodeId == requestedId }
+    } else {
+        requestedNumber > 0 && cached.any { it.episodeNumber == requestedNumber }
+    }
+    return if (found) cached else emptyList()
+}
+
 internal fun selectInitialEpisode(
     episodeIds: List<String>,
     episodeNumbers: List<Int>,

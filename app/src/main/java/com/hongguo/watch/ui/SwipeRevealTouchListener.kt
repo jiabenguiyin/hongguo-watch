@@ -1,5 +1,6 @@
 package com.hongguo.watch.ui
 
+import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import androidx.recyclerview.widget.RecyclerView
@@ -15,11 +16,24 @@ internal class SwipeRevealTouchListener(
     private var downX = 0f
     private var downY = 0f
     private var startProgress = 0f
+    private val round = WatchUi.useRoundLayout(list.context)
+    private val bounds = Rect()
+
+    private fun touchedItem(list: RecyclerView, event: MotionEvent): SwipeRevealRow? {
+        if (!round) return list.findChildViewUnder(event.x, event.y) as? SwipeRevealRow
+        // RecyclerView.findChildViewUnder 只补偿位移。圆屏要按缩放后的实际触控矩形命中。
+        for (i in list.childCount - 1 downTo 0) {
+            val row = list.getChildAt(i)
+            row.getHitRect(bounds)
+            if (bounds.contains(event.x.toInt(), event.y.toInt())) return row as? SwipeRevealRow
+        }
+        return null
+    }
 
     override fun onInterceptTouchEvent(rv: RecyclerView, event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val row = rv.findChildViewUnder(event.x, event.y) as? SwipeRevealRow
+                val row = touchedItem(rv, event)
                 if (openRow !== row) closeOpenRow()
                 touchedRow = row?.takeIf { it.canRevealAction }
                 downX = event.x
@@ -76,5 +90,5 @@ internal class SwipeRevealTouchListener(
     }
 
     private fun progress(row: SwipeRevealRow, event: MotionEvent): Float =
-        (startProgress + (downX - event.x) / row.revealDistance).coerceIn(0f, 1f)
+        (startProgress + (downX - event.x) / (row.revealDistance * row.scaleX.coerceAtLeast(0.5f))).coerceIn(0f, 1f)
 }

@@ -127,13 +127,24 @@ class OfflineDownloadQueueTest {
 
     @Test
     fun disconnectAndExpiredAddressRetryWithNewSourcesAndNeverPublishPartialClip() = runBlocking {
-        server.enqueue(MockResponse().setBody("x".repeat(32768)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
-        server.enqueue(MockResponse().setResponseCode(403))
+        // 明确声明 32 KiB，仅发送前 16 KiB 并关闭连接，避免依赖各平台 TCP 半关闭时序。
+        server.enqueue(
+            MockResponse().setBody("x".repeat(16 * 1024))
+                .setHeader("Content-Length", 32 * 1024)
+                .setHeader("Connection", "close")
+                .setSocketPolicy(SocketPolicy.DISCONNECT_AT_END),
+        )
+        server.enqueue(MockResponse().setResponseCode(403).setHeader("Connection", "close"))
         success("complete")
-        val queue = queue { stream("token-" + resolved.size) }
+        val queue = queue {
+            assertFalse("未传完的文件不可播放", cache.isReady("a", "e1"))
+            stream("token-" + resolved.size)
+        }
         queue.enqueue(listOf(episode(1)), 480, false)
         val job = queue.start(scope, network)
-        queue.until { it.isEmpty() }
+        val terminal = queue.until { tasks -> tasks.none { it.status == DownloadStatus.QUEUED } }
+        assertEquals("取流次数与请求数应一致", 3, resolved.size)
+        assertTrue("最终状态 ${terminal.map { it.status }}，请求数 ${server.requestCount}", terminal.isEmpty())
         assertEquals("complete", cache.resolvePlayFile("a", "e1")?.readText())
         assertEquals(listOf("/token-1", "/token-2", "/token-3"), List(3) {
             server.takeRequest(1, TimeUnit.SECONDS)?.path?.substringBefore('?')

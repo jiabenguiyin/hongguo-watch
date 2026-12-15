@@ -130,6 +130,24 @@ class NoticeTests(unittest.TestCase):
         self.assertEqual(self.request("POST", ADMIN, dict(action="withdraw", revision=json.loads(result)["revision"]), **admin)[0], 200)
         self.assertIsNone(json.loads(self.request("GET", PUBLIC)[1])["notice"])
 
+    def test_welcome_previews_match_watch_resources(self):
+        from xml.etree import ElementTree
+
+        values = Path(__file__).resolve().parents[2] / "app/src/main/res/values"
+        if not values.is_dir():
+            self.skipTest("Android resources are not in this server-only checkout")
+        strings = {}
+        for name in ("strings.xml", "strings_first_run_layout.xml"):
+            for node in ElementTree.parse(values / name).findall("string"):
+                strings[node.attrib["name"]] = node.text
+        html = Path(__file__).with_name("admin.html").read_text(encoding="utf-8")
+        for shape, key in (("round", "first_run_notice_message_compact"),
+                           ("square", "first_run_notice_message")):
+            welcome = strings[key].replace("%1$s", strings["qq_group"])
+            self.assertIn(f"{shape}:'{welcome}'", html)
+        for key in ("first_run_notice_title", "notice_header", "first_run_notice_acknowledge"):
+            self.assertIn(strings[key], html)
+
     def test_preview_data_is_inert(self):
         self.server()
         sample = "</script><b>测试</b>"

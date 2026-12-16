@@ -14,6 +14,7 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
@@ -326,7 +327,7 @@ class SeriesListAdapter(
             1 -> HeaderHolder(ItemSectionHeaderBinding.inflate(inflater, parent, false))
             3 -> HotWordHolder(ItemHotSearchBinding.inflate(inflater, parent, false))
             4 -> DiscoveryStripHolder(ItemDiscoveryStripBinding.inflate(inflater, parent, false))
-            5 -> PosterHolder(ItemLibraryPosterBinding.inflate(inflater, parent, false))
+            5 -> PosterHolder(ItemLibraryPosterBinding.inflate(inflater, parent, false), parent)
             6 -> LoadingFooterHolder(ItemLoadingFooterBinding.inflate(inflater, parent, false))
             7 -> RoundFeedHolder(ItemRoundFeedBinding.inflate(inflater, parent, false))
             else -> ItemHolder(ItemSeriesBinding.inflate(inflater, parent, false))
@@ -398,7 +399,14 @@ class SeriesListAdapter(
                 normal = WatchUi.dp(context, 112f),
             )
             binding.root.updateLayoutParams { this.height = height }
-            if (height < WatchUi.dp(context, 90f)) binding.bannerTitle.textSize = 13f
+            if (WatchUi.isRectangularWatch(context)) {
+                binding.bannerTitle.apply {
+                    textSize = 13f
+                    includeFontPadding = false
+                    // 有足够高度再折行，保留集数、轮播点和封面。
+                    maxLines = if (height >= 2 * lineHeight + binding.bannerMeta.lineHeight + WatchUi.dp(context, 32f)) 2 else 1
+                }
+            } else if (height < WatchUi.dp(context, 90f)) binding.bannerTitle.textSize = 13f
         }
 
         private var items: List<Series> = emptyList()
@@ -584,7 +592,10 @@ class SeriesListAdapter(
 
     private inner class PosterHolder(
         private val binding: ItemLibraryPosterBinding,
+        private val parent: ViewGroup,
     ) : RecyclerView.ViewHolder(binding.root) {
+        private val rectangular = WatchUi.isRectangularWatch(parent.context)
+
         init {
             val context = binding.root.context
             if (WatchUi.useRoundLayout(context)) {
@@ -604,10 +615,30 @@ class SeriesListAdapter(
                     bottomToBottom = ConstraintLayout.LayoutParams.UNSET
                     topToTop = R.id.posterCover
                 }
+            } else if (rectangular) {
+                binding.posterTitle.includeFontPadding = false
+                binding.posterMeta.includeFontPadding = false
+            }
+        }
+
+        private fun fitPoster() {
+            val grid = (parent as? RecyclerView)?.layoutManager as? GridLayoutManager ?: return
+            val width = (grid.width - grid.paddingLeft - grid.paddingRight) / grid.spanCount -
+                binding.root.paddingLeft - binding.root.paddingRight
+            if (width <= 0 || grid.height <= 0) return
+            val caption = binding.posterTitle.lineHeight * 2 + binding.posterMeta.lineHeight +
+                WatchUi.dp(parent.context, 13f)
+            val target = WatchPresentation.posterHeight(width, grid.height, caption)
+            if (binding.posterCover.layoutParams.height != target) {
+                binding.posterCover.updateLayoutParams<ConstraintLayout.LayoutParams> {
+                    dimensionRatio = null
+                    height = target
+                }
             }
         }
 
         fun bind(row: HomeRow.Poster) {
+            if (rectangular) fitPoster()
             val series = row.series
             binding.posterTitle.text = series.title
             val total = row.totalEpisodes?.takeIf { it > 0 } ?: series.episodeCount

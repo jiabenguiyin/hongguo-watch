@@ -7,6 +7,7 @@
     <dimen name="watch_play_h">52dp</dimen>
     <dimen name="watch_seek_h">22dp</dimen>
     <dimen name="watch_top_h">36dp</dimen>
+    <dimen name="watch_toolbar_gap">2dp</dimen>
     <dimen name="watch_title">15sp</dimen>
     <dimen name="watch_body">13sp</dimen>
     <dimen name="watch_meta">11sp</dimen>

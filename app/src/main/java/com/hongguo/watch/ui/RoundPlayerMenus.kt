@@ -76,7 +76,7 @@ internal class RoundPlayerMenus(private val ui: ActivityPlayerBinding) {
 
     fun fit(horizontal: Int, vertical: Int) = with(ui) {
         listOf(qualitySheet, speedSheet, aspectSheet, moreSheet, episodesSheet, danmakuSheet).forEach { sheet ->
-            val full = sheet === moreSheet || sheet === episodesSheet || sheet === danmakuSheet
+            val full = sheet === moreSheet || sheet === danmakuSheet
             val lp = sheet.layoutParams as FrameLayout.LayoutParams
             val height = if (full) FrameLayout.LayoutParams.MATCH_PARENT else FrameLayout.LayoutParams.WRAP_CONTENT
             if (lp.gravity != Gravity.CENTER || lp.height != height || lp.leftMargin != horizontal ||
@@ -93,11 +93,11 @@ internal class RoundPlayerMenus(private val ui: ActivityPlayerBinding) {
 
     /** 离线只有一两集时面板按行数收起，长剧仍可在安全区里滚动。 */
     fun fitEpisodes(count: Int, columns: Int) {
-        val rows = (count + columns - 1) / columns.coerceAtLeast(1)
-        ui.episodesSheet.updateLayoutParams<FrameLayout.LayoutParams> {
-            val available = ui.root.height - topMargin - bottomMargin
-            val desired = dp(44) + rows * dp(46)
-            height = if (desired in 1..available) desired else FrameLayout.LayoutParams.MATCH_PARENT
+        val sheet = ui.episodesSheet.layoutParams as FrameLayout.LayoutParams
+        val available = ui.root.height - sheet.topMargin - sheet.bottomMargin - dp(44)
+        ui.episodePicker.updateLayoutParams<LinearLayout.LayoutParams> {
+            weight = 0f
+            height = WatchPresentation.pickerHeight(count, columns, available, context.resources.displayMetrics.density)
         }
     }
 

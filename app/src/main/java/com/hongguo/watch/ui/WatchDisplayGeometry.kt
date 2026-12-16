@@ -12,6 +12,61 @@ internal object WatchDisplayGeometry {
     fun isNearlySquare(widthPx: Int, heightPx: Int): Boolean =
         maxOf(widthPx, heightPx) <= minOf(widthPx, heightPx) * 1.25
 
+    private fun hasWatchRatio(widthPx: Int, heightPx: Int): Boolean =
+        minOf(widthPx, heightPx) > 0 &&
+            maxOf(widthPx, heightPx) <= minOf(widthPx, heightPx) * 4 / 3
+
+    /** 自动 DPI 和紧凑布局共用像素判定，低 DPI 长方表也要保留同样的边距。 */
+    fun hasWatchDimensions(widthPx: Int, heightPx: Int): Boolean =
+        minOf(widthPx, heightPx) <= 600 && hasWatchRatio(widthPx, heightPx)
+
+    fun isRectangularWatch(widthPx: Int, heightPx: Int, compact: Boolean, round: Boolean): Boolean =
+        compact && !round && hasWatchRatio(widthPx, heightPx)
+
+    data class BarInsets(val vertical: Int, val side: Int)
+
+    /** 给定一行的可见宽度，求圆盘上能放下这一行的最小上下距离。 */
+    fun roundRowInset(diameter: Int, width: Int): Int {
+        val radius = diameter.coerceAtLeast(0) / 2
+        val half = (width.coerceIn(0, diameter.coerceAtLeast(0)) + 1) / 2
+        return cornerSideInset(radius, radius - half)
+    }
+
+    fun rectangularRadius(shortEdge: Int, reportedRadius: Int): Int =
+        if (reportedRadius > 0) minOf(reportedRadius, shortEdge / 2) else (shortEdge * 3 + 9) / 10
+
+    /** 弹层圆角和屏幕圆角在 45° 相切时的等距边距。 */
+    fun panelInset(screenRadius: Int, panelRadius: Int, clearance: Int): Int =
+        ceil((screenRadius - panelRadius).coerceAtLeast(0) * (1.0 - 1.0 / sqrt(2.0))).toInt() + clearance
+
+    /**
+     * 方表未上报圆角时按短边的 30% 估算。正文仍使用用户设置的左右边距。
+     * 底栏两端本身是半圆，计算外轮廓时可将屏幕圆角半径减去底栏半高。
+     */
+    fun rectangularBar(
+        shortEdge: Int,
+        reportedRadius: Int,
+        clearance: Int,
+        systemInset: Int,
+        customInset: Int?,
+        dockHeight: Int = 0,
+    ): BarInsets {
+        val radius = rectangularRadius(shortEdge, reportedRadius)
+        val halfDock = (dockHeight / 2).coerceIn(0, shortEdge / 2)
+        val corner = (radius - halfDock).coerceAtLeast(0)
+        // 标题和底栏使用相同的上下留白，顶部可多内收一点，避免全页被圆角推向屏幕中间。
+        val sideLimit = (shortEdge * when {
+            customInset != null -> .22f
+            halfDock > 0 -> .15f
+            else -> .17f
+        }).toInt()
+        val required = cornerSideInset(corner, (sideLimit - clearance).coerceAtLeast(0))
+        val gap = customInset ?: (shortEdge * .035f).roundToInt()
+        val vertical = maxOf(systemInset, gap, required)
+        val side = cornerSideInset(corner, vertical)
+        return BarInsets(vertical, if (side > 0) side + clearance else 0)
+    }
+
     // Some compact watches expose square display bounds with no hardware corner data.
     fun fallbackCornerRadius(widthPx: Int, heightPx: Int, round: Boolean, compact: Boolean): Int {
         val shortEdge = minOf(widthPx, heightPx)

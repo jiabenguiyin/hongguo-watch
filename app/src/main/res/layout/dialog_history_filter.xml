@@ -16,33 +16,17 @@
 
     <LinearLayout
         android:id="@+id/historyFilterHeader"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingBottom="2dp">
+        style="@style/WatchPageToolbar">
 
         <ImageButton
             android:id="@+id/historyFilterDismiss"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/bg_icon_borderless"
+            style="@style/WatchToolbarBack"
             android:contentDescription="@string/history_filter_close"
-            android:padding="7dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_nav_back"
             app:tint="@color/text_primary" />
 
         <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:gravity="center_vertical"
-            android:text="@string/history_filter"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_title"
-            android:textStyle="bold" />
+            style="@style/WatchToolbarTitle"
+            android:text="@string/history_filter" />
 
     </LinearLayout>
 

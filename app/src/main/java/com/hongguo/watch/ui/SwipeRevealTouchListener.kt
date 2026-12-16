@@ -16,12 +16,12 @@ internal class SwipeRevealTouchListener(
     private var downX = 0f
     private var downY = 0f
     private var startProgress = 0f
-    private val round = WatchUi.useRoundLayout(list.context)
+    private val scaledRows = WatchUi.useRoundLayout(list.context) || WatchUi.isRectangularWatch(list.context)
     private val bounds = Rect()
 
     private fun touchedItem(list: RecyclerView, event: MotionEvent): SwipeRevealRow? {
-        if (!round) return list.findChildViewUnder(event.x, event.y) as? SwipeRevealRow
-        // RecyclerView.findChildViewUnder 只补偿位移。圆屏要按缩放后的实际触控矩形命中。
+        if (!scaledRows) return list.findChildViewUnder(event.x, event.y) as? SwipeRevealRow
+        // RecyclerView.findChildViewUnder 只补偿位移，手表要按缩放后的实际触控矩形命中。
         for (i in list.childCount - 1 downTo 0) {
             val row = list.getChildAt(i)
             row.getHitRect(bounds)

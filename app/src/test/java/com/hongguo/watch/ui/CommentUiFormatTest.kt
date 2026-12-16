@@ -8,8 +8,49 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class CommentUiFormatTest {
+    @Test
+    fun watchDiscussionKeepsTheListAndHeaderInsideRoundedCorners() {
+        for ((width, height) in listOf(320 to 320, 372 to 430, 378 to 496, 502 to 408, 454 to 454)) {
+            val edge = minOf(width, height)
+            val density = edge / 248f
+            for (radius in listOf(0, edge / 10, edge / 3, edge / 2)) {
+                for (custom in listOf(-1, 0, 2, 10, 20)) {
+                    val inset = WatchDisplayGeometry.preferredInsets(
+                        width, height, density, density, false, true, custom, custom,
+                    )
+                    val sheet = CommentUiFormat.watchSheet(
+                        width, height, density, inset, radius, radius, 0,
+                        automaticEnds = custom < 0, toolbarHeight = (38 * density).roundToInt(),
+                    )
+                    val actualRadius = WatchDisplayGeometry.rectangularRadius(edge, radius)
+                    val top = height - sheet.height
+                    assertTrue(top >= inset.top && top > 0)
+                    assertTrue(sheet.heading >= WatchDisplayGeometry.cornerSideInset(actualRadius, top))
+                    assertTrue(sheet.side >= inset.horizontal)
+                    assertTrue(sheet.end >= inset.vertical)
+                    val card = (actualRadius - (15 * density).roundToInt()).coerceAtLeast(0)
+                    assertTrue(sheet.end >= WatchDisplayGeometry.cornerSideInset(card, sheet.side))
+                    assertTrue(sheet.height - sheet.end > 100 * density)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun squarePanelKeepsTappableInsetInsideTheList() {
+        val inset = WatchDisplayGeometry.PreferredInsets(19, 19, .95f)
+        val panel = CommentUiFormat.watchSheet(372, 430, 1.5f, inset, 0, 0, 0, true, 57)
+        val withNavBar = CommentUiFormat.watchSheet(372, 430, 1.5f, inset, 0, 0, 64, true, 57)
+        assertEquals(19, panel.side)
+        assertTrue(panel.end in 32..44)
+        assertEquals(64, withNavBar.end)
+        assertEquals(70, 430 - panel.height)
+        assertEquals(panel.height, withNavBar.height)
+    }
+
     @Test
     fun formatCountCompactsLargeNumbers() {
         assertEquals("", CommentUiFormat.formatCount(0))

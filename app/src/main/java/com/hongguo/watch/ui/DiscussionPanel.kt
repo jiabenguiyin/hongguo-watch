@@ -4,6 +4,8 @@ import android.content.res.Configuration
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -15,6 +17,8 @@ import com.hongguo.watch.data.CoverUrls
 import com.hongguo.watch.databinding.PanelDiscussionBinding
 import com.hongguo.watch.databinding.ViewDiscussionImageBinding
 import com.hongguo.watch.upstream.EpisodeCommentImage
+import com.hongguo.watch.upstream.EpisodeComments
+import com.hongguo.watch.upstream.SeriesReviews
 
 /** 两个入口共享展示和交互，分页、点赞及数据来源仍由对应的页面处理。 */
 internal class DiscussionPanel(
@@ -23,12 +27,19 @@ internal class DiscussionPanel(
 ) {
     private val context = ui.root.context
     private val round = WatchUi.useRoundLayout(context)
-    private var totalCount = 0
+    private val rectangular = WatchUi.isRectangularWatch(context)
     private var imageGeneration = 0
     private var candidates = emptyList<String>()
 
     init {
         if (round) ui.root.setBackgroundResource(R.color.bg)
+        if (rectangular) {
+            ui.root.setBackgroundResource(R.drawable.bg_watch_discussion_sheet)
+            ViewCompat.setOnApplyWindowInsetsListener(ui.root) { _, insets ->
+                fit()
+                insets
+            }
+        }
         WatchUi.fitButtonLabel(ui.threadTitle)
         WatchUi.fitButtonLabel(ui.threadCount)
         preview.root.setOnClickListener { closeImage() }
@@ -53,14 +64,19 @@ internal class DiscussionPanel(
         ui.threadEmpty.setText(emptyLabel)
         ui.threadEmpty.setCompoundDrawablesRelativeWithIntrinsicBounds(0, R.drawable.ic_comment, 0, 0)
         ui.threadRetry.setOnClickListener { retry() }
-        ui.threadList.layoutManager = watchListLayout(ui.root) { adapter.estimatedRows(totalCount) }
+        // 标题保留服务端总数，表圈只量实际可滑动的评论，分页提示行不参与计算。
+        val pages = WatchListPages(adapter::commentCount) {
+            if (adapter.hasMorePages) maxOf(EpisodeComments.PAGE_SIZE, SeriesReviews.PAGE_SIZE) + PREFETCH_ROWS else 0
+        }
+        ui.threadList.layoutManager = watchListLayout(ui.root, pages)
+        ui.threadList.enableRectangularMotion()
         ui.threadList.adapter = adapter
         ui.threadList.itemAnimator = null
         ui.threadList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 if (dy <= 0) return
                 val manager = recyclerView.layoutManager as? LinearLayoutManager ?: return
-                if (manager.findLastVisibleItemPosition() >= adapter.commentCount() - 3) nextPage()
+                if (manager.findLastVisibleItemPosition() >= adapter.commentCount() - PREFETCH_ROWS) nextPage()
             }
         })
     }
@@ -83,14 +99,27 @@ internal class DiscussionPanel(
                 ui.root.layoutParams = lp
             }
             ui.root.setPadding(0, safe.top, 0, 0)
-            ui.threadHeader.setPadding(safe.heading, 0, safe.heading, 0)
-            ui.threadList.setPadding(safe.card, 0, safe.card, safe.end)
-            for (label in listOf(ui.threadRetry, ui.threadEmpty)) {
-                label.updateLayoutParams<FrameLayout.LayoutParams> {
-                    leftMargin = safe.card
-                    rightMargin = safe.card
-                }
+            insetContent(safe.heading, safe.card, safe.end)
+        } else if (rectangular) {
+            val insets = ViewCompat.getRootWindowInsets(ui.root)
+            val reserved = WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.tappableElement()
+            val sheet = CommentUiFormat.watchSheet(
+                window.x, window.y, context.resources.displayMetrics.density, inset,
+                topRadius = WatchUi.roundedCornerRadius(insets, upper = true),
+                bottomRadius = WatchUi.roundedCornerRadius(insets, upper = false),
+                systemBottom = insets?.getInsets(reserved)?.bottom ?: 0,
+                automaticEnds = WatchDisplaySettings.load(context).verticalPercent == WatchDisplaySettings.AUTO_MARGIN,
+                toolbarHeight = context.resources.getDimensionPixelSize(R.dimen.watch_top_h) +
+                    context.resources.getDimensionPixelSize(R.dimen.watch_toolbar_gap),
+            )
+            if (lp.height != sheet.height || lp.bottomMargin != 0 || lp.leftMargin != 0 || lp.rightMargin != 0) {
+                lp.gravity = Gravity.BOTTOM
+                lp.setMargins(0, 0, 0, 0)
+                lp.height = sheet.height
+                ui.root.layoutParams = lp
             }
+            ui.root.setPadding(0, 0, 0, 0)
+            insetContent(sheet.heading, sheet.side, sheet.end)
         } else {
             val side = dp(6)
             val bottom = maxOf(side, inset.vertical)
@@ -107,16 +136,38 @@ internal class DiscussionPanel(
                 ui.root.layoutParams = lp
             }
         }
+        val closeMargin = when {
+            round -> maxOf(inset.horizontal, inset.top, dp(8))
+            rectangular -> WatchUi.rectangularPanelInset(ui.root, 18f)
+            else -> dp(7)
+        }
         val previewSide = if (round) maxOf(inset.horizontal, dp(8)) else dp(6)
         preview.photoRetry.maxWidth = (window.x - 2 * previewSide).coerceAtLeast(1)
-        preview.photoClose.updateLayoutParams<FrameLayout.LayoutParams> {
-            topMargin = maxOf(inset.top, dp(7))
-            marginEnd = maxOf(inset.horizontal, dp(7))
+        val closeTop = maxOf(inset.top, closeMargin)
+        val closeEnd = maxOf(inset.horizontal, closeMargin)
+        val close = preview.photoClose.layoutParams as FrameLayout.LayoutParams
+        if (close.topMargin != closeTop || close.marginEnd != closeEnd) {
+            preview.photoClose.updateLayoutParams<FrameLayout.LayoutParams> {
+                topMargin = closeTop
+                marginEnd = closeEnd
+            }
+        }
+    }
+
+    private fun insetContent(heading: Int, side: Int, end: Int) {
+        ui.threadHeader.setPadding(heading, 0, heading, 0)
+        ui.threadList.setPadding(side, 0, side, end)
+        for (label in listOf(ui.threadRetry, ui.threadEmpty)) {
+            val params = label.layoutParams as FrameLayout.LayoutParams
+            if (params.leftMargin != side || params.rightMargin != side) {
+                params.leftMargin = side
+                params.rightMargin = side
+                label.layoutParams = params
+            }
         }
     }
 
     fun title(label: Int, total: Long) {
-        totalCount = total.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
         ui.threadTitle.setText(label)
         ui.threadCount.text = CommentUiFormat.formatCount(total)
         ui.threadCount.isVisible = ui.threadCount.text.isNotBlank()
@@ -170,4 +221,8 @@ internal class DiscussionPanel(
     }
 
     private fun dp(value: Int) = WatchUi.dp(context, value.toFloat())
+
+    private companion object {
+        const val PREFETCH_ROWS = 3
+    }
 }

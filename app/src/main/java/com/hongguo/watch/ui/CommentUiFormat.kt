@@ -34,6 +34,39 @@ object CommentUiFormat {
         return preferred.coerceAtMost(hardCapPx)
     }
 
+    internal data class WatchSheet(val height: Int, val heading: Int, val side: Int, val end: Int)
+
+    /** 方表的面板贴底，避让留给标题和列表末行。滚动中的内容可以一直画到屏幕边缘。 */
+    internal fun watchSheet(
+        width: Int,
+        height: Int,
+        density: Float,
+        inset: WatchDisplayGeometry.PreferredInsets,
+        topRadius: Int,
+        bottomRadius: Int,
+        systemBottom: Int,
+        automaticEnds: Boolean,
+        toolbarHeight: Int,
+    ): WatchSheet {
+        fun dp(n: Int) = (n * density).roundToInt()
+        val edge = minOf(width, height)
+        val upper = WatchDisplayGeometry.rectangularRadius(edge, topRadius)
+        val lower = WatchDisplayGeometry.rectangularRadius(edge, bottomRadius)
+        val clearance = dp(2)
+        val side = maxOf(dp(6), inset.horizontal)
+        val end = maxOf(dp(6), systemBottom, inset.vertical)
+        // 从页面标题栏下方展开，底部系统栏出现或收起时标题不跳动。
+        val top = WatchDisplayGeometry.rectangularBar(
+            edge, topRadius, clearance, systemInset = 0,
+            customInset = inset.top.takeUnless { automaticEnds },
+        ).vertical + toolbarHeight
+        val heading = maxOf(side, WatchDisplayGeometry.cornerSideInset(upper, top) + clearance)
+        // 卡片本身有圆角，最后一行的外轮廓仅需要避开两者的半径差。
+        val cardRadius = (lower - dp(15)).coerceAtLeast(0)
+        val cardEnd = WatchDisplayGeometry.cornerSideInset(cardRadius, side) + clearance
+        return WatchSheet((height - top).coerceAtLeast(1), heading, side, maxOf(end, cardEnd))
+    }
+
     data class DiggTransition(
         val optimisticRow: EpisodeComment,
         /** 若非 null，需要向远端提交点赞(true)或取消点赞(false)；为 null 时仅本地切换踩态。 */

@@ -20,7 +20,10 @@ class MineActivity : WatchDisplayActivity() {
         binding = ActivityMineBinding.inflate(layoutInflater)
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.mineRoot)
+        WatchUi.applySafePadding(
+            binding.mineRoot, topChrome = binding.mineToolbar, scrollBodies = listOf(binding.mineScroll),
+        )
+        binding.mineScroll.useRectangularScroll()
         WatchToolbarClock(this, binding.toolbarClock)
 
         binding.backButton.setOnClickListener { finish() }

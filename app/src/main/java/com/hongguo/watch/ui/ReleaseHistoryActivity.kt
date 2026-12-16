@@ -26,7 +26,7 @@ class ReleaseHistoryActivity : WatchDisplayActivity() {
             Intent(this, ReleaseNotesActivity::class.java).apply {
                 putExtra(
                     ReleaseNotesActivity.EXTRA_TITLE,
-                    release.releaseName.ifBlank {
+                    ReleaseNotesFormatter.title(release.releaseName).ifBlank {
                         getString(R.string.about_release_notes_version, release.versionName)
                     },
                 )
@@ -42,12 +42,13 @@ class ReleaseHistoryActivity : WatchDisplayActivity() {
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(
             binding.releaseHistoryRoot, topChrome = binding.releaseHistoryToolbar,
-            roundScrollBodies = listOf(binding.releaseHistoryList),
+            scrollBodies = listOf(binding.releaseHistoryList),
         )
         WatchToolbarClock(this, binding.toolbarClock)
 
         binding.backButton.setOnClickListener { finish() }
         binding.releaseHistoryList.layoutManager = watchListLayout(binding.root)
+        binding.releaseHistoryList.enableRectangularMotion()
         if (WatchUi.useRoundLayout(this)) binding.releaseHistoryList.itemAnimator = null
         binding.releaseHistoryList.adapter = adapter
         binding.releaseHistoryEmpty.setOnClickListener { loadReleases() }
@@ -65,7 +66,7 @@ class ReleaseHistoryActivity : WatchDisplayActivity() {
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(
             binding.releaseHistoryRoot, topChrome = binding.releaseHistoryToolbar,
-            roundScrollBodies = listOf(binding.releaseHistoryList),
+            scrollBodies = listOf(binding.releaseHistoryList),
         )
     }
 
@@ -132,7 +133,7 @@ class ReleaseHistoryActivity : WatchDisplayActivity() {
                 release: UpdateChecker.ReleaseSummary,
                 onClick: (UpdateChecker.ReleaseSummary) -> Unit,
             ) {
-                title.text = release.releaseName.ifBlank { release.tagName }
+                title.text = ReleaseNotesFormatter.title(release.releaseName).ifBlank { release.tagName }
                 meta.text = formatPublishedAt(release.publishedAt).ifBlank {
                     release.tagName
                 }

@@ -25,9 +25,12 @@ class ReleaseNotesActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityReleaseNotesBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.releaseNotesScroll.useRoundScroll(binding.root)
+        binding.releaseNotesScroll.useWatchScroll(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.releaseNotesRoot, topChrome = binding.releaseNotesToolbar)
+        WatchUi.applySafePadding(
+            binding.releaseNotesRoot, topChrome = binding.releaseNotesToolbar,
+            scrollBodies = listOf(binding.releaseNotesScroll),
+        )
         WatchToolbarClock(this, binding.toolbarClock)
 
         binding.backButton.setOnClickListener { finish() }
@@ -54,7 +57,10 @@ class ReleaseNotesActivity : WatchDisplayActivity() {
         super.onResume()
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.releaseNotesRoot, topChrome = binding.releaseNotesToolbar)
+        WatchUi.applySafePadding(
+            binding.releaseNotesRoot, topChrome = binding.releaseNotesToolbar,
+            scrollBodies = listOf(binding.releaseNotesScroll),
+        )
     }
 
     private fun loadLatest() {
@@ -78,7 +84,7 @@ class ReleaseNotesActivity : WatchDisplayActivity() {
             binding.releaseNotesScroll.visibility = View.VISIBLE
             result.onSuccess { release ->
                 binding.releaseHeading.visibility = View.VISIBLE
-                binding.releaseHeading.text = release.releaseName.ifBlank {
+                binding.releaseHeading.text = ReleaseNotesFormatter.title(release.releaseName).ifBlank {
                     getString(R.string.about_release_notes_version, release.versionName)
                 }
                 showBody(release.body)

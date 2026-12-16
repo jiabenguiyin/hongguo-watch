@@ -600,6 +600,8 @@
     <string name="display_text_value">文字缩放：%1$d%%</string>
     <string name="display_horizontal_value">左右边距：%1$s</string>
     <string name="display_vertical_value">上下边距：%1$s</string>
+    <string name="display_margin_full">满屏</string>
+    <string name="display_margin_guarded">防误触</string>
     <string name="display_auto_margin">自动</string>
     <string name="display_margin_percent">%1$d%%</string>
     <string name="display_reset">恢复默认</string>

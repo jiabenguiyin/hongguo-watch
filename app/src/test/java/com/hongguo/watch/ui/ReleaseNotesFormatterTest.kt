@@ -7,6 +7,38 @@ import org.junit.Test
 
 class ReleaseNotesFormatterTest {
     @Test
+    fun normalizesDecoratedSectionTitlesAndDropsEmptyMarkdown() {
+        val raw = """
+            ## **更新内容** ##
+            ## ##
+            ** **
+            ### **屏幕适配** ###
+            - **方屏** 保留标题
+            - **圆屏** 贴边显示
+            - ** **
+            - **进度** 保留 50% 和 #153
+            ## 安装包
+            Android 7.0+ · versionCode 73
+        """.trimIndent()
+        assertEquals(
+            "更新内容\n屏幕适配\n· 方屏 保留标题\n· 圆屏 贴边显示\n· 进度 保留 50% 和 #153",
+            ReleaseNotesFormatter.formatPlain(raw),
+        )
+        assertEquals("", ReleaseNotesFormatter.formatPlain("## 更新内容\n## ##\n** **\n## 安装包\napp.apk"))
+    }
+
+    @Test
+    fun headingsAndTitlesKeepRealPunctuation() {
+        assertEquals("红果终端 v0.7.4", ReleaseNotesFormatter.title("## **红果终端 v0.7.4** ##"))
+        assertEquals("修复 #153 和 C#", ReleaseNotesFormatter.title("修复 #153 和 C#"))
+        assertEquals("#153", ReleaseNotesFormatter.title("#153"))
+        assertEquals("", ReleaseNotesFormatter.title("** **"))
+        assertEquals("更新内容\n· 快进和快退", ReleaseNotesFormatter.formatPlain(
+            "\uFEFF##更新内容\r\n- **快进**和**快退**\r\n## 安装包\r\napp.apk",
+        ))
+    }
+
+    @Test
     fun removesPairedMarkdownMarkersWithoutTouchingOtherPunctuation() {
         val message = "- **离线弹幕** 支持 `480p`\n保留 2*3 和未闭合的 **"
         assertEquals("· 离线弹幕 支持 480p\n保留 2*3 和未闭合的 **", ReleaseNotesFormatter.formatPlain(message))

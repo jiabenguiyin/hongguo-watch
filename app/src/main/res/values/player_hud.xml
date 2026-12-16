@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="player_episode_compact">第 %1$d 集</string>
+    <string name="player_episode_short">%1$d集</string>
     <string name="player_more_danmaku_active">弹幕设置 · 开</string>
     <string name="player_more_danmaku_inactive">弹幕设置 · 关</string>
     <string name="player_more_close">关闭更多选项</string>

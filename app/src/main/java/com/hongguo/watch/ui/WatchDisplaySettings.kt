@@ -49,7 +49,7 @@ internal data class WatchDisplaySettings(
             ScaleMode.MANUAL -> effectiveDensity(stockDensity, edge)
             ScaleMode.AUTO -> {
                 // 部分方表报告为普通 Android 设备。按像素和形状识别，避免受用户改过的 DPI 影响。
-                val watchSize = edge <= 600 && maxOf(widthPx, heightPx) <= edge * 4 / 3
+                val watchSize = WatchDisplayGeometry.hasWatchDimensions(widthPx, heightPx)
                 if (!watchDevice && !systemRound && !watchSize) return stockDensity
                 val round = useRoundLayout(systemRound)
                 // 以短边 dp 留出触控和排版空间。圆屏的弧边占用更多空间。
@@ -98,6 +98,9 @@ internal data class WatchDisplaySettings(
         const val MIN_TEXT = 85
         const val MAX_TEXT = 135
         const val AUTO_MARGIN = -1
+        // 方屏快捷按钮与原有上下边距滑杆共用同一个值，旧设置无需迁移。
+        const val FULL_MARGIN = 2
+        const val GUARDED_MARGIN = 10
         const val MAX_MARGIN = 20
         const val SIZE_STEP = 5
 

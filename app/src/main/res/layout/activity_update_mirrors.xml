@@ -19,34 +19,16 @@
 
     <LinearLayout
         android:id="@+id/mirrorToolbar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingBottom="0dp">
+        style="@style/WatchPageToolbar">
 
         <ImageButton
             android:id="@+id/mirrorBack"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/bg_icon_borderless"
-            android:contentDescription="@string/settings_back"
-            android:focusable="true"
-            android:padding="7dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_nav_back" />
+            style="@style/WatchToolbarBack"
+            android:contentDescription="@string/settings_back" />
 
         <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/watch_pad"
-            android:layout_weight="1"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:text="@string/update_mirror_title"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_title"
-            android:textStyle="bold" />
+            style="@style/WatchToolbarTitle"
+            android:text="@string/update_mirror_title" />
         <TextView
             android:id="@+id/mirrorMode"
             android:layout_width="wrap_content"
@@ -72,14 +54,12 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingBottom="6dp">
+            android:orientation="vertical">
 
             <TextView
                 android:id="@+id/mirrorTest"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
                 android:background="@drawable/bg_watch_primary"
                 android:focusable="true"
                 android:foreground="?attr/selectableItemBackground"

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="account_sync_title">红果账号</string>
-    <string name="account_sync_back">返回</string>
     <string name="account_sync_unconfigured">同步服务尚未配置。播放历史和收藏保存在本机。</string>
     <string name="account_sync_intro">登录后可跨设备同步播放历史和收藏。未登录时仍可在本机使用。</string>
     <string name="account_sync_signed_in">已登录 %1$s</string>
@@ -26,6 +25,7 @@
     <string name="account_sync_storage_error">无法更新本机同步数据，请重试。</string>
     <string name="redfruit_login_prompt">查看手机红果的历史和收藏</string>
     <string name="redfruit_phone_login">手机号登录</string>
+    <string name="redfruit_phone_scan_hint">部分账号仍需用红果 App 扫码</string>
     <string name="redfruit_qr_login">扫码登录</string>
     <string name="redfruit_phone_hint">中国大陆手机号</string>
     <string name="redfruit_code_hint">短信验证码</string>

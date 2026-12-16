@@ -70,10 +70,11 @@ class MainActivity : WatchDisplayActivity() {
     private var visibleChipCategories: List<HomeCategory> = emptyList()
     private var lastDisplaySettings = WatchDisplaySettings()
     private val roundLayout by lazy { WatchUi.useRoundLayout(this) }
+    private val rectangularWatch by lazy { WatchUi.isRectangularWatch(this) }
     private val compactRound: Boolean
         get() = roundLayout && WatchUi.useCompactRoundLayout(this)
     private val shortWatch: Boolean
-        get() = roundLayout || WatchUi.heightDp(this) < 330 || WatchUi.availableWidthDp(this) < 230
+        get() = roundLayout || WatchUi.hasShortViewport(this)
     private val useLibraryMenu: Boolean
         get() = shortWatch || WatchUi.isCompactWatch(this)
     /** 进程内首次 onResume：与 Application 冷启动清盘汇合后再决定是否 toast。 */
@@ -138,6 +139,14 @@ class MainActivity : WatchDisplayActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 个别启动器会在播放页上再压入一个首页。只忽略重复的桌面启动，保留库的明确跳转。
+        if (savedInstanceState == null && !isTaskRoot && intent.action == Intent.ACTION_MAIN &&
+            intent.hasCategory(Intent.CATEGORY_LAUNCHER) && !intent.hasExtra(EXTRA_OPEN_LIBRARY_SEGMENT) &&
+            !intent.hasExtra(EXTRA_OPEN_LIBRARY_OFFLINE)
+        ) {
+            finish()
+            return
+        }
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         // 必须在 setContentView 之后：否则系统栏藏不住，底 Tab 会被挤扁
@@ -240,6 +249,9 @@ class MainActivity : WatchDisplayActivity() {
             onSelectionToggleEpisode = { entry -> toggleLibrarySelection(entry.episodeId) },
         )
         binding.seriesList.layoutManager = watchListLayout(binding.mainRoot)
+        binding.seriesList.enableRectangularMotion()
+        binding.mineContent.useRectangularScroll()
+        binding.networkPanel.useRectangularScroll(fixed = setOf(binding.networkMessage))
         binding.seriesList.adapter = adapter
         binding.seriesList.itemAnimator = null
         libraryRowSwipe = SwipeRevealTouchListener(binding.seriesList)
@@ -649,22 +661,35 @@ class MainActivity : WatchDisplayActivity() {
         lastDisplaySettings = WatchDisplaySettings.load(this)
         val round = WatchUi.useRoundLayout(this)
         val cornerSafe = WatchUi.needsCornerSafeInset(this)
+        val toolbarHeight = resources.getDimensionPixelSize(R.dimen.watch_top_h)
         binding.bottomChrome.layoutParams = binding.bottomChrome.layoutParams.apply {
-            height = when {
-                round -> WatchUi.dp(this@MainActivity, 33f)
-                shortWatch -> WatchUi.dp(this@MainActivity, 36f)
-                else -> resources.getDimensionPixelSize(R.dimen.watch_tab_h)
-            }
+            height = WatchUi.navigationHeight(this@MainActivity)
         }
         binding.brandRow.layoutParams = binding.brandRow.layoutParams.apply {
-            height = if (compactRound) WatchUi.dp(this@MainActivity, 34f)
-                else android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            height = when {
+                rectangularWatch || compactRound -> toolbarHeight
+                else -> android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            }
+        }
+        if (rectangularWatch) alignRectangularTabs()
+        if (compactRound) {
+            binding.contentViewport.updateLayoutParams<android.widget.LinearLayout.LayoutParams> {
+                topMargin = resources.getDimensionPixelSize(R.dimen.watch_toolbar_gap)
+            }
         }
         binding.librarySearchToggle.layoutParams = binding.librarySearchToggle.layoutParams.apply {
             width = WatchUi.dp(this@MainActivity, if (compactRound) 32f else 28f)
             height = width
         }
         binding.homeNavScroll.isFillViewport = true
+        // 从整行像素扣除页签周围已有的间距，避免分别取整导致首页和库相差一像素。
+        val tabHeight = when {
+            compactRound -> toolbarHeight - binding.homeNavRow.paddingBottom -
+                (binding.homeNavScroll.layoutParams as android.widget.LinearLayout.LayoutParams).topMargin
+            round -> WatchUi.dp(this, 29f)
+            shortWatch || rectangularWatch -> WatchUi.dp(this, 32f)
+            else -> toolbarHeight
+        }
         val navTabs = listOf(binding.navRecommend, binding.navRank, binding.navCategory, binding.navSearch)
         navTabs.forEach { tab ->
             tab.layoutParams = (tab.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
@@ -672,7 +697,7 @@ class MainActivity : WatchDisplayActivity() {
                 weight = 1f
                 marginStart = 0
             }
-            tab.minHeight = WatchUi.dp(this, if (round) 29f else if (shortWatch) 32f else 36f)
+            tab.minHeight = tabHeight
             tab.minimumHeight = tab.minHeight
             tab.textSize = if (round) 12f else 13f
             tab.setPadding(0, 0, 0, 0)
@@ -682,6 +707,7 @@ class MainActivity : WatchDisplayActivity() {
         val navWidth = (labelWidth + WatchUi.dp(this, 7f)) * navTabs.size
         WatchUi.applySafePadding(
             binding.mainRoot, topChrome = binding.brandRow, bottomChrome = binding.bottomChrome,
+            pillHeight = binding.bottomChrome.layoutParams.height,
             roundHomeNavigation = WatchUi.HomeNavigation(binding.homeNavScroll, navWidth),
         )
         val listBottom = when {
@@ -714,6 +740,18 @@ class MainActivity : WatchDisplayActivity() {
             binding.searchInput.requestLayout()
             binding.searchButton.requestLayout()
         }
+    }
+
+    /** 首页与库的第二行同高。标题栏内的图标、时钟和文字不再随所选页签上下跳动。 */
+    private fun alignRectangularTabs() = with(binding) {
+        val gap = resources.getDimensionPixelSize(R.dimen.watch_toolbar_gap)
+        brandRow.setPadding(0, 0, 0, 0)
+        homeNavScroll.updateLayoutParams<android.widget.LinearLayout.LayoutParams> { topMargin = 0 }
+        librarySegmentRow.updateLayoutParams<android.widget.LinearLayout.LayoutParams> { topMargin = 0 }
+        librarySegmentRow.setPadding(gap, gap / 2, gap, gap - gap / 2)
+        categoryScroll.updateLayoutParams<android.widget.LinearLayout.LayoutParams> { topMargin = gap }
+        categoryRow.setPadding(0, 0, 0, 0)
+        contentViewport.updateLayoutParams<android.widget.LinearLayout.LayoutParams> { topMargin = gap }
     }
 
     private fun selectHomeNav(nav: HomeNav) {
@@ -1425,10 +1463,7 @@ class MainActivity : WatchDisplayActivity() {
                 rows += recommendations.map { homeContentRow(it) }
             }
         } else {
-            rows += HomeRow.Header(
-                title = cat.label,
-                subtitle = if (cat.isRank) getString(R.string.rank_header_hint) else "",
-            )
+            categoryHeading(cat)?.let { rows += it }
             rows += if (cat.isRank) {
                 fresh.mapIndexed { index, series -> homeContentRow(series, rank = index + 1) }
             } else {
@@ -1623,10 +1658,7 @@ class MainActivity : WatchDisplayActivity() {
                     rows += recommendations.map { homeContentRow(it) }
                 }
             } else {
-                rows += HomeRow.Header(
-                    title = cat.label,
-                    subtitle = if (cat.isRank) getString(R.string.rank_header_hint) else "",
-                )
+                categoryHeading(cat)?.let { rows += it }
                 rows += if (cat.isRank) {
                     fresh.mapIndexed { index, series -> homeContentRow(series, rank = index + 1) }
                 } else {
@@ -1722,9 +1754,21 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun categoryHeading(category: HomeCategory): HomeRow.Header? {
+        // 小方屏的分类已经在上方选中。保留有额外说明的榜单标题。
+        if (rectangularWatch && !category.isRank && visibleChipCategories.any { it.id == category.id }) return null
+        return HomeRow.Header(
+            title = category.label,
+            subtitle = if (category.isRank) getString(R.string.rank_header_hint) else "",
+        )
+    }
+
     private fun selectCategory(category: HomeCategory) {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
-        if (selectedCategoryId == category.id && lastQuery.isBlank()) return
+        if (selectedCategoryId == category.id && lastQuery.isBlank()) {
+            if (rectangularWatch) scrollSelectedChipIntoView()
+            return
+        }
         captureHomeFeedMemory()
         selectedCategoryId = category.id
         lastQuery = ""
@@ -1771,7 +1815,7 @@ class MainActivity : WatchDisplayActivity() {
         val padV = WatchUi.dp(this, 4f)
         val gap = WatchUi.dp(this, if (compact) 5f else 6f)
         val textSp = if (compact) 10f else 11f
-        val chipMinH = WatchUi.dp(this, 28f)
+        val chipMinH = WatchUi.dp(this, if (rectangularWatch) 32f else 28f)
         val selectedColor = ContextCompat.getColor(this, R.color.accent)
         val idleColor = ContextCompat.getColor(this, R.color.text_secondary)
         categoryChipViews = visibleChipCategories.map { cat ->
@@ -1817,6 +1861,12 @@ class MainActivity : WatchDisplayActivity() {
         val child = binding.categoryRow.getChildAt(index) ?: return
         binding.categoryScroll.post {
             val scroll = binding.categoryScroll
+            if (child.parent !== binding.categoryRow || child !== categoryChipViews.getOrNull(index)) return@post
+            if (rectangularWatch) {
+                val center = scroll.paddingLeft + child.left + child.width / 2
+                scroll.smoothScrollTo((center - scroll.width / 2).coerceAtLeast(0), 0)
+                return@post
+            }
             val left = child.left - scroll.paddingLeft
             val right = child.right + scroll.paddingRight
             val visibleLeft = scroll.scrollX

@@ -68,7 +68,7 @@ class DownloadsActivity : WatchDisplayActivity() {
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(
-            binding.root, topChrome = binding.downloadToolbar, roundScrollBodies = listOf(binding.downloadList),
+            binding.root, topChrome = binding.downloadToolbar, scrollBodies = listOf(binding.downloadList),
         )
         WatchToolbarClock(this, binding.toolbarClock)
         if (seriesId != null) binding.downloadTitle.setText(R.string.download_series_list)
@@ -76,6 +76,7 @@ class DownloadsActivity : WatchDisplayActivity() {
         binding.backButton.setOnClickListener { finish() }
         binding.downloadOptions.setOnClickListener { showActions() }
         binding.downloadList.layoutManager = watchListLayout(binding.root)
+        binding.downloadList.enableRectangularMotion()
         binding.downloadList.itemAnimator = null
         binding.downloadList.adapter = adapter
         lifecycleScope.launch {

@@ -10,9 +10,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Optional **playback signing proxy** client (disabled until a base URL is configured).
  *
- * Watch asks the proxy for a stream URL only; the proxy owns
- * `device_register` → MetaSec/sign → `video_tab` / `multi_video_model`.
- * See store doc `docs/playback-proxy-plan.md` and repo `proxy/`.
+ * The watch requests a stream URL for the selected episode and quality.
  */
 internal class PlaybackProxyClient(
     private val baseUrl: String,

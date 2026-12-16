@@ -41,7 +41,7 @@
 | 健康 | `GET /health` 返回 `ok: true` 及 `service: "hongguo-playback-proxy"`。 |
 | 搜索 | `GET <search_path>?query=…` 返回 `{"items":[{"id":"…","title":"…"}]}`，其中包含预期的 `series_id`。 |
 | 详情与分集 | `GET <detail_path>?series_id=…` 返回 `{"id":"…","episodes":[{"id":"…","number":1}]}`。剧集 ID 必须一致，指定分集必须存在且集号为正数。 |
-| 取流 | `GET /v1/stream?episode_id=…&quality=auto` 返回对应分集、未过期的响应以及至少一个 HTTPS 播放地址。响应沿用[自建播放代理协议](../proxy/README.md)。 |
+| 取流 | `GET /v1/stream?episode_id=…&quality=auto` 返回对应分集、未过期的响应以及至少一个 HTTPS 播放地址。响应格式见[客户端解析逻辑](../app/src/main/java/com/hongguo/watch/upstream/PlaybackProxyClient.kt)。 |
 | 媒体 | 从允许的主机对首个候选地址发出 `Range: bytes=0-1023` 请求，检查媒体可读。媒体请求独立发送，拒绝重定向。 |
 
 从工作流执行记录的 **Summary** 查看结果。命令也会把经过脱敏的摘要写到标准输出，GitHub Actions 会将这一摘要写入 `GITHUB_STEP_SUMMARY`。

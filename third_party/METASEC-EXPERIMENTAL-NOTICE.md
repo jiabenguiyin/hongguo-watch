@@ -11,5 +11,3 @@
 | ABI | 7.4.9.32 样本仅有 arm64；armeabi-v7a 无此库 |
 | 已知阻塞 | 包名/`com.phoenix.read`、签名证书、设备指纹采集；JVM 单测无法加载 |
 | 发行 | **不要**把开启 MetaSec 的包当作正式 Release 公开发布，直至分发策略另定 |
-
-抽取脚本：`proxy/scripts/metasec-extract.sh`。代理侧 unidbg 路径仍是合规旁路选项。

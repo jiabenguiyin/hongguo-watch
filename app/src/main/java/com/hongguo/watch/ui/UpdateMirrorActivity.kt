@@ -54,9 +54,12 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityUpdateMirrorsBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.mirrorScroll.useRoundScroll(binding.root)
+        binding.mirrorScroll.useWatchScroll(binding.root)
+        binding.mirrorScroll.useRectangularScroll(groups = listOf(binding.mirrorList), includeDirectRows = false)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.mirrorRoot, topChrome = binding.mirrorToolbar)
+        WatchUi.applySafePadding(
+            binding.mirrorRoot, topChrome = binding.mirrorToolbar, scrollBodies = listOf(binding.mirrorScroll),
+        )
         if (WatchUi.useRoundLayout(this)) {
             binding.toolbarClock.isVisible = true
             WatchToolbarClock(this, binding.toolbarClock)

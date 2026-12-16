@@ -69,7 +69,7 @@ class SettingsActivity : WatchDisplayActivity() {
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(
             binding.settingsRoot, topChrome = binding.settingsToolbar,
-            roundScrollBodies = listOf(binding.settingsScroll, binding.danmakuSettingsScroll),
+            scrollBodies = listOf(binding.settingsScroll, binding.danmakuSettingsScroll),
         )
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
 
@@ -81,11 +81,16 @@ class SettingsActivity : WatchDisplayActivity() {
         binding.sectionPicker.setOnClickListener { showSettingsSections() }
         if (roundLayout) {
             separateRoundRows()
-            binding.settingsScroll.useRoundScroll(binding.root, cards = true)
-            binding.danmakuSettingsScroll.useRoundScroll(binding.root)
+            binding.danmakuSettingsScroll.useWatchScroll(binding.root)
             binding.wifiOnlySwitch.setText(R.string.watch_wifi_short)
             binding.screenOffHint.setText(R.string.watch_screen_off_short)
             fitRoundSwitches()
+            binding.settingsScroll.useWatchScroll(binding.root, cards = true)
+        } else {
+            val groups = (binding.settingsScroll.getChildAt(0) as ViewGroup).children
+                .filterIsInstance<LinearLayout>().toList()
+            binding.settingsScroll.useRectangularScroll(groups, includeDirectRows = false)
+            binding.danmakuSettingsScroll.useRectangularScroll()
         }
         displayDanmakuSettings(savedInstanceState?.getBoolean(STATE_DANMAKU_SETTINGS) == true)
         binding.displaySettingsButton.setOnClickListener {
@@ -324,7 +329,7 @@ class SettingsActivity : WatchDisplayActivity() {
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(
             binding.settingsRoot, topChrome = binding.settingsToolbar,
-            roundScrollBodies = listOf(binding.settingsScroll, binding.danmakuSettingsScroll),
+            scrollBodies = listOf(binding.settingsScroll, binding.danmakuSettingsScroll),
         )
         val display = WatchDisplaySettings.load(this)
         binding.displaySettingsStatus.text = when (display.scaleMode) {

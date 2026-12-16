@@ -52,8 +52,24 @@ internal object RoundListMotion {
     fun edgeStrength(remaining: Int, viewport: Int): Float =
         if (viewport <= 0) 0f else smooth(remaining / (viewport * 0.42f))
 
-    fun scrollFraction(start: Float, end: Float, count: Int): Float {
-        val range = count - (end - start)
+    /** 方表只在两端有小幅缩放。按整行靠近阅读区的一边计算，长卡片和中间区域保持原大。 */
+    fun rectangularScale(top: Int, bottom: Int, height: Int, upper: Float, lower: Float): Float {
+        if (height <= 0 || bottom <= top) return 1f
+        val entering = 1f - smooth((height - top) / (height * 0.46f))
+        val leaving = 1f - smooth(bottom / (height * 0.34f))
+        return 1f - maxOf(entering * 0.16f * lower, leaving * 0.10f * upper)
+    }
+
+    /** 以完整行（含间隔）为单位，页尾加载、重试等辅助行不改变实际评论位置。 */
+    fun rowAt(position: Int, y: Int, top: Int, bottom: Int, count: Int): Float {
+        if (position < 0 || count <= 0) return 0f
+        if (position >= count) return count.toFloat()
+        return position + ((y - top).toFloat() / (bottom - top).coerceAtLeast(1)).coerceIn(0f, 1f)
+    }
+
+    // 分页时只预留下一页及触发加载的几行。新页接上时，当前阅读位置不会突然倒退。
+    fun scrollFraction(start: Float, end: Float, count: Int, lookAhead: Int = 0): Float {
+        val range = start + maxOf(count - end, lookAhead.toFloat())
         return if (range > 0f) (start / range).coerceIn(0f, 1f) else 0f
     }
 }

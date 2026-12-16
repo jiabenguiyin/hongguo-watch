@@ -48,7 +48,10 @@ class AccountSyncActivity : WatchDisplayActivity() {
         showingAccountManagement = savedInstanceState?.getBoolean(STATE_MANAGE_ACCOUNT) == true
         dashboardScrollY = savedInstanceState?.getInt(STATE_DASHBOARD_SCROLL_Y) ?: 0
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.accountSyncRoot, topChrome = binding.accountToolbar)
+        WatchUi.applySafePadding(
+            binding.accountSyncRoot, topChrome = binding.accountToolbar,
+            scrollBodies = listOf(binding.accountScroll, binding.cloudLibraryList),
+        )
         binding.accountScroll.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) resizeQr()
         }
@@ -61,7 +64,11 @@ class AccountSyncActivity : WatchDisplayActivity() {
         }
         binding.accountScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLoginBrand() }
 
-        binding.accountScroll.useRoundScroll(binding.root)
+        binding.accountScroll.useWatchScroll(binding.root)
+        binding.accountScroll.useRectangularScroll(
+            groups = listOf(binding.accountDashboard, binding.manageAccountPanel), includeDirectRows = false,
+        )
+        binding.cloudLibraryList.enableRectangularMotion()
         binding.cloudLibraryList.layoutManager = watchListLayout(binding.root)
         if (WatchUi.useRoundLayout(this)) binding.cloudLibraryList.itemAnimator = null
         binding.cloudLibraryList.adapter = cloudAdapter
@@ -191,6 +198,8 @@ class AccountSyncActivity : WatchDisplayActivity() {
         state.error?.let { binding.syncError.setText(errorText(it)) }
 
         binding.loginMethods.isVisible = !signedIn && !state.restoring && state.mode == RedfruitLoginMode.CHOICE
+        binding.phoneScanHint.isVisible = binding.loginMethods.isVisible ||
+            (phoneMode && !state.smsRequested && !state.busy && state.error == null)
         binding.accountContent.gravity = if (binding.loginMethods.isVisible) Gravity.CENTER_VERTICAL else Gravity.TOP
         fitLoginBrand()
         binding.pairButton.isEnabled = !state.busy

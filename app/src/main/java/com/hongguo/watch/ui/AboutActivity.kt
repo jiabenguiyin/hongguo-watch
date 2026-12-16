@@ -24,11 +24,11 @@ class AboutActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityAboutBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.aboutScroll.useRoundScroll(binding.root, cards = true)
+        binding.aboutScroll.useWatchScroll(binding.root, cards = true)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(
             binding.aboutRoot, topChrome = binding.aboutToolbar,
-            roundScrollBodies = listOf(binding.aboutScroll),
+            scrollBodies = listOf(binding.aboutScroll),
         )
         WatchToolbarClock(this, binding.toolbarClock)
 
@@ -82,7 +82,7 @@ class AboutActivity : WatchDisplayActivity() {
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(
             binding.aboutRoot, topChrome = binding.aboutToolbar,
-            roundScrollBodies = listOf(binding.aboutScroll),
+            scrollBodies = listOf(binding.aboutScroll),
         )
     }
 }

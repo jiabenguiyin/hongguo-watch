@@ -31,7 +31,7 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
         text = title
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
-        setPadding(dp(4), dp(1), dp(4), dp(3))
+        setPadding(dp(6), dp(1), dp(4), dp(1))
         gravity = Gravity.CENTER
         textSize = 14f
         typeface = Typeface.DEFAULT_BOLD
@@ -47,6 +47,7 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     }
     private var currentChoice: View? = null
     private var optionList = false
+    private var hasActions = false
     private var scrollReady = false
     private val lifecycle = (activity as? LifecycleOwner)?.lifecycle
     private val closeWithPage = object : DefaultLifecycleObserver {
@@ -69,19 +70,22 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
         val toolbar = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             if (showBack) {
+                val backSize = resources.getDimensionPixelSize(R.dimen.watch_top_h)
                 addView(ImageButton(context).apply {
                     contentDescription = context.getString(R.string.settings_back)
                     setImageResource(R.drawable.ic_nav_back)
                     setBackgroundResource(R.drawable.bg_icon_borderless)
                     setPadding(dp(7), dp(7), dp(7), dp(7))
                     setOnClickListener { cancel() }
-                }, dp(34), dp(34))
+                }, backSize, backSize)
                 heading.gravity = Gravity.START or Gravity.CENTER_VERTICAL
             }
             addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
         }
         root.addView(toolbar, -1, -2)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            topMargin = context.resources.getDimensionPixelSize(R.dimen.watch_toolbar_gap)
+        })
         root.addView(footer, -1, -2)
         setContentView(root)
         setOnShowListener {
@@ -92,13 +96,14 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
                 WindowInsetsControllerCompat(this, decorView).hide(WindowInsetsCompat.Type.systemBars())
             }
             if (!scrollReady && scroll.parent === root) {
-                scroll.useRoundScroll(root, cards = optionList)
+                val scaleOptions = optionList || (WatchUi.isRectangularWatch(context) && hasActions)
+                scroll.useWatchScroll(root, cards = scaleOptions)
                 scrollReady = true
             }
             val listOnly = scroll.parent === root && footer.childCount == 0
             WatchUi.applySafePadding(
                 root, topChrome = toolbar, bottomChrome = footer,
-                roundScrollBodies = if (listOnly) listOf(scroll) else emptyList(),
+                scrollBodies = if (listOnly) listOf(scroll) else emptyList(),
             )
             currentChoice?.let { selected ->
                 scroll.post {
@@ -134,10 +139,12 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     }
 
     fun option(label: CharSequence, selected: Boolean = false, onClick: () -> Unit) {
+        hasActions = true
         addAction(content, label, selected, onClick)
     }
 
     fun optionsGrid(labels: List<CharSequence>, onClick: (Int) -> Unit) {
+        hasActions = true
         labels.chunked(2).forEachIndexed { index, pair ->
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             pair.forEachIndexed { column, label ->
@@ -217,7 +224,7 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
             isFocusable = true
             gravity = Gravity.CENTER
             textSize = if (halfWidth) 12f else 13f
-            minHeight = dp(34)
+            minHeight = resources.getDimensionPixelSize(R.dimen.watch_top_h)
             setPadding(dp(5), dp(4), dp(5), dp(4))
             setTextColor(ContextCompat.getColor(context, R.color.text_primary))
             setBackgroundResource(if (primary) R.drawable.bg_watch_primary else R.drawable.bg_watch_quiet)

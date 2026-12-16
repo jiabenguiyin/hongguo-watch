@@ -14,8 +14,8 @@ android {
         applicationId = "com.hongguo.watch"
         minSdk = 24
         targetSdk = 34
-        versionCode = 72
-        versionName = "0.7.3"
+        versionCode = 73
+        versionName = "0.7.4"
         resourceConfigurations += listOf("zh", "en")
         // 仅显式空字符串选择公开粘贴。错误配置必须在构建时失败。
         val diagConfig = System.getenv("HG_DIAG_UPLOAD_URL") ?: "https://121.4.26.60:18768"

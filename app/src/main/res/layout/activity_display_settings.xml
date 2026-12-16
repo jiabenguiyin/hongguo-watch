@@ -8,43 +8,20 @@
 
     <LinearLayout
         android:id="@+id/displayToolbar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingBottom="@dimen/watch_pad_tight">
+        style="@style/WatchPageToolbar">
 
         <ImageButton
             android:id="@+id/backButton"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/bg_icon_borderless"
-            android:contentDescription="@string/settings_back"
-            android:focusable="true"
-            android:padding="7dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_nav_back" />
+            style="@style/WatchToolbarBack"
+            android:contentDescription="@string/settings_back" />
 
         <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/watch_pad"
-            android:layout_weight="1"
-            android:text="@string/display_settings_title"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_title"
-            android:textStyle="bold" />
+            style="@style/WatchToolbarTitle"
+            android:text="@string/display_settings_title" />
 
         <TextView
             android:id="@+id/toolbarClock"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/watch_pad"
-            android:contentDescription="@string/cd_toolbar_clock"
-            android:fontFamily="sans-serif-medium"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_meta"
-            android:textStyle="bold" />
+            style="@style/WatchToolbarClock" />
     </LinearLayout>
 
     <ScrollView
@@ -252,6 +229,30 @@
                     android:labelFor="@id/verticalSlider"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body" />
+
+                <LinearLayout
+                    android:id="@+id/verticalPresets"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/watch_pad_tight"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/marginAuto"
+                        style="@style/WatchScaleTab"
+                        android:text="@string/display_shape_auto" />
+
+                    <TextView
+                        android:id="@+id/marginFull"
+                        style="@style/WatchScaleTab"
+                        android:text="@string/display_margin_full" />
+
+                    <TextView
+                        android:id="@+id/marginGuarded"
+                        style="@style/WatchScaleTab"
+                        android:text="@string/display_margin_guarded" />
+                </LinearLayout>
 
                 <SeekBar
                     android:id="@+id/verticalSlider"

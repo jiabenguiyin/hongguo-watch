@@ -2,11 +2,90 @@
 package com.hongguo.watch.player
 
 import androidx.core.graphics.Insets
+import com.hongguo.watch.ui.WatchDisplayGeometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerChromeInsetsTest {
+    @Test
+    fun roundMiniTrackFitsBothTheDialAndItsDrawingArea() {
+        for (edge in listOf(240, 320, 384, 410, 454, 502)) {
+            for (bottom in listOf(0, 22)) {
+                val track = PlayerChromeInsets.miniTrack(edge, true, 0, edge / 260f, Insets.of(0, 0, 0, bottom))
+                val cap = track.stroke * .5f + 1f
+                assertTrue(track.radius + cap <= edge / 2f - bottom)
+                val angle = Math.toRadians(PlayerChromeInsets.MiniTrack.HALF_ANGLE.toDouble())
+                assertTrue(edge / 2f - track.radius * kotlin.math.cos(angle) + cap <= track.height)
+                assertTrue(track.stroke in 2f..4f)
+            }
+        }
+    }
+
+    @Test
+    fun rectangularMiniTrackClearsBothEndCapsEvenWithALargeCornerOrGestureInset() {
+        for (edge in listOf(240, 320, 372, 378, 410, 454, 502)) {
+            for (reported in listOf(0, edge / 10, edge / 3, edge / 2)) {
+                for (bottom in listOf(0, 27)) {
+                    val radius = WatchDisplayGeometry.rectangularRadius(edge, reported)
+                    val track = PlayerChromeInsets.miniTrack(
+                        edge, false, reported, edge / 248f, Insets.of(0, 0, 0, bottom),
+                    )
+                    val cap = track.stroke * .5f + 1f
+                    val dx = (radius - track.side + cap).coerceAtLeast(0f)
+                    val dy = (radius - track.gap + cap).coerceAtLeast(0f)
+                    assertTrue(dx * dx + dy * dy <= radius * radius)
+                    assertTrue(track.gap - cap >= bottom)
+                    assertTrue(track.height >= track.gap + cap)
+                    assertTrue(edge - 2 * track.side >= edge * .54f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun circularPlayerUsesSeparateChordsForTheHeaderSeekAndActionRows() {
+        for (size in listOf(320, 372, 384, 410, 454, 480)) {
+            for (dpWidth in listOf(248, 260, 308)) {
+                val density = size.toFloat() / dpWidth
+                val previous = size * 14 / 100
+                val base = PlayerChromeInsets.compute(previous, 1f, Insets.NONE)
+                val rows = PlayerChromeInsets.watchRows(size, density, 10f * density, true, base, true, true)
+                assertTrue(rows.top < previous)
+                assertTrue(rows.bottom < previous)
+                assertTrue(rows.headerSide >= WatchDisplayGeometry.cornerSideInset(size / 2, rows.top + (12 * density).toInt()))
+                assertTrue(rows.buttonSide >= WatchDisplayGeometry.cornerSideInset(size / 2, rows.bottom))
+                assertTrue(size - 2 * rows.buttonSide >= (132 * density).toInt())
+                assertTrue(rows.seekSide < rows.buttonSide)
+                assertTrue(rows.seekSide < previous)
+            }
+        }
+    }
+
+    @Test
+    fun watchPlayerKeepsSystemObstructionsAndUserMargins() {
+        val pad = PlayerChromeInsets.compute(19, .95f, Insets.of(7, 29, 31, 40))
+        for (round in listOf(true, false)) {
+            val fitted = PlayerChromeInsets.watchRows(372, 1.5f, 15f, round, pad, true, true)
+            assertTrue(fitted.top >= 29 && fitted.bottom >= 40)
+            assertTrue(fitted.seekSide >= 31 && fitted.headerSide >= 31 && fitted.buttonSide >= 31)
+            val manual = PlayerChromeInsets.compute(33, 1f, Insets.NONE, 57)
+            val custom = PlayerChromeInsets.watchRows(372, 1.5f, 15f, round, manual, false, false)
+            assertEquals(57, custom.top)
+            assertEquals(57, custom.bottom)
+            assertTrue(custom.seekSide >= 33)
+        }
+    }
+
+    @Test
+    fun rectangularPlayerDoesNotReserveTheRoundWatchSideMargins() {
+        val pad = PlayerChromeInsets.compute(19, .95f, Insets.NONE)
+        val fit = PlayerChromeInsets.watchRows(372, 1.5f, 15f, false, pad, true, true)
+        assertEquals(15, fit.top)
+        assertEquals(15, fit.bottom)
+        assertTrue(372 - 2 * fit.buttonSide >= (212 * 1.5f).toInt())
+    }
+
     @Test
     fun top_clearsStatusBarWhenLargerThanEdge() {
         val pad = PlayerChromeInsets.compute(

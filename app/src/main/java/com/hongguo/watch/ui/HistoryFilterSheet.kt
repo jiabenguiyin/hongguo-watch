@@ -113,6 +113,7 @@ object HistoryFilterSheet {
             dialog.dismiss()
         }
 
+        binding.historyFilterScroll.useRectangularScroll()
         dialog.setOnShowListener {
             dialog.window?.setLayout(
                 WindowManager.LayoutParams.MATCH_PARENT,

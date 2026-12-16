@@ -11,45 +11,20 @@
 
     <LinearLayout
         android:id="@+id/releaseHistoryToolbar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingBottom="2dp">
+        style="@style/WatchPageToolbar">
 
         <ImageButton
             android:id="@+id/backButton"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/bg_icon_borderless"
-            android:contentDescription="@string/settings_back"
-            android:focusable="true"
-            android:padding="7dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_nav_back" />
+            style="@style/WatchToolbarBack"
+            android:contentDescription="@string/settings_back" />
 
         <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="@string/menu_about_history"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_title"
-            android:textStyle="bold" />
+            style="@style/WatchToolbarTitle"
+            android:text="@string/menu_about_history" />
 
         <TextView
             android:id="@+id/toolbarClock"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:contentDescription="@string/cd_toolbar_clock"
-            android:fontFamily="sans-serif-medium"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_meta"
-            android:textStyle="bold" />
+            style="@style/WatchToolbarClock" />
     </LinearLayout>
 
     <FrameLayout

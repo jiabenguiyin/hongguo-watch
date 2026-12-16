@@ -43,7 +43,15 @@ class DisplaySettingsActivity : WatchDisplayActivity() {
         binding = ActivityDisplaySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.displayRoot, topChrome = binding.displayToolbar, bottomChrome = binding.saveButton)
+        if (WatchUi.isRectangularWatch(this) || WatchUi.useRoundLayout(this)) {
+            val height = WatchUi.navigationHeight(this)
+            binding.saveButton.minHeight = height
+            binding.saveButton.minimumHeight = height
+        }
+        WatchUi.applySafePadding(
+            binding.displayRoot, topChrome = binding.displayToolbar, bottomChrome = binding.saveButton,
+            pillHeight = binding.saveButton.minimumHeight,
+        )
         WatchToolbarClock(this, binding.toolbarClock)
         binding.backButton.setOnClickListener { finish() }
         binding.scaleAuto.setOnClickListener { setScaleMode(ScaleMode.AUTO) }
@@ -52,6 +60,17 @@ class DisplaySettingsActivity : WatchDisplayActivity() {
         binding.shapeAuto.setOnClickListener { setShape(WatchDisplaySettings.Shape.AUTO) }
         binding.shapeRound.setOnClickListener { setShape(WatchDisplaySettings.Shape.ROUND) }
         binding.shapeRectangle.setOnClickListener { setShape(WatchDisplaySettings.Shape.RECTANGLE) }
+        listOf(
+            binding.marginAuto to WatchDisplaySettings.AUTO_MARGIN,
+            binding.marginFull to WatchDisplaySettings.FULL_MARGIN,
+            binding.marginGuarded to WatchDisplaySettings.GUARDED_MARGIN,
+        ).forEach { (button, percent) ->
+            WatchUi.fitButtonLabel(button)
+            button.setOnClickListener {
+                current = current.copy(verticalPercent = percent)
+                refreshControls()
+            }
+        }
         val step = WatchDisplaySettings.SIZE_STEP
         setupSlider(binding.scaleSlider, (maximumScale - WatchDisplaySettings.MIN_SCALE) / step) {
             current = current.copy(scalePercent = WatchDisplaySettings.MIN_SCALE + it * step)
@@ -142,6 +161,10 @@ class DisplaySettingsActivity : WatchDisplayActivity() {
         binding.textValue.text = getString(R.string.display_text_value, current.textPercent)
         binding.horizontalValue.text = getString(R.string.display_horizontal_value, marginLabel(current.horizontalPercent))
         binding.verticalValue.text = getString(R.string.display_vertical_value, marginLabel(current.verticalPercent))
+        val bounds = WatchUi.windowSize(this)
+        binding.verticalPresets.isVisible = WatchDisplayGeometry.isRectangularWatch(
+            bounds.x, bounds.y, WatchUi.isCompactWatch(this), current.useRoundLayout(WatchUi.isRoundScreen(this)),
+        )
         listOf(
             binding.scaleAuto to (mode == ScaleMode.AUTO),
             binding.scaleSystem to (mode == ScaleMode.SYSTEM),
@@ -149,6 +172,9 @@ class DisplaySettingsActivity : WatchDisplayActivity() {
             binding.shapeAuto to (current.shape == WatchDisplaySettings.Shape.AUTO),
             binding.shapeRound to (current.shape == WatchDisplaySettings.Shape.ROUND),
             binding.shapeRectangle to (current.shape == WatchDisplaySettings.Shape.RECTANGLE),
+            binding.marginAuto to (current.verticalPercent == WatchDisplaySettings.AUTO_MARGIN),
+            binding.marginFull to (current.verticalPercent == WatchDisplaySettings.FULL_MARGIN),
+            binding.marginGuarded to (current.verticalPercent == WatchDisplaySettings.GUARDED_MARGIN),
         ).forEach { (view, selected) ->
             view.isSelected = selected
             view.paint.isFakeBoldText = selected
@@ -173,9 +199,26 @@ class DisplaySettingsActivity : WatchDisplayActivity() {
             bounds.x, bounds.y, layoutDensity, layoutDensity,
             round, WatchUi.isCompactWatch(this), current.horizontalPercent, current.verticalPercent,
         )
+        val edge = minOf(bounds.x, bounds.y)
+        val short = WatchPresentation.shortViewport(
+            (bounds.y / layoutDensity).roundToInt(),
+            ((bounds.x - 2 * inset.horizontal) / layoutDensity).roundToInt(),
+        )
+        val dock = (layoutDensity * WatchPresentation.navigationHeightDp(round, short)).roundToInt()
+        val window = androidx.core.view.ViewCompat.getRootWindowInsets(area)
+        fun verticalInset(upper: Boolean): Int {
+            val desired = if (upper) inset.top else inset.vertical
+            if (!binding.verticalPresets.isVisible) return desired
+            return WatchDisplayGeometry.rectangularBar(
+                shortEdge = edge, reportedRadius = WatchUi.roundedCornerRadius(window, upper),
+                clearance = (layoutDensity * 2).roundToInt(), systemInset = 0,
+                customInset = desired.takeIf { current.verticalPercent >= 0 },
+                dockHeight = if (upper) 0 else dock,
+            ).vertical
+        }
         val horizontal = (area.width * inset.horizontal.toFloat() / bounds.x.coerceAtLeast(1)).roundToInt()
-        val top = (area.height * inset.top.toFloat() / bounds.y.coerceAtLeast(1)).roundToInt()
-        val bottom = (area.height * inset.vertical.toFloat() / bounds.y.coerceAtLeast(1)).roundToInt()
+        val top = (area.height * verticalInset(true) / bounds.y.coerceAtLeast(1).toFloat()).roundToInt()
+        val bottom = (area.height * verticalInset(false) / bounds.y.coerceAtLeast(1).toFloat()).roundToInt()
         if (area.paddingLeft != horizontal || area.paddingTop != top || area.paddingBottom != bottom) {
             area.setPadding(horizontal, top, horizontal, bottom)
         }

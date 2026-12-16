@@ -104,7 +104,7 @@ class DetailActivity : WatchDisplayActivity() {
         binding = ActivityDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.detailRoot, topChrome = binding.detailToolbar)
+        applyDetailInsets()
         compactDetail = WatchUi.useRoundLayout(this) || WatchUi.availableWidthDp(this) < 256
         if (compactDetail) configureCompactDetail()
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
@@ -222,6 +222,10 @@ class DetailActivity : WatchDisplayActivity() {
         binding.relatedList.layoutManager = LinearLayoutManager(this)
         binding.relatedList.adapter = relatedAdapter
         binding.relatedList.itemAnimator = null
+        binding.detailScroll.useRectangularScroll(
+            groups = listOf(binding.relatedList),
+            fixed = setOf(binding.seriesIntro, binding.episodeRangeScroll, binding.episodeGrid.parent as View),
+        )
 
         reviewAdapter = EpisodeCommentAdapter(
             onImageClick = discussion::openImage,
@@ -239,23 +243,27 @@ class DetailActivity : WatchDisplayActivity() {
         loadDetail()
     }
 
+    private fun applyDetailInsets() {
+        WatchUi.applySafePadding(
+            binding.detailRoot, topChrome = binding.detailToolbar, scrollBodies = listOf(binding.detailScroll),
+        )
+    }
+
     private fun configureCompactDetail() {
-        binding.toolbarClock.isVisible = WatchUi.useRoundLayout(this)
-        binding.detailScroll.layoutParams = (binding.detailScroll.layoutParams as LinearLayout.LayoutParams).apply {
-            topMargin = 0
-        }
+        val round = WatchUi.useRoundLayout(this)
+        val square = WatchUi.isRectangularWatch(this)
+        binding.toolbarClock.isVisible = round || square
         binding.cover.layoutParams = LinearLayout.LayoutParams(WatchUi.dp(this, 39f), WatchUi.dp(this, 52f))
         binding.seriesTitle.textSize = 13f
         binding.episodesMeta.textSize = 10f
         binding.detailFavoriteCount.textSize = 10f
         val available = WatchUi.availableWidthDp(this)
         val actions = listOf(binding.cacheAction, binding.reviewsAction, binding.favoriteAction)
-        if (WatchUi.useRoundLayout(this)) {
-            // 圆盘上纵向空间最紧，首屏优先容纳封面、播放和三个辅助操作。
-            binding.detailContent.setPadding(0, 0, 0, binding.detailContent.paddingBottom)
+        // 小方表也收紧首屏间距，给靠近下方圆角的选集和排序按钮让出空间。
+        if (round || (square && WatchUi.hasShortViewport(this))) {
             binding.playNowButton.updateLayoutParams<LinearLayout.LayoutParams> {
                 topMargin = WatchUi.dp(this@DetailActivity, 4f)
-                height = WatchUi.dp(this@DetailActivity, 35f)
+                height = WatchUi.dp(this@DetailActivity, if (round) 35f else 36f)
             }
             binding.detailActions.updateLayoutParams<LinearLayout.LayoutParams> {
                 topMargin = WatchUi.dp(this@DetailActivity, 4f)
@@ -263,6 +271,13 @@ class DetailActivity : WatchDisplayActivity() {
             binding.episodeSummary.updateLayoutParams<LinearLayout.LayoutParams> {
                 topMargin = WatchUi.dp(this@DetailActivity, 2f)
             }
+            if (square) {
+                binding.ratingText.includeFontPadding = false
+                binding.heatText.includeFontPadding = false
+                binding.seriesIntro.includeFontPadding = false
+            }
+        }
+        if (round) {
             actions.forEach { action ->
                 action.icon = null
                 action.updateLayoutParams { height = WatchUi.dp(this@DetailActivity, 31f) }
@@ -303,7 +318,7 @@ class DetailActivity : WatchDisplayActivity() {
         super.onResume()
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(binding.detailRoot, topChrome = binding.detailToolbar)
+        applyDetailInsets()
         TimeLockGate.enforceIfBlocked(this, container.timeLock)
         lifecycleScope.launch {
             // 从播放页返回时重读本地历史，续播芯片/选中集才跟最新进度对齐。

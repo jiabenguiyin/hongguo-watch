@@ -31,6 +31,7 @@
             android:id="@+id/bannerTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:breakStrategy="balanced"
             android:ellipsize="end"
             android:maxLines="1"
             android:shadowColor="#B3000000"

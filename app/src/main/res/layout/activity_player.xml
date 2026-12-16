@@ -67,13 +67,16 @@
         android:elevation="1dp"
         android:focusable="true" />
 
-    <!-- 控件隐藏时贴物理底边；勿加 bottomMargin 圆角上浮（0.4.31 回归） -->
-    <ProgressBar
+    <!-- 方屏贴底，圆屏沿下弧绘制，不占用播放器手势。 -->
+    <com.hongguo.watch.ui.WatchMiniProgress
         android:id="@+id/miniProgress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
         android:layout_height="@dimen/watch_mini_progress_h"
         android:layout_gravity="bottom"
+        android:importantForAccessibility="no"
+        android:clickable="false"
+        android:focusable="false"
         android:max="1000"
         android:progressDrawable="@drawable/mini_progress"
         android:visibility="gone" />

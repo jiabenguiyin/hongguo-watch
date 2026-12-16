@@ -7,6 +7,16 @@ import org.junit.Test
 
 class ScreenOffPlaybackPolicyTest {
     @Test
+    fun onlyInterruptedStartupNeedsNewStreamOnReturn() {
+        assertTrue(ScreenOffPlaybackPolicy.interruptedStart(true, false, false))
+        assertTrue(ScreenOffPlaybackPolicy.interruptedStart(false, true, false))
+        assertTrue(ScreenOffPlaybackPolicy.interruptedStart(true, true, false))
+        assertFalse(ScreenOffPlaybackPolicy.interruptedStart(false, false, false))
+        assertFalse(ScreenOffPlaybackPolicy.interruptedStart(false, true, true))
+        assertFalse(ScreenOffPlaybackPolicy.interruptedStart(true, true, true))
+    }
+
+    @Test
     fun defaultContinue_isOff_forBattery() {
         assertFalse(ScreenOffPlaybackPolicy.DEFAULT_CONTINUE_ENABLED)
     }

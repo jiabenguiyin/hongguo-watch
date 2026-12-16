@@ -53,9 +53,8 @@ class EpisodeCommentAdapter(
 
     fun commentCount(): Int = items.size
 
-    /** 未翻到底时用接口总数稳定指示条；到末页后以实际可读条目为准。 */
-    internal fun estimatedRows(total: Int): Int =
-        if (footerState == FooterState.END) itemCount else maxOf(itemCount, total)
+    internal val hasMorePages: Boolean
+        get() = items.isNotEmpty() && footerState != FooterState.END
 
     fun setFooterState(state: FooterState) {
         val hadFooter = hasFooter()

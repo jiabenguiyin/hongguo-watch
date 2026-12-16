@@ -8,6 +8,17 @@ import org.junit.Test
 
 class WatchPresentationTest {
     @Test
+    fun savedDisplayPreviewAndNavigationShareTheSameHeightRules() {
+        assertTrue(WatchPresentation.shortViewport(329, 230))
+        assertTrue(WatchPresentation.shortViewport(330, 229))
+        assertFalse(WatchPresentation.shortViewport(330, 230))
+        assertEquals(36, WatchPresentation.navigationHeightDp(round = false, short = true))
+        assertEquals(44, WatchPresentation.navigationHeightDp(round = false, short = false))
+        assertEquals(33, WatchPresentation.navigationHeightDp(round = true, short = false))
+        assertEquals(33, WatchPresentation.navigationHeightDp(round = true, short = true))
+    }
+
+    @Test
     fun progressRepresentsOneEpisodeAndNeverOverflows() {
         assertEquals("00:00", WatchPresentation.episodeTime(-1))
         assertEquals("01:08", WatchPresentation.episodeTime(68_999))
@@ -52,6 +63,21 @@ class WatchPresentationTest {
     }
 
     @Test
+    fun shortGridsMakeRoomForPosterCaptionsWithoutFlatteningTheCover() {
+        assertEquals(105, WatchPresentation.posterHeight(105, 186, 84))
+        assertEquals(124, WatchPresentation.posterHeight(105, 208, 84))
+        assertEquals(140, WatchPresentation.posterHeight(105, 400, 84))
+    }
+
+    @Test
+    fun pickerUsesWholeRowsForRectangularAndRoundSheets() {
+        assertEquals(276, WatchPresentation.pickerHeight(70, 4, 300, 1.5f))
+        assertEquals(201, WatchPresentation.pickerHeight(70, 4, 214, 1.475f))
+        assertEquals(69, WatchPresentation.pickerHeight(2, 4, 300, 1.5f))
+        assertEquals(12, WatchPresentation.pickerHeight(2, 4, 12, 1.5f))
+    }
+
+    @Test
     fun roundPlaybackMenuFitsThreeRowsAtAutomaticAndLargeSizes() {
         // 454px 表盘，扣除弧边、标题、内边距后的实际空间。
         for ((height, dpi) in listOf(255 to 279, 232 to 368)) {
@@ -75,6 +101,16 @@ class WatchPresentationTest {
         assertEquals(125, WatchPresentation.bannerHeight(167, 104, 182))
         assertEquals(117, WatchPresentation.bannerHeight(146, 117, 204))
         assertEquals(147, WatchPresentation.bannerHeight(245, 84, 147))
+    }
+
+    @Test
+    fun roundHomeAndSubpagesUseTheSameArcWhenLabelsFit() {
+        val density = 236f / 160
+        val toolbar = WatchPresentation.roundPageInset(384, density, 15f * density, 0)
+        assertEquals(34, toolbar)
+        assertEquals(toolbar, WatchPresentation.roundPageInset(384, density, 15f * density, 188))
+        assertTrue(WatchPresentation.roundPageInset(384, density, 15f * density, 250) > toolbar)
+        assertEquals(54, WatchPresentation.roundPageInset(384, density, 36f, 380))
     }
 
     @Test

@@ -1,4 +1,50 @@
 <resources>
+    <!-- 正文间距只由顶栏提供。页面切换时返回键、标题、时间共用同一条中线。 -->
+    <style name="WatchPageToolbar" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">@dimen/watch_toolbar_gap</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:baselineAligned">false</item>
+    </style>
+    <style name="WatchToolbarBack" parent="">
+        <item name="android:layout_width">@dimen/watch_top_h</item>
+        <item name="android:layout_height">@dimen/watch_top_h</item>
+        <item name="android:background">@drawable/bg_icon_borderless</item>
+        <item name="android:focusable">true</item>
+        <item name="android:padding">7dp</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:src">@drawable/ic_nav_back</item>
+    </style>
+    <style name="WatchToolbarClock" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">@dimen/watch_pad</item>
+        <item name="android:contentDescription">@string/cd_toolbar_clock</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">@dimen/watch_meta</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- 二级页保留时钟和返回键的宽度，短标题在空间不足时才缩小。 -->
+    <style name="WatchToolbarTitle" parent="">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">@dimen/watch_pad</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">@dimen/watch_title</item>
+        <item name="android:textStyle">bold</item>
+        <item name="autoSizeTextType">uniform</item>
+        <item name="autoSizeMinTextSize">10sp</item>
+        <item name="autoSizeMaxTextSize">@dimen/watch_title</item>
+        <item name="autoSizeStepGranularity">1px</item>
+    </style>
+
     <style name="WatchDockItem" parent="WatchAction">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_height">match_parent</item>

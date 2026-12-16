@@ -16,6 +16,9 @@ import android.text.style.StyleSpan
 object ReleaseNotesFormatter {
     private const val MAX_CHARS = 6_000
     private val inlineMark = Regex("""\*\*([^*\n]+)\*\*|`([^`\n]+)`""")
+    private val headingMark = Regex("""^(#{1,6})(?=[\s　]|$|[一-龥]|\*\*)(.*)$""")
+    private val headingEnd = Regex("""(?:^|[\s　]+)#+$""")
+    private val markersOnly = Regex("""[#*\s　]+""")
 
     data class Colors(
         val heading: Int,
@@ -110,15 +113,38 @@ object ReleaseNotesFormatter {
         return blocks
     }
 
-    /** 对话框优先展示「更新内容」；没有该节则整篇排版（仍跳过纯安装包文件名堆）。 */
+    /** 版本列表和说明页使用纯文本标题，保留 #153 等正常编号。 */
+    internal fun title(raw: String): String {
+        val line = raw.trim()
+        val name = headingMark.matchEntire(line)?.groupValues?.get(2)
+            ?.trim()?.replace(headingEnd, "") ?: line
+        return plainInline(name).trim().takeUnless(markersOnly::matches).orEmpty()
+    }
+
+    private fun normalizeLine(raw: String): String? {
+        val line = raw.trim()
+        if (line.isEmpty()) return ""
+        val heading = headingMark.matchEntire(line)
+        if (heading != null) {
+            val name = title(line)
+            if (name.isEmpty()) return null
+            return heading.groupValues[1].take(3) + " " + name
+        }
+        val content = if (isBullet(line)) bulletText(line) else line
+        return line.takeUnless { markersOnly.matches(content) }
+    }
+
+    /** 先归一化标题，再提取更新段，避免空标题、安装包和链接进入更新弹窗。 */
     internal fun prepare(raw: String): String {
-        val normalized = raw.replace("\r\n", "\n").replace('\r', '\n').trim()
+        val normalized = raw.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').trim()
         if (normalized.isEmpty()) return ""
         val withoutComments = normalized
             .replace(Regex("<!--[\\s\\S]*?-->"), "")
+            .lineSequence().mapNotNull(::normalizeLine).joinToString("\n")
             .trim()
         val section = extractSection(withoutComments, "更新内容")
             ?: extractSection(withoutComments, "更新")
+        if (section != null && section.isBlank()) return ""
         val focused = section?.let { "## 更新内容\n$it" } ?: withoutComments
         return focused.take(MAX_CHARS)
     }
@@ -129,8 +155,7 @@ object ReleaseNotesFormatter {
         val start = match.range.last + 1
         val rest = body.substring(start)
         val next = Regex("^##\\s+\\S+", RegexOption.MULTILINE).find(rest)
-        val chunk = (if (next != null) rest.substring(0, next.range.first) else rest).trim()
-        return chunk.ifBlank { null }
+        return (if (next != null) rest.substring(0, next.range.first) else rest).trim()
     }
 
     private fun isBullet(line: String): Boolean {

@@ -21,6 +21,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.widget.TextViewCompat
+import com.hongguo.watch.R
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -45,10 +46,9 @@ object WatchUi {
         val metrics = context.resources.displayMetrics
         val shortest = (min(metrics.widthPixels, metrics.heightPixels) / density).roundToInt()
         val config = platform.configuration
-        val smallSquare = max(metrics.widthPixels, metrics.heightPixels) <= 600 &&
-            WatchDisplayGeometry.isNearlySquare(metrics.widthPixels, metrics.heightPixels)
+        val smallWatch = WatchDisplayGeometry.hasWatchDimensions(metrics.widthPixels, metrics.heightPixels)
         return shortest <= 360 ||
-            smallSquare ||
+            smallWatch ||
             config.smallestScreenWidthDp in 1..360 ||
             (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_WATCH
     }
@@ -72,6 +72,11 @@ object WatchUi {
 
     fun useCompactRoundLayout(context: Context): Boolean =
         useRoundLayout(context) && (availableWidthDp(context) < 205 || heightDp(context) < 255)
+
+    fun isRectangularWatch(context: Context): Boolean {
+        val size = windowSize(context)
+        return WatchDisplayGeometry.isRectangularWatch(size.x, size.y, isCompactWatch(context), useRoundLayout(context))
+    }
 
     /**
      * 普通方屏但大圆角（如 CD12 Max / 华强北方表）：四角仍会裁切 chrome，
@@ -101,6 +106,12 @@ object WatchUi {
     fun availableWidthDp(context: Context): Int =
         (widthDp(context) - 2 * (edgeInsetPx(context) / context.resources.displayMetrics.density)).roundToInt()
             .coerceAtLeast(1)
+
+    internal fun hasShortViewport(context: Context): Boolean =
+        WatchPresentation.shortViewport(heightDp(context), availableWidthDp(context))
+
+    internal fun navigationHeight(context: Context): Int =
+        dp(context, WatchPresentation.navigationHeightDp(useRoundLayout(context), hasShortViewport(context)).toFloat())
 
     /** 圆屏 / 大圆角方屏侧栏额外内收，避免贴圆弧。 */
     fun sideMeterMarginPx(context: Context): Int {
@@ -180,19 +191,10 @@ object WatchUi {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = (
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                or View.SYSTEM_UI_FLAG_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            )
         val controller = WindowInsetsControllerCompat(window, window.decorView)
-        controller.hide(WindowInsetsCompat.Type.systemBars())
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
     /**
@@ -202,14 +204,16 @@ object WatchUi {
      * @param bottomChromeContentPadding 为 true 时，底栏用与设置页相同的四角几何，
      * 但以 **padding** 内收文字（全宽底色保留，避免 margin 挤成悬浮灰条）。
      * 显示设置保存钮等仍默认 false（整钮 margin 内收）。
+     * @param pillHeight 底部胶囊按钮的高度（像素），用于计算两端圆弧能安全放下的宽度。
      */
     fun applySafePadding(
         view: View,
         topChrome: View? = null,
         bottomChrome: View? = null,
         bottomChromeContentPadding: Boolean = false,
+        pillHeight: Int = 0,
         roundHomeNavigation: HomeNavigation? = null,
-        roundScrollBodies: List<ViewGroup> = emptyList(),
+        scrollBodies: List<ViewGroup> = emptyList(),
     ) {
         val roundClock = if (view is LinearLayout && view.orientation == LinearLayout.VERTICAL &&
             useRoundLayout(view.context)
@@ -226,64 +230,91 @@ object WatchUi {
             val right = max(preferred.horizontal, system.right)
             var top = max(preferred.top, system.top)
             var bottom = max(preferred.vertical, system.bottom)
-            if (topChrome != null || bottomChrome != null || roundClock != null) {
+            if (topChrome != null || bottomChrome != null || roundClock != null || scrollBodies.isNotEmpty()) {
                 val settings = WatchDisplaySettings.load(context)
                 // Resource metrics may exclude the hidden navigation bar, making a square watch look tall or wide.
                 val size = windowSize(context)
                 val round = settings.useRoundLayout(isRoundScreen(context))
                 val shortEdge = min(size.x, size.y)
+                val rectangular = WatchDisplayGeometry.isRectangularWatch(size.x, size.y, compact, round)
                 val fallback = WatchDisplayGeometry.fallbackCornerRadius(
                     size.x, size.y, round, compact,
                 )
-                val fitNavigation = round && roundHomeNavigation != null &&
-                    settings.verticalPercent < 0 && settings.horizontalPercent < 0
-                if (roundHomeNavigation != null && fitNavigation) {
-                    val safe = WatchPresentation.roundNavInset(
-                        shortEdge, roundHomeNavigation.minimumWidthPx, preferred.vertical,
+                val fitRoundBars = round && settings.horizontalPercent < 0
+                if (fitRoundBars) {
+                    val desired = WatchPresentation.roundPageInset(
+                        shortEdge, context.resources.displayMetrics.density,
+                        context.resources.getDimension(R.dimen.watch_title),
+                        roundHomeNavigation?.minimumWidthPx ?: 0,
                     )
-                    top = max(safe, system.top)
-                    bottom = max(safe, system.bottom)
+                    // 手调为 0 时也不能让可用弦长变成 0。手动加大的边距始终保留。
+                    val minimum = WatchDisplayGeometry.roundRowInset(shortEdge, dp(context, 128f))
+                        .coerceAtMost(desired)
+                    fun endInset(current: Int, systemMinimum: Int) = maxOf(
+                        systemMinimum,
+                        if (settings.verticalPercent < 0) desired else maxOf(current, minimum),
+                    )
+                    if (topChrome != null) top = endInset(top, system.top)
+                    if (bottomChrome != null) bottom = endInset(bottom, system.bottom)
+                }
+                val clearance = dp(context, 2f)
+                fun barInsets(
+                    reported: Int, vertical: Int, systemInset: Int, dockHeight: Int = 0,
+                ): WatchDisplayGeometry.BarInsets {
+                    if (rectangular) {
+                        return WatchDisplayGeometry.rectangularBar(
+                            shortEdge, reported, clearance, systemInset,
+                            customInset = vertical.takeIf { settings.verticalPercent >= 0 },
+                            dockHeight = dockHeight,
+                        )
+                    }
+                    val radius = if (round || reported == 0) fallback else reported
+                    val safe = WatchDisplayGeometry.barVerticalInset(
+                        vertical, shortEdge, radius, settings.verticalPercent < 0 && !fitRoundBars,
+                    )
+                    val arc = WatchDisplayGeometry.cornerSideInset(radius, safe)
+                    return WatchDisplayGeometry.BarInsets(safe, if (arc > 0) arc + clearance else 0)
                 }
                 if (topChrome != null) {
-                    val reported = roundedCornerRadius(insets, RoundedCorner.POSITION_TOP_LEFT, RoundedCorner.POSITION_TOP_RIGHT)
-                    val radius = if (round || reported == 0) fallback else reported
-                    top = applyBarInsets(
-                        topChrome, top, left, right, shortEdge, radius, settings, fitNavigation = fitNavigation,
-                    )
+                    val reported = roundedCornerRadius(insets, upper = true)
+                    val safe = barInsets(reported, top, system.top)
+                    top = safe.vertical
+                    val side = if (rectangular || settings.horizontalPercent < 0) safe.side else 0
+                    applyBarSides(topChrome, left, right, side)
                     if (round && roundHomeNavigation != null) {
-                        applyBarInsets(
-                            roundHomeNavigation.bar, top, left, right, shortEdge, radius, settings,
-                            fitNavigation = fitNavigation,
-                        )
+                        applyBarSides(roundHomeNavigation.bar, left, right, side)
                     }
                 }
                 if (bottomChrome != null) {
-                    val reported = roundedCornerRadius(insets, RoundedCorner.POSITION_BOTTOM_LEFT, RoundedCorner.POSITION_BOTTOM_RIGHT)
-                    val radius = if (round || reported == 0) fallback else reported
-                    bottom = applyBarInsets(
-                        bottomChrome,
-                        bottom,
-                        left,
-                        right,
-                        shortEdge,
-                        radius,
-                        settings,
-                        useContentPadding = bottomChromeContentPadding,
-                        fitNavigation = fitNavigation,
+                    val reported = roundedCornerRadius(insets, upper = false)
+                    // 手势导航的上滑区仍能点按。只预留系统实际占用点按的部分，不整段抬高底栏。
+                    val blocked = if (rectangular && Build.VERSION.SDK_INT >= 29) {
+                        insets?.getInsets(WindowInsetsCompat.Type.tappableElement())?.bottom ?: 0
+                    } else 0
+                    val safe = barInsets(
+                        reported, bottom, max(system.bottom, blocked),
+                        dockHeight = pillHeight,
                     )
+                    bottom = safe.vertical
+                    val side = if (rectangular || settings.horizontalPercent < 0) safe.side else 0
+                    applyBarSides(bottomChrome, left, right, side, bottomChromeContentPadding)
                 }
                 if (roundClock != null) {
                     WatchToolbarClock.fitRoundHeader(roundClock, shortEdge, system.top, top)
                     top = 0
                 }
-            }
-            // 圆屏列表滚到真实屏幕下沿，只有滚到末尾时才需要完整的安全距离。
-            if (roundScrollBodies.isNotEmpty() && useRoundLayout(context)) {
-                for (body in roundScrollBodies) {
-                    body.clipToPadding = false
-                    body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, bottom)
+                // 让列表使用整个视口，只在滚到末尾时用内容内边距保护最后一行。
+                if (scrollBodies.isNotEmpty() && (round || rectangular)) {
+                    val end = if (rectangular) {
+                        val radius = WatchDisplayGeometry.rectangularRadius(shortEdge, roundedCornerRadius(insets, false))
+                        max(bottom, WatchDisplayGeometry.cornerSideInset(radius, min(left, right)) + clearance)
+                    } else bottom
+                    for (body in scrollBodies) {
+                        body.clipToPadding = false
+                        body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, end)
+                    }
+                    bottom = 0
                 }
-                bottom = 0
             }
             view.setPadding(left, top, right, bottom)
         }
@@ -315,29 +346,31 @@ object WatchUi {
         return Point(metrics.widthPixels, metrics.heightPixels)
     }
 
-    private fun roundedCornerRadius(insets: WindowInsetsCompat?, first: Int, second: Int): Int {
+    internal fun roundedCornerRadius(insets: WindowInsetsCompat?, upper: Boolean): Int {
         if (Build.VERSION.SDK_INT < 31) return 0
         val window = insets?.toWindowInsets() ?: return 0
+        val first = if (upper) RoundedCorner.POSITION_TOP_LEFT else RoundedCorner.POSITION_BOTTOM_LEFT
+        val second = if (upper) RoundedCorner.POSITION_TOP_RIGHT else RoundedCorner.POSITION_BOTTOM_RIGHT
         return maxOf(window.getRoundedCorner(first)?.radius ?: 0, window.getRoundedCorner(second)?.radius ?: 0)
     }
 
-    private fun applyBarInsets(
+    internal fun rectangularPanelInset(view: View, panelRadiusDp: Float): Int {
+        val context = view.context
+        val size = windowSize(context)
+        val insets = ViewCompat.getRootWindowInsets(view)
+        val reported = max(roundedCornerRadius(insets, true), roundedCornerRadius(insets, false))
+        val radius = WatchDisplayGeometry.rectangularRadius(min(size.x, size.y), reported)
+        return WatchDisplayGeometry.panelInset(radius, dp(context, panelRadiusDp), dp(context, 2f))
+    }
+
+    private fun applyBarSides(
         bar: View,
-        vertical: Int,
         left: Int,
         right: Int,
-        shortEdge: Int,
-        radius: Int,
-        settings: WatchDisplaySettings,
+        side: Int,
         useContentPadding: Boolean = false,
-        fitNavigation: Boolean = false,
-    ): Int {
-        val safeVertical = WatchDisplayGeometry.barVerticalInset(
-            vertical, shortEdge, radius, settings.verticalPercent < 0 && !fitNavigation,
-        )
-        val params = bar.layoutParams as? ViewGroup.MarginLayoutParams ?: return safeVertical
-        val arcInset = WatchDisplayGeometry.cornerSideInset(radius, safeVertical)
-        val side = if (settings.horizontalPercent < 0 && arcInset > 0) arcInset + dp(bar.context, 2f) else 0
+    ) {
+        val params = bar.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val extra = (side - left).coerceAtLeast(0)
         val extraRight = (side - right).coerceAtLeast(0)
         if (useContentPadding) {
@@ -357,6 +390,5 @@ object WatchUi {
                 bar.layoutParams = params
             }
         }
-        return safeVertical
     }
 }

@@ -18,7 +18,7 @@ object PlayerTopChromeFit {
      * @param availablePx 顶栏内容区可用宽（已扣左右安全 padding）
      * @param density 用于 dp→px 的密度
      */
-    fun fit(availablePx: Int, density: Float): Spec {
+    fun fit(availablePx: Int, density: Float, qualityTextPx: Int = 0, episodeTextPx: Int = 0): Spec {
         val d = density.coerceAtLeast(0.5f)
         fun dp(v: Float): Int = (v * d + 0.5f).toInt()
 
@@ -29,9 +29,9 @@ object PlayerTopChromeFit {
             qualityPad: Int,
             titleMin: Int,
         ): Int {
-            val quality = qualityMin.coerceAtLeast(qualityPad * 2 + dp(28f))
-            val gaps = dp(1f) * 3 // 弹/评论/更多之间
-            return back + titleMin + quality + action * 3 + gaps
+            val quality = qualityMin.coerceAtLeast(qualityPad * 2 + maxOf(dp(28f), qualityTextPx))
+            val gaps = if (episodeTextPx > 0) dp(2f) * 5 else dp(1f) * 3
+            return back + maxOf(titleMin, episodeTextPx) + quality + action * 3 + gaps
         }
 
         val candidates = listOf(

@@ -3,10 +3,12 @@ package com.hongguo.watch.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +17,7 @@ import android.provider.Settings
 import android.util.Log
 import android.graphics.Rect
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.TouchDelegate
 import android.view.View
@@ -152,6 +155,8 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
     private var playJob: Job? = null
+    /** 退后台取消的取流，在可见后只补一次。已就绪的播放器继续复用。 */
+    private var reloadOnStart = false
     private var hideControlsJob: Job? = null
     /** 锁定态：小解锁钮自动隐藏。 */
     private var hideUnlockJob: Job? = null
@@ -170,6 +175,10 @@ class PlayerActivity : WatchDisplayActivity() {
     private val seekTracker = PlayerSeekTracker()
     private var controlsVisible = true
     private var locked = false
+    private val watchGestures by lazy {
+        WatchUi.useRoundLayout(this) || WatchUi.isRectangularWatch(this) ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+    }
     /** 最近一次 PlayerChromeInsets 算出的安全边（只喂命中目标，不垫整栏）。 */
     private var chromeSafePad: PlayerChromeInsets.Padding? = null
     /** 锁定且解锁钮可见（可被点按；隐藏后点空白再唤出）。 */
@@ -201,6 +210,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var source = SeriesSource.APP
     private var offlineOnly = false
     private var compactPlayerControls = false
+    private var rectangularPlayerControls = false
     private val roundMenus by lazy { RoundPlayerMenus(binding) }
     private var episodeIds: List<String> = emptyList()
     private var episodeNumbers: List<Int> = emptyList()
@@ -369,6 +379,9 @@ class PlayerActivity : WatchDisplayActivity() {
         val initialPositionMs = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L)
 
         touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        binding.playerTitle.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) refreshPlayerTitle()
+        }
         media3Content = binding.playerView.findViewById(androidx.media3.ui.R.id.exo_content_frame)
         binding.playerRoot.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) applyVideoTransform()
@@ -388,7 +401,9 @@ class PlayerActivity : WatchDisplayActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (binding.discussionImage.root.visibility == View.VISIBLE) {
+                    if (locked) {
+                        showUnlockChip(autoHide = true)
+                    } else if (binding.discussionImage.root.visibility == View.VISIBLE) {
                         discussion.closeImage()
                     } else if (binding.sheetScrim.visibility == View.VISIBLE) {
                         backFromSheet()
@@ -623,6 +638,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
         // 孤儿 scrim：看得见顶栏但点谁都进 scrim，表现为「顶栏控件死了」
         ensureSheetScrimConsistent()
+        syncWatchGestures()
 
         binding.gestureLayer.isEnabled = true
         binding.gestureLayer.isClickable = true
@@ -862,6 +878,9 @@ class PlayerActivity : WatchDisplayActivity() {
             closeSheets()
         }
         binding.episodePicker.layoutManager = GridLayoutManager(this, WatchUi.episodeColumns(this))
+        binding.episodePicker.enableRectangularMotion()
+        binding.moreScroll.useRectangularScroll()
+        binding.danmakuSettingsScroll.useRectangularScroll()
         binding.episodePicker.adapter = episodeAdapter
 
         commentAdapter = EpisodeCommentAdapter(
@@ -903,6 +922,10 @@ class PlayerActivity : WatchDisplayActivity() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun bindGestures() {
+        // Wear OS 可能从画面中间就接管右滑。进度、缩放和两侧调节共用整个手势层。
+        if (Build.VERSION.SDK_INT >= 29 && watchGestures) {
+            binding.gestureLayer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncWatchGestures() }
+        }
         tapDetector = GestureDetector(
             this,
             object : GestureDetector.SimpleOnGestureListener() {
@@ -932,7 +955,23 @@ class PlayerActivity : WatchDisplayActivity() {
                 toggleControls()
             }
         }
-        binding.gestureLayer.setOnTouchListener { _, event -> handleGesture(event) }
+        binding.gestureLayer.setOnTouchListener { layer, event ->
+            if (watchGestures && event.actionMasked == MotionEvent.ACTION_DOWN) {
+                layer.parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            handleGesture(event)
+        }
+    }
+
+    private fun syncWatchGestures() {
+        if (Build.VERSION.SDK_INT < 29 || !watchGestures) return
+        val layer = binding.gestureLayer
+        // 菜单、选集和评论仍可用系统返回逐层收起。播放画面（含锁定态）独占拖动。
+        layer.systemGestureExclusionRects = if (anyPlayerSheetVisible() || layer.width == 0 || layer.height == 0) {
+            emptyList()
+        } else {
+            listOf(Rect(0, 0, layer.width, layer.height))
+        }
     }
 
     private fun armLongPress() {
@@ -969,8 +1008,33 @@ class PlayerActivity : WatchDisplayActivity() {
         val preferred = WatchUi.preferredInsets(this)
         val safe = chromeSafePad
         val sidePad = safe?.let { maxOf(it.left, it.right) } ?: preferred.horizontal
-        val topSafe = safe?.top ?: preferred.top
-        val bottomSafe = safe?.bottom ?: preferred.vertical
+        val size = WatchUi.windowSize(this)
+        val metrics = resources.displayMetrics
+        val settings = WatchDisplaySettings.load(this)
+        val rectangular = WatchDisplayGeometry.isRectangularWatch(size.x, size.y, cornerSafe, round)
+        rectangularPlayerControls = rectangular
+        val insets = ViewCompat.getRootWindowInsets(binding.controlsOverlay)
+        val lowerRadius = WatchUi.roundedCornerRadius(insets, upper = false)
+        binding.miniProgress.fit(
+            if (round || rectangular) PlayerChromeInsets.miniTrack(
+                minOf(size.x, size.y), round, lowerRadius, metrics.density,
+                safe?.system ?: androidx.core.graphics.Insets.NONE,
+            ) else null,
+        )
+        val rows = if (safe != null && (round || rectangular)) {
+            PlayerChromeInsets.watchRows(
+                diameter = minOf(size.x, size.y),
+                density = metrics.density,
+                clockTextPx = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 10f, metrics),
+                round = round, pad = safe,
+                automaticSides = settings.horizontalPercent < 0,
+                automaticEnds = settings.verticalPercent < 0,
+                topRadius = WatchUi.roundedCornerRadius(insets, upper = true),
+                bottomRadius = lowerRadius,
+            )
+        } else null
+        val topSafe = rows?.top ?: safe?.top ?: preferred.top
+        val bottomSafe = rows?.bottom ?: safe?.bottom ?: preferred.vertical
         // 方形或圆角矩形屏保留老布局的直达入口，只有圆屏用精简控件。
         compactPlayerControls = round
         val quickActionsVisible = if (compactPlayerControls) View.GONE else View.VISIBLE
@@ -985,7 +1049,6 @@ class PlayerActivity : WatchDisplayActivity() {
         // 横屏底栏左右：清圆角即可，勿把角弧全量内收（0.5.6 过大留白）
         val landscape = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE || landscapePreferred
-        val metrics = resources.displayMetrics
         val cornerRadius = WatchDisplayGeometry.fallbackCornerRadius(
             widthPx = metrics.widthPixels,
             heightPx = metrics.heightPixels,
@@ -993,7 +1056,7 @@ class PlayerActivity : WatchDisplayActivity() {
             compact = cornerSafe,
         )
         val bottomCornerSide = WatchDisplayGeometry.cornerSideInset(cornerRadius, bottomSafe)
-        val bottomSidePad = WatchDisplayGeometry.bottomChromeSidePad(
+        val bottomSidePad = rows?.buttonSide ?: WatchDisplayGeometry.bottomChromeSidePad(
             sidePad = sidePad,
             cornerSideInset = bottomCornerSide,
             landscape = landscape,
@@ -1012,17 +1075,26 @@ class PlayerActivity : WatchDisplayActivity() {
         // 底栏按钮行：左右+底安全边；整栏容器与进度贴真底
         binding.bottomButtons.setPadding(
             bottomSidePad,
-            binding.bottomButtons.paddingTop,
+            if (rows == null) WatchUi.dp(this, 4f) else 0,
             bottomSidePad,
             bottomSafe,
         )
         applyBottomRoundControlsFit(bottomSidePad)
         val timeRow = binding.timeCurrent.parent as? android.view.View
-        timeRow?.setPadding(sidePad, timeRow.paddingTop, sidePad, timeRow.paddingBottom)
+        val seekSide = rows?.seekSide ?: sidePad
+        timeRow?.setPadding(seekSide, timeRow.paddingTop, seekSide, timeRow.paddingBottom)
+        // 保留拖动区域的 34dp 高度，只让轨道和两侧时间再靠近播放键，给画面和字幕留空间。
+        val shift = if (rows == null) 0 else WatchUi.dp(this, 5f)
+        binding.seekBar.apply { setPaddingRelative(paddingStart, shift * 2, paddingEnd, 0) }
+        binding.timeCurrent.translationY = shift.toFloat()
+        binding.timeTotal.translationY = shift.toFloat()
         binding.playerNotice.setPadding(sidePad, binding.playerNotice.paddingTop, sidePad, binding.playerNotice.paddingBottom)
         if (round) {
-            roundMenus.fit(maxOf(sidePad, WatchUi.dp(this, 8f)), maxOf(topSafe, bottomSafe, WatchUi.dp(this, 10f)))
+            // 弹出的整块菜单比状态行宽，不能随控制栏一起挪到圆弧上。
+            val menuInset = minOf(size.x, size.y) * 14 / 100
+            roundMenus.fit(maxOf(sidePad, menuInset), maxOf(topSafe, bottomSafe, menuInset))
         } else {
+            if (rectangular) fitRectangularSheets()
             val margin = maxOf(sidePad, WatchUi.dp(this, 18f))
             val vertical = WatchUi.dp(this, 12f)
             val width = minOf(resources.displayMetrics.widthPixels - margin * 2, WatchUi.dp(this, 240f))
@@ -1059,7 +1131,7 @@ class PlayerActivity : WatchDisplayActivity() {
             cornerSafe -> WatchUi.dp(this, 4f)
             else -> WatchUi.dp(this, 2f)
         }
-        val topSidePad = maxOf(sidePad, topExtra)
+        val topSidePad = maxOf(rows?.headerSide ?: sidePad, topExtra)
         binding.topBar.setPadding(
             topSidePad,
             binding.topBar.paddingTop,
@@ -1180,7 +1252,13 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun applyTopChromeFit(topSidePad: Int) {
         val density = resources.displayMetrics.density
         val available = (resources.displayMetrics.widthPixels - topSidePad * 2).coerceAtLeast(0)
-        val spec = PlayerTopChromeFit.fit(availablePx = available, density = density)
+        val spec = if (rectangularPlayerControls) {
+            PlayerTopChromeFit.fit(
+                available, density,
+                qualityTextPx = binding.qualityButton.paint.measureText("1080p").roundToInt(),
+                episodeTextPx = binding.playerTitle.paint.measureText(getString(R.string.player_episode_short, 88)).roundToInt(),
+            )
+        } else PlayerTopChromeFit.fit(availablePx = available, density = density)
 
         fun sizeSquare(view: View, size: Int) {
             val lp = view.layoutParams ?: return
@@ -2035,6 +2113,28 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
+    /** 方表保留底部选集，按完整行分配高度，防止最后一行正好被屏幕圆角切掉。 */
+    private fun fitRectangularSheets() {
+        val inset = maxOf(WatchUi.dp(this, 8f), WatchUi.rectangularPanelInset(binding.playerRoot, 12f))
+        for (sheet in listOf(binding.episodesSheet, binding.danmakuSheet)) {
+            val lp = sheet.layoutParams as FrameLayout.LayoutParams
+            if (lp.leftMargin != inset || lp.rightMargin != inset || lp.bottomMargin != inset || lp.topMargin != inset) {
+                lp.setMargins(inset, inset, inset, inset)
+                sheet.layoutParams = lp
+            }
+        }
+        val h = WatchUi.windowSize(this).y
+        val density = resources.displayMetrics.density
+        val columns = (binding.episodePicker.layoutManager as? GridLayoutManager)?.spanCount ?: WatchUi.episodeColumns(this)
+        val available = (h - 2 * inset - WatchUi.dp(this, 46f)).coerceAtLeast(1)
+        val desired = WatchPresentation.pickerHeight(episodeIds.size, columns, available, density)
+        val params = binding.episodePicker.layoutParams
+        if (params.height != desired) {
+            params.height = desired
+            binding.episodePicker.layoutParams = params
+        }
+    }
+
     private fun openEpisodesSheet() {
         if (locked) return
         refreshEpisodePicker()
@@ -2052,7 +2152,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (compactPlayerControls) {
             val columns = (binding.episodePicker.layoutManager as? GridLayoutManager)?.spanCount ?: 1
             roundMenus.fitEpisodes(episodeIds.size, columns)
-        }
+        } else if (rectangularPlayerControls) fitRectangularSheets()
         binding.episodePicker.post {
             val position = episodeIndex.coerceAtLeast(0)
             if (compactPlayerControls) {
@@ -2096,6 +2196,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun setCommentsSheetOpen(open: Boolean) {
+        syncWatchGestures()
         // 可选：评论 sheet 打开时暂缓弹幕绘制帧预算，关闭后恢复
         if (open) {
             binding.danmakuOverlay.setDrawingEnabled(false)
@@ -2631,7 +2732,7 @@ class PlayerActivity : WatchDisplayActivity() {
             )
         }
         val currentEpisode = episodes.getOrNull(episodeIndex)
-        episodeAdapter.submit(episodes, currentEpisode?.id, gridMode = compactPlayerControls)
+        episodeAdapter.submit(episodes, currentEpisode?.id, gridMode = compactPlayerControls || rectangularPlayerControls)
         val listPosition = episodeIndex + 1
         binding.episodesSheetTitle.text = when {
             currentEpisode == null -> getString(R.string.episodes)
@@ -2767,17 +2868,36 @@ class PlayerActivity : WatchDisplayActivity() {
         if (episodeIndex !in episodeIds.indices) return
         val episodeNumber = episodeNumbers.getOrNull(episodeIndex) ?: (episodeIndex + 1)
         val fullTitle = getString(R.string.playing_now, seriesTitle, episodeNumber)
-        binding.playerTitle.text = if (compactPlayerControls) {
-            getString(R.string.player_episode_compact, episodeNumber)
-        } else {
-            fullTitle
+        val title = binding.playerTitle
+        val narrow = rectangularPlayerControls && title.width > 0 && title.width < title.textSize * 6
+        val label = when {
+            compactPlayerControls -> getString(R.string.player_episode_compact, episodeNumber)
+            narrow -> {
+                val short = getString(R.string.player_episode_short, episodeNumber)
+                val compact = getString(R.string.player_episode_compact, episodeNumber)
+                when {
+                    title.paint.measureText(compact) <= title.width -> compact
+                    title.paint.measureText(short) <= title.width -> short
+                    else -> episodeNumber.toString()
+                }
+            }
+            else -> fullTitle
         }
-        binding.playerTitle.contentDescription = fullTitle
-        binding.playerTitle.isSelected = !compactPlayerControls
+        if (title.text.toString() != label) title.text = label
+        title.contentDescription = fullTitle
+        title.isSelected = !compactPlayerControls && !narrow
+        title.gravity = if (compactPlayerControls || narrow) Gravity.CENTER else Gravity.START or Gravity.CENTER_VERTICAL
     }
 
     private fun loadCurrent() {
         val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
+        if (isFinishing || isDestroyed) return
+        if (!playerForeground) {
+            // 从历史进入时，分集详情可能在 Home 之后才返回。
+            reloadOnStart = true
+            return
+        }
+        reloadOnStart = false
         val requestedSeriesId = seriesId
         val requestedIndex = episodeIndex
         refreshPlayerTitle()
@@ -4402,6 +4522,7 @@ class PlayerActivity : WatchDisplayActivity() {
         duration: Long,
         buffered: Long,
     ) {
+        binding.miniProgress.durationKnown = duration > 0
         val progress = PlayerSeekTracker.progressPermille(position, duration)
         val secondary = PlayerSeekTracker.progressPermille(maxOf(buffered, position), duration)
         // 无论控件栏是否可见都同步主进度条与底部细条，避免隐藏期间冻结在旧位置，自动切集或唤出 UI 时闪旧进度
@@ -4530,6 +4651,11 @@ class PlayerActivity : WatchDisplayActivity() {
             syncPlaybackPower()
         }
         syncPlaybackPower()
+        if (reloadOnStart && !isFinishing) {
+            reloadOnStart = false
+            loadCurrent()
+            return
+        }
         if (hasActiveEngine()) {
             if (resumeDanmakuAtPlayback) {
                 resumeDanmakuAtPlayback = false
@@ -4543,6 +4669,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 }
             }
             if (progressJob?.isActive != true) startProgressLoop()
+            updatePlayPause()
             updateSeekUi()
         }
     }
@@ -4573,9 +4700,18 @@ class PlayerActivity : WatchDisplayActivity() {
             syncPlaybackPower()
             PlayerDiagLog.i("screen-off continue playing")
         } else {
-            // 默认省电：熄屏/退后台暂停；作废进行中的取流
-            playGeneration++
-            playJob?.cancel()
+            // 只作废被打断的启动，保留已就绪内核的首帧、缓冲和播完回调。
+            val interrupted = ScreenOffPlaybackPolicy.interruptedStart(
+                lookupActive = playJob?.isActive == true,
+                waitingForFrame = loadingWanted && !videoFrameRendered,
+                switchingSeason = loadingPhaseOverride == PlayerLoadingPolicy.Phase.NEXT_SEASON,
+            )
+            if (interrupted) {
+                reloadOnStart = !isFinishing
+                playGeneration++
+                playJob?.cancel()
+                if (!videoFrameRendered && hasActiveEngine()) releasePlayer(save = false)
+            }
             playJob = null
             pauseActive()
             saveProgress(force = true)

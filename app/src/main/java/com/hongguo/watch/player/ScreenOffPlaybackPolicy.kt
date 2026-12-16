@@ -11,6 +11,10 @@ object ScreenOffPlaybackPolicy {
     /** 设置缺省：关闭续听（省电）。 */
     const val DEFAULT_CONTINUE_ENABLED = false
 
+    /** 初次取流和首帧前准备可以在前台重试。普通缓冲保留内核，跨季由单独的流程收尾。 */
+    fun interruptedStart(lookupActive: Boolean, waitingForFrame: Boolean, switchingSeason: Boolean): Boolean =
+        !switchingSeason && (lookupActive || waitingForFrame)
+
     /**
      * [onStop] 时是否继续播放（不 pause、不取消取流）。
      * 正在 finish 的 Activity 必须停下，避免返回键后后台偷播。

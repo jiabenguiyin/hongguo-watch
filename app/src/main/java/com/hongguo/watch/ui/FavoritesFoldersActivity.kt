@@ -80,6 +80,7 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         if (!WatchUi.useRoundLayout(this) && WatchUi.availableWidthDp(this) < 212) binding.toolbarClock.visibility = View.GONE
 
         binding.folderList.layoutManager = watchListLayout(binding.root)
+        binding.folderList.enableRectangularMotion()
         if (WatchUi.useRoundLayout(this)) binding.folderList.itemAnimator = null
         binding.folderList.adapter = folderAdapter
         binding.backButton.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
@@ -147,6 +148,7 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
             binding.foldersRoot,
             topChrome = binding.foldersTopChrome,
             bottomChrome = bottomChrome,
+            pillHeight = if (bottomChrome === binding.createButton) binding.createButton.minimumHeight else 0,
         )
     }
 
@@ -527,6 +529,7 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         val dialog = WatchPanel(this, getText(R.string.favorites_folder_pick_title))
         dialog.listBody(view)
         list.layoutManager = LinearLayoutManager(this)
+        list.enableRectangularMotion()
         fun bindDestinations(rows: List<RedfruitBookshelfFolder>) {
             empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
             list.adapter = FolderPickAdapter(rows) { target ->

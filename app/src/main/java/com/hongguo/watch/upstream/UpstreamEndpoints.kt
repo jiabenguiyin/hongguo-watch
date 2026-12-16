@@ -1,20 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.watch.upstream
 
-/**
- * Optional upstream host overrides for the **playback signing proxy** (`proxy/`).
- *
- * On the watch APK these env vars are unset → built-in defaults (unchanged).
- * On a self-hosted proxy, operators can retarget when official domains shift:
- *
- * | Env | Default |
- * | --- | --- |
- * | `PROXY_REGISTER_HOST` | `https://log5-applog-lf.fqnovel.com` |
- * | `PROXY_PRELOAD_HOST` | `reading.snssdk.com` |
- * | `PROXY_MODEL_HOSTS` | comma-separated a,b,hl,lf |
- * | `PROXY_VIDEO_MODEL_HOSTS` | comma-separated a,c |
- * | `PROXY_VIDEO_TAB_HOST` | `api5-normal-sinfonlineb.fqnovel.com` |
- */
+/** Optional host overrides. The watch uses the built-in defaults. */
 internal object UpstreamEndpoints {
     const val DEFAULT_REGISTER_HOST = "https://log5-applog-lf.fqnovel.com"
     const val DEFAULT_PRELOAD_HOST = "reading.snssdk.com"

@@ -37,7 +37,7 @@ data class VideoCacheRequest(
 enum class VideoCachePriority {
     /** 详情页用户发起的下载（单集 / 多选 / 全季） */
     CURRENT,
-    /** 保留枚举兼容；播放器不再预取 */
+    /** 保留旧枚举兼容；下一集预加载仅使用内存，不进入离线下载队列。 */
     NEXT,
 }
 

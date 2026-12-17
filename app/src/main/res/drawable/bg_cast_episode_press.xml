@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Keep the full weighted touch area, but constrain the visible ripple to a centered circle. -->
+    <item android:width="36dp" android:height="36dp" android:gravity="center"
+        android:drawable="@drawable/bg_icon_borderless" />
+</layer-list>

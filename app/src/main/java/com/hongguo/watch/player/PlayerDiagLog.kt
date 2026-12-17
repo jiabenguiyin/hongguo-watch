@@ -140,6 +140,11 @@ object PlayerDiagLog {
         result.diag.forEach { entry: LadderEntryDiag -> i(entry.toLogLine()) }
     }
 
+    /** Stored locally; only the existing manual diagnostic action can transmit it. */
+    internal fun castControl(details: JSONObject) {
+        appendEventLine(CastDiagDetails.clean(details)?.let { buildEventLine("cast_control", it) })
+    }
+
     fun i(msg: String) { Log.i(TAG, append("I", msg)) }
 
     fun w(msg: String) { Log.w(TAG, append("W", msg)) }
@@ -235,7 +240,8 @@ object PlayerDiagLog {
         if (header.size != 2) throw DiagUploader.UploadFailedException("无法生成诊断摘要")
         val pending = synchronized(fileLock) { disk.snapshot() }
         // No lock while redacting older records or waiting for the network.
-        val plan = DiagUploadPlan(header, pending.lines)
+        val uploadHeader = header + touchEventLines()
+        val plan = DiagUploadPlan(uploadHeader, pending.lines)
         if (plan.events.size == header.size) return DiagUploader.Result(url = "", channel = "terminal")
         var accepted = 0
         return DiagUploader.uploadEvents(
@@ -284,6 +290,14 @@ object PlayerDiagLog {
         runCatching {
             diskIo.submit { }.get(2, java.util.concurrent.TimeUnit.SECONDS)
         }
+    }
+
+    internal fun touchEventLines(entries: List<PanelTouchTrace.Entry> = PanelTouchTrace.snapshot()): List<String> = entries.map { entry ->
+        val details = JSONObject().put("panel", entry.panel.name).put("event", entry.event.name)
+            .put("focused", entry.focused)
+        entry.button?.let { details.put("button", it.name) }
+        entry.region?.let { details.put("region", it.name) }
+        JSONObject().put("time", entry.time).put("name", "ui_touch").put("details", details).toString()
     }
 
     private fun buildEventLine(name: String, details: JSONObject?): String? {

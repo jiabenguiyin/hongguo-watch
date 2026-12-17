@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.watch.ui
 
+import com.hongguo.watch.player.PanelTouchTrace
+
 import android.app.Activity
 import android.content.Context
 import android.graphics.Typeface
@@ -25,7 +27,9 @@ internal fun Activity.showAppNotice(
             if (includeWelcome) putBoolean(FIRST_RUN_NOTICE_SHOWN, true)
         }.apply()
     }
-    val panel = WatchPanel(this, getString(R.string.notice_header), showBack = false)
+    val panel = WatchPanel(this, getString(R.string.notice_header), showBack = false,
+        tracePanel = if (includeWelcome) PanelTouchTrace.Panel.WELCOME_NOTICE else PanelTouchTrace.Panel.APP_NOTICE,
+    )
     fun section(text: String) {
         panel.body(TextView(this).apply {
             this.text = text
@@ -48,6 +52,6 @@ internal fun Activity.showAppNotice(
     panel.setCancelable(!includeWelcome)
     panel.setOnCancelListener { acknowledge() }
     panel.setOnDismissListener { onClosed() }
-    panel.confirm(getString(R.string.first_run_notice_acknowledge)) { acknowledge() }
+    panel.confirm(getString(R.string.first_run_notice_acknowledge), PanelTouchTrace.Button.ACKNOWLEDGE) { acknowledge() }
     panel.show()
 }

@@ -11,6 +11,9 @@ import java.net.ProtocolException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -23,6 +26,14 @@ internal class MediaRangeHttpException(val statusCode: Int) :
 
 internal class MediaRangeFormatException :
     IOException("视频分段响应异常")
+
+/** 本地播放和电视投屏共用首段准备逻辑。取消时中断在途请求。 */
+internal suspend fun RemoteVideo.prepareForPlayback(): RemoteVideo = withContext(Dispatchers.IO) {
+    suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { close() }
+        continuation.resumeWith(runCatching { prepare() }.onFailure { close() })
+    }
+}
 
 internal fun isSafeBackupRedirectTarget(url: HttpUrl): Boolean {
     val validSchemeAndPort =
@@ -102,7 +113,12 @@ internal fun OkHttpClient.forCdnBackup(): OkHttpClient =
         .build()
 
 /** One playback stream. No listening socket or local HTTP service. */
-class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
+class RemoteVideo @JvmOverloads constructor(
+    http: OkHttpClient,
+    val info: StreamInfo,
+    private val userAgent: String = VendorConstants.VIDEO_UA,
+    private val referer: String? = "https://novel.snssdk.com/",
+) : Closeable {
     private val transport = if (info.isCdnBackup) http.forCdnBackup() else http
     private val prepareTransport = transport.newBuilder()
         .connectTimeout(
@@ -133,6 +149,7 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
 
     private lateinit var prepared: MediaCrypto.Prepared
     @Volatile private var prefix = byteArrayOf()
+    private var partialIndex = false
 
     private fun newCall(start: Long, end: Long, forPrepare: Boolean = false): Call {
         if (closed) throw IOException("播放请求已取消")
@@ -144,8 +161,8 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
         val request =
             Request.Builder()
                 .url(info.url)
-                .header("User-Agent", VendorConstants.VIDEO_UA)
-                .header("Referer", "https://novel.snssdk.com/")
+                .header("User-Agent", userAgent)
+                .apply { if (!referer.isNullOrBlank()) header("Referer", referer) }
                 .header("Range", "bytes=$start-$end")
                 .header("Accept-Encoding", "identity")
                 .build()
@@ -297,9 +314,27 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
     fun prepare(initialBytes: Int = 256 * 1024): RemoteVideo {
         require(initialBytes in 16 * 1024..256 * 1024)
         if (::prepared.isInitialized) return this
-        val first =
-            if (info.key != null && initialBytes < 256 * 1024) indexPrefix(initialBytes)
-            else range(0, initialBytes - 1L, forPrepare = true)
+        val first = when {
+            partialIndex -> Range(prefix, total)
+            info.key != null && initialBytes < 256 * 1024 -> indexPrefix(initialBytes)
+            else -> range(0, initialBytes - 1L, forPrepare = true)
+        }
+        return preparePrefix(first, allowMore = true)
+    }
+
+    /** 只取一个有界分段。大索引保留已读部分，到切集调用 prepare 时才补齐。 */
+    @Synchronized
+    internal fun stageNext(bytes: Int) {
+        require(bytes in 16 * 1024..512 * 1024)
+        check(!::prepared.isInitialized && !partialIndex)
+        val first = range(0, bytes - 1L, forPrepare = true)
+        if (first.bytes.size < 8 || String(first.bytes, 4, 4, Charsets.US_ASCII) != "ftyp") {
+            throw MediaRangeFormatException()
+        }
+        preparePrefix(first, allowMore = false)
+    }
+
+    private fun preparePrefix(first: Range, allowMore: Boolean): RemoteVideo {
         total = first.total
         prefix = first.bytes
         if (info.key == null) {
@@ -307,12 +342,17 @@ class RemoteVideo(http: OkHttpClient, val info: StreamInfo) : Closeable {
             return this
         }
         val end = MediaCrypto.headerEnd(first.bytes, total)
+        if (!allowMore && end > first.bytes.size) {
+            partialIndex = true
+            return this
+        }
         val header =
             if (end > first.bytes.size)
                 first.bytes + range(first.bytes.size.toLong(), end - 1L, forPrepare = true).bytes
             else first.bytes.copyOf(end)
         if (header.size > prefix.size) prefix = header
         prepared = MediaCrypto.prepare(header, info.key)
+        partialIndex = false
         if (prepared.samples.any { it.end > total }) throw IOException("视频样本超出资源大小")
         return this
     }

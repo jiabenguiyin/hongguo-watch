@@ -101,6 +101,7 @@ data class RelatedWork(
     val seasonLabel: String = "",
     val upcoming: Boolean = false,
     val seasonIndex: Int = 0,
+    val explicitlyUpcoming: Boolean = false,
 ) {
     val label: String
         get() = listOf(

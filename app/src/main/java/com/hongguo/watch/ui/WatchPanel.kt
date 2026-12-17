@@ -6,6 +6,9 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.KeyEvent
+import com.hongguo.watch.player.PanelTouchTrace
 import android.view.View
 import android.view.WindowManager
 import android.widget.CheckedTextView
@@ -24,7 +27,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 /** 表圈内的标题和底部操作固定，选项与表单在中间独立滚动。 */
-internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boolean = true) :
+internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boolean = true,
+    private val tracePanel: PanelTouchTrace.Panel? = null,
+) :
     Dialog(activity, R.style.Theme_HongguoWatch_FilterPanel) {
     private val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val heading = TextView(context).apply {
@@ -57,11 +62,48 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     override fun onStart() {
         super.onStart()
         lifecycle?.addObserver(closeWithPage)
+        trace(PanelTouchTrace.Event.OPEN)
     }
 
     override fun onStop() {
+        trace(PanelTouchTrace.Event.CLOSE)
         lifecycle?.removeObserver(closeWithPage)
         super.onStop()
+    }
+
+    private fun trace(
+        event: PanelTouchTrace.Event, button: PanelTouchTrace.Button? = null,
+        region: PanelTouchTrace.Region? = null, focused: Boolean = window?.decorView?.hasWindowFocus() == true,
+    ) {
+        val panel = tracePanel ?: return
+        PanelTouchTrace.record(panel, event, focused, button, region)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        trace(PanelTouchTrace.Event.FOCUS, focused = hasFocus)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (tracePanel != null && window?.decorView?.hasWindowFocus() == true) {
+            val kind = when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> PanelTouchTrace.Event.DOWN
+                MotionEvent.ACTION_UP -> PanelTouchTrace.Event.UP
+                MotionEvent.ACTION_CANCEL -> PanelTouchTrace.Event.CANCEL
+                else -> null
+            }
+            if (kind != null) {
+                trace(kind, region = PanelTouchTrace.region(event.y, window?.decorView?.height ?: 0))
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+            trace(PanelTouchTrace.Event.BACK_KEY)
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     init {
@@ -76,7 +118,7 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
                     setImageResource(R.drawable.ic_nav_back)
                     setBackgroundResource(R.drawable.bg_icon_borderless)
                     setPadding(dp(7), dp(7), dp(7), dp(7))
-                    setOnClickListener { cancel() }
+                    setOnClickListener { trace(PanelTouchTrace.Event.CLICK, PanelTouchTrace.Button.BACK); cancel() }
                 }, backSize, backSize)
                 heading.gravity = Gravity.START or Gravity.CENTER_VERTICAL
             }
@@ -119,6 +161,16 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
 
     fun body(view: View) = content.addView(view, -1, -2)
 
+    /** 无返回箭头的页面可提供收起入口，点击标题和图标均可操作。 */
+    fun collapseAction(label: CharSequence, onClick: () -> Unit) {
+        heading.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_library_expand, 0, 0, 0)
+        heading.compoundDrawablePadding = dp(3)
+        heading.minHeight = context.resources.getDimensionPixelSize(R.dimen.watch_top_h)
+        heading.contentDescription = "${heading.text}，$label"
+        heading.isFocusable = true
+        heading.setOnClickListener { onClick() }
+    }
+
     /** 列表本身可滚动，直接占中间区域，避免与 ScrollView 嵌套后只露出一行。 */
     fun listBody(view: View) {
         val index = root.indexOfChild(scroll)
@@ -138,9 +190,9 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
         }, -1, -2)
     }
 
-    fun option(label: CharSequence, selected: Boolean = false, onClick: () -> Unit) {
+    fun option(label: CharSequence, selected: Boolean = false, traceButton: PanelTouchTrace.Button? = null, onClick: () -> Unit) {
         hasActions = true
-        addAction(content, label, selected, onClick)
+        addAction(content, label, selected, onClick, traceButton = traceButton)
     }
 
     fun optionsGrid(labels: List<CharSequence>, onClick: (Int) -> Unit) {
@@ -199,16 +251,24 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
         }
     }
 
-    /** 左键与系统返回都取消。表单在校验通过后自行关闭。 */
-    fun actions(accept: CharSequence, decline: CharSequence = context.getText(R.string.update_cancel), onAccept: () -> Unit) {
+    /** 默认左键与系统返回都取消，遥控器等独立操作可显式指定左键行为。 */
+    fun actions(
+        accept: CharSequence,
+        decline: CharSequence = context.getText(R.string.update_cancel),
+        onDecline: () -> Unit = { cancel() },
+        traceButtons: Pair<PanelTouchTrace.Button, PanelTouchTrace.Button>? = null,
+        onAccept: () -> Unit,
+    ) {
         val row = LinearLayout(context)
-        addAction(row, decline, primary = false, halfWidth = true, close = false, onClick = { cancel() })
-        addAction(row, accept, primary = true, halfWidth = true, close = false, onClick = onAccept)
+        addAction(row, decline, primary = false, halfWidth = true, close = false, onClick = onDecline,
+            traceButton = traceButtons?.second)
+        addAction(row, accept, primary = true, halfWidth = true, close = false, onClick = onAccept,
+            traceButton = traceButtons?.first)
         footer.addView(row, -1, -2)
     }
 
-    fun confirm(label: CharSequence, onClick: () -> Unit) {
-        addAction(footer, label, true, onClick)
+    fun confirm(label: CharSequence, traceButton: PanelTouchTrace.Button? = null, onClick: () -> Unit) {
+        addAction(footer, label, true, onClick, traceButton = traceButton)
     }
 
     private fun addAction(
@@ -218,6 +278,7 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
         onClick: () -> Unit,
         halfWidth: Boolean = false,
         close: Boolean = true,
+        traceButton: PanelTouchTrace.Button? = null,
     ) {
         parent.addView(TextView(context).apply {
             text = label
@@ -229,6 +290,7 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
             setTextColor(ContextCompat.getColor(context, R.color.text_primary))
             setBackgroundResource(if (primary) R.drawable.bg_watch_primary else R.drawable.bg_watch_quiet)
             setOnClickListener {
+                if (traceButton != null) trace(PanelTouchTrace.Event.CLICK, traceButton)
                 if (close) dismiss()
                 onClick()
             }
@@ -284,15 +346,17 @@ internal suspend fun Activity.awaitWatchApproval(
     detail: CharSequence,
     positive: Int,
     negative: Int,
+    tracePanel: PanelTouchTrace.Panel? = null,
 ): Boolean = suspendCancellableCoroutine { result ->
     if (isFinishing || isDestroyed) {
         result.resume(false)
         return@suspendCancellableCoroutine
     }
-    val panel = WatchPanel(this, getText(title))
+    val panel = WatchPanel(this, getText(title), tracePanel = tracePanel)
     panel.message(detail)
     panel.setOnCancelListener { if (result.isActive) result.resume(false) }
-    panel.actions(getText(positive), getText(negative)) {
+    val traceButtons = tracePanel?.let { PanelTouchTrace.Button.APPROVE to PanelTouchTrace.Button.DECLINE }
+    panel.actions(getText(positive), getText(negative), traceButtons = traceButtons) {
         panel.dismiss()
         if (result.isActive) result.resume(true)
     }

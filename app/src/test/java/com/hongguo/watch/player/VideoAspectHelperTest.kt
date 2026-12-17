@@ -8,6 +8,21 @@ import org.junit.Test
 
 class VideoAspectHelperTest {
     @Test
+    fun defaultAspect_missingOrUnrecognizedPreferenceKeepsTheFullPicture() {
+        for (value in listOf(null, "", "INVALID", "1")) {
+            assertEquals(VideoResizeMode.FIT, VideoResizeMode.fromStorage(value))
+        }
+    }
+
+    @Test
+    fun defaultAspect_roundTripsByNameForAllThreeModes() {
+        for (mode in VideoResizeMode.entries) {
+            assertEquals(mode, VideoResizeMode.fromStorage(mode.name))
+            assertEquals(mode, VideoResizeMode.fromStorage(mode.name.lowercase()))
+        }
+    }
+
+    @Test
     fun fitScale_portraitView_landscapeVideo_letterboxes() {
         // 手表竖屏 320×360，片源 16:9 → 上下黑边，scaleY < 1
         val scales = VideoAspectHelper.fitScale(320f, 360f, 1920, 1080)

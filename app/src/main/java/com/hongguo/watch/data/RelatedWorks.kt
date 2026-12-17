@@ -159,9 +159,8 @@ object RelatedWorks {
 
         val subscribe = row.optJSONObject("subscribe_item")
         val episodeCnt = row.optInt("episode_cnt").coerceAtLeast(0)
-        val upcoming = type == 1007 ||
-            subscribe != null ||
-            (includeCurrent && episodeCnt <= 0)
+        val explicitlyUpcoming = type == 1007 || subscribe != null
+        val upcoming = explicitlyUpcoming || (includeCurrent && episodeCnt <= 0)
         if (!upcoming && (row.optBoolean("disable_play") || episodeCnt <= 0)) {
             return null
         }
@@ -193,6 +192,7 @@ object RelatedWorks {
             seasonLabel = season,
             upcoming = upcoming,
             seasonIndex = seasonIndex,
+            explicitlyUpcoming = explicitlyUpcoming,
         )
     }
 

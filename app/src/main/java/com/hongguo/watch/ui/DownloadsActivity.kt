@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.watch.ui
 
+import com.hongguo.watch.player.PanelTouchTrace
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -52,6 +54,7 @@ internal suspend fun Activity.confirmDownloadQuality(task: DownloadTask) {
         R.string.download_high_quality_title, message,
         if (task.multiple) R.string.download_high_quality_batch_allow else R.string.download_action,
         R.string.download_high_quality_skip,
+        tracePanel = PanelTouchTrace.Panel.DOWNLOAD_QUALITY_CONFIRM,
     )
     (application as HongguoWatchApp).container.downloads.answerQuality(task.batch, allow)
 }
@@ -109,19 +112,21 @@ class DownloadsActivity : WatchDisplayActivity() {
         val request = task.request
         val title = getString(R.string.download_item_title, request.seriesTitle, request.episodeNumber)
         fun matches(item: DownloadTask) = item.batch == task.batch && item.id == task.id
-        WatchPanel(this, title).apply {
+        WatchPanel(this, title, tracePanel = PanelTouchTrace.Panel.DOWNLOAD_TASK).apply {
             when (task.status) {
-                DownloadStatus.QUEUED -> option(getText(R.string.download_pause)) {
+                DownloadStatus.QUEUED -> option(getText(R.string.download_pause), traceButton = PanelTouchTrace.Button.PAUSE) {
                     lifecycleScope.launch { downloads.pause(::matches) }
                 }
-                DownloadStatus.QUALITY -> option(getText(R.string.download_quality_action), selected = true) {
+                DownloadStatus.QUALITY -> option(getText(R.string.download_quality_action), selected = true, traceButton = PanelTouchTrace.Button.QUALITY) {
                     lifecycleScope.launch { confirmDownloadQuality(task) }
                 }
                 else -> option(getText(
                     if (task.status.failed) R.string.download_retry else R.string.download_resume,
-                ), selected = true) { lifecycleScope.launch { downloads.resume(::matches) } }
+                ), selected = true, traceButton = if (task.status.failed) PanelTouchTrace.Button.RETRY else PanelTouchTrace.Button.RESUME) {
+                    lifecycleScope.launch { downloads.resume(::matches) }
+                }
             }
-            option(getText(R.string.download_remove)) {
+            option(getText(R.string.download_remove), traceButton = PanelTouchTrace.Button.CANCEL_DOWNLOAD) {
                 lifecycleScope.launch { downloads.cancel(::matches) }
             }
             show()

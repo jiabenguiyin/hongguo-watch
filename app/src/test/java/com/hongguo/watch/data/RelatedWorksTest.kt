@@ -179,4 +179,23 @@ class RelatedWorksTest {
         )
         assertTrue(RelatedWorks.stem("示例短剧").isNotEmpty())
     }
+    @Test
+    fun upcomingDetailRequiresExplicitStructuredSignal() {
+        val raw = """
+            {"code":0,"data":[{"video_data":[
+              {"series_id":"100001","title":"Series A","content_type":1004,"episode_cnt":20,"season_index":1},
+              {"series_id":"100002","title":"Series B","content_type":1007,"episode_cnt":0,"season_index":2,"video_desc":"Original intro"},
+              {"series_id":"100003","title":"Series C","content_type":1004,"subscribe_item":{},"episode_cnt":2,"season_index":3},
+              {"series_id":"100004","title":"Series D","content_type":1004,"episode_cnt":0,"season_index":4,"video_desc":"Upcoming someday"},
+              {"series_id":"100005","title":"Series E","content_type":1004,"episode_cnt":12,"season_index":5,"video_desc":"Upcoming someday"}
+            ]}]}
+        """.trimIndent()
+        val rows = RelatedWorks.parseSameIpSeries(raw, "100001").associateBy { it.series.id }
+        assertEquals(setOf("100002", "100003"), rows.values.filter { it.explicitlyUpcoming }.map { it.series.id }.toSet())
+        assertEquals("Original intro", rows.getValue("100002").series.description)
+        assertEquals(true, rows.getValue("100004").upcoming)
+        assertEquals(false, rows.getValue("100005").upcoming)
+        assertNull(RelatedWorks.nextSeasonFromSameIp("100001", rows.values.toList()))
+    }
+
 }

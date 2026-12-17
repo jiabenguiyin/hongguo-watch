@@ -2,6 +2,9 @@
 <resources>
     <string name="settings_section_library">显示与布局</string>
     <string name="settings_section_playback">播放与弹幕</string>
+    <string name="settings_default_aspect">默认画面比例</string>
+    <string name="settings_default_aspect_hint">播放器内的调整仅本次有效。</string>
+    <string name="settings_default_aspect_failed">画面比例保存失败，请重试。</string>
     <string name="settings_section_network">网络</string>
     <string name="settings_section_danmaku">弹幕</string>
     <string name="settings_danmaku_title">弹幕设置</string>
@@ -16,6 +19,17 @@
     <string name="settings_display_custom">已自定义</string>
     <string name="settings_screen_off_hint">屏幕关闭后继续播放声音，开启会增加耗电。</string>
     <string name="settings_episode_wheel">指纹滑动切集</string>
+    <string name="next_preload_title">预加载下一集</string>
+    <string name="next_preload_off">关闭</string>
+    <string name="next_preload_initial">Wi-Fi 优先</string>
+    <string name="next_preload_wifi">仅 Wi-Fi</string>
+    <string name="next_preload_all">所有网络</string>
+    <string name="next_preload_hint">默认用 Wi-Fi 预读开头。\n首次用流量会询问。</string>
+    <string name="next_preload_hint_chosen">只预读开头，不存入离线库。\n所有网络包含移动流量。</string>
+    <string name="next_preload_wifi_limit">已开启「仅 Wi-Fi 播放」，预加载也只用 Wi-Fi。</string>
+    <string name="next_preload_data_title">流量预加载</string>
+    <string name="next_preload_data_message">用流量预读下一集吗？\n每次最多 %1$d KB 视频，另有少量请求流量。\n只问一次，之后可在设置中修改。</string>
+    <string name="next_preload_data_allow">允许流量</string>
     <string name="settings_clear_watch_history">清空本机观看历史</string>
     <string name="settings_clear_watch_history_confirm">清空本机观看历史？</string>
     <string name="settings_clear_watch_history_logged_in_message">仅清空手表本地历史，不会删除手机红果云端记录。</string>
@@ -27,5 +41,15 @@
     <string name="about_features_body">· 推荐、榜单、分类与搜索\n· 收藏、观看历史与离线缓存\n· 分集下载、断点续播和倍速\n· 弹幕、本集评论和整剧剧评\n· 观看提醒、定时关闭和时间锁\n· 圆屏和方屏适配、界面缩放</string>
     <string name="about_release_notes_version">v%1$s 更新说明</string>
     <string name="about_notes_empty">暂无更新说明</string>
+    <string name="about_support_title">支持开发</string>
+    <string name="about_support_wechat">微信赞赏</string>
+    <string name="about_support_afdian">爱发电</string>
+    <string name="about_support_scan_wechat">微信扫码 · A.E.B.D</string>
+    <string name="about_support_scan_afdian">手机扫码 · 张の梦想</string>
+    <string name="about_support_free">自愿支持 · 点码放大</string>
+    <string name="about_support_enlarge">%1$s，点按放大</string>
+    <string name="about_support_shrink">%1$s，点按缩小</string>
+    <string name="about_support_unavailable">赞赏码暂时无法显示</string>
+    <string name="about_support_fallback">请用手机访问\n%1$s</string>
 </resources>
 

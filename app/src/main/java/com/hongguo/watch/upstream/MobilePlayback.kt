@@ -43,10 +43,10 @@ internal data class PlaybackRouteAttempt(
 )
 
 /**
- * Playback against Fanqie model endpoints — N3urda 红果 TV **0.16.14** contour:
- * device_register → Medusa V5 (Khronos/Helios/Medusa, F21=312) →
+ * Playback against Fanqie model endpoints — N3urda 红果 TV 0.16.15+ contour (current 0.16.37 uses the same V5 envelope):
+ * device_register → Medusa V5 (Khronos/Helios/Medusa, F21=369) →
  * POST `reading.snssdk.com/.../preload/v1` → GET video_tab fallback → stream.
- * Identity notes: **74532 / 7.4.5.32**. No MetaSec / unidbg on the default path;
+ * Identity notes: **74732 / 7.4.7.32**. No MetaSec / unidbg on the default path;
  * optional [PlaybackProxyClient] remains off by default. Empty HTTP 200 surfaces as
  * user-facing「官方接口限流」— not “play fixed”.
  */
@@ -56,7 +56,7 @@ internal object MobilePlayback {
     private val v5Signer = Signer(mobileV5 = true)
 
     /**
-     * Default signer: pure Kotlin Medusa V5 (TV 0.16.14). Keeps Khronos/Helios/Medusa;
+     * Default signer: pure Kotlin Medusa V5 (TV 0.16.15+). Keeps Khronos/Helios/Medusa;
      * does **not** replace them with Argus/Ladon [PlayerSigner] (that path empty-200s).
      */
     val signer = MobilePlaybackSigner { url, body, _ ->
@@ -68,15 +68,17 @@ internal object MobilePlayback {
         MobileSignedRequest(signed.url, signed.headers)
     }
 
-    /** Upstream identity notes (74532 / 7.4.5.32); matches TV currentApp protocol. */
-    private const val VERSION_CODE = VendorConstants.OFFICIAL_VERSION_CODE
-    private const val VERSION_NAME = VendorConstants.OFFICIAL_VERSION_NAME
+    /** Playback wire profile (7.4.9.32 / 74932); detail/search still use 7.4.5.32. */
+    internal const val PLAYBACK_VERSION_CODE = "74932"
+    internal const val PLAYBACK_VERSION_NAME = "7.4.9.32"
+    private const val VERSION_CODE = PLAYBACK_VERSION_CODE
+    private const val VERSION_NAME = PLAYBACK_VERSION_NAME
     private const val PLAYBACK_UA =
         "com.phoenix.read/$VERSION_CODE (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)"
     private const val TAB_UA =
         "com.phoenix.read/$VERSION_CODE (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)"
 
-    /** TV 0.16.14 primary model host for preload/v1. Proxy: `PROXY_PRELOAD_HOST`. */
+    /** TV current primary model host for preload/v1. Proxy: `PROXY_PRELOAD_HOST`. */
     internal const val PRELOAD_HOST = UpstreamEndpoints.DEFAULT_PRELOAD_HOST
 
     internal fun preloadHost(): String = UpstreamEndpoints.preloadHost()
@@ -115,7 +117,7 @@ internal object MobilePlayback {
         val timeoutMs: Long,
         val hostIndex: Int? = null,
     ) {
-        // TV 0.16.14 primary: POST preload/v1 on reading.snssdk.com.
+        // TV current primary: POST preload/v1 on reading.snssdk.com.
         PRELOAD(PlaybackRoutePreference.PRELOAD, "preload", 2500),
         VIDEO_TAB(PlaybackRoutePreference.VIDEO_TAB, "video-tab", 3000),
         // Spare POST v1 hosts (no /player/, no dr_scene) — a→b→hl→lf.
@@ -158,7 +160,7 @@ internal object MobilePlayback {
         val cookies = sanitizeRegisterCookies(registerCookies)
         val hosts = modelHosts()
         val pending = ArrayDeque(Route.entries)
-        // AUTO: TV 0.16.14 order — preload first, then video_tab, then spare v1 hosts.
+        // AUTO: TV batch order — preload first, then video_tab, then spare v1 hosts.
         if (preference == PlaybackRoutePreference.AUTO) {
             pending.remove(Route.PRELOAD)
             pending.remove(Route.VIDEO_TAB)
@@ -528,7 +530,7 @@ internal object MobilePlayback {
         else -> "io"
     }
 
-    /** TV 0.16.14 currentApp query contour (74532 / update_64). */
+    /** currentApp query contour (74732 / 7.4.7.32). */
     private fun playbackQuery(device: Map<String, String>, now: Long): LinkedHashMap<String, String> =
         linkedMapOf(
             "aid" to "8662",
@@ -602,7 +604,7 @@ internal object MobilePlayback {
         }
         val url = "https://$host$path"
             .toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
-        // TV 0.16.14: preload uses device_level=2 + dr_scene=preload.
+        // preload uses device_level=2 + dr_scene=preload.
         val payload = if (preload) {
             JSONObject(
                 """{"biz_param":{"detail_page_version":0,"device_level":2,"disable_digg_stat":false,"disable_video_relate_book":false,"need_all_video_definition":true,"need_mp4_align":false,"use_os_player":false,"use_server_dns":false,"video_platform":1024},"mixed_video_id_map":{"1004":["$id"]},"dr_scene":"preload"}""",
@@ -725,7 +727,7 @@ internal object MobilePlayback {
         registerCookies: Map<String, String>,
         byteVc2: ByteVc2Policy,
     ): StreamLadder {
-        // Same 74532 contour as POST; sign MD5(empty bytes), not a null/zero digest.
+        // Same 74732 contour as POST; sign MD5(empty bytes), not a null/zero digest.
         val query = playbackQuery(device, now).apply {
             put("video_id", id)
             put("video_id_type", "0")

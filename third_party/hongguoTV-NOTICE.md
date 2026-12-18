@@ -1,5 +1,22 @@
 # 本次同步来源
 
+2026-12-18：播放取流恢复（Medusa V5 完整信封）
+上游 hongguoTV 在 0.16.15 起的 Android `v04.10.03` 网络格式要求完整的设备信封；
+本仓此前停留在 0.16.14 的 14 字段精简信封，导致 2026-12-18 起所有取流 HTTP 200 空体。
+本次按 `N3urda/hongguoTV` 的 `69f219e`（0.16.15 完整 38 字段 `env.device`、deviceToken、
+扩展 env / 计数器）和 `b993185`（0.16.30：`field21=369` 及新版本 wire 格式）补全
+`Signer`、`V5Constants`、`VendorConstants`；播放 query 使用官方最新 7.4.9.32 / 74932，
+其余搜索/详情接口保持原先可用的 7.4.5.32 / 74532。完整信封 + 369 + 74932 已在 live 探针中
+用有效分集恢复到 `code=0` / 5 个清晰度。仍保留旧 `preload` / `video_tab` / 批量模型
+回退；`LiveOfficialPlaybackProbe` 用来复验。网页/官网接口路径不变。
+
+2026-12-18 的 Colab JADX 复核（官方 7.4.9.32 APK，选 4 个 DEX 反编译 25908 个 Java 文件）
+确认：官方仍同时包含 `POST /novel/player/video_model/v1/`（单集主路）、
+`multi_video_model/v1`、`multi_video_model/:dr_scene/v1`、`GET video_tab/multi_video_model/v:version/`；
+`GetVideoModelRequest` 为 `video_id` + `biz_param` + `content_type` 的结构，
+`GetVideoBizParam` 含 `device_level` / `without_...` / `source` / `video_platform` 等。
+本次 live 探针对 `POST /novel/player/video_model/v1/` 的当前协议也验证为 `code=0`。
+
 2026-12-05：手表端分集普通评论（只读浏览）对齐
 [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) 的 `AppCommentPages`
 （GPL-3.0-only）：`comment_source=4` / `server_channel=18` 分页解析与游标校验移植并适配手表；

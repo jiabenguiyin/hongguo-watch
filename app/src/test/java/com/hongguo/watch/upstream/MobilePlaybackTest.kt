@@ -158,7 +158,7 @@ class MobilePlaybackTest {
             passthroughSigner,
             1000,
         )
-        // preload 503 → video_tab 503 → primary-a accepts typed model.
+        // preload 503 鈫?video_tab 503 鈫?primary-a accepts typed model.
         assertTrue(advancedHosts.size >= 2)
         assertEquals(MobilePlayback.PRELOAD_HOST, advancedHosts.first())
         assertEquals(MobilePlayback.modelHosts().first(), advancedHosts.last())
@@ -207,7 +207,7 @@ class MobilePlaybackTest {
         val signing = MobilePlaybackSigner { target, bytes, identity ->
             assertEquals("123456", identity["device_id"])
             assertEquals("654321", identity["iid"])
-            assertEquals(VendorConstants.OFFICIAL_VERSION_CODE, identity["version_code"])
+            assertEquals(MobilePlayback.PLAYBACK_VERSION_CODE, identity["version_code"])
             signed = requireNotNull(bytes).copyOf()
             url = target
             MobileSignedRequest(target, mapOf("X-Argus" to "test-signature"))
@@ -222,12 +222,12 @@ class MobilePlaybackTest {
                 assertEquals("/novel/player/multi_video_model/v1", request.url.encodedPath)
                 assertEquals("123456", request.url.queryParameter("device_id"))
                 assertEquals("654321", request.url.queryParameter("iid"))
-                assertEquals(VendorConstants.OFFICIAL_VERSION_CODE, request.url.queryParameter("version_code"))
-                assertEquals(VendorConstants.OFFICIAL_VERSION_NAME, request.url.queryParameter("version_name"))
+                assertEquals(MobilePlayback.PLAYBACK_VERSION_CODE, request.url.queryParameter("version_code"))
+                assertEquals(MobilePlayback.PLAYBACK_VERSION_NAME, request.url.queryParameter("version_name"))
                 assertEquals("update_64", request.url.queryParameter("channel"))
                 assertEquals("gzip", request.header("Content-Encoding"))
                 assertEquals("test-signature", request.header("X-Argus"))
-                assertTrue(request.header("User-Agent")!!.startsWith("com.phoenix.read/" + VendorConstants.OFFICIAL_VERSION_CODE + " "))
+                assertTrue(request.header("User-Agent")!!.startsWith("com.phoenix.read/" + MobilePlayback.PLAYBACK_VERSION_CODE + " "))
                 assertNull(request.header("Cookie"))
                 assertEquals(
                     MessageDigest.getInstance("MD5").digest(bytes)
@@ -253,7 +253,7 @@ class MobilePlaybackTest {
             http(listOf(model(typed = true))) { request ->
                 assertEquals(MobilePlayback.PRELOAD_HOST, request.url.host)
                 assertEquals("/novel/player/multi_video_model/preload/v1", request.url.encodedPath)
-                assertEquals("74532", request.url.queryParameter("version_code"))
+                assertEquals(MobilePlayback.PLAYBACK_VERSION_CODE, request.url.queryParameter("version_code"))
                 assertEquals("update_64", request.url.queryParameter("channel"))
                 val compressed = Buffer().apply { request.body!!.writeTo(this) }.readByteArray()
                 val inflated = GZIPInputStream(compressed.inputStream()).reader().readText()
@@ -307,7 +307,7 @@ class MobilePlaybackTest {
             when {
                 target.contains("/novel/player/video_model/v1/") -> {
                     assertTrue(body != null && body.isNotEmpty())
-                    assertEquals(VendorConstants.OFFICIAL_VERSION_CODE, profile["version_code"])
+                    assertEquals(MobilePlayback.PLAYBACK_VERSION_CODE, profile["version_code"])
                     assertEquals("123456", profile["device_id"])
                     signedVideoModel = true
                 }
@@ -315,8 +315,8 @@ class MobilePlaybackTest {
                     target.contains("/reading/bookapi/video_tab/multi_video_model/v1/") -> {
                     assertNotNull(body)
                     assertTrue(body!!.isEmpty())
-                    assertEquals(VendorConstants.OFFICIAL_VERSION_CODE, profile["version_code"])
-                    assertEquals(VendorConstants.OFFICIAL_VERSION_NAME, profile["version_name"])
+                    assertEquals(MobilePlayback.PLAYBACK_VERSION_CODE, profile["version_code"])
+                    assertEquals(MobilePlayback.PLAYBACK_VERSION_NAME, profile["version_name"])
                     assertEquals("123456", profile["device_id"])
                     signedVideoTab = true
                 }
@@ -335,7 +335,7 @@ class MobilePlaybackTest {
                     when (request.url.encodedPath) {
                         "/novel/player/video_model/v1/" -> {
                             assertEquals("POST", request.method)
-                            assertEquals(VendorConstants.OFFICIAL_VERSION_CODE, request.url.queryParameter("version_code"))
+                            assertEquals(MobilePlayback.PLAYBACK_VERSION_CODE, request.url.queryParameter("version_code"))
                             assertEquals("signed", request.header("X-Test-Signature"))
                             val compressed = Buffer().apply { request.body!!.writeTo(this) }.readByteArray()
                             val payload = GZIPInputStream(compressed.inputStream()).reader().readText()
@@ -348,15 +348,15 @@ class MobilePlaybackTest {
                             assertEquals("GET", request.method)
                             assertEquals(null, request.body)
                             assertEquals("123", request.url.queryParameter("video_id"))
-                            assertEquals(VendorConstants.OFFICIAL_VERSION_CODE, request.url.queryParameter("version_code"))
-                            assertEquals(VendorConstants.OFFICIAL_VERSION_CODE, request.url.queryParameter("manifest_version_code"))
-                            assertEquals(VendorConstants.OFFICIAL_VERSION_CODE, request.url.queryParameter("update_version_code"))
-                            assertTrue(request.header("User-Agent")!!.startsWith("com.phoenix.read/" + VendorConstants.OFFICIAL_VERSION_CODE + " "))
+                            assertEquals(MobilePlayback.PLAYBACK_VERSION_CODE, request.url.queryParameter("version_code"))
+                            assertEquals(MobilePlayback.PLAYBACK_VERSION_CODE, request.url.queryParameter("manifest_version_code"))
+                            assertEquals(MobilePlayback.PLAYBACK_VERSION_CODE, request.url.queryParameter("update_version_code"))
+                            assertTrue(request.header("User-Agent")!!.startsWith("com.phoenix.read/" + MobilePlayback.PLAYBACK_VERSION_CODE + " "))
                             assertEquals("signed", request.header("X-Test-Signature"))
                         }
                         "/novel/player/multi_video_model/v1" -> {
                             assertEquals("POST", request.method)
-                            assertEquals(VendorConstants.OFFICIAL_VERSION_CODE, request.url.queryParameter("version_code"))
+                            assertEquals(MobilePlayback.PLAYBACK_VERSION_CODE, request.url.queryParameter("version_code"))
                         }
                         "/novel/player/multi_video_model/preload/v1" -> {
                             assertEquals("POST", request.method)
@@ -383,7 +383,7 @@ class MobilePlaybackTest {
     fun autoTriesPreloadFirstThenVideoTabAndSpareV1() {
         val paths = mutableListOf<String>()
         val emptyAfterPreload = 1 + MobilePlayback.modelHosts().size + MobilePlayback.videoModelHosts().size
-        // preload empty → video_tab empty → primary hosts empty → video_model empties → last video_model ok
+        // preload empty 鈫?video_tab empty 鈫?primary hosts empty 鈫?video_model empties 鈫?last video_model ok
         val bodies = List(emptyAfterPreload) { "" } + model(typed = true, stringModel = true)
         val rows = MobilePlayback.ladder(
             "123",
@@ -414,7 +414,7 @@ class MobilePlaybackTest {
     @Test
     fun temporaryFailureOnPreloadStillAllowsVideoTabAndPrimary() {
         val paths = mutableListOf<String>()
-        // preload 503 → video_tab empty → primary ok
+        // preload 503 鈫?video_tab empty 鈫?primary ok
         val ladder = MobilePlayback.ladder(
             "123",
             device,
@@ -529,7 +529,7 @@ class MobilePlaybackTest {
 
     @Test
     fun laterEmptyResponsesDoNotHideAnEarlierServiceFailure() {
-        // preload 503, then video_tab + spare hosts empty — earlier 503 must surface.
+        // preload 503, then video_tab + spare hosts empty 鈥?earlier 503 must surface.
         val afterPreload = 1 + MobilePlayback.modelHosts().size + MobilePlayback.videoModelHosts().size
         val paths = mutableListOf<String>()
         val statuses = listOf(503) + List(afterPreload) { 200 }
@@ -666,7 +666,7 @@ class MobilePlaybackTest {
         MobilePlayback.ladder(
             "123",
             device,
-            // preload 404 → video_tab empty → primary-a accepts typed model
+            // preload 404 鈫?video_tab empty 鈫?primary-a accepts typed model
             http(listOf("", "", model(typed = true)), listOf(404, 200, 200)) {
                 preload += it.url.encodedPath
             },
@@ -878,7 +878,7 @@ class MobilePlaybackTest {
         }
     }
 
-    /** 诊断形态：360/480 bytevc2 + 仅 1080 bytevc1 KEEP。 */
+    /** 璇婃柇褰㈡€侊細360/480 bytevc2 + 浠?1080 bytevc1 KEEP銆?*/
     private fun overCapOnlyModel(typed: Boolean = false, videoTab: Boolean = false): String {
         val list =
             """[{"video_meta":{"codec_type":"bytevc2","definition":"360p","vwidth":360,"vheight":640},"main_url":"https://example.org/360-bvc2"},""" +
@@ -1064,8 +1064,8 @@ class MobilePlaybackTest {
             device,
             http(
                 listOf(
-                    overCapOnlyModel(typed = true), // preload：仅 1080 KEEP
-                    inCapHevcModel(videoTab = true), // video_tab：480 HEVC
+                    overCapOnlyModel(typed = true), // preload锛氫粎 1080 KEEP
+                    inCapHevcModel(videoTab = true), // video_tab锛?80 HEVC
                 ),
             ) { paths += it.url.encodedPath },
             passthroughSigner,
@@ -1077,7 +1077,7 @@ class MobilePlaybackTest {
         assertTrue(ladder.hasPreferredPlayable(480))
         assertEquals(480, ladder.renditions.single().quality)
         assertEquals("https://example.org/480-hevc", ladder.renditions.single().url)
-        // 合并 preload 声明档（含 bytevc2 DROP）+ video_tab 480
+        // 鍚堝苟 preload 澹版槑妗ｏ紙鍚?bytevc2 DROP锛? video_tab 480
         assertTrue(ladder.offeredQualities().containsAll(setOf(360, 480, 1080)))
         assertTrue(outcomes.any { it == "preload:over_cap" })
         assertTrue(outcomes.any { it == "video-tab:ok" })
@@ -1087,7 +1087,7 @@ class MobilePlaybackTest {
 
     @Test
     fun preferMaxQualityContinuesPastPartialToExactBand() {
-        // preload 只有 360（partial），video_tab 有精确 480 → 应对齐官方切到 480 源
+        // preload 鍙湁 360锛坧artial锛夛紝video_tab 鏈夌簿纭?480 鈫?搴斿榻愬畼鏂瑰垏鍒?480 婧?
         fun only360(typed: Boolean = false, videoTab: Boolean = false): String {
             val list =
                 """[{"video_meta":{"codec_type":"bytevc1","definition":"360p","vwidth":360,"vheight":640},"main_url":"https://example.org/360-only"}]"""
@@ -1126,7 +1126,7 @@ class MobilePlaybackTest {
         val ladder = MobilePlayback.ladder(
             "123",
             device,
-            // 各线路复用「仅 1080」响应；穷尽后回落该阶梯
+            // 鍚勭嚎璺鐢ㄣ€屼粎 1080銆嶅搷搴旓紱绌峰敖鍚庡洖钀借闃舵
             http(listOf(overCapOnlyModel(typed = true))),
             passthroughSigner,
             1000,
@@ -1352,11 +1352,11 @@ class MobilePlaybackTest {
 
     @Test
     fun defaultSignerKeepsMedusaV5HeadersNotPlayerSigner() {
-        assertEquals(312, V5Constants.field21)
+        assertEquals(369, V5Constants.field21)
         val query = linkedMapOf(
             "aid" to "8662",
-            "version_code" to "74532",
-            "version_name" to "7.4.5.32",
+            "version_code" to "74932",
+            "version_name" to "7.4.9.32",
             "channel" to "update_64",
             "device_id" to "1",
             "iid" to "2",

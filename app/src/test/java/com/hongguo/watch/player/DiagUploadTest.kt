@@ -97,6 +97,78 @@ class DiagUploadTest {
         }
     }
 
+    @Test(timeout = 10_000)
+    fun castEventTravelsThroughExistingManualUploadToLocalTlsFixture() {
+        val details = JSONObject().put("receiver_kind", "dlna").put("operation", "volume")
+            .put("phase", "readback").put("outcome", "not_confirmed").put("read_before", 6)
+            .put("requested", 10).put("read_after", 6).put("ip", "192.168.0.5")
+            .put("url", "https://example.invalid/private").put("media_title", "private-test-title")
+        val cast = JSONObject().put("time", 2).put("name", "cast_control").put("details", details).toString()
+        val plan = DiagUploadPlan(header, listOf(cast))
+        withTlsServer { server, client ->
+            server.enqueue(MockResponse().setBody("""{"code":200}"""))
+            server.start()
+            DiagUploader.uploadEvents("test", plan.events, baseUrl = server.url("/").toString(), client = client) {}
+            val request = server.takeRequest()
+            assertEquals("/terminal/upload/diagnostics", request.path)
+            val sent = JSONObject(request.body.readUtf8()).getJSONArray("events").getJSONObject(2)
+            assertEquals("cast_control", sent.getString("name"))
+            val safe = sent.getJSONObject("details")
+            assertEquals(6, safe.getInt("read_before"))
+            assertEquals(10, safe.getInt("requested"))
+            assertEquals(6, safe.getInt("read_after"))
+            assertEquals("not_confirmed", safe.getString("outcome"))
+            assertFalse(safe.has("ip"))
+            assertFalse(safe.has("url"))
+            assertFalse(safe.has("media_title"))
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun manualTouchUploadOnlySendsTypedFieldsToLocalTlsFixture() {
+        val pending = listOf(
+            PanelTouchTrace.Entry(110, PanelTouchTrace.Panel.DOWNLOAD_TASK, PanelTouchTrace.Event.DOWN,
+                true, null, PanelTouchTrace.Region.TOP),
+            PanelTouchTrace.Entry(120, PanelTouchTrace.Panel.APP_NOTICE, PanelTouchTrace.Event.CLICK,
+                true, PanelTouchTrace.Button.ACKNOWLEDGE, null),
+        )
+        val plan = DiagUploadPlan(header + PlayerDiagLog.touchEventLines(pending), emptyList())
+        withTlsServer { server, client ->
+            server.enqueue(MockResponse().setBody("""{"code":200}"""))
+            server.start()
+            assertEquals(0, server.requestCount)
+            DiagUploader.uploadEvents("test", plan.events, baseUrl = server.url("/").toString(), client = client) {}
+            val request = server.takeRequest(3, TimeUnit.SECONDS) ?: error("no manual upload")
+            assertEquals("/terminal/upload/diagnostics", request.path)
+            val sent = JSONObject(request.body.readUtf8()).getJSONArray("events")
+            assertEquals(4, sent.length())
+            assertEquals("manual_upload", sent.getJSONObject(1).getString("name"))
+            for ((index, model) in pending.withIndex()) {
+                val evt = sent.getJSONObject(index + 2)
+                assertEquals(setOf("time", "name", "details"), evt.keys().asSequence().toSet())
+                assertEquals(model.time, evt.getLong("time"))
+                assertEquals("ui_touch", evt.getString("name"))
+                val details = evt.getJSONObject("details")
+                val optional = if (model.button != null) "button" else "region"
+                assertEquals(setOf("panel", "event", "focused", optional), details.keys().asSequence().toSet())
+                assertEquals(model.panel.name, details.getString("panel"))
+                assertEquals(model.event.name, details.getString("event"))
+                assertEquals(model.focused, details.getBoolean("focused"))
+                assertEquals(model.button?.name ?: model.region!!.name, details.getString(optional))
+            }
+            assertEquals(0, plan.rawThrough(4)) // Process-memory touch events never prune disk rows.
+        }
+    }
+
+
+    @Test
+    fun neverReplaysLegacyTouchGeometryFromDisk() {
+        val legacy = """{"time":1,"name":"ui_touch","details":{"panel":"DOWNLOAD_TASK","event":"DOWN","geometry":{"x_px":10,"y_px":20}}}"""
+        val plan = DiagUploadPlan(header, listOf(legacy))
+        assertEquals(header, plan.events)
+        assertEquals(0, plan.rawThrough(header.size))
+    }
+
     @Test
     fun redactsBeforeTruncationAndCleansOlderEntries() {
         val cases = listOf(

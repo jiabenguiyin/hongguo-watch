@@ -124,6 +124,22 @@
                         android:text="@string/menu_about_history" />
                     <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
                 </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/supportButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction"
+                    android:visibility="gone">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.rose"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_watch_heart" />
+
+                    <TextView
+                        style="@style/Widget.HongguoWatch.SettingsRowTitle"
+                        android:text="@string/about_support_title" />
+                    <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+                </LinearLayout>
             </LinearLayout>
 
             <TextView

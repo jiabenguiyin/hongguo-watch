@@ -834,6 +834,23 @@
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
 
+                    <TextView
+                        android:id="@+id/castButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_watch_quiet"
+                        app:drawableStartCompat="@drawable/ic_cast_tv"
+                        android:drawablePadding="4dp"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:text="@string/cast_title"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
                 <ImageButton
                     android:id="@+id/moreCloseButton"
                     android:layout_width="34dp"

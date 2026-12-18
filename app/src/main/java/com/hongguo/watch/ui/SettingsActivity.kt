@@ -28,16 +28,20 @@ import com.hongguo.watch.databinding.ActivitySettingsBinding
 import com.hongguo.watch.databinding.PanelPlaybackProxyBinding
 import com.hongguo.watch.player.DanmakuArea
 import com.hongguo.watch.player.DecodePath
+import com.hongguo.watch.player.NextEpisodeMode
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.PlayerKernel
+import com.hongguo.watch.player.VideoResizeMode
 import com.hongguo.watch.player.WatchDecodePolicy
 import com.hongguo.watch.upstream.MetaSecPlayback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
 import java.net.URI
 
 class SettingsActivity : WatchDisplayActivity() {
@@ -45,9 +49,11 @@ class SettingsActivity : WatchDisplayActivity() {
     private lateinit var toolbarClock: WatchToolbarClock
     private val container get() = (application as HongguoWatchApp).container
     private var currentQuality = 480
+    private var defaultAspect = VideoResizeMode.FIT
     private var currentKernel = PlayerKernel.AUTO
     private var currentDecode = DecodePath.AUTO
     private var currentRoute = PlaybackRoutePreference.AUTO
+    private var nextEpisodeMode = NextEpisodeMode.ASK_ON_DATA
     private var currentProxyUrl = ""
     private var currentProxyToken = ""
     private var currentMetasecExperimental = false
@@ -132,9 +138,14 @@ class SettingsActivity : WatchDisplayActivity() {
                 binding.episodeWheelRow.visibility = View.VISIBLE
             }
             currentQuality = container.settings.maxQuality.first()
+            defaultAspect = container.settings.defaultResizeModeNow()
             currentKernel = container.settings.playerKernel.first()
             currentDecode = container.settings.decodePath.first()
             currentRoute = container.settings.playbackRouteNow()
+            nextEpisodeMode = container.settings.nextEpisodePolicy.first().mode
+            binding.nextPreloadStatus.setText(preloadLabel(nextEpisodeMode))
+            binding.nextPreloadButton.setOnClickListener { showNextPreloadDialog() }
+            binding.nextPreloadButton.isEnabled = true
             currentProxyUrl = container.settings.playbackProxyUrlNow()
             currentProxyToken = container.settings.playbackProxyTokenNow()
             val hasMetaSec = MetaSecPlayback.isNativePresent()
@@ -151,6 +162,7 @@ class SettingsActivity : WatchDisplayActivity() {
             refreshPlaybackProxyLabel()
             refreshDanmakuLabels()
             binding.qualityButton.setOnClickListener { showQualityDialog() }
+            binding.defaultAspectButton.setOnClickListener { showDefaultAspectDialog() }
             binding.kernelButton.setOnClickListener { showKernelDialog() }
             binding.decodeButton.setOnClickListener { showDecodeDialog() }
             binding.playbackRouteButton.setOnClickListener { showPlaybackRouteDialog() }
@@ -184,6 +196,7 @@ class SettingsActivity : WatchDisplayActivity() {
             binding.danmakuTextScaleButton.setOnClickListener { showDanmakuTextScaleDialog() }
             binding.danmakuSpeedButton.setOnClickListener { showDanmakuSpeedDialog() }
             binding.qualityButton.isEnabled = true
+            binding.defaultAspectButton.isEnabled = true
             binding.kernelButton.isEnabled = true
             binding.decodeButton.isEnabled = true
             binding.playbackRouteButton.isEnabled = true
@@ -487,6 +500,30 @@ class SettingsActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun showDefaultAspectDialog() {
+        val options = VideoResizeMode.entries
+        WatchPanel(this, getText(R.string.settings_default_aspect)).apply {
+            choices(options.map { getText(it.hintRes) }, options.indexOf(defaultAspect), allowPairs = false) { index ->
+                val chosen = options[index]
+                if (chosen == defaultAspect) return@choices
+                lifecycleScope.launch {
+                    binding.defaultAspectButton.isEnabled = false
+                    try {
+                        withContext(NonCancellable) { container.settings.setDefaultResizeMode(chosen) }
+                        defaultAspect = chosen
+                        binding.defaultAspectStatus.setText(chosen.labelRes)
+                    } catch (_: IOException) {
+                        Toast.makeText(this@SettingsActivity, R.string.settings_default_aspect_failed, Toast.LENGTH_SHORT).show()
+                    } finally {
+                        binding.defaultAspectButton.isEnabled = true
+                    }
+                }
+            }
+            message(getText(R.string.settings_default_aspect_hint), sizeSp = 11f)
+            show()
+        }
+    }
+
     private fun showKernelDialog() {
         val options = PlayerKernel.entries
         val labels = options.map { getText(kernelLabel(it)) }
@@ -520,6 +557,34 @@ class SettingsActivity : WatchDisplayActivity() {
                 container.settings.setPlaybackRoute(currentRoute)
                 refreshPlaybackRouteLabel()
             }
+        }
+    }
+
+    private fun preloadLabel(mode: NextEpisodeMode): Int = when (mode) {
+        NextEpisodeMode.OFF -> R.string.next_preload_off
+        NextEpisodeMode.ALL -> R.string.next_preload_all
+        NextEpisodeMode.ASK_ON_DATA -> R.string.next_preload_initial
+        NextEpisodeMode.WIFI -> R.string.next_preload_wifi
+    }
+
+    private fun showNextPreloadDialog() {
+        val options = listOf(NextEpisodeMode.OFF, NextEpisodeMode.WIFI, NextEpisodeMode.ALL)
+        val hint = when {
+            binding.wifiOnlySwitch.isChecked -> R.string.next_preload_wifi_limit
+            nextEpisodeMode == NextEpisodeMode.ASK_ON_DATA -> R.string.next_preload_hint
+            else -> R.string.next_preload_hint_chosen
+        }
+        WatchPanel(this, getText(R.string.next_preload_title)).apply {
+            choices(options.map { getText(preloadLabel(it)) }, options.indexOf(nextEpisodeMode), allowPairs = false) { index ->
+                val mode = options[index]
+                lifecycleScope.launch {
+                    withContext(NonCancellable) { container.settings.setNextEpisodeMode(mode) }
+                    nextEpisodeMode = mode
+                    binding.nextPreloadStatus.setText(preloadLabel(mode))
+                }
+            }
+            message(getText(hint), sizeSp = 11f)
+            show()
         }
     }
 
@@ -610,6 +675,7 @@ class SettingsActivity : WatchDisplayActivity() {
 
     private fun refreshPlaybackLabels() {
         binding.qualityStatus.text = qualityLabel(currentQuality)
+        binding.defaultAspectStatus.setText(defaultAspect.labelRes)
         binding.kernelStatus.setText(
             when (currentKernel) {
                 PlayerKernel.AUTO -> R.string.player_kernel_auto

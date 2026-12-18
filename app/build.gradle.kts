@@ -14,9 +14,12 @@ android {
         applicationId = "com.hongguo.watch"
         minSdk = 24
         targetSdk = 34
-        versionCode = 73
-        versionName = "0.7.4"
+        versionCode = 80
+        versionName = "0.7.6"
         resourceConfigurations += listOf("zh", "en")
+        // 两个赞赏渠道只在「关于」主动打开。保留原先渠道构建的关闭选项。
+        val showSupport = providers.gradleProperty("hongguoAfdianEnabled").orElse("true").get().toBooleanStrict()
+        buildConfigField("boolean", "SUPPORT_ENABLED", showSupport.toString())
         // 仅显式空字符串选择公开粘贴。错误配置必须在构建时失败。
         val diagConfig = System.getenv("HG_DIAG_UPLOAD_URL") ?: "https://121.4.26.60:18768"
         val diagUrl = diagConfig.trim()

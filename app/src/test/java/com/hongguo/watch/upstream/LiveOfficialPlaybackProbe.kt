@@ -10,8 +10,8 @@ import org.junit.Assume
 import org.junit.Test
 
 /**
- * Live end-to-end probe mirroring N3urda TV 0.16.14 play sequence:
- * device_register → register cookies → Medusa V5 (F21=312) →
+ * Live end-to-end probe mirroring the current TV play sequence:
+ * device_register → register cookies → Medusa V5 (F21=369) →
  * preload/v1 + video_tab ladder.
  *
  * `HONGGUO_LIVE_PROBE=1 ./gradlew :app:testDebugUnitTest --tests '*.LiveOfficialPlaybackProbe'`
@@ -33,7 +33,7 @@ class LiveOfficialPlaybackProbe {
             .build()
 
         println("PROBE flow=register→cookies→MedusaV5→preload/v1→video_tab")
-        println("PROBE field21=${V5Constants.field21} version=${VendorConstants.OFFICIAL_VERSION_CODE}")
+        println("PROBE field21=${V5Constants.field21} version=${MobilePlayback.PLAYBACK_VERSION_CODE}")
         // Default path: experimental MetaSec stays off; JVM cannot load the Android .so.
         println(
             "PROBE metasec_experimental=${MetaSecPlayback.isExperimentalEnabled()} " +

@@ -48,6 +48,7 @@ class PlayerStatusHud(
     private val batteryIcon: ImageView,
     private val batteryText: TextView,
     private val sourceIcon: ImageView? = null,
+    private val onNetworkChange: () -> Unit = {},
 ) : DefaultLifecycleObserver {
     private val clock = WatchToolbarClock(activity, timeView)
     private val batteryDrawable = BatteryIconDrawable(
@@ -142,7 +143,10 @@ class PlayerStatusHud(
 
     private fun postRefreshSource() {
         val icon = sourceIcon ?: return
-        icon.post { refreshSourceIcon() }
+        icon.post {
+            refreshSourceIcon()
+            onNetworkChange()
+        }
     }
 
     private fun refreshSourceIcon() {

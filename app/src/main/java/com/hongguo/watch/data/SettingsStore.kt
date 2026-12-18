@@ -10,9 +10,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.hongguo.watch.player.DanmakuArea
 import com.hongguo.watch.player.DecodePath
+import com.hongguo.watch.player.NextEpisodeMode
+import com.hongguo.watch.player.NextEpisodePolicy
 import com.hongguo.watch.player.PlaybackQualityConsent
 import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.ScreenOffPlaybackPolicy
+import com.hongguo.watch.player.VideoResizeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -22,8 +25,10 @@ private val Context.dataStore by preferencesDataStore("settings")
 class SettingsStore(private val context: Context) {
     internal val playbackQualityConsent = PlaybackQualityConsent()
     private val wifiOnlyKey = booleanPreferencesKey("wifi_only")
+    private val nextEpisodeModeKey = stringPreferencesKey("next_episode_preload")
     private val analyticsEnabledKey = booleanPreferencesKey("analytics_enabled")
     private val maxQualityKey = intPreferencesKey("max_quality")
+    private val defaultResizeModeKey = stringPreferencesKey("default_video_resize_mode")
     private val playbackSpeedKey = floatPreferencesKey("playback_speed")
     /** 0=跟随检测 · 1=强制开 · 2=强制关 */
     private val roundAdaptModeKey = intPreferencesKey("round_adapt_mode")
@@ -61,6 +66,9 @@ class SettingsStore(private val context: Context) {
     private val downloadWithDanmakuKey = booleanPreferencesKey("download_with_danmaku")
 
     val wifiOnly: Flow<Boolean> = context.dataStore.data.map { it[wifiOnlyKey] ?: false }
+    internal val nextEpisodePolicy: Flow<NextEpisodePolicy> = context.dataStore.data.map {
+        NextEpisodePolicy(NextEpisodeMode.fromStorage(it[nextEpisodeModeKey]), it[wifiOnlyKey] ?: false)
+    }
     // 只读兼容早期测试包里明确关闭统计的安装。正式版沿用原有前台心跳。
     internal val analyticsEnabled: Flow<Boolean> = context.dataStore.data.map { it[analyticsEnabledKey] ?: true }
     val downloadWithDanmaku: Flow<Boolean> = context.dataStore.data.map {
@@ -80,6 +88,9 @@ class SettingsStore(private val context: Context) {
     /** 默认 480；可选 720 / 1080（手动高清，低配表可能发热/卡顿）。 */
     val maxQuality: Flow<Int> = context.dataStore.data.map {
         normalizeQuality(it[maxQualityKey] ?: 480)
+    }
+    val defaultResizeMode: Flow<VideoResizeMode> = context.dataStore.data.map {
+        VideoResizeMode.fromStorage(it[defaultResizeModeKey])
     }
     /** 默认 1.0x；可选 0.75 / 1.0 / 1.25 / 1.5 / 2.0 / 3.0。 */
     val playbackSpeed: Flow<Float> = context.dataStore.data.map {
@@ -135,6 +146,11 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[wifiOnlyKey] = enabled }
     }
 
+    internal suspend fun setNextEpisodeMode(mode: NextEpisodeMode) {
+        require(mode != NextEpisodeMode.ASK_ON_DATA)
+        context.dataStore.edit { it[nextEpisodeModeKey] = mode.name }
+    }
+
     suspend fun setScreenOffContinue(enabled: Boolean) {
         context.dataStore.edit { it[screenOffContinueKey] = enabled }
     }
@@ -152,6 +168,10 @@ class SettingsStore(private val context: Context) {
             it[maxQualityKey] = normalizeQuality(height)
             playbackQualityConsent.clear()
         }
+    }
+
+    suspend fun setDefaultResizeMode(mode: VideoResizeMode) {
+        context.dataStore.edit { it[defaultResizeModeKey] = mode.name }
     }
 
     suspend fun setPlaybackSpeed(speed: Float) {
@@ -244,6 +264,7 @@ class SettingsStore(private val context: Context) {
     suspend fun screenOffContinueNow(): Boolean = screenOffContinue.first()
     suspend fun libraryLayoutListNow(): Boolean = libraryLayoutList.first()
     suspend fun maxQualityNow(): Int = maxQuality.first()
+    suspend fun defaultResizeModeNow(): VideoResizeMode = defaultResizeMode.first()
     suspend fun playbackSpeedNow(): Float = playbackSpeed.first()
     suspend fun roundAdaptModeNow(): Int = roundAdaptMode.first()
     suspend fun playerKernelNow(): PlayerKernel = playerKernel.first()

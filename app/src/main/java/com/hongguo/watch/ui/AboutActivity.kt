@@ -4,6 +4,7 @@ package com.hongguo.watch.ui
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
+import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.hongguo.watch.BuildConfig
@@ -45,6 +46,10 @@ class AboutActivity : WatchDisplayActivity() {
             startActivity(Intent(this, ReleaseHistoryActivity::class.java))
         }
         binding.noticeButton.setOnClickListener { checkNotice() }
+        if (BuildConfig.SUPPORT_ENABLED) {
+            binding.supportButton.isVisible = true
+            binding.supportButton.setOnClickListener { showSupportPanel() }
+        }
     }
 
     private fun checkNotice() {

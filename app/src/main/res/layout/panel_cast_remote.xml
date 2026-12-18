@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="center">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_watch_surface"
+        android:paddingStart="9dp"
+        android:paddingEnd="5dp"
+        android:paddingTop="5dp"
+        android:paddingBottom="5dp"
+        android:gravity="center_vertical">
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginEnd="4dp"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/castTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:includeFontPadding="false"
+                android:textColor="@color/text_primary"
+                android:textStyle="bold"
+                android:textSize="13sp" />
+            <TextView
+                android:id="@+id/castState"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:includeFontPadding="false"
+                android:textColor="@color/watch_label"
+                android:textSize="11sp" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/castQuality"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:minHeight="32dp"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:gravity="center"
+            android:focusable="true"
+            android:text="@string/cast_quality"
+            android:background="@drawable/bg_watch_quiet"
+            android:textColor="@color/text_primary"
+            android:textSize="11sp" />
+        <TextView
+            android:id="@+id/castEpisodes"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="32dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:gravity="center"
+            android:focusable="true"
+            android:text="@string/episodes"
+            android:background="@drawable/bg_watch_quiet"
+            android:textColor="@color/text_primary"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <SeekBar
+        android:id="@+id/castSeek"
+        android:layout_width="match_parent"
+        android:layout_height="28dp"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:max="1000"
+        android:maxHeight="4dp"
+        android:minHeight="3dp"
+        android:progressDrawable="@drawable/seek_progress"
+        android:thumb="@drawable/seek_thumb"
+        android:contentDescription="@string/cast_tv_progress" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp">
+        <TextView
+            android:id="@+id/castTime"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:includeFontPadding="false"
+            android:textColor="@color/text_primary"
+            android:textSize="11sp" />
+        <TextView
+            android:id="@+id/castDuration"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:includeFontPadding="false"
+            android:textColor="@color/watch_label"
+            android:textSize="11sp" />
+    </LinearLayout>
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:layout_marginBottom="4dp"
+        android:gravity="center">
+        <ImageButton
+            android:id="@+id/castPrevious"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_cast_episode_press"
+            android:contentDescription="@string/cast_previous"
+            android:src="@drawable/ic_prev" />
+        <ImageButton
+            android:id="@+id/castPlayback"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="@drawable/bg_watch_primary"
+            android:contentDescription="@string/cast_pause"
+            android:src="@drawable/ic_pause" />
+        <ImageButton
+            android:id="@+id/castNext"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_cast_episode_press"
+            android:contentDescription="@string/cast_next"
+            android:src="@drawable/ic_next" />
+    </LinearLayout>
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:layout_marginBottom="4dp"
+        android:gravity="center">
+        <ImageButton
+            android:id="@+id/castVolumeDown"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_cast_episode_press"
+            android:enabled="false"
+            android:contentDescription="@string/cast_volume_down"
+            android:src="@drawable/ic_cast_volume_down" />
+        <TextView
+            android:id="@+id/castVolumeLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_weight="2"
+            android:layout_marginStart="2dp"
+            android:layout_marginEnd="2dp"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minHeight="36dp"
+            android:text="@string/cast_volume_checking"
+            android:textColor="@color/watch_label"
+            android:textSize="11sp" />
+        <ImageButton
+            android:id="@+id/castVolumeUp"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_cast_episode_press"
+            android:enabled="false"
+            android:contentDescription="@string/cast_volume_up"
+            android:src="@drawable/ic_cast_volume_up" />
+    </LinearLayout>
+    <TextView
+        android:id="@+id/castComments"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="42dp"
+        android:gravity="center"
+        android:focusable="true"
+        android:enabled="false"
+        android:background="@drawable/bg_watch_quiet"
+        android:text="@string/cast_comments"
+        android:textColor="@color/text_primary"
+        android:textSize="13sp" />
+</LinearLayout>

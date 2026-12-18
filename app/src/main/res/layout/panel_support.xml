@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/supportMethods"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:padding="2dp"
+        android:background="@drawable/bg_watch_dock">
+
+        <TextView
+            android:id="@+id/supportWechat"
+            style="@style/WatchScaleTab"
+            android:text="@string/about_support_wechat" />
+
+        <TextView
+            android:id="@+id/supportAfdian"
+            style="@style/WatchScaleTab"
+            android:text="@string/about_support_afdian" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/supportQr"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="5dp"
+        android:layout_marginBottom="5dp"
+        android:contentDescription="@string/about_support_scan_wechat"
+        android:focusable="true"
+        android:scaleType="centerInside" />
+
+    <TextView
+        android:id="@+id/supportInstructions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:textColor="@color/text_primary"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/supportHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="center"
+        android:text="@string/about_support_free"
+        android:textColor="@color/watch_label"
+        android:textSize="11sp" />
+</LinearLayout>

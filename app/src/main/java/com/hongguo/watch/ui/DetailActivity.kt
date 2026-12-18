@@ -37,6 +37,7 @@ import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.databinding.ActivityDetailBinding
+import com.hongguo.watch.player.PanelTouchTrace
 import com.hongguo.watch.player.WatchDecodePolicy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -51,6 +52,8 @@ class DetailActivity : WatchDisplayActivity() {
     private lateinit var toolbarClock: WatchToolbarClock
     private lateinit var adapter: EpisodeAdapter
     private lateinit var relatedAdapter: SeriesListAdapter
+    private var relatedById = emptyMap<String, com.hongguo.watch.data.model.RelatedWork>()
+    private var explicitlyUpcoming = false
 
     private val container get() = (application as HongguoWatchApp).container
     private val repo get() = container.repository
@@ -110,6 +113,7 @@ class DetailActivity : WatchDisplayActivity() {
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
 
         seriesId = intent.getStringExtra(EXTRA_SERIES_ID).orEmpty()
+        explicitlyUpcoming = intent.getBooleanExtra(EXTRA_EXPLICITLY_UPCOMING, false)
         seriesTitle = intent.getStringExtra(EXTRA_SERIES_TITLE).orEmpty()
         cover = intent.getStringExtra(EXTRA_COVER).orEmpty()
         incomingTags = intent.getStringArrayListExtra(EXTRA_TAGS).orEmpty()
@@ -148,6 +152,15 @@ class DetailActivity : WatchDisplayActivity() {
                 }
             },
         )
+        if (explicitlyUpcoming) {
+            binding.playNowButton.isVisible = false
+            binding.episodeSummary.isVisible = false
+            binding.detailActions.isVisible = false
+            (binding.episodesLabel.parent as View).isVisible = false
+            (binding.episodeGrid.parent as View).isVisible = false
+            binding.upcomingNotice.isVisible = true
+            return
+        }
         binding.favoriteAction.setOnClickListener { toggleFavorite() }
         binding.errorView.setOnClickListener {
             if (downloadSelectMode) exitDownloadSelectMode()
@@ -208,12 +221,14 @@ class DetailActivity : WatchDisplayActivity() {
         binding.episodeGrid.isNestedScrollingEnabled = false
 
         relatedAdapter = SeriesListAdapter { series ->
+            val related = relatedById[series.id]
             startActivity(
                 Intent(this, DetailActivity::class.java).apply {
                     putExtra(EXTRA_SERIES_ID, series.id)
                     putExtra(EXTRA_SERIES_TITLE, series.title)
                     putExtra(EXTRA_COVER, series.cover)
-                    putExtra(EXTRA_INTRO, series.description)
+                    putExtra(EXTRA_INTRO, related?.series?.description ?: series.description)
+                    putExtra(EXTRA_EXPLICITLY_UPCOMING, related?.explicitlyUpcoming == true)
                     putExtra(EXTRA_SOURCE, series.source.name)
                     putStringArrayListExtra(EXTRA_TAGS, ArrayList(series.tags))
                 },
@@ -320,6 +335,7 @@ class DetailActivity : WatchDisplayActivity() {
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         applyDetailInsets()
         TimeLockGate.enforceIfBlocked(this, container.timeLock)
+        if (explicitlyUpcoming) return
         lifecycleScope.launch {
             // 从播放页返回时重读本地历史，续播芯片/选中集才跟最新进度对齐。
             refreshResumeProgress()
@@ -855,6 +871,7 @@ class DetailActivity : WatchDisplayActivity() {
             getString(R.string.download_large_batch_message, count, note),
             R.string.download_large_batch_confirm,
             R.string.download_cancel,
+            tracePanel = PanelTouchTrace.Panel.DOWNLOAD_BATCH_CONFIRM,
         )
     }
 
@@ -1213,6 +1230,7 @@ class DetailActivity : WatchDisplayActivity() {
 
     private suspend fun loadRelated() {
         val rows = runCatching { repo.related(seriesId, seriesTitle) }.getOrDefault(emptyList())
+        relatedById = rows.associateBy { it.series.id }
         if (rows.isEmpty()) {
             binding.relatedLabel.visibility = View.GONE
             binding.relatedList.visibility = View.GONE
@@ -1337,5 +1355,6 @@ class DetailActivity : WatchDisplayActivity() {
         const val EXTRA_INTRO = "intro"
         const val EXTRA_SOURCE = "source"
         const val EXTRA_TAGS = "tags"
+        private const val EXTRA_EXPLICITLY_UPCOMING = "explicitly_upcoming"
     }
 }

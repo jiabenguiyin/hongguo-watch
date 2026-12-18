@@ -155,6 +155,18 @@
                 app:icon="@drawable/ic_watch_play" />
 
             <TextView
+                android:id="@+id/upcomingNotice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:gravity="center"
+                android:minHeight="40dp"
+                android:text="@string/detail_season_upcoming"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <TextView
                 android:id="@+id/errorView"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

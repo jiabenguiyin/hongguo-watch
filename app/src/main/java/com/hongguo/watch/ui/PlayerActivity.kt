@@ -54,10 +54,16 @@ import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
+import com.hongguo.watch.cast.CastPlayback
+import com.hongguo.watch.cast.CastPlaybackService
+import com.hongguo.watch.cast.CastProgress
+import com.hongguo.watch.cast.CastQueue
+import com.hongguo.watch.cast.DlnaNetwork
 import com.hongguo.watch.data.NoPlayableRenditionException
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.StreamSelection
 import com.hongguo.watch.data.cache.CacheQualityLabel
+import com.hongguo.watch.data.cache.DownloadStatus
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.RelatedWork
 import com.hongguo.watch.data.model.SeriesSource
@@ -72,6 +78,11 @@ import com.hongguo.watch.player.DanmakuLayout
 import com.hongguo.watch.player.DanmakuSession
 import com.hongguo.watch.player.DecodePath
 import com.hongguo.watch.player.IjkPlayerEngine
+import com.hongguo.watch.player.NextEpisodeMode
+import com.hongguo.watch.player.NextEpisodePolicy
+import com.hongguo.watch.player.NextEpisodePolicy.Connection
+import com.hongguo.watch.player.NextEpisodePolicy.Decision
+import com.hongguo.watch.player.NextEpisodePreloader
 import com.hongguo.watch.player.PlaybackPowerController
 import com.hongguo.watch.player.PlaybackQualityConsent
 import com.hongguo.watch.player.PlayerChromeInsets
@@ -99,17 +110,19 @@ import com.hongguo.watch.upstream.MediaRangeFormatException
 import com.hongguo.watch.upstream.MediaRangeHttpException
 import com.hongguo.watch.upstream.PlaybackSourceException
 import com.hongguo.watch.upstream.RemoteVideo
+import com.hongguo.watch.upstream.prepareForPlayback
 import com.hongguo.watch.upstream.Rendition
 import com.hongguo.watch.upstream.StreamFailover
 import com.hongguo.watch.upstream.StreamInfo as UpstreamStreamInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import tv.danmaku.ijk.media.player.IMediaPlayer
@@ -155,6 +168,11 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
     private var playJob: Job? = null
+    private val nextEpisode by lazy { NextEpisodePreloader(lifecycleScope, mediaHttp, report = PlayerDiagLog::i) }
+    private var preloadPolicy = NextEpisodePolicy(NextEpisodeMode.OFF, true)
+    private var preloadNetwork = Connection.OFFLINE
+    private var nextNetworkCheckMs = 0L
+    private var preloadPrompt: WatchPanel? = null
     /** 退后台取消的取流，在可见后只补一次。已就绪的播放器继续复用。 */
     private var reloadOnStart = false
     private var hideControlsJob: Job? = null
@@ -219,7 +237,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var currentQuality = 480
     private var currentSpeed = 1.0f
     private var activeBoostSpeed = LONG_PRESS_BOOST_SPEED
-    private val sleepTimer = PlayerSleepTimer()
+    private var sleepTimer = PlayerSleepTimer()
     private var danmakuEnabled = true
     private var danmakuArea: DanmakuArea = DanmakuArea.TOP
     private var danmakuOpacity = 0.85f
@@ -238,7 +256,11 @@ class PlayerActivity : WatchDisplayActivity() {
     private var offlineDanmakuItems: List<DanmakuItem> = emptyList()
     private var offlineDanmakuLoadJob: Job? = null
     /** 画面比例：适应 / 铺满 / 拉伸。 */
-    private var resizeMode: VideoResizeMode = VideoResizeMode.FIT
+    // 在打开播放器时读取一次默认值。临时选择跟随本次播放，包括切集和内核重建。
+    private var defaultResizeMode = VideoResizeMode.FIT
+    private var sessionResizeMode: VideoResizeMode? = null
+    private val resizeMode get() = sessionResizeMode ?: defaultResizeMode
+    private var casting: CastPanel? = null
     private var videoTransform = VideoAspectHelper.Transform()
     private lateinit var media3Content: View
 
@@ -339,6 +361,7 @@ class PlayerActivity : WatchDisplayActivity() {
         setContentView(binding.root)
         playerForeground = true
         landscapePreferred = savedInstanceState?.getBoolean(STATE_LANDSCAPE, false) == true
+        sessionResizeMode = savedInstanceState?.getString(STATE_RESIZE_MODE)?.let { VideoResizeMode.fromStorage(it) }
         applyRequestedOrientation(announce = false)
         WatchUi.applyImmersive(this)
         installPlayerChromeInsets()
@@ -362,6 +385,10 @@ class PlayerActivity : WatchDisplayActivity() {
             batteryIcon = binding.statusBatteryIcon,
             batteryText = binding.statusBatteryText,
             sourceIcon = binding.statusSourceIcon,
+            onNetworkChange = {
+                nextNetworkCheckMs = 0L
+                if (nextEpisode.hasAttempt && currentPreloadNetwork() != preloadNetwork) nextEpisode.clear()
+            },
         )
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         seriesId = intent.getStringExtra(EXTRA_SERIES_ID).orEmpty()
@@ -371,12 +398,22 @@ class PlayerActivity : WatchDisplayActivity() {
             SeriesSource.valueOf(intent.getStringExtra(EXTRA_SOURCE) ?: SeriesSource.APP.name)
         }.getOrDefault(SeriesSource.APP)
         offlineOnly = intent.getBooleanExtra(EXTRA_OFFLINE_ONLY, false)
+        lifecycleScope.launch {
+            settings.nextEpisodePolicy.distinctUntilChanged().collect {
+                if (preloadPolicy != it) nextEpisode.clear()
+                preloadPolicy = it
+                nextNetworkCheckMs = 0L
+            }
+        }
         episodeIds = intent.getStringArrayListExtra(EXTRA_EPISODE_IDS)?.toList().orEmpty()
         episodeNumbers = intent.getIntegerArrayListExtra(EXTRA_EPISODE_NUMBERS)?.toList().orEmpty()
 
         val initialEpisodeId = intent.getStringExtra(EXTRA_EPISODE_ID)
         val initialNumber = intent.getIntExtra(EXTRA_EPISODE_NUMBER, 0)
         val initialPositionMs = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L)
+        val castToken = savedInstanceState?.getString(CastPlaybackService.EXTRA_SESSION)
+            ?: intent.getStringExtra(CastPlaybackService.EXTRA_SESSION)
+        val existingCast = CastPlaybackService.current
 
         touchSlop = ViewConfiguration.get(this).scaledTouchSlop
         binding.playerTitle.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
@@ -419,6 +456,9 @@ class PlayerActivity : WatchDisplayActivity() {
         setupDanmaku()
 
         lifecycleScope.launch {
+            defaultResizeMode = settings.defaultResizeModeNow()
+            applyVideoTransform()
+            refreshAspectUi()
             currentQuality = settings.maxQualityNow()
             currentSpeed = settings.playbackSpeedNow()
             kernelPreference = settings.playerKernelNow()
@@ -440,6 +480,17 @@ class PlayerActivity : WatchDisplayActivity() {
             )
             refreshQualityUi()
             refreshSpeedUi()
+            if (castToken != null || existingCast != null) {
+                // 后台被系统销毁后，直接重建遥控器。失效的通知不能启动本机播放。
+                if (existingCast == null || existingCast !== CastPlaybackService.current ||
+                    castToken != null && existingCast.id != castToken
+                ) {
+                    finish()
+                } else {
+                    restoreCast(existingCast)
+                }
+                return@launch
+            }
             // 观看历史只传目标集。保留在线选集能力，离线或详情失败时用相同分集的本地缓存。
             val missingList = episodeIds.none { it.isNotBlank() }
             val cachedEpisodes = if (offlineOnly || missingList) {
@@ -578,6 +629,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun onEpisodeWheelStep(step: Int) {
         val now = SystemClock.uptimeMillis()
         val blockedBy = when {
+            casting != null -> "casting"
             !playerForeground -> "background"
             isFinishing -> "finishing"
             !hasWindowFocus() -> "focus"
@@ -704,6 +756,8 @@ class PlayerActivity : WatchDisplayActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_LANDSCAPE, landscapePreferred)
+        casting?.sessionId?.let { outState.putString(CastPlaybackService.EXTRA_SESSION, it) }
+        sessionResizeMode?.let { outState.putString(STATE_RESIZE_MODE, it.name) }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -765,6 +819,9 @@ class PlayerActivity : WatchDisplayActivity() {
             openMoreSheet()
         }
         binding.moreCloseButton.setOnClickListener { closeSheets() }
+        binding.castButton.setOnClickListener {
+            if (!locked && casting == null) openCast()
+        }
         listOf(binding.qualitySheetBack, binding.aspectSheetBack, binding.speedSheetBack,
             binding.episodesSheetBack).forEach { button ->
             button.setOnClickListener { backFromSheet() }
@@ -836,7 +893,7 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         binding.qualityButton.setOnClickListener { openQualitySheet() }
         binding.danmakuButton.setOnClickListener { toggleDanmaku() }
-        // 离线下载仅在详情页发起，播放器不缓存、不预取
+        // 离线下载仅在详情页发起。下一集预加载只用播放器内存。
         binding.cacheButton.visibility = View.GONE
         binding.speedButton.setOnClickListener { openSpeedSheet() }
         binding.episodesButton.setOnClickListener { openEpisodesSheet() }
@@ -1993,6 +2050,7 @@ class PlayerActivity : WatchDisplayActivity() {
         ) { which ->
             val chosen = modes.getOrElse(which) { PlayerSleepTimer.Mode.OFF }
             sleepTimer.setMode(chosen)
+            if (chosen == PlayerSleepTimer.Mode.AFTER_EPISODE) nextEpisode.clear()
             refreshMoreSleepTimerSummary()
             val msg = when (chosen) {
                 PlayerSleepTimer.Mode.OFF -> getString(R.string.sleep_timer_set_off)
@@ -2348,19 +2406,11 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun applyResizeMode(mode: VideoResizeMode) {
-        resizeMode = mode
+        sessionResizeMode = mode
         videoTransform = videoTransform.copy(x = 0f, y = 0f)
         applyVideoTransform()
         refreshAspectUi()
-        showGestureHint(
-            getString(
-                when (mode) {
-                    VideoResizeMode.FIT -> R.string.aspect_hint_fit
-                    VideoResizeMode.FILL -> R.string.aspect_hint_fill
-                    VideoResizeMode.STRETCH -> R.string.aspect_hint_stretch
-                },
-            ),
-        )
+        showGestureHint(getString(mode.hintRes))
         closeSheets()
     }
 
@@ -2368,13 +2418,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.aspectFit.isSelected = resizeMode == VideoResizeMode.FIT
         binding.aspectFill.isSelected = resizeMode == VideoResizeMode.FILL
         binding.aspectStretch.isSelected = resizeMode == VideoResizeMode.STRETCH
-        binding.moreAspectRow.contentDescription = getString(
-            when (resizeMode) {
-                VideoResizeMode.FIT -> R.string.aspect_hint_fit
-                VideoResizeMode.FILL -> R.string.aspect_hint_fill
-                VideoResizeMode.STRETCH -> R.string.aspect_hint_stretch
-            },
-        )
+        binding.moreAspectRow.contentDescription = getString(resizeMode.hintRes)
     }
 
     @OptIn(UnstableApi::class)
@@ -2719,18 +2763,107 @@ class PlayerActivity : WatchDisplayActivity() {
         hideGestureHint()
     }
 
-    private fun refreshEpisodePicker() {
-        val episodes = episodeIds.indices.map { i ->
-            val number = episodeNumbers.getOrNull(i) ?: (i + 1)
-            Episode(
-                id = episodeIds[i],
-                number = number,
-                title = "第 ${number} 集",
-                seriesId = seriesId,
-                seriesTitle = seriesTitle,
-                cover = cover,
-            )
+    private fun playbackEpisodes(): List<Episode> = episodeIds.indices.map { i ->
+        val number = episodeNumbers.getOrNull(i) ?: (i + 1)
+        Episode(
+            id = episodeIds[i],
+            number = number,
+            title = "第 ${number} 集",
+            seriesId = seriesId,
+            seriesTitle = seriesTitle,
+            cover = cover,
+        )
+    }
+
+    private fun openCast() {
+        closeSheets()
+        val network = DlnaNetwork.current(this)
+        if (network == null) {
+            WatchPanel(this, getText(R.string.cast_title)).apply {
+                message(getText(R.string.cast_no_wifi))
+                confirm(getText(R.string.cast_retry)) { openCast() }
+                show()
+            }
+            return
         }
+        if (!hasActiveEngine() || !videoFrameRendered || playJob?.isActive == true ||
+            episodeIndex !in episodeIds.indices || binding.retryButton.isShown
+        ) {
+            Toast.makeText(this, R.string.cast_wait_playing, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val wasPlaying = isActivelyPlaying()
+        val initial = CastProgress(episodeIndex, effectivePositionMs(), activeDuration())
+        saveProgress(force = true)
+        pauseActive()
+        nextEpisode.clear()
+        updatePlayPause()
+        val queue = CastQueue(
+            appContainer, playbackEpisodes(), source, offlineOnly, initial, sleepTimer,
+            network.mediaClient(mediaHttp), activeStreamInfo?.takeUnless { playingFromCache },
+        )
+        createCastPanel(queue, wasPlaying).search(network)
+    }
+
+    private fun applyCastSeason(queue: CastQueue, index: Int): Int {
+        val current = queue.episodes[index]
+        val section = checkNotNull(queue.sectionAt(index))
+        seriesId = current.seriesId
+        seriesTitle = current.seriesTitle
+        cover = current.cover
+        source = section.season.source
+        offlineOnly = queue.offlineOnly
+        episodeIds = section.season.episodes.map { it.id }
+        episodeNumbers = section.season.episodes.map { it.number }
+        sleepTimer = queue.sleepTimer
+        return section.localIndex(index)
+    }
+
+    private fun restoreCast(playback: CastPlayback) {
+        val queue = playback.queue
+        val state = playback.state.value.progress ?: queue.initial
+        episodeIndex = applyCastSeason(queue, state.index)
+        if (offlineOnly) binding.commentsButton.visibility = View.GONE
+        applyDanmakuPreferences()
+        refreshEpisodePicker()
+        bindEpisodeWheel()
+        createCastPanel(queue, wasPlaying = false).attach(playback)
+    }
+
+    private fun createCastPanel(queue: CastQueue, wasPlaying: Boolean): CastPanel =
+        CastPanel(
+            this, queue, initiallyPlaying = wasPlaying,
+            onConnected = {
+                playGeneration++
+                reloadOnStart = false
+                releasePlayer(save = false)
+                danmakuSession?.stopFetching()
+                syncPlaybackPower()
+            },
+            onExit = { resume ->
+                val state = casting?.progress
+                casting = null
+                if (!isFinishing && !isDestroyed) {
+                    when {
+                        state == null && hasActiveEngine() -> {
+                            if (resume && playerForeground) playActive()
+                            updatePlayPause()
+                        }
+                        state != null && resume && playerForeground -> {
+                            intent.removeExtra(CastPlaybackService.EXTRA_SESSION)
+                            val localIndex = if (queue.episodes.getOrNull(state.index)?.seriesId != seriesId) {
+                                applyCastSeason(queue, state.index).also { episodeIndex = it }
+                            } else queue.sectionAt(state.index)?.localIndex(state.index) ?: state.index
+                            switchEpisode(localIndex, state.position)
+                        }
+                        else -> finish()
+                    }
+                }
+            },
+        ).also { casting = it }
+
+    private fun refreshEpisodePicker() {
+        val episodes = playbackEpisodes()
         val currentEpisode = episodes.getOrNull(episodeIndex)
         episodeAdapter.submit(episodes, currentEpisode?.id, gridMode = compactPlayerControls || rectangularPlayerControls)
         val listPosition = episodeIndex + 1
@@ -2747,7 +2880,7 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun switchEpisode(index: Int) {
+    private fun switchEpisode(index: Int, resumeAtMs: Long = 0L) {
         if (index !in episodeIds.indices) return
         saveProgress(force = true)
         // The previous engine can still finish while the next URL is being fetched.
@@ -2757,7 +2890,7 @@ class PlayerActivity : WatchDisplayActivity() {
         seasonGeneration++
         seasonJob?.cancel()
         episodeIndex = index
-        startPositionMs = 0L
+        startPositionMs = resumeAtMs.coerceAtLeast(0L)
         seasonPrepared = false
         nextSeasonWork = null
         binding.seasonBanner.visibility = View.GONE
@@ -2892,6 +3025,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun loadCurrent() {
         val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
         if (isFinishing || isDestroyed) return
+        val hasPrefix = nextEpisode.retainFor(seriesId, episodeId)
         if (!playerForeground) {
             // 从历史进入时，分集详情可能在 Home 之后才返回。
             reloadOnStart = true
@@ -2902,7 +3036,7 @@ class PlayerActivity : WatchDisplayActivity() {
         val requestedIndex = episodeIndex
         refreshPlayerTitle()
         binding.retryButton.visibility = View.GONE
-        setLoadingIndicator(visible = true, immediate = true)
+        setLoadingIndicator(visible = true, immediate = !hasPrefix)
         if (!locked) showControls(autoHide = false)
 
         // 取消上一次取流，避免快速切集时旧结果覆盖当前集
@@ -2939,6 +3073,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     // Normal playback may still find a compatible stream after the Wi-Fi check below.
                 } else {
                     PlayerDiagLog.i("play from cache codec=${codec.ifBlank { "?" }}")
+                    nextEpisode.clear()
                     setPlayingFromCache(true)
                     playCachedFile(cachedFile, codec, startPositionMs, token)
                     return@launch
@@ -2947,6 +3082,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
             if (offlineOnly) {
                 if (token != playGeneration) return@launch
+                nextEpisode.clear()
                 PlayerDiagLog.e("offline cache missing")
                 Toast.makeText(this@PlayerActivity, R.string.offline_entry_missing, Toast.LENGTH_LONG).show()
                 finish()
@@ -2955,12 +3091,14 @@ class PlayerActivity : WatchDisplayActivity() {
 
             if (settings.wifiOnlyNow() && !isWifi()) {
                 if (token != playGeneration) return@launch
+                nextEpisode.clear()
                 Toast.makeText(this@PlayerActivity, R.string.error_wifi_only, Toast.LENGTH_LONG).show()
                 binding.retryButton.visibility = View.VISIBLE
                 setLoadingIndicator(visible = false, immediate = true)
                 return@launch
             }
             var selectedStreamForRecovery: StreamInfo? = null
+            var prepared: NextEpisodePreloader.Prepared? = null
             try {
                 setPlayingFromCache(false)
                 val userMax = settings.maxQualityNow()
@@ -2982,7 +3120,14 @@ class PlayerActivity : WatchDisplayActivity() {
                             "fragileSoc=${WatchDecodePolicy.isFragileSoc()} cap=${effectiveMax}p",
                     )
                 }
-                val selection = selectPlayableStreamWithConsent(
+                if (nextEpisode.hasAttempt && playbackFailoverAttempts == 0 && failedStreamKeys.isEmpty() &&
+                    preloadNetwork == currentPreloadNetwork() && preloadPolicy.decide(preloadNetwork) == Decision.LOAD
+                ) {
+                    prepared = nextEpisode.take(
+                        NextEpisodePreloader.Target(requestedSeriesId, episodeId, effectiveMax, forceAvcOnly),
+                    )
+                } else nextEpisode.clear()
+                val selection = prepared?.selection ?: selectPlayableStreamWithConsent(
                     seriesId = requestedSeriesId,
                     episodeId = episodeId,
                     effectiveMax = effectiveMax,
@@ -3070,7 +3215,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     "selected codec_id=${stream.codec.ifBlank { "?" }} " +
                         "isAvc=${CodecLabels.isAvc(stream.codec)} isHevc=${CodecLabels.isHevc(stream.codec)}",
                 )
-                playStream(stream, startPositionMs)
+                playStream(stream, startPositionMs, prepared)
             } catch (e: Exception) {
                 if (token != playGeneration) return@launch
                 if (e is CancellationException) throw e
@@ -3135,6 +3280,8 @@ class PlayerActivity : WatchDisplayActivity() {
                 ).show()
                 binding.retryButton.visibility = View.VISIBLE
                 setLoadingIndicator(visible = false, immediate = true)
+            } finally {
+                prepared?.close()
             }
         }
     }
@@ -3231,7 +3378,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     @OptIn(UnstableApi::class)
-    private suspend fun playStream(stream: StreamInfo, positionMs: Long) {
+    private suspend fun playStream(stream: StreamInfo, positionMs: Long, prepared: NextEpisodePreloader.Prepared?) {
         val token = playGeneration
         if (!playerForeground || token != playGeneration) return
         releasePlayer(save = false)
@@ -3243,10 +3390,20 @@ class PlayerActivity : WatchDisplayActivity() {
             activeStreamKey = StreamFailover.key(stream.quality, stream.codec, stream.url)
         }
         refreshQualityUi()
+        val warm = prepared?.takeVideo(stream)
+        if (prepared != null) PlayerDiagLog.i("next episode hit prefix=${warm?.cachedBytes(0) ?: 0}")
+        if (warm != null) {
+            // 普通分段已就绪时 prepare 直接返回。大索引只从首段末尾续读。
+            prepareRemoteVideo(stream, warm)
+            if (token != playGeneration || !playerForeground) {
+                warm.close()
+                return
+            }
+        }
         if (activeKernel == PlayerKernel.IJK) {
-            playWithIjk(stream, positionMs, token)
+            playWithIjk(stream, positionMs, token, warm)
         } else {
-            playWithMedia3(stream, positionMs, token)
+            playWithMedia3(stream, positionMs, token, warm)
         }
     }
 
@@ -3311,11 +3468,11 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    private suspend fun playWithIjk(stream: StreamInfo, positionMs: Long, token: Int) {
+    private suspend fun playWithIjk(stream: StreamInfo, positionMs: Long, token: Int, warm: RemoteVideo? = null) {
         binding.playerView.visibility = View.GONE
         binding.playerView.player = null
         binding.ijkTexture.visibility = View.VISIBLE
-        val remote = if (stream.decryptionKey != null || stream.isCdnBackup) {
+        val remote = warm ?: if (stream.decryptionKey != null || stream.isCdnBackup) {
             prepareRemoteVideo(stream)
         } else {
             null
@@ -3412,22 +3569,17 @@ class PlayerActivity : WatchDisplayActivity() {
         applyPlayerVolumeGain(playerVolumeGain)
         startProgressLoop()
         updatePlayPause()
-        setLoadingIndicator(visible = true, immediate = true)
+        setLoadingIndicator(visible = true, immediate = warm == null)
     }
 
-    private suspend fun prepareRemoteVideo(stream: StreamInfo): RemoteVideo = withContext(Dispatchers.IO) {
-        suspendCancellableCoroutine { continuation ->
-            val remote = RemoteVideo(
-                mediaHttp,
-                UpstreamStreamInfo(stream.url, stream.decryptionKey, stream.quality, stream.isCdnBackup),
-            )
-            continuation.invokeOnCancellation { remote.close() }
-            continuation.resumeWith(runCatching { remote.prepare() }.onFailure { remote.close() })
-        }
-    }
+    private suspend fun prepareRemoteVideo(stream: StreamInfo, staged: RemoteVideo? = null): RemoteVideo =
+        (staged ?: RemoteVideo(
+            mediaHttp,
+            UpstreamStreamInfo(stream.url, stream.decryptionKey, stream.quality, stream.isCdnBackup),
+        )).prepareForPlayback()
 
     @OptIn(UnstableApi::class)
-    private suspend fun playWithMedia3(stream: StreamInfo, positionMs: Long, token: Int) {
+    private suspend fun playWithMedia3(stream: StreamInfo, positionMs: Long, token: Int, warm: RemoteVideo? = null) {
         binding.ijkTexture.visibility = View.GONE
         binding.playerView.visibility = View.VISIBLE
         applyVideoTransform()
@@ -3453,8 +3605,8 @@ class PlayerActivity : WatchDisplayActivity() {
                     "backup=${stream.isCdnBackup} local=$localFile extractor=${extractorsFactory.javaClass.simpleName}",
             )
         }
-        val exo = if (stream.decryptionKey != null || stream.isCdnBackup) {
-            val remote = prepareRemoteVideo(stream)
+        val exo = if (warm != null || stream.decryptionKey != null || stream.isCdnBackup) {
+            val remote = warm ?: prepareRemoteVideo(stream)
             if (!playerForeground || token != playGeneration) {
                 remote.close()
                 return
@@ -3660,7 +3812,7 @@ class PlayerActivity : WatchDisplayActivity() {
         exo.playWhenReady = true
         startProgressLoop()
         updatePlayPause()
-        setLoadingIndicator(visible = true, immediate = true)
+        setLoadingIndicator(visible = true, immediate = warm == null)
     }
 
     /**
@@ -3984,6 +4136,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun pauseActive() {
+        nextEpisode.stopLoading()
         reminderOverlay.pause()
         ijkEngine?.pause()
         player?.pause()
@@ -4044,6 +4197,7 @@ class PlayerActivity : WatchDisplayActivity() {
             while (isActive) {
                 updateSeekUi()
                 maybePrepareSeason()
+                if (ticks % 5 == 0) maybePreloadNextEpisode()
                 if (playerForeground && danmakuActive()) {
                     ensureDanmakuEpisodeBound()
                     tickOnlineDanmakuIfNeeded(effectivePositionMs())
@@ -4418,9 +4572,114 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun currentPreloadNetwork(): Connection = runCatching {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        when {
+            caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> Connection.OFFLINE
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Connection.WIFI
+            else -> Connection.DATA
+        }
+    }.getOrDefault(Connection.OFFLINE)
+
+    private fun isDownloadedOrQueued(series: String, episode: String): Boolean =
+        videoCache.isReady(series, episode) || videoCache.isCaching(series, episode) ||
+            appContainer.downloads.tasks.value.any {
+                it.status == DownloadStatus.QUEUED &&
+                    it.request.seriesId == series && it.request.episodeId == episode
+            }
+
+    private fun maybePreloadNextEpisode() {
+        if (!playerForeground || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            !videoFrameRendered || preloadPrompt != null
+        ) return
+        val episode = preloadPolicy.candidate(
+            episodeIds, episodeIndex, offlineOnly, playingFromCache,
+            stopAfterEpisode = sleepTimer.mode() == PlayerSleepTimer.Mode.AFTER_EPISODE,
+        ) ?: return
+        if (nextEpisode.hasAttempt) {
+            // 预读始终让位给本集缓冲和手动下载。
+            if (nextEpisode.isLoading && (loadingWanted || isDownloadedOrQueued(seriesId, episode))) {
+                nextEpisode.stopLoading()
+            }
+            return
+        }
+        if (userSeeking || loadingWanted || !isClockAdvancing() || SystemClock.elapsedRealtime() < nextNetworkCheckMs ||
+            !NextEpisodePolicy.inWindow(activePosition(), activeDuration()) ||
+            isDownloadedOrQueued(seriesId, episode)
+        ) return
+        val connection = currentPreloadNetwork()
+        when (preloadPolicy.decide(connection)) {
+            Decision.SKIP -> {
+                // 正常由状态栏的网络回调立即唤醒，精简 ROM 无回调时才需兜底检查。
+                nextNetworkCheckMs = SystemClock.elapsedRealtime() + 10_000L
+                return
+            }
+            Decision.ASK -> {
+                if (!locked && gestureMode == GestureMode.NONE && !anyPlayerSheetVisible() && hasWindowFocus()) {
+                    askForPreloadData()
+                }
+                return
+            }
+            Decision.LOAD -> Unit
+        }
+
+        // 下一集重新按设备配置选流，不能把本集的越级授权、降档或故障回退带过去。
+        val kernel = WatchDecodePolicy.resolveKernel(this, kernelPreference)
+        val soft = WatchDecodePolicy.resolveSoftDecode(this, decodePathPreference)
+        val cap = WatchDecodePolicy.effectiveMaxQuality(this, currentQuality, soft)
+        val avcOnly = WatchDecodePolicy.shouldForceAvcOnlyInitially(kernel)
+        val mode = if (soft) WatchDecodePolicy.VideoCodecMode.SoftwareFirst else WatchDecodePolicy.VideoCodecMode.Default
+        val path = HevcFrameHistory.Path(kernel, soft, mode)
+        val search = hevcFrames.search(path, cap, recovering = avcOnly)
+        val target = NextEpisodePreloader.Target(seriesId, episode, cap, avcOnly)
+        val generation = playGeneration
+        preloadNetwork = connection
+        nextEpisode.start(target, connection == Connection.WIFI, stillAllowed = {
+            generation == playGeneration && playerForeground && isClockAdvancing() &&
+                connection == currentPreloadNetwork() && preloadPolicy.decide(connection) == Decision.LOAD &&
+                !isDownloadedOrQueued(target.series, episode)
+        }) {
+            repo.streamSelection(
+                seriesId = target.series, episodeId = target.episode,
+                preferAvc = true, avcOnly = avcOnly, maxHeight = cap,
+                allowAboveCap = false, allowByteVc2 = true, hevcSearch = search,
+            )
+        }
+    }
+
+    private fun askForPreloadData() {
+        val token = playGeneration
+        val panel = WatchPanel(this, getText(R.string.next_preload_data_title), showBack = false)
+        preloadPrompt = panel
+        pauseActive()
+        updatePlayPause()
+        fun choose(mode: NextEpisodeMode) {
+            preloadPolicy = preloadPolicy.copy(mode = mode)
+            lifecycleScope.launch {
+                withContext(NonCancellable) { settings.setNextEpisodeMode(mode) }
+            }
+            if (token == playGeneration && playerForeground && !isFinishing &&
+                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            ) {
+                playActive()
+                updatePlayPause()
+            }
+        }
+        panel.message(getString(R.string.next_preload_data_message, NextEpisodePolicy.DATA_BYTES / 1024))
+        panel.actions(getText(R.string.next_preload_data_allow), getText(R.string.next_preload_wifi)) {
+            panel.dismiss()
+            choose(NextEpisodeMode.ALL)
+        }
+        panel.setOnCancelListener { choose(NextEpisodeMode.WIFI) }
+        panel.setOnDismissListener { preloadPrompt = null }
+        panel.show()
+    }
+
     /** 末集过半程：只预取下一季元数据（对照 hongguoTV offerNextSeason）。 */
     private fun maybePrepareSeason() {
-        if (!hasActiveEngine()) return
+        if (!hasActiveEngine() || !playerForeground || offlineOnly) return
         if (episodeIndex != episodeIds.lastIndex) return
         if (seasonPrepared) return
         val duration = activeDuration().takeIf { it > 0 } ?: return
@@ -4571,7 +4830,8 @@ class PlayerActivity : WatchDisplayActivity() {
      * 必须在 onPause 阻塞写完，否则详情/历史会读到旧进度。
      */
     private fun saveProgress(force: Boolean = false, blocking: Boolean = false) {
-        if (!hasActiveEngine()) return
+        // 投屏进度由投屏服务写入，后台换集时不能用旧播放器的进度覆盖。
+        if (casting?.progress != null || !hasActiveEngine()) return
         val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
         val episodeNumber = episodeNumbers.getOrNull(episodeIndex) ?: (episodeIndex + 1)
         val now = System.currentTimeMillis()
@@ -4645,6 +4905,7 @@ class PlayerActivity : WatchDisplayActivity() {
     override fun onStart() {
         super.onStart()
         playerForeground = true
+        casting?.foreground()
         lifecycleScope.launch {
             screenOffContinue = settings.screenOffContinueNow()
             powerController.setContinueEnabled(screenOffContinue)
@@ -4675,6 +4936,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     override fun onPause() {
+        nextEpisode.clear()
         if (::reminderOverlay.isInitialized) reminderOverlay.pause()
         // 下层 Activity.onResume 早于本页 onStop；此处同步落盘，详情/历史才能读到最新进度。
         saveProgress(force = true, blocking = true)
@@ -4688,6 +4950,7 @@ class PlayerActivity : WatchDisplayActivity() {
             isActivelyPlaying = isActivelyPlaying(),
         )
         playerForeground = false
+        casting?.background()
         hevcFrames.clear()
         stopDanmakuDrawLoop()
         danmakuSession?.stopFetching()
@@ -4728,6 +4991,8 @@ class PlayerActivity : WatchDisplayActivity() {
 
     override fun onDestroy() {
         playerForeground = false
+        casting?.detach(isFinishing && !isChangingConfigurations)
+        nextEpisode.clear()
         cancelLongPressArm()
         playGeneration++
         playJob?.cancel()
@@ -4755,6 +5020,7 @@ class PlayerActivity : WatchDisplayActivity() {
         /** 进度条刷新周期（ms）：5Hz 保持顺滑且几乎零开销。 */
         private const val PROGRESS_TICK_MS = 200L
         private const val STATE_LANDSCAPE = "landscape_preferred"
+        private const val STATE_RESIZE_MODE = "session_resize_mode"
 
         const val EXTRA_SERIES_ID = "series_id"
         const val EXTRA_SERIES_TITLE = "series_title"

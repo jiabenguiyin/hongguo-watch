@@ -38,6 +38,7 @@ internal object DiagPrivacy {
             val details = source.getJSONObject("details")
             val safe = when (name) {
                 "app_start" -> JSONObject().put("cold_start", details.optBoolean("cold_start", true))
+                "cast_control" -> CastDiagDetails.clean(details) ?: return null
                 "debug_log" -> {
                     val level = details.optString("level").takeIf { it in setOf("I", "W", "E") } ?: "I"
                     val text = details.opt("message") as? String ?: return null

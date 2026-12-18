@@ -135,7 +135,11 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
                 @Suppress("DEPRECATION")
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                WindowInsetsControllerCompat(this, decorView).hide(WindowInsetsCompat.Type.systemBars())
+                val controller = WindowInsetsControllerCompat(this, decorView)
+                // Sticky immersion: otherwise the first tap reveals the hidden bars and is swallowed on API < 30.
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
             }
             if (!scrollReady && scroll.parent === root) {
                 val scaleOptions = optionList || (WatchUi.isRectangularWatch(context) && hasActions)

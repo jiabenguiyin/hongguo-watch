@@ -33,11 +33,15 @@ class NextEpisodePolicyTest {
 
     @Test fun avoidsStartupAndDoesNotLoadTooEarlyOrAfterCompletion() {
         assertFalse(NextEpisodePolicy.inWindow(0, 0))
+        // 短剧未过半不预读，避免快速划剧浪费电与流量
         assertFalse(NextEpisodePolicy.inWindow(3_999, 60_000))
-        assertTrue(NextEpisodePolicy.inWindow(4_000, 60_000))
-        assertTrue(NextEpisodePolicy.inWindow(1_500, 6_000))
-        assertFalse(NextEpisodePolicy.inWindow(140_000, 270_000))
-        assertTrue(NextEpisodePolicy.inWindow(150_000, 270_000))
+        assertFalse(NextEpisodePolicy.inWindow(29_999, 60_000))
+        assertTrue(NextEpisodePolicy.inWindow(30_000, 60_000))
+        assertFalse(NextEpisodePolicy.inWindow(2_999, 6_000))
+        assertTrue(NextEpisodePolicy.inWindow(3_000, 6_000))
+        // 长集只在最后 45 秒内才预读下一集
+        assertFalse(NextEpisodePolicy.inWindow(224_999, 270_000))
+        assertTrue(NextEpisodePolicy.inWindow(225_000, 270_000))
         assertFalse(NextEpisodePolicy.inWindow(90_000, 90_000))
     }
 

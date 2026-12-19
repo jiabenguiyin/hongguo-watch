@@ -112,7 +112,7 @@ internal class PlaybackProxyClient(
         }
 
         private fun defaultClient(): OkHttpClient =
-            OkHttpClient.Builder()
+            com.hongguo.watch.data.SharedHttpClients.newBuilder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .build()

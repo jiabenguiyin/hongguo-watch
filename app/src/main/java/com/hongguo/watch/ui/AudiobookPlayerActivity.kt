@@ -35,6 +35,7 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
 
     private var userScrubbing = false
     private var lastCoverUrl = ""
+    private var lastPlayIconRes = -1
 
     private val requestPostNotifications = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -122,9 +123,19 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        controller.registerProgressUiObserver()
+    }
+
     override fun onResume() {
         super.onResume()
         toolbarClock.refresh()
+    }
+
+    override fun onStop() {
+        controller.unregisterProgressUiObserver()
+        super.onStop()
     }
 
     private fun renderState(state: AudiobookPlaybackState) {
@@ -156,13 +167,15 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
         }
 
         binding.playLoadingSpinner.isVisible = state.isLoading
-        binding.playPauseButton.setImageResource(
-            when {
-                state.isLoading -> 0
-                state.isPlaying -> R.drawable.ic_pause
-                else -> R.drawable.ic_play
-            },
-        )
+        val playIconRes = when {
+            state.isLoading -> 0
+            state.isPlaying -> R.drawable.ic_pause
+            else -> R.drawable.ic_play
+        }
+        if (playIconRes != lastPlayIconRes) {
+            lastPlayIconRes = playIconRes
+            binding.playPauseButton.setImageResource(playIconRes)
+        }
         binding.playPauseButton.contentDescription = getString(
             if (state.isPlaying) R.string.audiobook_action_pause else R.string.audiobook_action_play,
         )

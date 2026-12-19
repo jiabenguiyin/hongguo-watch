@@ -119,10 +119,28 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setClockPosition(timeMs: Long) {
+    /**
+     * 推进弹幕时钟；仅当存在在屏弹幕或到期弹幕时触发 [invalidate] 并返回 `true`。
+     * 返回 `false` 时调用方可暂停 Choreographer，按 [msUntilNextEntry] 定时唤醒，避免无弹幕时 60Hz 空转。
+     */
+    fun setClockPosition(timeMs: Long): Boolean {
         clockPositionMs = timeMs
-        if (!drawing || laneCount <= 0 || region.heightPx <= 0 || width <= 0) return
-        if (frames.needsFrame(scheduled, timeMs)) invalidate()
+        if (!drawing || laneCount <= 0 || region.heightPx <= 0 || width <= 0) return false
+        val needs = frames.needsFrame(scheduled, timeMs)
+        if (needs) invalidate()
+        return needs
+    }
+
+    fun needsFrameAt(timeMs: Long): Boolean {
+        if (!drawing || laneCount <= 0 || region.heightPx <= 0 || width <= 0) return false
+        return frames.needsFrame(scheduled, timeMs)
+    }
+
+    /** 距下一条待入场弹幕的媒体时间差（ms）；无后续弹幕返回 null，已到期返回 0。 */
+    fun msUntilNextEntry(timeMs: Long): Long? {
+        if (!drawing || laneCount <= 0 || region.heightPx <= 0 || width <= 0) return null
+        val nextStart = frames.nextEntryTimeMs(scheduled, timeMs) ?: return null
+        return (nextStart - timeMs).coerceAtLeast(0L)
     }
 
     fun setDrawingEnabled(enabled: Boolean) {

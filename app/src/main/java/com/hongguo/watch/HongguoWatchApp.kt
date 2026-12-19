@@ -13,6 +13,7 @@ import com.hongguo.watch.data.ActiveHeartbeatTracker
 import com.hongguo.watch.data.AppContainer
 import com.hongguo.watch.data.AppNoticeSession
 import com.hongguo.watch.data.AppUpdateSession
+import com.hongguo.watch.data.SharedHttpClients
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
@@ -28,7 +29,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 class HongguoWatchApp : Application(), ImageLoaderFactory {
@@ -72,11 +72,11 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
                 MetaSecPlayback.setExperimentalEnabled(container.settings.metasecExperimental.first())
             }
         }
-        // 新剧预约上线提醒：同步后台 JobScheduler 计划，冷启动后静默拉一次最新状态。
+        // 新剧预约上线提醒：仅按本地追踪状态对齐 JobScheduler（0 预约不挂后台 Job），
+        // 首次网络检查交由 MainActivity.onResume 在冷却期内按需触发，避免冷启动重复并发拉取。
         appScope.launch(Dispatchers.IO) {
             runCatching {
                 container.reservationMonitor.syncSchedule()
-                container.reservationMonitor.checkNow(force = false)
             }.onFailure { Log.w("ReservationCheck", "startup sync: ${it.message}") }
         }
     }
@@ -85,7 +85,7 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         val budgets = imageCacheBudgets()
         // 封面 CDN 常校验 Referer；手表 ROM 对无头请求更苛刻。
         // 不主动要 AVIF：部分 MTK 7.x ROM 解码器会原生崩溃。
-        val imageHttp = OkHttpClient.Builder()
+        val imageHttp = SharedHttpClients.newBuilder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)

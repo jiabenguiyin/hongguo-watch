@@ -63,7 +63,7 @@ data class AudioDownloadProgress(
 class AudiobookCacheManager(
     initialRootDir: File,
     private val fetchStream: suspend (bookId: String, chapterId: String, toneId: Long) -> AudiobookStream,
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = com.hongguo.watch.data.SharedHttpClients.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)

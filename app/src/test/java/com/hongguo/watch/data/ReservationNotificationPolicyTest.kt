@@ -172,4 +172,12 @@ class ReservationNotificationPolicyTest {
         )
         assertEquals("待上线", fallbackPending)
     }
+
+    @Test
+    fun periodicJobSchedulesOnlyWhenEnabledAndHasPendingReservations() {
+        assertFalse(ReservationNotificationPolicy.shouldSchedulePeriodicJob(notifyEnabled = false, trackedPendingCount = 0))
+        assertFalse(ReservationNotificationPolicy.shouldSchedulePeriodicJob(notifyEnabled = false, trackedPendingCount = 3))
+        assertFalse(ReservationNotificationPolicy.shouldSchedulePeriodicJob(notifyEnabled = true, trackedPendingCount = 0))
+        assertTrue(ReservationNotificationPolicy.shouldSchedulePeriodicJob(notifyEnabled = true, trackedPendingCount = 1))
+    }
 }

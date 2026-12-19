@@ -51,7 +51,7 @@ internal class ActiveHeartbeatTracker(
         }
     }
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        SharedHttpClients.newBuilder()
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
             .writeTimeout(6, TimeUnit.SECONDS)

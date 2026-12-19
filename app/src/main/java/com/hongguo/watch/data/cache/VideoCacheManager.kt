@@ -550,7 +550,7 @@ class VideoCacheManager internal constructor(
         private const val CHUNK_BYTES = 256 * 1024
         const val ERR_LOW_STORAGE = "存储空间不足"
 
-        private val defaultHttp: OkHttpClient = OkHttpClient.Builder()
+        private val defaultHttp: OkHttpClient = com.hongguo.watch.data.SharedHttpClients.newBuilder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)

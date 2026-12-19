@@ -181,19 +181,22 @@ object WatchDecodePolicy {
 
     /**
      * 弹幕重绘最小帧间隔（ns）：
-     * - 展讯等脆弱 SoC 或低内存（≤192MB）设备：30fps（32ms），避免小 GPU 满载导致 60%+ 掉帧与发热；
-     * - 其余高配手表 / 手机 / 平板：满血 VSync 60fps（0ns，每次 VSync 推进）。
+     * - 手表 / 展讯等脆弱 SoC / 低内存（≤192MB）设备：30fps（32ms），与短剧 24~30fps 视频帧率对齐，
+     *   避免手表小 GPU / CPU 满血 60Hz Canvas 描边重绘导致额外掉电与发热；
+     * - 手机 / 平板等大屏非脆弱设备：满血 VSync 60fps（0ns，每次 VSync 推进）。
      */
     fun danmakuFrameIntervalNs(context: Context): Long =
         danmakuFrameIntervalNs(
             fragileSoc = isFragileSoc(),
             memClassMb = memoryClassMb(context),
+            watchLike = isWatchLike(context),
         )
 
     fun danmakuFrameIntervalNs(
         fragileSoc: Boolean,
         memClassMb: Int,
-    ): Long = if (fragileSoc || memClassMb in 1..LOW_MEM_CLASS_MB) {
+        watchLike: Boolean = false,
+    ): Long = if (fragileSoc || watchLike || memClassMb in 1..LOW_MEM_CLASS_MB) {
         32_000_000L
     } else {
         0L

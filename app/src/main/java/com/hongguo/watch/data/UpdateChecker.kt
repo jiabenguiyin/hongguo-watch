@@ -43,7 +43,7 @@ object UpdateChecker {
         val publishedAt: String,
     )
 
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = SharedHttpClients.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .callTimeout(20, TimeUnit.SECONDS)

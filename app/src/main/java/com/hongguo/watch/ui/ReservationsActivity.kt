@@ -430,6 +430,7 @@ class ReservationsActivity : WatchDisplayActivity() {
                     offset = 0,
                 ) ?: return buildGuestSnapshot(tab)
                 container.reservationMonitor.absorbCloudComing(page.items)
+                if (page.items.isNotEmpty()) container.reservationMonitor.syncSchedule()
                 if (page.onlineUnreadCountText.isNotBlank()) {
                     container.reservationMonitor.recordUnreadSummary(page.onlineUnreadCountText)
                 }
@@ -687,7 +688,10 @@ class ReservationsActivity : WatchDisplayActivity() {
                 if (page == null) {
                     hasMore = false
                 } else {
-                    if (tab == Tab.COMING) container.reservationMonitor.absorbCloudComing(page.items)
+                    if (tab == Tab.COMING) {
+                        container.reservationMonitor.absorbCloudComing(page.items)
+                        if (page.items.isNotEmpty()) container.reservationMonitor.syncSchedule()
+                    }
                     hasMore = page.hasMore
                     nextOffset = page.nextOffset
                     sessionId = page.sessionId

@@ -6,6 +6,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.hongguo.watch.HongguoWatchApp
 import kotlinx.coroutines.CoroutineScope
@@ -59,15 +60,15 @@ class ReservationCheckJobService : JobService() {
     companion object {
         private const val TAG = "ReservationJob"
         const val JOB_ID = 7401
-        private const val CHECK_INTERVAL_MS = 2L * 60L * 60L * 1000L
+        const val CHECK_INTERVAL_MS = 4L * 60L * 60L * 1000L
 
         fun schedule(context: Context) {
             val appCtx = context.applicationContext
             val scheduler = appCtx.getSystemService(JobScheduler::class.java) ?: return
-            val existing = scheduler.getPendingJob(JOB_ID)
-            if (existing != null) return
-            val component = ComponentName(appCtx, ReservationCheckJobService::class.java)
             val interval = maxOf(CHECK_INTERVAL_MS, JobInfo.getMinPeriodMillis())
+            val existing = scheduler.getPendingJob(JOB_ID)
+            if (existing != null && existing.intervalMillis == interval) return
+            val component = ComponentName(appCtx, ReservationCheckJobService::class.java)
             val result = trySchedule(scheduler, component, interval, persisted = true)
             if (result != JobScheduler.RESULT_SUCCESS) {
                 trySchedule(scheduler, component, interval, persisted = false)
@@ -85,12 +86,14 @@ class ReservationCheckJobService : JobService() {
             intervalMs: Long,
             persisted: Boolean,
         ): Int = runCatching {
-            val info = JobInfo.Builder(JOB_ID, component)
+            val builder = JobInfo.Builder(JOB_ID, component)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPeriodic(intervalMs)
                 .setPersisted(persisted)
-                .build()
-            scheduler.schedule(info)
+            if (Build.VERSION.SDK_INT >= 26) {
+                builder.setRequiresBatteryNotLow(true)
+            }
+            scheduler.schedule(builder.build())
         }.getOrDefault(JobScheduler.RESULT_FAILURE)
     }
 }

@@ -36,6 +36,25 @@ internal class DanmakuFrames {
         return next < schedule.size && schedule[next].startMs <= positionMs
     }
 
+    /**
+     * 计算下一条尚未入场的弹幕预计入场时间（媒体毫秒）：
+     * - 有在屏弹幕或已到期弹幕 → 返回 [positionMs]（应立刻绘制）；
+     * - 当前排布表后续还有未展示的弹幕 → 返回其 `startMs`（可休眠至该时刻再唤醒 VSync）；
+     * - 后续已无待播弹幕 → 返回 `null`（彻底停转 Choreographer，直到新窗口到达）。
+     */
+    fun nextEntryTimeMs(schedule: List<ScheduledDanmaku>, positionMs: Long): Long? {
+        if (active.isNotEmpty()) return positionMs
+        if (schedule.isEmpty()) return null
+        val start = firstCandidate(schedule, positionMs)
+        for (i in start until schedule.size) {
+            val item = schedule[i]
+            if (item.sourceKey in shown) continue
+            if (positionMs > item.latestEntryMs) continue
+            return if (item.startMs <= positionMs) positionMs else item.startMs
+        }
+        return null
+    }
+
     private fun firstCandidate(schedule: List<ScheduledDanmaku>, positionMs: Long): Int =
         DanmakuLayout.firstStartingAfter(
             schedule,

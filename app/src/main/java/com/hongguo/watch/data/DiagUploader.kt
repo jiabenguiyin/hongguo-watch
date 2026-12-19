@@ -31,7 +31,7 @@ object DiagUploader {
         cause: Throwable? = null,
     ) : IllegalStateException(message, cause)
 
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = SharedHttpClients.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)

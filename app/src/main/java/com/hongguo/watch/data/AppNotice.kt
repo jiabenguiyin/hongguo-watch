@@ -35,7 +35,7 @@ internal object NoticeClient {
     private val noticeId = Regex("[0-9a-f]{32}")
     private val forbidden = Regex("""[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]""")
     private val http by lazy {
-        OkHttpClient.Builder()
+        SharedHttpClients.newBuilder()
             .connectTimeout(1200, TimeUnit.MILLISECONDS)
             .callTimeout(1800, TimeUnit.MILLISECONDS)
             // 冷启动和手动查询相隔很久，不在手表上保留空闲连接。

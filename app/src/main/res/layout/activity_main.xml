@@ -777,6 +777,56 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/mineReservationCard"
+                    style="@style/WatchProfileAction"
+                    android:layout_marginBottom="6dp">
+
+                    <ImageView
+                        android:id="@+id/mineReservationIcon"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:background="@drawable/bg_watch_gold_circle"
+                        android:importantForAccessibility="no"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_reservation_bell"
+                        app:tint="@color/watch_gold" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/mineReservationTitle"
+                            style="@style/WatchTextSingle"
+                            android:text="@string/mine_reservation_title"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/mineReservationSummary"
+                            style="@style/WatchTextSingle.Sub"
+                            android:text="@string/mine_reservation_summary" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/mineReservationBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/bg_watch_primary"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="2dp"
+                        android:textColor="@color/text_primary"
+                        android:textSize="10sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+
+                    <ImageView style="@style/WatchChevron" android:contentDescription="@null" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/mineSettingsButton"
                     style="@style/WatchProfileAction">
 

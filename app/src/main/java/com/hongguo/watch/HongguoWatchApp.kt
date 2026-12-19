@@ -72,6 +72,13 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
                 MetaSecPlayback.setExperimentalEnabled(container.settings.metasecExperimental.first())
             }
         }
+        // 新剧预约上线提醒：同步后台 JobScheduler 计划，冷启动后静默拉一次最新状态。
+        appScope.launch(Dispatchers.IO) {
+            runCatching {
+                container.reservationMonitor.syncSchedule()
+                container.reservationMonitor.checkNow(force = false)
+            }.onFailure { Log.w("ReservationCheck", "startup sync: ${it.message}") }
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

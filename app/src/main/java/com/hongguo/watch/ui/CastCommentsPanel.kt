@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.watch.ui
 
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -13,6 +15,7 @@ import com.hongguo.watch.R
 import com.hongguo.watch.cast.CastState
 import com.hongguo.watch.data.ContentRepository
 import com.hongguo.watch.data.model.Episode
+import com.hongguo.watch.upstream.EpisodeComments
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -53,23 +56,33 @@ internal class CastCommentsPanel(
     private val status = TextView(host).apply {
         gravity = Gravity.CENTER
         minHeight = WatchUi.dp(host, 40f)
-        setTextColor(ContextCompat.getColor(host, R.color.text_primary))
+        setPadding(WatchUi.dp(host, 6f), 0, WatchUi.dp(host, 6f), 0)
+        setTextColor(ContextCompat.getColor(host, R.color.watch_label))
+        textSize = 12f
     }
     private val episodeLabel = TextView(host).apply {
         gravity = Gravity.CENTER
-        setTextSize(13f)
-        setTextColor(ContextCompat.getColor(host, R.color.text_primary))
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setTextSize(12f)
+        setPadding(0, 0, 0, WatchUi.dp(host, 3f))
+        setTextColor(ContextCompat.getColor(host, R.color.watch_label))
     }
     private val adapter = EpisodeCommentAdapter(onFooterRetry = { load(append = true) })
+    private val listPages = WatchListPages(adapter::commentCount) {
+        if (adapter.hasMorePages) EpisodeComments.PAGE_SIZE + PREFETCH_ROWS else 0
+    }
     private val list = RecyclerView(host).apply {
-        layoutManager = watchListLayout(this)
+        layoutManager = watchListLayout(sheet.surface, listPages)
         adapter = this@CastCommentsPanel.adapter
         itemAnimator = null
+        clipToPadding = false
+        overScrollMode = View.OVER_SCROLL_NEVER
         enableRectangularMotion()
         addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 val manager = layoutManager as? LinearLayoutManager ?: return
-                if (dy > 0 && manager.findLastVisibleItemPosition() >= this@CastCommentsPanel.adapter.commentCount() - 3) {
+                if (dy > 0 && manager.findLastVisibleItemPosition() >= this@CastCommentsPanel.adapter.commentCount() - PREFETCH_ROWS) {
                     load(append = true)
                 }
             }
@@ -80,17 +93,18 @@ internal class CastCommentsPanel(
     private var episode: CastCommentEpisode? = null
     private var cursor = ""
     private var loading = false
-    private val dragSafe = WatchUi.dp(host, 6f)
 
     init {
+        val bodyContainer = FrameLayout(host).apply {
+            addView(list, FrameLayout.LayoutParams(-1, -1))
+            addView(status, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        }
         val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dragSafe, 0, dragSafe, dragSafe)
             addView(episodeLabel, -1, -2)
-            addView(status, -1, -2)
-            addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(bodyContainer, LinearLayout.LayoutParams(-1, 0, 1f))
         }
-        sheet.listBody(content)
+        sheet.listBody(content, scrollBody = list)
         status.setOnClickListener { if (adapter.commentCount() == 0) load(append = false) }
         sheet.setOnDismissListener {
             gate.invalidate()
@@ -121,6 +135,7 @@ internal class CastCommentsPanel(
         if (next == null) {
             status.setText(R.string.cast_comments_waiting)
             status.visibility = View.VISIBLE
+            list.visibility = View.GONE
         } else {
             load(append = false)
         }
@@ -137,6 +152,7 @@ internal class CastCommentsPanel(
         } else {
             status.setText(R.string.comments_loading_more)
             status.visibility = View.VISIBLE
+            list.visibility = View.GONE
         }
         request = host.lifecycleScope.launch {
             try {
@@ -145,17 +161,28 @@ internal class CastCommentsPanel(
                 cursor = page.nextCursor.takeIf { page.hasMore && it != pageCursor }.orEmpty()
                 adapter.submit(page.items, append = append)
                 adapter.setFooterState(if (cursor.isEmpty()) EpisodeCommentAdapter.FooterState.END else EpisodeCommentAdapter.FooterState.HIDDEN)
+                val empty = adapter.commentCount() == 0
                 status.setText(R.string.comments_empty)
-                status.visibility = if (adapter.commentCount() == 0) View.VISIBLE else View.GONE
+                status.visibility = if (empty) View.VISIBLE else View.GONE
+                list.visibility = if (empty) View.GONE else View.VISIBLE
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 if (!gate.accepts(ticket, target, episode, currentEpisode(), sheet.isShowing)) return@launch
-                if (append) adapter.setFooterState(EpisodeCommentAdapter.FooterState.ERROR)
-                else status.setText(R.string.comments_load_failed)
+                if (append) {
+                    adapter.setFooterState(EpisodeCommentAdapter.FooterState.ERROR)
+                } else {
+                    status.setText(R.string.comments_load_failed)
+                    status.visibility = View.VISIBLE
+                    list.visibility = View.GONE
+                }
             } finally {
                 if (gate.current(ticket)) loading = false
             }
         }
+    }
+
+    private companion object {
+        const val PREFETCH_ROWS = 3
     }
 }

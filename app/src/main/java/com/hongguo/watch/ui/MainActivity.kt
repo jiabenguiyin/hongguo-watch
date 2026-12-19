@@ -400,6 +400,24 @@ class MainActivity : WatchDisplayActivity() {
         }
         binding.mineQuickSettings.setOnClickListener(openSettings)
         binding.mineSettingsButton.setOnClickListener(openSettings)
+        binding.mineReservationCard.setOnClickListener {
+            val unread = container.reservationMonitor.badgeState.value.onlineUnreadText
+            startActivity(
+                Intent(this, ReservationsActivity::class.java).apply {
+                    if (unread.isNotBlank()) {
+                        putExtra(ReservationsActivity.EXTRA_INITIAL_TAB, "ONLINE")
+                    }
+                },
+            )
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.reservationMonitor.badgeState.collect { badge ->
+                    renderMineReservationBadge(badge)
+                }
+            }
+        }
 
         lifecycleScope.launch {
             container.settings.libraryLayoutList.collect { stored -> updateLayoutPreference(stored) }
@@ -560,6 +578,9 @@ class MainActivity : WatchDisplayActivity() {
                     ).show()
                 }
             }
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { container.reservationMonitor.checkNow(force = false) }
         }
         if (WatchDisplaySettings.load(this) != lastDisplaySettings) {
             applyWatchChrome()
@@ -1101,6 +1122,30 @@ class MainActivity : WatchDisplayActivity() {
         mineLibraryKey = null
         applyCompactMineLayout()
         renderMineAccount(container.redfruitAccount.status.value)
+        container.reservationMonitor.refreshBadgeFromStore()
+        renderMineReservationBadge(container.reservationMonitor.badgeState.value)
+    }
+
+    private fun renderMineReservationBadge(
+        badge: com.hongguo.watch.data.ReservationCheckCoordinator.BadgeState,
+    ) {
+        val unread = badge.onlineUnreadText.trim()
+        binding.mineReservationBadge.isVisible = unread.isNotBlank()
+        if (unread.isNotBlank()) {
+            binding.mineReservationBadge.text = unread
+        }
+        binding.mineReservationSummary.text = when {
+            unread.isNotBlank() -> unread
+            badge.pendingCount > 0 -> getString(R.string.mine_reservation_summary_pending, badge.pendingCount)
+            compactRound -> getString(R.string.mine_reservation_compact_summary)
+            else -> getString(R.string.mine_reservation_summary)
+        }
+        binding.mineReservationSummary.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (unread.isNotBlank()) R.color.watch_rose else R.color.watch_label,
+            ),
+        )
     }
 
     private fun renderMineAccount(state: RedfruitAccountState) {
@@ -1161,6 +1206,12 @@ class MainActivity : WatchDisplayActivity() {
         mineSettingsButton.minimumHeight = px(if (dense) 46 else 54)
         mineSettingsButton.isVisible = !compact
         mineQuickSettings.isVisible = compact
+        mineReservationCard.minimumHeight = px(if (tight) 38 else if (compact) 44 else if (dense) 48 else 54)
+        mineReservationCard.setPadding(px(8), px(if (tight) 3 else 6), px(7), px(if (tight) 3 else 6))
+        val resIcon = px(if (tight) 24 else if (dense) 28 else 32)
+        mineReservationIcon.updateLayoutParams { width = resIcon; height = resIcon }
+        mineReservationTitle.textSize = if (tight) 12f else 13f
+        mineReservationSummary.textSize = if (tight) 10f else 11f
         mineAccountCard.minimumHeight = px(if (tight) 39 else if (compact) 50 else if (dense) 56 else 68)
         mineAccountCard.setPadding(px(8), px(if (tight) 2 else 6), px(7), px(if (tight) 2 else 6))
         val avatar = px(if (tight) 26 else if (compact) 34 else 42)

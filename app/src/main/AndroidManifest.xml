@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 息屏续听：PARTIAL_WAKE_LOCK，仅设置开启且后台在播时持有 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Android 13+ 新剧预约上线通知权限（按需动态申请，不强制拦截） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 预约上线 JobScheduler 重启后保持周期检测 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature
         android:name="android.hardware.touchscreen"
@@ -39,6 +43,10 @@
             android:exported="false"
             android:stopWithTask="true"
             android:foregroundServiceType="mediaPlayback" />
+        <service
+            android:name=".data.ReservationCheckJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <activity
             android:name=".ui.DownloadsActivity"
             android:exported="false"
@@ -142,6 +150,11 @@
 
         <activity
             android:name=".ui.AccountSyncActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".ui.ReservationsActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
 

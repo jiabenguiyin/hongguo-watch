@@ -531,6 +531,173 @@ class RedfruitCloudLibraryTest {
         assertTrue(error is RedfruitCloudException)
     }
 
+    @Test
+    fun reservationsPageParsesOfficialUserSubscribeItemAndParams() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(
+            requests,
+            responseBody = """{"code":0,"data":{
+                "online_unread_count_text":"2部已上线",
+                "online_total_count":2,
+                "offline_total_count":5,
+                "has_more":true,
+                "next_offset":20,
+                "session_id":"sess-42",
+                "subscribe_items":[
+                    {
+                        "item_id":"7401112223334445556",
+                        "item_type":18,
+                        "name":"预热标题",
+                        "cover":"https://example.com/upcoming.jpg",
+                        "item_desc":"新剧简介",
+                        "is_online":true,
+                        "has_subscribed":true,
+                        "expected_publish_time":1798000000,
+                        "expected_rec_text":"12月28日上线",
+                        "sub_title_list":[{"content":"86.2万人预约"}],
+                        "subscribe_data":{
+                            "series_id":"7409998887776665554",
+                            "title":"正式上线剧名",
+                            "episode_cnt":76,
+                            "cover":"https://example.com/online.jpg"
+                        }
+                    },
+                    {
+                        "item_id":"7402223334445556667",
+                        "item_type":18,
+                        "name":"待播新剧",
+                        "cover":"https://example.com/coming.jpg",
+                        "is_online":false,
+                        "has_subscribed":false,
+                        "expected_rec_text":"即将上线"
+                    }
+                ]
+            }}""",
+        )
+
+        val page = cloud.reservationsPage(
+            credentials,
+            tab = RedfruitReservationTab.ONLINE,
+            offset = 0,
+            limit = 20,
+            sessionId = "sess-1",
+        )
+
+        assertEquals(1, requests.size)
+        val url = requests.single().url
+        assertEquals("/reading/user/subscribe/list/v1/", url.encodedPath)
+        assertEquals("13", url.queryParameter("tab_type"))
+        assertEquals("true", url.queryParameter("is_online"))
+        assertEquals("1", url.queryParameter("version"))
+        assertEquals("0", url.queryParameter("offset"))
+        assertEquals("20", url.queryParameter("limit"))
+        assertEquals("sess-1", url.queryParameter("session_id"))
+
+        assertEquals("2部已上线", page.onlineUnreadCountText)
+        assertEquals(2, page.onlineTotalCount)
+        assertEquals(5, page.offlineTotalCount)
+        assertTrue(page.hasMore)
+        assertEquals(20, page.nextOffset)
+        assertEquals("sess-42", page.sessionId)
+        assertEquals(2, page.items.size)
+
+        val onlineRow = page.items[0]
+        assertEquals("7409998887776665554", onlineRow.seriesId)
+        assertEquals("7401112223334445556", onlineRow.subscribeItemId)
+        assertEquals("正式上线剧名", onlineRow.seriesTitle)
+        assertEquals(76, onlineRow.episodeCount)
+        assertEquals(true, onlineRow.online)
+        assertTrue(onlineRow.hasSubscribed)
+        assertEquals(18, onlineRow.itemType)
+        assertEquals("86.2万人预约", onlineRow.hotText)
+        assertEquals("新剧简介", onlineRow.description)
+
+        val comingRow = page.items[1]
+        assertEquals("7402223334445556667", comingRow.seriesId)
+        assertEquals("待播新剧", comingRow.seriesTitle)
+        assertEquals(false, comingRow.online)
+        assertFalse(comingRow.hasSubscribed)
+        assertEquals("即将上线", comingRow.expectedText)
+    }
+
+    @Test
+    fun reservationUnreadSummaryUsesTabType11() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(
+            requests,
+            responseBody = """{"code":0,"data":{"online_unread_count_text":"3部已上线"}}""",
+        )
+
+        val summary = cloud.reservationUnreadSummary(credentials)
+
+        assertEquals("3部已上线", summary)
+        assertEquals("11", requests.single().url.queryParameter("tab_type"))
+        assertEquals("1", requests.single().url.queryParameter("version"))
+    }
+
+    @Test
+    fun setReservationAndDeleteReservationsPostOfficialBodies() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(requests)
+
+        cloud.setReservation(credentials, seriesId = "7401112223334445556", subscribe = true, itemType = 18)
+        cloud.setReservation(credentials, seriesId = "7401112223334445556", subscribe = false, itemType = 18)
+        cloud.deleteReservations(credentials, itemIds = listOf("7401112223334445556"), isOnline = true)
+
+        assertEquals(3, requests.size)
+        assertEquals("/reading/bookapi/search/uncover_subscribe/v1/", requests[0].url.encodedPath)
+        assertEquals("POST", requests[0].method)
+        val sub = JSONObject(requests[0].bodyText())
+        assertEquals(7401112223334445556L, sub.getLong("item_id"))
+        assertEquals("7401112223334445556", sub.getString("item_id_str"))
+        assertEquals(18, sub.getInt("item_type"))
+        assertEquals(1, sub.getInt("op_type"))
+
+        val cancel = JSONObject(requests[1].bodyText())
+        assertEquals(2, cancel.getInt("op_type"))
+
+        assertEquals("/reading/user/subscribe/delete/v1/", requests[2].url.encodedPath)
+        val del = JSONObject(requests[2].bodyText())
+        assertEquals("7401112223334445556", del.getJSONArray("item_id").getString(0))
+        assertFalse(del.getBoolean("all_select"))
+        assertTrue(del.getBoolean("is_online"))
+        assertEquals(13, del.getInt("tab_type"))
+    }
+
+    @Test
+    fun discoverReservationsFallsBackToEditorCanSubscribeWhenPrimaryEmpty() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val responses = ArrayDeque(
+            listOf(
+                """{"code":0,"data":{"subscribe_items":[],"has_more":false}}""",
+                """{"code":0,"data":{"subscribe_items":[{"item_id":"7405556667778889991","name":"精选待播","cover":"https://example.com/editor.jpg","is_online":false,"has_subscribed":false}],"has_more":false}}""",
+            ),
+        )
+        val interceptor = Interceptor { chain ->
+            requests += chain.request()
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("fixture")
+                .body(responses.removeFirst().toResponseBody())
+                .build()
+        }
+        val registered = VendorConstants.device + mapOf(
+            "device_id" to "1905892595378490",
+            "iid" to "1905892595382586",
+        )
+        val cloud = RedfruitCloudLibrary(OkHttpClient.Builder().addInterceptor(interceptor).build()) { registered }
+
+        val (tabUsed, page) = cloud.discoverReservations(credentials, offset = 0)
+
+        assertEquals(2, requests.size)
+        assertEquals("2", requests[0].url.queryParameter("tab_type"))
+        assertEquals("8", requests[1].url.queryParameter("tab_type"))
+        assertEquals(RedfruitReservationTab.EDITOR_DISCOVER, tabUsed)
+        assertEquals("7405556667778889991", page.items.single().seriesId)
+    }
+
     private fun cloud(
         requests: MutableList<okhttp3.Request>,
         responseCode: Int = 200,

@@ -1,6 +1,8 @@
 package com.hongguo.watch.ui
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.text.TextUtils
 import android.util.TypedValue
@@ -14,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
@@ -31,11 +34,13 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.data.ContentRepository
 import com.hongguo.watch.data.CoverUrls
+import com.hongguo.watch.data.ReservationNotificationCenter
 import com.hongguo.watch.data.cache.DownloadStatus
 import com.hongguo.watch.data.cache.VideoCacheRequest
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.SeriesSource
+import com.hongguo.watch.data.redfruit.RedfruitCloudLibrary
 import com.hongguo.watch.databinding.ActivityDetailBinding
 import com.hongguo.watch.player.PanelTouchTrace
 import com.hongguo.watch.player.WatchDecodePolicy
@@ -54,6 +59,19 @@ class DetailActivity : WatchDisplayActivity() {
     private lateinit var relatedAdapter: SeriesListAdapter
     private var relatedById = emptyMap<String, com.hongguo.watch.data.model.RelatedWork>()
     private var explicitlyUpcoming = false
+    private var subscribeItemId: String = ""
+    private var subscribeItemType: Int = RedfruitCloudLibrary.DEFAULT_SUBSCRIBE_ITEM_TYPE
+    private var upcomingHint: String = ""
+    private var reserved = false
+    private var reserveBusy = false
+
+    private val requestReserveNotifyPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(this, R.string.settings_reservation_permission_denied, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private val container get() = (application as HongguoWatchApp).container
     private val repo get() = container.repository
@@ -153,12 +171,25 @@ class DetailActivity : WatchDisplayActivity() {
             },
         )
         if (explicitlyUpcoming) {
+            subscribeItemId = intent.getStringExtra(EXTRA_SUBSCRIBE_ITEM_ID).orEmpty().ifBlank { seriesId }
+            subscribeItemType = intent.getIntExtra(
+                EXTRA_SUBSCRIBE_ITEM_TYPE,
+                RedfruitCloudLibrary.DEFAULT_SUBSCRIBE_ITEM_TYPE,
+            )
+            upcomingHint = intent.getStringExtra(EXTRA_UPCOMING_HINT).orEmpty()
+            reserved = intent.getBooleanExtra(EXTRA_RESERVED, false) ||
+                container.reservationMonitor.isTracked(seriesId)
             binding.playNowButton.isVisible = false
             binding.episodeSummary.isVisible = false
             binding.detailActions.isVisible = false
             (binding.episodesLabel.parent as View).isVisible = false
             (binding.episodeGrid.parent as View).isVisible = false
             binding.upcomingNotice.isVisible = true
+            binding.upcomingNotice.text = upcomingHint.ifBlank { getString(R.string.detail_upcoming_hint) }
+            binding.reserveAction.isVisible = seriesId.isNotBlank()
+            renderReserveAction()
+            binding.reserveAction.setOnClickListener { toggleUpcomingReservation() }
+            binding.detailScroll.useRectangularScroll(fixed = setOf(binding.seriesIntro))
             return
         }
         binding.favoriteAction.setOnClickListener { toggleFavorite() }
@@ -1343,6 +1374,84 @@ class DetailActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun renderReserveAction() {
+        val btn = binding.reserveAction
+        btn.isEnabled = !reserveBusy
+        btn.alpha = if (reserveBusy) 0.6f else 1f
+        btn.text = when {
+            reserveBusy -> getString(R.string.reservations_action_working)
+            reserved -> getString(R.string.detail_reserved_action)
+            else -> getString(R.string.detail_reserve_action)
+        }
+        btn.setBackgroundResource(
+            if (reserved) R.drawable.bg_watch_quiet else R.drawable.bg_watch_primary,
+        )
+    }
+
+    private fun toggleUpcomingReservation() {
+        if (reserveBusy || seriesId.isBlank()) return
+        val nextSubscribe = !reserved
+        reserveBusy = true
+        renderReserveAction()
+        lifecycleScope.launch {
+            try {
+                redfruitAccount.awaitRestored()
+                val loggedIn = redfruitAccount.hasCloudSession()
+                if (loggedIn) {
+                    redfruitAccount.setReservation(
+                        seriesId = subscribeItemId.ifBlank { seriesId },
+                        subscribe = nextSubscribe,
+                        itemType = subscribeItemType,
+                    )
+                }
+                reserved = nextSubscribe
+                if (nextSubscribe) {
+                    container.reservationMonitor.recordPending(
+                        seriesId = seriesId,
+                        subscribeItemId = subscribeItemId.ifBlank { seriesId },
+                        title = seriesTitle.ifBlank { "剧集 $seriesId" },
+                        cover = cover,
+                        expectedText = upcomingHint,
+                        itemType = subscribeItemType,
+                        cloudSynced = loggedIn,
+                    )
+                    container.reservationMonitor.syncSchedule()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !ReservationNotificationCenter.hasRuntimePermission(this@DetailActivity) &&
+                        container.settings.reservationNotifyEnabledNow()
+                    ) {
+                        requestReserveNotifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    Toast.makeText(
+                        this@DetailActivity,
+                        if (loggedIn) R.string.reservations_subscribe_success
+                        else R.string.reservations_subscribe_local_success,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    container.reservationMonitor.recordUntracked(seriesId)
+                    Toast.makeText(
+                        this@DetailActivity,
+                        R.string.reservations_cancel_success,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (err: Exception) {
+                val msg = err.message?.takeIf { it.isNotBlank() } ?: getString(R.string.error_generic)
+                Toast.makeText(
+                    this@DetailActivity,
+                    getString(R.string.reservations_op_failed, msg),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } finally {
+                reserveBusy = false
+                renderReserveAction()
+            }
+        }
+    }
+
     companion object {
         private const val SYNOPSIS_COLLAPSED_LINES = 2
         private const val LARGE_BATCH_CONFIRM_THRESHOLD = 30
@@ -1355,6 +1464,10 @@ class DetailActivity : WatchDisplayActivity() {
         const val EXTRA_INTRO = "intro"
         const val EXTRA_SOURCE = "source"
         const val EXTRA_TAGS = "tags"
-        private const val EXTRA_EXPLICITLY_UPCOMING = "explicitly_upcoming"
+        const val EXTRA_EXPLICITLY_UPCOMING = "explicitly_upcoming"
+        const val EXTRA_SUBSCRIBE_ITEM_ID = "subscribe_item_id"
+        const val EXTRA_SUBSCRIBE_ITEM_TYPE = "subscribe_item_type"
+        const val EXTRA_RESERVED = "reserved"
+        const val EXTRA_UPCOMING_HINT = "upcoming_hint"
     }
 }

@@ -270,8 +270,10 @@ internal class CastPanel(
             val index = localEpisodes.indexOfFirst { it.id == item.id }
             if (index >= 0 && index != localIndex) cast?.select(section.startIndex + index)
         }.also { it.submit(localEpisodes, localEpisodes[localIndex].id, gridMode = true) }
+        list.clipToPadding = false
+        list.overScrollMode = View.OVER_SCROLL_NEVER
         list.scrollToPosition(localIndex)
-        sheet.listBody(list)
+        sheet.listBody(list, scrollBody = list)
         sheet.setOnDismissListener {
             picker = null
             cast?.choosingEpisode = false

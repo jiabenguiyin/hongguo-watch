@@ -59,7 +59,25 @@ internal data class RedfruitLikedSeries(
 )
 
 /**
- * 官方「预约」条目（`user/subscribe/list`）。
+ * 官方「预约」分页类别（DEX `SubscribeListTabType` + `MineReservationRepository`）。
+ */
+internal enum class RedfruitReservationTab(val tabType: Int, val isOnline: Boolean) {
+    /** 我的预约 · 已上线（`MySubscribedClient=13, is_online=true`）。 */
+    ONLINE(tabType = 13, isOnline = true),
+    /** 我的预约 · 待上线（`MySubscribedClient=13, is_online=false`）。 */
+    COMING(tabType = 13, isOnline = false),
+    /** 新剧可预约广场（`NewSubscribable=2`）。 */
+    DISCOVER(tabType = 2, isOnline = false),
+    /** 精选可预约新剧（`EditorCanSubscribe=8`，广场空时降级）。 */
+    EDITOR_DISCOVER(tabType = 8, isOnline = false),
+    /** 我的页「新剧预约」红点未读摘要（`MySubscribeOnlineUnreadCount=11`）。 */
+    ONLINE_UNREAD_SUMMARY(tabType = 11, isOnline = false),
+}
+
+/**
+ * 官方「预约」条目（`GET /reading/user/subscribe/list/v1/`，`UserSubscribeItem`）。
+ * [seriesId] 优先取上线后 `subscribe_data.series_id`，回退 `item_id`；
+ * [subscribeItemId] 保留 `item_id` 供取消预约 / 删除记录接口使用。
  * [hotValue] / [hotText] 有真实字段才显示热度；[online] null 表示未知。
  */
 internal data class RedfruitReservation(
@@ -71,6 +89,26 @@ internal data class RedfruitReservation(
     val hotText: String,
     val online: Boolean?,
     val subscribedAt: Long,
+    val subscribeItemId: String = seriesId,
+    val itemType: Int = RedfruitCloudLibrary.DEFAULT_SUBSCRIBE_ITEM_TYPE,
+    val hasSubscribed: Boolean = true,
+    val description: String = "",
+    val expectedPublishTimeSec: Long = 0L,
+    val expectedText: String = "",
+    val subInfo: String = "",
+)
+
+/**
+ * 官方预约列表分页结果（`UserSubscribeData`）。
+ */
+internal data class RedfruitReservationPage(
+    val items: List<RedfruitReservation>,
+    val hasMore: Boolean,
+    val nextOffset: Int,
+    val sessionId: String,
+    val onlineTotalCount: Int,
+    val offlineTotalCount: Int,
+    val onlineUnreadCountText: String,
 )
 
 /**
@@ -331,24 +369,61 @@ internal class RedfruitCloudLibrary(
     }
 
     /**
-     * 官方预约列表。`GET …/user/subscribe/list/v1/`（DEX `GetUserSubscribeListRequest`）。
-     * 热度只取响应里的 `hot_*` / `secondary_info`，不造假。
+     * 官方预约列表（兼容旧调用：默认查「我的待上线预约」并透传服务端返回）。
      */
-    suspend fun reservations(credentials: RedfruitCredentials): List<RedfruitReservation> {
+    suspend fun reservations(credentials: RedfruitCredentials): List<RedfruitReservation> =
+        reservationsPage(credentials, tab = RedfruitReservationTab.COMING).items
+
+    /**
+     * 官方「我的 → 预约 / 新剧可预约广场」分页查询。
+     * `GET /reading/user/subscribe/list/v1/`（DEX `GetUserSubscribeListRequest` + `MineReservationRepository`）。
+     * 必带 `tab_type`、`is_online`、`offset`、`limit`、`version=1`。
+     */
+    suspend fun reservationsPage(
+        credentials: RedfruitCredentials,
+        tab: RedfruitReservationTab,
+        offset: Int = 0,
+        limit: Int = RESERVATIONS_PAGE_SIZE,
+        sessionId: String = "",
+    ): RedfruitReservationPage {
+        val safeOffset = offset.coerceAtLeast(0)
+        val safeLimit = limit.coerceIn(1, RESERVATIONS_PAGE_SIZE)
+        val params = linkedMapOf(
+            "offset" to safeOffset.toString(),
+            "limit" to safeLimit.toString(),
+            "is_online" to tab.isOnline.toString(),
+            "tab_type" to tab.tabType.toString(),
+            "version" to "1",
+        )
+        if (sessionId.isNotBlank()) {
+            params["session_id"] = sessionId.trim()
+        }
         val payload = requestVariants(
             credentials,
             listOf(
-                "/reading/user/subscribe/list/v1/",
-                "/reading/user/subscribe/list/v",
+                SUBSCRIBE_LIST_PATH_V1,
+                SUBSCRIBE_LIST_PATH_V,
             ),
-            mapOf(
-                "offset" to "0",
-                "limit" to RESERVATIONS_PAGE_SIZE.toString(),
-                "count" to RESERVATIONS_PAGE_SIZE.toString(),
-                "subscribe_offset" to "0",
-            ),
+            params,
         )
         val data = payload.requireCloudData()
+        val unreadText = data.firstText("online_unread_count_text").trim()
+        val onlineTotal = data.boundedNumber("online_total_count", max = 1_000_000).toInt()
+        val offlineTotal = data.boundedNumber("offline_total_count", max = 1_000_000).toInt()
+        val nextOffset = data.boundedNumber("next_offset", max = 1_000_000).toInt()
+        val nextSession = data.firstText("session_id").trim()
+        val hasMore = data.booleanValue("has_more")
+        if (tab == RedfruitReservationTab.ONLINE_UNREAD_SUMMARY) {
+            return RedfruitReservationPage(
+                items = emptyList(),
+                hasMore = false,
+                nextOffset = 0,
+                sessionId = nextSession,
+                onlineTotalCount = onlineTotal,
+                offlineTotalCount = offlineTotal,
+                onlineUnreadCountText = unreadText,
+            )
+        }
         val rows = firstPresentArray(
             data,
             "subscribe_items",
@@ -361,19 +436,134 @@ internal class RedfruitCloudLibrary(
         if (rows.length() > MAX_RESERVATION_ROWS) {
             throw RedfruitCloudException("云端预约超出本次读取范围")
         }
-        val items = parseReservations(rows)
-        val missing = items.filter { it.seriesTitle.isBlank() || it.cover.isBlank() }
-            .take(MAX_FAVORITE_DETAILS)
-        if (missing.isEmpty()) return items
-        val details = favoriteDetails(credentials, missing.map { it.seriesId })
-        return items.map { row ->
-            val detail = details[row.seriesId] ?: return@map row
-            row.copy(
-                seriesTitle = row.seriesTitle.ifBlank { detail.title.ifBlank { "剧集 ${row.seriesId}" } },
-                cover = row.cover.ifBlank { detail.cover },
-                episodeCount = row.episodeCount.takeIf { it > 0 } ?: detail.episodeCount,
-            )
+        val defaultSubscribed = tab == RedfruitReservationTab.ONLINE || tab == RedfruitReservationTab.COMING
+        val fallbackOnline = when (tab) {
+            RedfruitReservationTab.ONLINE -> true
+            RedfruitReservationTab.COMING,
+            RedfruitReservationTab.DISCOVER,
+            RedfruitReservationTab.EDITOR_DISCOVER,
+            -> false
+            RedfruitReservationTab.ONLINE_UNREAD_SUMMARY -> null
         }
+        val parsed = parseReservations(
+            rows = rows,
+            defaultSubscribed = defaultSubscribed,
+            fallbackOnline = fallbackOnline,
+        )
+        val missing = parsed.filter { it.seriesTitle.isBlank() || it.cover.isBlank() }
+            .take(MAX_FAVORITE_DETAILS)
+        val enriched = if (missing.isEmpty()) {
+            parsed
+        } else {
+            val details = favoriteDetails(credentials, missing.map { it.seriesId })
+            parsed.map { row ->
+                val detail = details[row.seriesId] ?: return@map row
+                row.copy(
+                    seriesTitle = row.seriesTitle.ifBlank { detail.title.ifBlank { "剧集 ${row.seriesId}" } },
+                    cover = row.cover.ifBlank { detail.cover },
+                    episodeCount = row.episodeCount.takeIf { it > 0 } ?: detail.episodeCount,
+                )
+            }
+        }
+        val effectiveHasMore = hasMore && enriched.isNotEmpty() && nextOffset > safeOffset
+        return RedfruitReservationPage(
+            items = enriched,
+            hasMore = effectiveHasMore,
+            nextOffset = nextOffset,
+            sessionId = nextSession,
+            onlineTotalCount = onlineTotal,
+            offlineTotalCount = offlineTotal,
+            onlineUnreadCountText = unreadText,
+        )
+    }
+
+    /**
+     * 官方「新剧可预约广场」：优先 `NewSubscribable(2)`，首屏为空时降级 `EditorCanSubscribe(8)`。
+     */
+    suspend fun discoverReservations(
+        credentials: RedfruitCredentials,
+        offset: Int = 0,
+        limit: Int = RESERVATIONS_DISCOVER_PAGE_SIZE,
+        sessionId: String = "",
+        useEditorFallback: Boolean = false,
+    ): Pair<RedfruitReservationTab, RedfruitReservationPage> {
+        val primaryTab = if (useEditorFallback) {
+            RedfruitReservationTab.EDITOR_DISCOVER
+        } else {
+            RedfruitReservationTab.DISCOVER
+        }
+        val page = reservationsPage(credentials, primaryTab, offset = offset, limit = limit, sessionId = sessionId)
+        if (!useEditorFallback && offset == 0 && page.items.isEmpty()) {
+            val fallback = reservationsPage(
+                credentials,
+                RedfruitReservationTab.EDITOR_DISCOVER,
+                offset = 0,
+                limit = limit,
+            )
+            return RedfruitReservationTab.EDITOR_DISCOVER to fallback
+        }
+        return primaryTab to page
+    }
+
+    /**
+     * 官方「我的」页预约入口红点摘要（`tab_type=11` -> `online_unread_count_text`）。
+     */
+    suspend fun reservationUnreadSummary(credentials: RedfruitCredentials): String =
+        reservationsPage(
+            credentials,
+            tab = RedfruitReservationTab.ONLINE_UNREAD_SUMMARY,
+            offset = 0,
+            limit = 1,
+        ).onlineUnreadCountText
+
+    /**
+     * 官方新剧预约 / 取消预约写接口。
+     * `POST /reading/bookapi/search/uncover_subscribe/v1/`（DEX `SearchUncoverSubscribeRequest`）。
+     * `op_type`: `1` = Subscribe，`2` = CancelSubscribe；短剧 `item_type` 默认 `18`。
+     */
+    suspend fun setReservation(
+        credentials: RedfruitCredentials,
+        seriesId: String,
+        subscribe: Boolean,
+        itemType: Int = DEFAULT_SUBSCRIBE_ITEM_TYPE,
+    ) {
+        val id = seriesId.trim()
+        require(id.isSeriesId()) { "红果预约剧集编号无效" }
+        val payload = JSONObject()
+            .put("item_id", id.toLongOrNull() ?: 0L)
+            .put("item_id_str", id)
+            .put("item_type", itemType.takeIf { it > 0 } ?: DEFAULT_SUBSCRIBE_ITEM_TYPE)
+            .put("op_type", if (subscribe) SUBSCRIBE_OP_SUBSCRIBE else SUBSCRIBE_OP_CANCEL)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        request(credentials, UNCOVER_SUBSCRIBE_PATH_V1, emptyMap(), payload)
+    }
+
+    /**
+     * 官方删除预约记录写接口。
+     * `POST /reading/user/subscribe/delete/v1/`（DEX `DelUserSubscribeItemRequest`）。
+     */
+    suspend fun deleteReservations(
+        credentials: RedfruitCredentials,
+        itemIds: List<String>,
+        isOnline: Boolean,
+        tabType: Int = RedfruitReservationTab.ONLINE.tabType,
+    ) {
+        val validIds = itemIds.map { it.trim() }.distinct()
+        require(validIds.isNotEmpty()) { "未选择要删除的预约记录" }
+        val idArray = JSONArray()
+        for (id in validIds) {
+            require(id.isSeriesId()) { "红果预约条目编号无效" }
+            idArray.put(id)
+        }
+        val payload = JSONObject()
+            .put("item_id", idArray)
+            .put("all_select", false)
+            .put("is_online", isOnline)
+            .put("tab_type", tabType)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        request(credentials, SUBSCRIBE_DELETE_PATH_V1, emptyMap(), payload)
     }
 
     /**
@@ -1120,8 +1310,16 @@ internal class RedfruitCloudLibrary(
         return json
     }
 
-    private companion object {
-        const val API_ORIGIN = "https://api5-normal-sinfonlinea.fqnovel.com"
+    internal companion object {
+        const val DEFAULT_SUBSCRIBE_ITEM_TYPE = 18
+        const val SUBSCRIBE_OP_SUBSCRIBE = 1
+        const val SUBSCRIBE_OP_CANCEL = 2
+        const val SUBSCRIBE_LIST_PATH_V1 = "/reading/user/subscribe/list/v1/"
+        const val SUBSCRIBE_LIST_PATH_V = "/reading/user/subscribe/list/v"
+        const val UNCOVER_SUBSCRIBE_PATH_V1 = "/reading/bookapi/search/uncover_subscribe/v1/"
+        const val SUBSCRIBE_DELETE_PATH_V1 = "/reading/user/subscribe/delete/v1/"
+        const val RESERVATIONS_DISCOVER_PAGE_SIZE = 20
+        private const val API_ORIGIN = "https://api5-normal-sinfonlinea.fqnovel.com"
         val API_HOST = API_ORIGIN.toHttpUrl().host
         /** 剧评/commentapi 与列表同 host（sinfonlineb）。 */
         const val COMMENT_API_ORIGIN = "https://api5-normal-sinfonlineb.fqnovel.com"
@@ -1415,43 +1613,91 @@ internal fun parseLikedSeries(rows: JSONArray): List<RedfruitLikedSeries> {
     return result.values.sortedByDescending { it.likedAt }
 }
 
-internal fun parseReservations(rows: JSONArray): List<RedfruitReservation> {
+internal fun parseReservations(
+    rows: JSONArray,
+    defaultSubscribed: Boolean = true,
+    fallbackOnline: Boolean? = null,
+): List<RedfruitReservation> {
     val result = linkedMapOf<String, RedfruitReservation>()
     for (index in 0 until rows.length()) {
         val row = rows.optJSONObject(index) ?: continue
-        val nested = row.optJSONObject("video_data")
+        val nested = row.optJSONObject("subscribe_data")
+            ?: row.optJSONObject("video_data")
             ?: row.optJSONObject("book_data")
             ?: row.optJSONObject("subscribe_item")
             ?: row.optJSONObject("item")
             ?: row
-        val seriesId = row.validSeriesId(
-            "series_id_str", "book_id_str", "subscribe_item_id", "object_id_str",
-            "series_id", "book_id", "object_id",
-        ) ?: nested.validSeriesId(
-            "series_id_str", "book_id_str", "subscribe_item_id", "object_id_str",
-            "series_id", "book_id", "object_id",
-        ) ?: continue
+        val online = reservationOnline(row, nested) ?: fallbackOnline
+        val subscribeItemId = row.validSeriesId(
+            "item_id_str", "item_id", "subscribe_item_id", "series_id_str",
+            "book_id_str", "object_id_str", "series_id", "book_id", "object_id",
+        )
+        val nestedSeriesId = nested.validSeriesId(
+            "series_id_str", "series_id", "book_id_str", "book_id",
+            "subscribe_item_id", "object_id_str", "object_id", "item_id_str", "item_id",
+        )
+        val seriesId = if (online == true) {
+            nestedSeriesId ?: subscribeItemId
+        } else {
+            row.validSeriesId(
+                "series_id_str", "book_id_str", "subscribe_item_id", "object_id_str",
+                "series_id", "book_id", "object_id", "item_id_str", "item_id",
+            ) ?: nestedSeriesId
+        } ?: continue
         val hotText = reservationHotText(row, nested)
         val hotValue = row.boundedNumber("hot_value", "hot_score", "hot_val", max = 9_999_999_999_999)
             .takeIf { it > 0 }
             ?: nested.boundedNumber("hot_value", "hot_score", "hot_val", max = 9_999_999_999_999)
-        val online = reservationOnline(row, nested)
         val subscribedAt = row.epochMillis("subscribe_time", "create_time", "modify_time")
             .takeIf { it > 0 }
             ?: nested.epochMillis("subscribe_time", "create_time", "modify_time")
+        val title = if (online == true) {
+            nested.firstText("title", "book_name", "series_title", "name")
+                .ifBlank { row.firstText("name", "series_title", "book_name", "title") }
+        } else {
+            row.firstText("name", "series_title", "book_name", "title")
+                .ifBlank { nested.firstText("title", "book_name", "series_title", "name") }
+        }
+        val cover = safeCover(
+            row.firstText("cover", "series_cover_url", "thumb_url", "cover_url")
+                .ifBlank { nested.firstText("cover", "cover_url", "thumb_url", "series_cover_url") },
+        )
+        val itemType = row.boundedNumber("item_type", max = 10_000).toInt()
+            .takeIf { it > 0 } ?: RedfruitCloudLibrary.DEFAULT_SUBSCRIBE_ITEM_TYPE
+        val hasSubscribed = row.explicitBoolean("has_subscribed")
+            ?: nested.explicitBoolean("has_subscribed")
+            ?: defaultSubscribed
+        val expectedPublishTimeSec = row.boundedNumber(
+            "expected_publish_time", "schedule_publish_time",
+            max = 99_999_999_999_999L,
+        ).let { if (it > 9_999_999_999L) it / 1_000L else it }
+        val expectedText = row.firstText("expected_rec_text")
+            .ifBlank { row.optJSONObject("rec_text_item")?.firstText("recommend_text", "text").orEmpty() }
+            .ifBlank { nested.optJSONObject("rec_text_item")?.firstText("recommend_text", "text").orEmpty() }
+            .ifBlank { row.optJSONObject("tag_info")?.firstText("text").orEmpty() }
+            .trim()
+        val subInfo = row.firstText("sub_info", "recommend_reason")
+            .ifBlank { reservationSubTitle(row, nested, exclude = hotText) }
+            .trim()
+        val description = row.firstText("item_desc", "video_desc", "abstract")
+            .ifBlank { nested.firstText("video_desc", "item_desc", "abstract") }
+            .trim()
         val item = RedfruitReservation(
             seriesId = seriesId,
-            seriesTitle = row.firstText("series_title", "book_name", "title")
-                .ifBlank { nested.firstText("title", "book_name", "series_title") },
-            cover = safeCover(
-                row.firstText("series_cover_url", "thumb_url", "cover_url", "cover")
-                    .ifBlank { nested.firstText("cover", "cover_url", "thumb_url") },
-            ),
+            seriesTitle = title,
+            cover = cover,
             episodeCount = maxOf(row.episodeCount(), nested.episodeCount()),
             hotValue = hotValue,
             hotText = hotText,
             online = online,
             subscribedAt = subscribedAt,
+            subscribeItemId = subscribeItemId ?: seriesId,
+            itemType = itemType,
+            hasSubscribed = hasSubscribed,
+            description = description,
+            expectedPublishTimeSec = expectedPublishTimeSec,
+            expectedText = expectedText,
+            subInfo = subInfo,
         )
         val previous = result[seriesId]
         if (previous == null || previous.subscribedAt < item.subscribedAt) result[seriesId] = item
@@ -1464,21 +1710,47 @@ private fun reservationHotText(row: JSONObject, nested: JSONObject): String {
         .ifBlank { nested.firstText("hot_score_text", "hot_text") }
         .trim()
     if (direct.isNotBlank()) return direct
-    val secondary = row.optJSONArray("secondary_info_list")
-        ?: nested.optJSONArray("secondary_info_list")
-        ?: return ""
-    for (i in 0 until secondary.length()) {
-        val content = secondary.optJSONObject(i)?.firstText("content", "text", "title")
-            ?.trim()
-            .orEmpty()
-        if (content.contains("热度")) return content
+    val lists = listOfNotNull(
+        row.optJSONArray("sub_title_list"),
+        row.optJSONArray("secondary_info_list"),
+        nested.optJSONObject("video_detail")?.optJSONArray("sub_title_list"),
+        nested.optJSONArray("sub_title_list"),
+        nested.optJSONArray("secondary_info_list"),
+    )
+    for (secondary in lists) {
+        for (i in 0 until secondary.length()) {
+            val content = secondary.optJSONObject(i)?.firstText("content", "text", "title")
+                ?.trim()
+                .orEmpty()
+            if (content.contains("热度") || content.contains("预约")) return content
+        }
     }
     return ""
 }
 
+private fun reservationSubTitle(row: JSONObject, nested: JSONObject, exclude: String): String {
+    val lists = listOfNotNull(
+        row.optJSONArray("sub_title_list"),
+        nested.optJSONObject("video_detail")?.optJSONArray("sub_title_list"),
+        row.optJSONArray("secondary_info_list"),
+        nested.optJSONArray("secondary_info_list"),
+    )
+    val parts = LinkedHashSet<String>()
+    for (list in lists) {
+        for (i in 0 until list.length()) {
+            val text = list.optJSONObject(i)?.firstText("content", "text", "title")?.trim().orEmpty()
+            if (text.isNotBlank() && text != exclude) parts += text
+            if (parts.size >= 2) break
+        }
+        if (parts.isNotEmpty()) break
+    }
+    return parts.joinToString(" · ")
+}
+
 private fun reservationOnline(row: JSONObject, nested: JSONObject): Boolean? {
+    row.explicitBoolean("is_online")?.let { return it }
+    nested.explicitBoolean("is_online")?.let { return it }
     when {
-        row.booleanValue("is_online") || nested.booleanValue("is_online") -> return true
         row.booleanValue("already_online") || nested.booleanValue("already_online") -> return true
         row.booleanValue("to_be_online") || nested.booleanValue("to_be_online") -> return false
         row.booleanValue("not_online") || nested.booleanValue("not_online") -> return false
@@ -1490,6 +1762,18 @@ private fun reservationOnline(row: JSONObject, nested: JSONObject): Boolean? {
         status.contains("online") && !status.contains("not") -> true
         status.contains("offline") || status.contains("待上线") -> false
         status.contains("已上线") -> true
+        else -> null
+    }
+}
+
+private fun JSONObject.explicitBoolean(key: String): Boolean? {
+    if (!has(key) || isNull(key)) return null
+    val raw = opt(key)
+    if (raw is Boolean) return raw
+    val text = raw?.toString()?.trim().orEmpty()
+    return when {
+        text == "1" || text.equals("true", ignoreCase = true) -> true
+        text == "0" || text.equals("false", ignoreCase = true) -> false
         else -> null
     }
 }

@@ -86,6 +86,8 @@ import com.hongguo.watch.player.NextEpisodePreloader
 import com.hongguo.watch.player.PlaybackPowerController
 import com.hongguo.watch.player.PlaybackQualityConsent
 import com.hongguo.watch.player.PlayerChromeInsets
+import com.hongguo.watch.player.PlayerControlsVisibilityPolicy
+import com.hongguo.watch.player.PlayerControlsVisibilityPolicy.LoadOrigin
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.PlayerGestureArbiter
 import com.hongguo.watch.player.PlayerGestureZones
@@ -889,7 +891,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.retryButton.setOnClickListener {
             // 手动重试：清空失败档与回退计数，再走一遍
             resetPlaybackRecoveryState()
-            loadCurrent()
+            loadCurrent(LoadOrigin.MANUAL)
         }
         binding.qualityButton.setOnClickListener { openQualitySheet() }
         binding.danmakuButton.setOnClickListener { toggleDanmaku() }
@@ -2569,7 +2571,7 @@ class PlayerActivity : WatchDisplayActivity() {
             refreshQualityUi()
             closeSheets()
             startPositionMs = activePosition()
-            loadCurrent()
+            loadCurrent(LoadOrigin.MANUAL)
         }
     }
 
@@ -2669,11 +2671,12 @@ class PlayerActivity : WatchDisplayActivity() {
             syncPlaybackPower()
             if (canUseAnotherRendition) {
                 playbackFailoverAttempts++
-                loadCurrent()
+                loadCurrent(LoadOrigin.AUTO_RECOVERY)
             } else {
                 refreshQualityUi()
                 setLoadingIndicator(visible = false, immediate = true)
                 binding.retryButton.visibility = View.VISIBLE
+                if (!locked) showControls(autoHide = false)
                 Toast.makeText(
                     this,
                     getString(R.string.quality_decoded_above_cap, quality, allowed),
@@ -2880,7 +2883,11 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun switchEpisode(index: Int, resumeAtMs: Long = 0L) {
+    private fun switchEpisode(
+        index: Int,
+        resumeAtMs: Long = 0L,
+        origin: LoadOrigin = LoadOrigin.MANUAL,
+    ) {
         if (index !in episodeIds.indices) return
         saveProgress(force = true)
         // The previous engine can still finish while the next URL is being fetched.
@@ -2908,7 +2915,7 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         refreshEpisodePicker()
         updatePlayPause()
-        loadCurrent()
+        loadCurrent(origin)
     }
 
     private fun resetPlaybackRecoveryState() {
@@ -2979,7 +2986,7 @@ class PlayerActivity : WatchDisplayActivity() {
         )
         startPositionMs = positionMs.coerceAtLeast(0L)
         // 允许同档以外的更低档；不清 failed keys，避免立刻回到高温档
-        loadCurrent()
+        loadCurrent(LoadOrigin.AUTO_RECOVERY)
         return true
     }
 
@@ -3022,7 +3029,7 @@ class PlayerActivity : WatchDisplayActivity() {
         title.gravity = if (compactPlayerControls || narrow) Gravity.CENTER else Gravity.START or Gravity.CENTER_VERTICAL
     }
 
-    private fun loadCurrent() {
+    private fun loadCurrent(origin: LoadOrigin = LoadOrigin.INITIAL) {
         val episodeId = episodeIds.getOrNull(episodeIndex) ?: return
         if (isFinishing || isDestroyed) return
         val hasPrefix = nextEpisode.retainFor(seriesId, episodeId)
@@ -3037,7 +3044,10 @@ class PlayerActivity : WatchDisplayActivity() {
         refreshPlayerTitle()
         binding.retryButton.visibility = View.GONE
         setLoadingIndicator(visible = true, immediate = !hasPrefix)
-        if (!locked) showControls(autoHide = false)
+        when (PlayerControlsVisibilityPolicy.onEpisodeLoad(origin, locked)) {
+            PlayerControlsVisibilityPolicy.Action.SHOW_CONTROLS -> showControls(autoHide = false)
+            PlayerControlsVisibilityPolicy.Action.KEEP_CURRENT -> if (controlsVisible) hideControlsJob?.cancel()
+        }
 
         // 取消上一次取流，避免快速切集时旧结果覆盖当前集
         playJob?.cancel()
@@ -3197,6 +3207,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     stream.isPreview -> {
                         binding.playerNotice.setText(R.string.play_preview_notice)
                         binding.playerNotice.visibility = View.VISIBLE
+                        if (!locked && !controlsVisible) showControls(autoHide = true)
                         refreshQualityUi()
                     }
                     else -> {
@@ -3280,6 +3291,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 ).show()
                 binding.retryButton.visibility = View.VISIBLE
                 setLoadingIndicator(visible = false, immediate = true)
+                if (!locked) showControls(autoHide = false)
             } finally {
                 prepared?.close()
             }
@@ -3501,7 +3513,9 @@ class PlayerActivity : WatchDisplayActivity() {
                     updatePlayPause()
                     updateSeekUi()
                     syncPlaybackPower()
-                    if (!locked) scheduleHideControls()
+                    if (PlayerControlsVisibilityPolicy.shouldScheduleAutoHide(locked, controlsVisible)) {
+                        scheduleHideControls()
+                    }
                     scheduleFirstFrameWatch(token, stream)
                 }
 
@@ -3524,7 +3538,7 @@ class PlayerActivity : WatchDisplayActivity() {
                         return
                     }
                     if (episodeIndex < episodeIds.lastIndex) {
-                        switchEpisode(episodeIndex + 1)
+                        switchEpisode(episodeIndex + 1, origin = LoadOrigin.AUTO_ADVANCE)
                     } else {
                         markSeekCompleted()
                         finishSeasonOrStop()
@@ -3718,7 +3732,11 @@ class PlayerActivity : WatchDisplayActivity() {
                         watchStall(buffering = false, token = token, stream = stream)
                     }
                 }
-                if (playbackState == Player.STATE_READY && !locked) scheduleHideControls()
+                if (playbackState == Player.STATE_READY &&
+                    PlayerControlsVisibilityPolicy.shouldScheduleAutoHide(locked, controlsVisible)
+                ) {
+                    scheduleHideControls()
+                }
                 if (playbackState == Player.STATE_READY) {
                     updateSeekUi()
                     scheduleFirstFrameWatch(token, stream)
@@ -3730,7 +3748,7 @@ class PlayerActivity : WatchDisplayActivity() {
                         return
                     }
                     if (episodeIndex < episodeIds.lastIndex) {
-                        switchEpisode(episodeIndex + 1)
+                        switchEpisode(episodeIndex + 1, origin = LoadOrigin.AUTO_ADVANCE)
                     } else {
                         markSeekCompleted()
                         finishSeasonOrStop()
@@ -3742,7 +3760,9 @@ class PlayerActivity : WatchDisplayActivity() {
                 updatePlayPause()
                 syncPlaybackPower()
                 if (isPlaying) {
-                    if (!locked) scheduleHideControls()
+                    if (PlayerControlsVisibilityPolicy.shouldScheduleAutoHide(locked, controlsVisible)) {
+                        scheduleHideControls()
+                    }
                     scheduleFirstFrameWatch(token, stream)
                 } else if (exo.playWhenReady.not()) {
                     // 仅用户暂停 / playWhenReady=false 时落盘；缓冲导致的 isPlaying=false 不打断控件栏
@@ -3987,7 +4007,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     getString(R.string.player_failover_stream, label),
                     Toast.LENGTH_SHORT,
                 ).show()
-                loadCurrent()
+                loadCurrent(LoadOrigin.AUTO_RECOVERY)
                 return true
             }
         }
@@ -4015,7 +4035,7 @@ class PlayerActivity : WatchDisplayActivity() {
         cdnBackupAttempts++
         PlayerDiagLog.w("cdn backup[$reason] attempt=$cdnBackupAttempts quality=${current.quality}")
         startPositionMs = positionMs.coerceAtLeast(0L)
-        loadCurrent()
+        loadCurrent(LoadOrigin.AUTO_RECOVERY)
         return true
     }
 
@@ -4093,7 +4113,7 @@ class PlayerActivity : WatchDisplayActivity() {
         )
         startPositionMs = positionMs.coerceAtLeast(0L)
         Toast.makeText(this, R.string.player_retry_compat, Toast.LENGTH_SHORT).show()
-        loadCurrent()
+        loadCurrent(LoadOrigin.AUTO_RECOVERY)
         return true
     }
 
@@ -4737,7 +4757,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 resetSeekUi()
                 refreshEpisodePicker()
                 // loadCurrent 会立刻显示起播「加载中…」
-                loadCurrent()
+                loadCurrent(LoadOrigin.AUTO_ADVANCE)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (token != seasonGeneration) return@launch

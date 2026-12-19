@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reservations_title">新剧预约</string>
+    <string name="reservations_tab_discover">广场</string>
+    <string name="reservations_tab_coming">待上线</string>
+    <string name="reservations_tab_online">已上线</string>
+    <string name="reservations_action_subscribe">预约</string>
+    <string name="reservations_action_subscribed">已预约</string>
+    <string name="reservations_action_watch">观看</string>
+    <string name="reservations_action_working">处理中…</string>
+    <string name="reservations_load_more">加载更多</string>
+    <string name="reservations_loading_more">正在加载…</string>
+    <string name="reservations_login_action">登录红果账号</string>
+    <string name="reservations_retry_action">重新加载</string>
+    <string name="reservations_discover_need_login">登录红果账号后\n可浏览官方新剧预约广场</string>
+    <string name="reservations_empty_discover">暂无可预约新剧</string>
+    <string name="reservations_empty_coming">暂无待上线预约\n可在广场或详情页预约新剧</string>
+    <string name="reservations_empty_coming_guest">暂无本机待上线预约\n登录后可同步官方云端预约</string>
+    <string name="reservations_empty_online">暂无已上线预约</string>
+    <string name="reservations_empty_online_guest">暂无已上线提醒记录\n登录后可查看官方云端预约</string>
+    <string name="reservations_subscribe_success">已预约，上线后将在手表提醒</string>
+    <string name="reservations_subscribe_local_success">已加入本机预约提醒（登录后可同步云端）</string>
+    <string name="reservations_cancel_confirm_title">取消预约？</string>
+    <string name="reservations_cancel_confirm_body">取消「%1$s」的上线预约，不再提醒上线。</string>
+    <string name="reservations_cancel_confirm_action">取消预约</string>
+    <string name="reservations_cancel_success">已取消预约</string>
+    <string name="reservations_delete_confirm_title">移除记录？</string>
+    <string name="reservations_delete_confirm_body">从已上线预约列表中移除「%1$s」？</string>
+    <string name="reservations_delete_confirm_action">移除</string>
+    <string name="reservations_delete_success">已移除预约记录</string>
+    <string name="reservations_op_failed">操作失败：%1$s</string>
+    <string name="reservations_long_press_hint">长按已上线条目可移除记录</string>
+
+    <string name="mine_reservation_title">新剧预约</string>
+    <string name="mine_reservation_summary">浏览待上线新剧 · 上线提醒</string>
+    <string name="mine_reservation_summary_pending">已预约 %1$d 部待上线</string>
+    <string name="mine_reservation_compact_summary">待上线与广场</string>
+
+    <string name="detail_reserve_action">预约上线提醒</string>
+    <string name="detail_reserved_action">已预约 · 上线提醒</string>
+    <string name="detail_upcoming_hint">本季待上线 · 预约后上线将通知手表</string>
+
+    <string name="reservation_notify_channel_name">新剧上线提醒</string>
+    <string name="reservation_notify_channel_desc">预约的新剧上线时发送手表通知</string>
+    <string name="reservation_notify_title">「%1$s」已上线</string>
+    <string name="reservation_notify_body_episodes">你预约的新剧已上线（全 %1$d 集），点击立即观看</string>
+    <string name="reservation_notify_body_generic">你预约的新剧已上线，点击立即观看</string>
+
+    <string name="settings_reservation_notify_title">新剧上线通知</string>
+    <string name="settings_reservation_notify_hint">后台定期检测预约新剧，上线后在手表提醒</string>
+    <string name="settings_reservation_notify_short">预约新剧上线后发手表提醒</string>
+    <string name="settings_reservation_check_now">检查预约上线</string>
+    <string name="settings_reservation_check_checking">正在检查…</string>
+    <string name="settings_reservation_check_found">发现 %1$d 部新剧已上线</string>
+    <string name="settings_reservation_check_none">暂无新上线预约剧</string>
+    <string name="settings_reservation_check_failed">检查失败，请稍后重试</string>
+    <string name="settings_reservation_permission_denied">未开启系统通知权限，无法在通知栏提醒</string>
+    <string name="settings_reservation_notify_status_idle">点此立即检查</string>
+    <string name="settings_reservation_notify_status_no_perm">缺少通知权限</string>
+</resources>

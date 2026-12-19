@@ -385,6 +385,7 @@ class AudiobookPlaybackController(
         val chapter = s.chapters.getOrNull(index) ?: return
         val token = ++loadGeneration
         loadJob?.cancel()
+        stopTicker()
         closeRemote()
         player?.stop()
         updateState {

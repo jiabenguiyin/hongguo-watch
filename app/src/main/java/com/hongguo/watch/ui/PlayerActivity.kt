@@ -172,12 +172,15 @@ class PlayerActivity : WatchDisplayActivity() {
     private val danmakuFrameCallback = object : android.view.Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!danmakuChoreographerActive || isFinishing || isDestroyed) return
-            if (lastDanmakuFrameNanos == 0L || frameTimeNanos - lastDanmakuFrameNanos >= danmakuMinIntervalNs) {
+            val elapsedNs = if (lastDanmakuFrameNanos == 0L) Long.MAX_VALUE else frameTimeNanos - lastDanmakuFrameNanos
+            if (elapsedNs >= danmakuMinIntervalNs) {
                 lastDanmakuFrameNanos = frameTimeNanos
                 tickDanmakuFrame()
-            }
-            if (danmakuChoreographerActive) {
-                postNextDanmakuFrame()
+                if (danmakuChoreographerActive) {
+                    postNextDanmakuFrame(remainingNs = danmakuMinIntervalNs)
+                }
+            } else if (danmakuChoreographerActive) {
+                postNextDanmakuFrame(remainingNs = danmakuMinIntervalNs - elapsedNs)
             }
         }
     }
@@ -4369,11 +4372,12 @@ class PlayerActivity : WatchDisplayActivity() {
         )
     }
 
-    private fun postNextDanmakuFrame() {
+    private fun postNextDanmakuFrame(remainingNs: Long) {
         val choreographer = android.view.Choreographer.getInstance()
-        if (danmakuMinIntervalNs >= 32_000_000L) {
-            // 30fps 档直接延迟 24ms 再挂 VSync，跳过中间帧回调，将 UI 线程唤醒减半。
-            choreographer.postFrameCallbackDelayed(danmakuFrameCallback, PlayerPowerPolicy.DANMAKU_30FPS_DELAY_MS)
+        val delayMs = PlayerPowerPolicy.danmakuNextFrameDelayMs(remainingNs)
+        if (delayMs > 0L) {
+            // 30fps 档跳过中间 VSync（兼容 60/90/120Hz 屏），将 UI 线程唤醒减半。
+            choreographer.postFrameCallbackDelayed(danmakuFrameCallback, delayMs)
         } else {
             choreographer.postFrameCallback(danmakuFrameCallback)
         }

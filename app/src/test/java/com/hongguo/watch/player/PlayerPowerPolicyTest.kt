@@ -87,6 +87,17 @@ class PlayerPowerPolicyTest {
     }
 
     @Test
+    fun danmakuNextFrameDelaySkipsIntermediateVsyncWithoutOvershooting() {
+        // 60fps 档（remainingNs = 0）：直接挂下一 VSync
+        assertEquals(0L, PlayerPowerPolicy.danmakuNextFrameDelayMs(0L))
+        // 30fps 档刚画完（32ms 剩余）：延迟 24ms，避开 16.6ms 中间帧同时稳稳命中 33.3ms VSync
+        assertEquals(24L, PlayerPowerPolicy.danmakuNextFrameDelayMs(32_000_000L))
+        // 90Hz/120Hz 屏偶发提前到达（仅剩 7~10ms）：不加额外延迟，直接挂下一 VSync 稳住 30fps
+        assertEquals(0L, PlayerPowerPolicy.danmakuNextFrameDelayMs(7_000_000L))
+        assertEquals(0L, PlayerPowerPolicy.danmakuNextFrameDelayMs(12_000_000L))
+    }
+
+    @Test
     fun audiobookTickerStopsWhenPausedAndSlowsDownWithoutVisibleUi() {
         assertNull(AudiobookPlaybackController.tickerIntervalMs(isPlaying = false, hasVisibleUiObserver = true))
         assertNull(AudiobookPlaybackController.tickerIntervalMs(isPlaying = false, hasVisibleUiObserver = false))

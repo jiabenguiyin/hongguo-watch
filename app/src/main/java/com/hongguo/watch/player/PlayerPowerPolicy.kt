@@ -17,6 +17,19 @@ internal object PlayerPowerPolicy {
     const val PRELOAD_CHECK_INTERVAL_MS = 2_000L
     const val DANMAKU_30FPS_DELAY_MS = 24L
     const val DANMAKU_MAX_WAKE_DELAY_MS = 2_000L
+    private const val DANMAKU_VSYNC_HEADROOM_MS = 8L
+
+    /**
+     * 计算距离下一次需要绘制弹幕帧的 `Choreographer.postFrameCallbackDelayed` 延迟（ms）。
+     * 预留 8ms 余量确保无论 60Hz / 90Hz / 120Hz 屏都不会跨过目标 VSync 掉到 20fps；
+     * 剩余不足 12ms 时返回 0（直接挂下一 VSync）。
+     */
+    fun danmakuNextFrameDelayMs(remainingNs: Long): Long {
+        if (remainingNs <= 0L) return 0L
+        val remainingMs = remainingNs / 1_000_000L
+        if (remainingMs <= 12L) return 0L
+        return (remainingMs - DANMAKU_VSYNC_HEADROOM_MS).coerceAtLeast(1L)
+    }
 
     fun progressTickDelayMs(
         foreground: Boolean,

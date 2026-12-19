@@ -160,11 +160,19 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="7dp"
                 android:gravity="center"
-                android:minHeight="40dp"
+                android:minHeight="36dp"
                 android:text="@string/detail_season_upcoming"
-                android:textColor="@color/text_primary"
+                android:textColor="@color/watch_label"
                 android:textSize="12sp"
                 android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/reserveAction"
+                style="@style/WatchAction"
+                android:layout_marginTop="6dp"
+                android:text="@string/detail_reserve_action"
+                android:visibility="gone"
+                app:icon="@drawable/ic_reservation_bell" />
 
             <TextView
                 android:id="@+id/errorView"

@@ -1,9 +1,11 @@
 package com.hongguo.watch.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +13,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.addCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.children
 import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
@@ -22,6 +25,7 @@ import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.DiagUploader
 import com.hongguo.watch.data.PlaybackRoutePreference
+import com.hongguo.watch.data.ReservationNotificationCenter
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.UpdateMirrorPolicy
 import com.hongguo.watch.databinding.ActivitySettingsBinding
@@ -65,8 +69,18 @@ class SettingsActivity : WatchDisplayActivity() {
     private var currentDanmakuMerge = true
     private var showingDanmakuSettings = false
     private var updateChecking = false
+    private var reservationChecking = false
     private val roundLayout by lazy { WatchUi.useRoundLayout(this) }
     private val updateDialogs by lazy { UpdateDialogs(this) }
+
+    private val requestReservationNotifyPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        refreshReservationNotifyStatus()
+        if (!granted) {
+            Toast.makeText(this, R.string.settings_reservation_permission_denied, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,6 +104,7 @@ class SettingsActivity : WatchDisplayActivity() {
             binding.danmakuSettingsScroll.useWatchScroll(binding.root)
             binding.wifiOnlySwitch.setText(R.string.watch_wifi_short)
             binding.screenOffHint.setText(R.string.watch_screen_off_short)
+            binding.reservationNotifyHint.setText(R.string.settings_reservation_notify_short)
             fitRoundSwitches()
             binding.settingsScroll.useWatchScroll(binding.root, cards = true)
         } else {
@@ -114,6 +129,8 @@ class SettingsActivity : WatchDisplayActivity() {
                 container.settings.screenOffContinue.first()
             binding.libraryLayoutListSwitch.isChecked =
                 container.settings.libraryLayoutList.first()
+            binding.reservationNotifySwitch.isChecked =
+                container.settings.reservationNotifyEnabled.first()
             binding.wifiOnlySwitch.setOnCheckedChangeListener { _, checked ->
                 lifecycleScope.launch { container.settings.setWifiOnly(checked) }
             }
@@ -127,9 +144,24 @@ class SettingsActivity : WatchDisplayActivity() {
                     }
                 }
             }
+            binding.reservationNotifySwitch.setOnCheckedChangeListener { _, checked ->
+                lifecycleScope.launch {
+                    container.settings.setReservationNotifyEnabled(checked)
+                    container.reservationMonitor.syncSchedule()
+                    refreshReservationNotifyStatus()
+                    if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !ReservationNotificationCenter.hasRuntimePermission(this@SettingsActivity)
+                    ) {
+                        requestReservationNotifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
             binding.wifiOnlySwitch.isEnabled = true
             binding.screenOffContinueSwitch.isEnabled = true
             binding.libraryLayoutListSwitch.isEnabled = true
+            binding.reservationNotifySwitch.isEnabled = true
+            refreshReservationNotifyStatus()
+            binding.checkReservationNowButton.setOnClickListener { checkReservationsNow() }
             if (EpisodeWheel.findSensor(this@SettingsActivity) != null) {
                 binding.episodeWheelSwitch.isChecked = container.settings.episodeWheelEnabled.first()
                 binding.episodeWheelSwitch.setOnCheckedChangeListener { _, checked ->
@@ -280,6 +312,57 @@ class SettingsActivity : WatchDisplayActivity() {
         outState.putBoolean(STATE_DANMAKU_SETTINGS, showingDanmakuSettings)
     }
 
+    private fun refreshReservationNotifyStatus() {
+        val needsPerm = binding.reservationNotifySwitch.isChecked &&
+            !ReservationNotificationCenter.canPostNotifications(this)
+        binding.checkReservationNowStatus.setText(
+            when {
+                reservationChecking -> R.string.settings_reservation_check_checking
+                needsPerm -> R.string.settings_reservation_notify_status_no_perm
+                else -> R.string.settings_reservation_notify_status_idle
+            },
+        )
+    }
+
+    private fun checkReservationsNow() {
+        if (reservationChecking) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            binding.reservationNotifySwitch.isChecked &&
+            !ReservationNotificationCenter.hasRuntimePermission(this)
+        ) {
+            requestReservationNotifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        reservationChecking = true
+        refreshReservationNotifyStatus()
+        lifecycleScope.launch {
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    container.reservationMonitor.checkNow(force = true)
+                }
+                val message = when {
+                    outcome.alerts.isNotEmpty() ->
+                        getString(R.string.settings_reservation_check_found, outcome.alerts.size)
+                    outcome.errorMessage != null ->
+                        getString(R.string.settings_reservation_check_failed)
+                    else ->
+                        getString(R.string.settings_reservation_check_none)
+                }
+                Toast.makeText(this@SettingsActivity, message, Toast.LENGTH_SHORT).show()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(
+                    this@SettingsActivity,
+                    R.string.settings_reservation_check_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } finally {
+                reservationChecking = false
+                refreshReservationNotifyStatus()
+            }
+        }
+    }
+
     /** 一组播放选项可能比表盘还高。圆屏只拆开外层分组，保留每项的说明和原控件。 */
     private fun separateRoundRows() {
         val column = binding.settingsScroll.getChildAt(0) as LinearLayout
@@ -301,7 +384,8 @@ class SettingsActivity : WatchDisplayActivity() {
 
     private fun fitRoundSwitches() = with(binding) {
         val switches = listOf(
-            libraryLayoutListSwitch, wifiOnlySwitch, screenOffContinueSwitch, episodeWheelSwitch,
+            libraryLayoutListSwitch, reservationNotifySwitch, wifiOnlySwitch,
+            screenOffContinueSwitch, episodeWheelSwitch,
             metasecExperimentalSwitch, danmakuEnabledSwitch, danmakuMergeSwitch,
         )
         switches.forEach { toggle ->
@@ -354,6 +438,7 @@ class SettingsActivity : WatchDisplayActivity() {
         }
         refreshVideoCacheUi()
         refreshTimeLockStatus()
+        refreshReservationNotifyStatus()
         lifecycleScope.launch {
             val preference = container.settings.updateMirrorPreferenceNow()
             binding.updateMirrorStatus.text = if (preference.mode == UpdateMirrorPolicy.Mode.AUTO) {

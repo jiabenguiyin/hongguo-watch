@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.KeyEvent
 import com.hongguo.watch.player.PanelTouchTrace
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.CheckedTextView
 import android.widget.ImageButton
@@ -32,6 +33,9 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
 ) :
     Dialog(activity, R.style.Theme_HongguoWatch_FilterPanel) {
     private val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    /** 全屏弹窗根容器：供圆屏列表挂表圈圆弧进度条，避免挂在内层列表导致偏移缩放。 */
+    val surface: View get() = root
+    private var bodyScroll: ViewGroup? = null
     private val heading = TextView(context).apply {
         text = title
         maxLines = 2
@@ -146,10 +150,15 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
                 scroll.useWatchScroll(root, cards = scaleOptions)
                 scrollReady = true
             }
-            val listOnly = scroll.parent === root && footer.childCount == 0
+            val scrollBodies = when {
+                footer.childCount > 0 -> emptyList()
+                scroll.parent === root -> listOf(scroll)
+                bodyScroll != null -> listOf(bodyScroll!!)
+                else -> emptyList()
+            }
             WatchUi.applySafePadding(
                 root, topChrome = toolbar, bottomChrome = footer,
-                scrollBodies = if (listOnly) listOf(scroll) else emptyList(),
+                scrollBodies = scrollBodies,
             )
             currentChoice?.let { selected ->
                 scroll.post {
@@ -176,7 +185,8 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     }
 
     /** 列表本身可滚动，直接占中间区域，避免与 ScrollView 嵌套后只露出一行。 */
-    fun listBody(view: View) {
+    fun listBody(view: View, scrollBody: ViewGroup? = null) {
+        bodyScroll = scrollBody
         val index = root.indexOfChild(scroll)
         val bounds = scroll.layoutParams
         root.removeView(scroll)

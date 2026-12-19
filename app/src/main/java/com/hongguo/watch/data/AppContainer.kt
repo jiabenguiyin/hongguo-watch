@@ -66,6 +66,12 @@ class AppContainer(context: Context) {
     )
 
     internal val downloads = offlineQueue(appContext)
+    internal val reservationMonitor = ReservationCheckCoordinator(
+        context = appContext,
+        redfruitAccount = redfruitAccount,
+        repository = repository,
+        settings = settings,
+    )
 
     private fun probeLocalVideoDurationMs(seriesId: String, episodeId: String): Long? {
         val entry = videoCache.findReady(seriesId, episodeId) ?: return null

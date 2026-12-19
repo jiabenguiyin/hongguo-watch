@@ -64,6 +64,8 @@ class SettingsStore(private val context: Context) {
     private val danmakuMergeKey = booleanPreferencesKey("danmaku_merge")
     /** 详情页下载分集时是否同步下载离线弹幕（默认开）。 */
     private val downloadWithDanmakuKey = booleanPreferencesKey("download_with_danmaku")
+    /** 预约新剧上线手表通知开关（默认开，按需授权）。 */
+    private val reservationNotifyEnabledKey = booleanPreferencesKey("reservation_notify_enabled")
 
     val wifiOnly: Flow<Boolean> = context.dataStore.data.map { it[wifiOnlyKey] ?: false }
     internal val nextEpisodePolicy: Flow<NextEpisodePolicy> = context.dataStore.data.map {
@@ -73,6 +75,10 @@ class SettingsStore(private val context: Context) {
     internal val analyticsEnabled: Flow<Boolean> = context.dataStore.data.map { it[analyticsEnabledKey] ?: true }
     val downloadWithDanmaku: Flow<Boolean> = context.dataStore.data.map {
         it[downloadWithDanmakuKey] ?: true
+    }
+    /** 预约新剧上线通知：默认开（可随时关闭）。 */
+    val reservationNotifyEnabled: Flow<Boolean> = context.dataStore.data.map {
+        it[reservationNotifyEnabledKey] ?: true
     }
     /** 首页+库共用：true = 列表模式；false = 三列模式（默认）。 */
     val libraryLayoutList: Flow<Boolean> = context.dataStore.data.map {
@@ -260,6 +266,10 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[downloadWithDanmakuKey] = enabled }
     }
 
+    suspend fun setReservationNotifyEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[reservationNotifyEnabledKey] = enabled }
+    }
+
     suspend fun wifiOnlyNow(): Boolean = wifiOnly.first()
     suspend fun screenOffContinueNow(): Boolean = screenOffContinue.first()
     suspend fun libraryLayoutListNow(): Boolean = libraryLayoutList.first()
@@ -288,6 +298,7 @@ class SettingsStore(private val context: Context) {
     suspend fun danmakuSpeedNow(): String = danmakuSpeed.first()
     suspend fun danmakuMergeNow(): Boolean = danmakuMerge.first()
     suspend fun downloadWithDanmakuNow(): Boolean = downloadWithDanmaku.first()
+    suspend fun reservationNotifyEnabledNow(): Boolean = reservationNotifyEnabled.first()
 
     /** 供 WatchUi 缓存：AUTO→null，ON→true，OFF→false。 */
     suspend fun roundAdaptOverrideNow(): Boolean? = when (roundAdaptModeNow()) {

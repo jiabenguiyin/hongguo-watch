@@ -31,6 +31,7 @@ object UpdateChecker {
         val apkSha256: String? = null,
         val isNewer: Boolean,
         val versionCode: Int? = null,
+        val lanzou: LanzouShare? = null,
     )
 
     /** 应用内更新日志列表用（不含 APK 挑选）。 */
@@ -88,6 +89,7 @@ object UpdateChecker {
             val releaseName = root.optString("name").ifBlank { tag }
             val notes = root.optString("body").trim()
             val releaseCode = releaseVersionCode(notes)
+            val lanzou = LanzouShare.parse(notes)
             val newer = isNewer(
                 remoteName = versionName,
                 localName = BuildConfig.VERSION_NAME,
@@ -106,6 +108,7 @@ object UpdateChecker {
                 apkSha256 = picked?.sha256,
                 isNewer = newer,
                 versionCode = releaseCode,
+                lanzou = lanzou,
             )
         }
     }

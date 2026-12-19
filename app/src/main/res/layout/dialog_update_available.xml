@@ -26,7 +26,14 @@
         <TextView
             android:id="@+id/updateTertiaryButton"
             style="@style/WatchEmptyAction"
+            android:layout_marginEnd="5dp"
             android:text="@string/update_release_page_short"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/updateLanzouButton"
+            style="@style/WatchEmptyAction"
+            android:text="@string/update_lanzou_short"
             android:visibility="gone" />
     </LinearLayout>
 

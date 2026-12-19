@@ -532,6 +532,7 @@
     <string name="update_mirror_selected_a11y">当前选中</string>
     <string name="update_mirror_pick_short">选源</string>
     <string name="update_release_page_short">发布页</string>
+    <string name="update_lanzou_short">蓝奏云</string>
     <string name="update_mirror_test_metered_title">测速会消耗流量</string>
     <string name="update_mirror_test_metered_message">单次测速约用 1.5 MB，建议在 Wi-Fi 下测试。</string>
     <string name="update_mirror_test_continue">继续测速</string>
@@ -566,6 +567,12 @@
     <string name="update_downloading_body">已下载 %1$d%%</string>
     <string name="update_download_done">下载完成，可安装</string>
     <string name="update_download_failed">下载失败：%1$s</string>
+    <string name="update_download_failed_title">下载失败</string>
+    <string name="update_download_failed_body">%1$s\n\n可以重试，或改用蓝奏云下载。</string>
+    <string name="update_retry">重试</string>
+    <string name="update_lanzou_download">蓝奏云下载</string>
+    <string name="update_lanzou_password_copied">提取码 %1$s 已复制，打开页面后粘贴</string>
+    <string name="update_lanzou_copied_fallback">链接已复制，可发到手机浏览器打开</string>
     <string name="update_no_apk">未找到匹配的安装包，请打开发布页手动下载</string>
     <string name="update_install_permission">请允许安装未知应用后再试</string>
     <string name="update_install_failed">无法启动安装：%1$s</string>

@@ -1,5 +1,7 @@
 package com.hongguo.watch.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.view.View
@@ -12,6 +14,7 @@ import androidx.lifecycle.withResumed
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
+import com.hongguo.watch.data.LanzouShare
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
@@ -104,6 +107,13 @@ internal class UpdateDialogs(
                 openUrl(pageUrl)
             }
         }
+        result.lanzou?.let { lanzou ->
+            views.updateLanzouButton.visibility = View.VISIBLE
+            views.updateLanzouButton.setOnClickListener {
+                dialog.dismiss()
+                openLanzou(lanzou)
+            }
+        }
         show(dialog)
     }
 
@@ -192,11 +202,17 @@ internal class UpdateDialogs(
                 throw cancelled
             } catch (error: Exception) {
                 if (!cancel.get() && error !is InterruptedException) {
-                    val message = activity.getString(
-                        R.string.update_download_failed,
-                        error.message ?: activity.getString(R.string.error_network),
-                    )
-                    Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+                    val lanzou = result.lanzou
+                    if (lanzou != null) {
+                        if (dialog.isShowing) dialog.dismiss()
+                        showDownloadFailed(result, lanzou, error)
+                    } else {
+                        val message = activity.getString(
+                            R.string.update_download_failed,
+                            error.message ?: activity.getString(R.string.error_network),
+                        )
+                        Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+                    }
                 }
             } finally {
                 if (dialog.isShowing) dialog.dismiss()
@@ -215,6 +231,29 @@ internal class UpdateDialogs(
         show(dialog)
     }
 
+    private fun showDownloadFailed(result: UpdateChecker.Result, lanzou: LanzouShare, error: Exception) {
+        val panel = WatchPanel(activity, activity.getText(R.string.update_download_failed_title))
+        panel.message(
+            activity.getString(
+                R.string.update_download_failed_body,
+                error.message ?: activity.getString(R.string.error_network),
+            ),
+        )
+        panel.actions(
+            accept = activity.getText(R.string.update_lanzou_download),
+            decline = activity.getText(R.string.update_retry),
+            onDecline = {
+                panel.dismiss()
+                startDownload(result)
+            },
+            onAccept = {
+                panel.dismiss()
+                openLanzou(lanzou)
+            },
+        )
+        show(panel)
+    }
+
     private fun installApk(file: File) {
         runCatching { UpdateApkInstaller.install(activity, file) }.onFailure { error ->
             val message = if (error is SecurityException) activity.getString(R.string.update_install_permission)
@@ -226,6 +265,31 @@ internal class UpdateDialogs(
     private fun openUrl(url: String) {
         runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure {
             Toast.makeText(activity, R.string.error_generic, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openLanzou(share: LanzouShare) {
+        share.password?.let { password ->
+            copyToClipboard("lanzou_password", password)
+            Toast.makeText(
+                activity,
+                activity.getString(R.string.update_lanzou_password_copied, password),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+        val opened = runCatching {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(share.url)))
+        }.isSuccess
+        if (!opened) {
+            copyToClipboard("lanzou_url", share.url)
+            Toast.makeText(activity, R.string.update_lanzou_copied_fallback, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun copyToClipboard(label: String, value: String) {
+        runCatching {
+            activity.getSystemService(ClipboardManager::class.java)
+                ?.setPrimaryClip(ClipData.newPlainText(label, value))
         }
     }
 

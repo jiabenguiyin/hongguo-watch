@@ -82,6 +82,32 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun checkReadsLanzouFallbackFromReleaseNotes() {
+        MockWebServer().use { server ->
+            val name = BuildConfig.VERSION_NAME.substringBefore("-dev")
+            val code = BuildConfig.VERSION_CODE + 1
+            val asset = JSONObject().put("name", "hongguo-watch-$name-universal.apk")
+                .put("size", 1400)
+                .put("browser_download_url", "https://example.test/app.apk")
+            val body = """
+                ## 更新内容
+
+                - 蓝奏云：https://wwab.lanzouq.com/iAbCdEf12345
+                  提取码：a1b2
+
+                versionCode: $code
+            """.trimIndent()
+            val json = JSONObject().put("tag_name", "v$name")
+                .put("body", body)
+                .put("assets", JSONArray().put(asset))
+            server.enqueue(MockResponse().setBody(json.toString()))
+            val result = UpdateChecker.check("arm64-v8a", listOf(server.url("/latest").toString()))
+            assertEquals("https://wwab.lanzouq.com/iAbCdEf12345", result.lanzou?.url)
+            assertEquals("a1b2", result.lanzou?.password)
+        }
+    }
+
+    @Test
     fun pickApkPrefersUniversalOverDeviceAbi() {
         val assets = listOf(
             apk("hongguo-watch-0.4.4-armeabi-v7a.apk", "https://example/v7a.apk", 11),

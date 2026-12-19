@@ -11,9 +11,14 @@
 
 ## 安装包
 - **通用包：** `hongguo-watch-X.Y.Z-universal.apk`（同时含 ARM64 + ARM32）
+- **蓝奏云：** https://www.ilanzou.com/s/xxxx（可选；更新弹窗会显示「蓝奏云」浏览器下载入口）
 
 Android 7.0+ · versionCode N · 可使用同签名的旧版本覆盖安装
 ```
+
+蓝奏云链接建议使用无提取码的公开分享；若有提取码，在链接行后 3 行内写
+`提取码：xxxx`，应用会复制提取码并打开分享页。蓝奏云只作为浏览器备用渠道：
+分享页有 JS 反爬和动态直链，应用内不做脆弱解析，下载后请按 `SHA256SUMS.txt` 核对。
 
 正式包使用 `./gradlew :app:assembleRelease` 构建，核对签名后运行
 `./scripts/package-named-apks.sh release dist` 得到发行文件名。只发布 universal

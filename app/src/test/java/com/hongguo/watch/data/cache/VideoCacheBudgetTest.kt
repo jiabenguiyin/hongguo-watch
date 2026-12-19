@@ -67,4 +67,26 @@ class VideoCacheBudgetTest {
         )
         assertEquals(VideoCacheBudget.CEILING_BYTES, budget)
     }
+
+    @Test
+    fun largePhoneWithLowFreeSpaceStillGetsBudget() {
+        // 128GB 手机只剩 5.9GB：5% 原本是 6.4GB，会把预算压成 0；headroom 封顶 2GB 后约 1.56GB。
+        val budget = VideoCacheBudget.compute(
+            freeBytes = 5_900 * mb,
+            totalBytes = 128 * gb,
+            usedCacheBytes = 0,
+        )
+        assertTrue("budget=$budget", budget > 1 * gb)
+        assertTrue("budget=$budget", budget <= (5_900 - 2_048) * mb)
+    }
+
+    @Test
+    fun headroomCapDoesNotHideRealLowSpace() {
+        val budget = VideoCacheBudget.compute(
+            freeBytes = 1_500 * mb,
+            totalBytes = 128 * gb,
+            usedCacheBytes = 0,
+        )
+        assertEquals(0L, budget)
+    }
 }

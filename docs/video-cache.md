@@ -74,11 +74,12 @@
 `free` 是分区当前可用空间，`total` 是分区总容量，`usedCache` 是已保存的视频大小。计算时加回已用视频空间，避免重复扣减。弹幕文件单独保存，不计入视频用量。
 
 ```
-headroom = max(128 MiB, total × 5%)
+headroom = clamp(total × 5%, 128 MiB, 2 GiB)
 usable   = max(0, free + usedCache − headroom)
 budget   = min(usable, clamp(min(usable × 40%, total × 20%), min(256 MiB, usable), 8 GiB))
 ```
 
+- **0.7.8** 给 `headroom` 加 2 GiB 上限：大容量手机只剩几 GB 时，不再因为「总容量 5%」把缓存预算算成 0；128 GiB 设备剩 5.9 GiB 时预算约 1.56 GiB。真实低空间（如只剩 1.5 GiB）仍会返回 0。
 - **0.7.3** 把续播置于分集列表最上方，空间管理、更新弹幕和批量删除统一从右上角 **⋮** 打开。
 - **0.7.8** 支持自定义离线缓存位置、外置内存卡应用目录和已有视频/弹幕缓存迁移。
 - **0.7.2** 支持离线弹幕下载与更新、批量下载确认和主动停止下载。

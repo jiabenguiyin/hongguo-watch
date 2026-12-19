@@ -22,7 +22,7 @@ class VideoCacheBudgetTest {
 
     @Test
     fun lowFreeShrinksBelowFloorWhenUsableTight() {
-        // 头寸 max(128MB, 5% of 8GB=400MB)=400MB；usable=300+50-400=0 → 0
+        // 可用 350MB，低于 1GB → 不给缓存预算。
         val budget = VideoCacheBudget.compute(
             freeBytes = 300 * mb,
             totalBytes = 8 * gb,
@@ -70,7 +70,7 @@ class VideoCacheBudgetTest {
 
     @Test
     fun largePhoneWithLowFreeSpaceStillGetsBudget() {
-        // 128GB 手机只剩 5.9GB：5% 原本是 6.4GB，会把预算压成 0；headroom 封顶 2GB 后约 1.56GB。
+        // 128GB 手机只剩 5.9GB：可用 ≥ 2GB，留 2GB 后约 1.56GB 预算。
         val budget = VideoCacheBudget.compute(
             freeBytes = 5_900 * mb,
             totalBytes = 128 * gb,
@@ -81,12 +81,25 @@ class VideoCacheBudgetTest {
     }
 
     @Test
-    fun headroomCapDoesNotHideRealLowSpace() {
+    fun lowFreeBetweenOneAndTwoGbReservesOneGb() {
         val budget = VideoCacheBudget.compute(
             freeBytes = 1_500 * mb,
             totalBytes = 128 * gb,
             usedCacheBytes = 0,
         )
-        assertEquals(0L, budget)
+        // 可用 1.5GB，预留 1GB；usable=512MB，floor=256MB，raw=204.8MB → 取 floor 256MB。
+        assertEquals(256 * mb, budget)
+    }
+
+    @Test
+    fun belowOneGbGivesNoBudget() {
+        assertEquals(
+            0L,
+            VideoCacheBudget.compute(
+                freeBytes = 900 * mb,
+                totalBytes = 128 * gb,
+                usedCacheBytes = 0,
+            ),
+        )
     }
 }

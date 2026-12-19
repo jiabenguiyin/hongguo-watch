@@ -6,6 +6,7 @@ import android.net.Network
 import android.os.SystemClock
 import com.hongguo.watch.data.db.AppDatabase
 import com.hongguo.watch.data.LocalLibrary
+import com.hongguo.watch.data.SharedHttpClients
 import com.hongguo.watch.data.db.FavoriteEntity
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.sync.EncryptedSessionFile
@@ -72,7 +73,7 @@ internal class RedfruitAccountManager(
     private val guestLibrary: suspend () -> LocalLibrary,
 ) {
     private val appContext = context.applicationContext
-    private val transport = OkHttpClient.Builder()
+    private val transport = SharedHttpClients.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
@@ -93,6 +94,7 @@ internal class RedfruitAccountManager(
     private var writeSyncJob: Job? = null
     private var autoRetryJob: Job? = null
     private var networkRecoveryJob: Job? = null
+    private var networkRecoveryCallback: ConnectivityManager.NetworkCallback? = null
     private var autoRetryAttempt = 0
     private var autoSyncEnabled = false
     private var lastCloudRefreshAt = 0L
@@ -397,7 +399,6 @@ internal class RedfruitAccountManager(
     }
 
     init {
-        registerNetworkRecoveryCallback()
         scope.launch {
             val restored = try {
                 withContext(Dispatchers.IO) { sessionFile.read()?.let { StoredRedfruitSession.read(it) } }
@@ -775,6 +776,7 @@ internal class RedfruitAccountManager(
                 ) {
                     schedulePendingChanges(0)
                 }
+                syncNetworkRecoveryRegistration()
             }
         }
     }
@@ -1010,8 +1012,10 @@ internal class RedfruitAccountManager(
                 mutableStatus.update {
                     it.copy(librarySyncedRevision = it.librarySyncedRevision + 1)
                 }
+                syncNetworkRecoveryRegistration()
             } else {
                 scheduleAutoRetry(forWrite = false, httpStatus = readFailureHttpStatus)
+                syncNetworkRecoveryRegistration()
             }
             if (!status.value.historyFailed &&
                 !status.value.favoritesFailed &&
@@ -1339,6 +1343,7 @@ internal class RedfruitAccountManager(
                 } else if (hasPendingWrites() && status.value.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS) {
                     schedulePendingChanges(0)
                 }
+                syncNetworkRecoveryRegistration()
             }
         }
     }
@@ -1389,11 +1394,37 @@ internal class RedfruitAccountManager(
         }
     }
 
+    /**
+     * 按需管理网络恢复监听：仅在「已登录且存在同步失败或待上传队列」时注册，
+     * 恢复正常或登出后立即注销，避免健康/游客态常驻系统网络回调消耗手表电量。
+     */
+    private fun syncNetworkRecoveryRegistration() {
+        val state = status.value
+        val needed = RedfruitSyncRetryPolicy.networkRecoveryAction(
+            loggedIn = session != null && profile != null && !state.restoring,
+            busy = false,
+            writeRunning = false,
+            needsInitialMergeChoice = state.needsInitialMergeChoice,
+            authRejected = state.error == RedfruitAccountError.CLOUD_SESSION,
+            autoSyncEnabled = autoSyncEnabled,
+            historyFailed = state.historyFailed,
+            favoritesFailed = state.favoritesFailed,
+            writeFailed = state.writeSyncStatus == RedfruitWriteSyncStatus.FAILED,
+            hasPendingWrites = hasPendingWrites(),
+        ) != RedfruitSyncRetryPolicy.ForegroundAction.NONE
+        if (needed) {
+            registerNetworkRecoveryCallback()
+        } else {
+            unregisterNetworkRecoveryCallback()
+        }
+    }
+
     /** 监听系统默认网络恢复：手表息屏重连 Wi-Fi/蜂窝后自动补齐失败或待上传同步。 */
     private fun registerNetworkRecoveryCallback() {
+        if (networkRecoveryCallback != null) return
         runCatching {
             val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return
-            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     scope.launch {
                         networkRecoveryJob?.cancel()
@@ -1421,12 +1452,25 @@ internal class RedfruitAccountManager(
                                     cancelAutoRetry(resetAttempts = true)
                                     syncLocalNow(userInitiated = false)
                                 }
-                                RedfruitSyncRetryPolicy.ForegroundAction.NONE -> Unit
+                                RedfruitSyncRetryPolicy.ForegroundAction.NONE -> {
+                                    syncNetworkRecoveryRegistration()
+                                }
                             }
                         }
                     }
                 }
-            })
+            }
+            cm.registerDefaultNetworkCallback(callback)
+            networkRecoveryCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkRecoveryCallback() {
+        val callback = networkRecoveryCallback ?: return
+        networkRecoveryCallback = null
+        runCatching {
+            appContext.getSystemService(ConnectivityManager::class.java)
+                ?.unregisterNetworkCallback(callback)
         }
     }
 
@@ -1576,6 +1620,7 @@ internal class RedfruitAccountManager(
 
     private suspend fun clearSession() {
         cancelAutoRetry(resetAttempts = true)
+        unregisterNetworkRecoveryCallback()
         networkRecoveryJob?.cancel()
         networkRecoveryJob = null
         writeSyncJob?.cancel()
@@ -1661,7 +1706,7 @@ internal class RedfruitAccountManager(
     private companion object {
         const val PROGRESS_UPLOAD_DELAY = 15_000L
         const val FAVORITE_UPLOAD_DELAY = 800L
-        const val CLOUD_REFRESH_INTERVAL = 45_000L
+        const val CLOUD_REFRESH_INTERVAL = 180_000L
         const val MAX_DISMISSED_HISTORY = 500
     }
 

@@ -38,7 +38,7 @@ object UpdateApkInstaller {
     /** 串行化清盘，避免 Application 异步与首页 onResume 竞态丢掉 toast 标记。 */
     private val cleanupLock = Any()
 
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = SharedHttpClients.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .callTimeout(0, TimeUnit.SECONDS)

@@ -256,7 +256,7 @@ class WatchDecodePolicyTest {
 
     @Test
     fun danmakuFrameIntervalAdaptsToHardwareTier() {
-        // 展讯/低内存表：30fps(32ms) 防小 GPU 满载掉帧
+        // 展讯/低内存/手表：统一封顶 30fps(32ms)，与短剧帧率对齐并降低手表掉电与发热
         org.junit.Assert.assertEquals(
             32_000_000L,
             WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = true, memClassMb = 256),
@@ -265,14 +265,18 @@ class WatchDecodePolicyTest {
             32_000_000L,
             WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = false, memClassMb = 192),
         )
-        // 高配手表 / 手机 / 平板：满血 VSync 60fps(0ns)
+        org.junit.Assert.assertEquals(
+            32_000_000L,
+            WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = false, memClassMb = 256, watchLike = true),
+        )
+        // 手机 / 平板等大屏非脆弱设备：满血 VSync 60fps(0ns)
         org.junit.Assert.assertEquals(
             0L,
-            WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = false, memClassMb = 256),
+            WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = false, memClassMb = 256, watchLike = false),
         )
         org.junit.Assert.assertEquals(
             0L,
-            WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = false, memClassMb = 0),
+            WatchDecodePolicy.danmakuFrameIntervalNs(fragileSoc = false, memClassMb = 0, watchLike = false),
         )
     }
 }

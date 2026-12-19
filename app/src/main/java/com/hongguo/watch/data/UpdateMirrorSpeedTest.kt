@@ -85,7 +85,8 @@ object UpdateMirrorSpeedTest {
 
         // 固定测速开始时的网络，Wi-Fi 中断后也不会切到未确认的移动流量。
         val readTimeoutSeconds = minOf(profile.timeoutSeconds, MAX_READ_IDLE_SECONDS)
-        val http = OkHttpClient.Builder()
+        val http = SharedHttpClients.newBuilder()
+            .connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS))
             .socketFactory(network.socketFactory)
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> =

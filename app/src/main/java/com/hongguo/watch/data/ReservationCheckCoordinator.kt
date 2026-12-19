@@ -95,8 +95,12 @@ internal class ReservationCheckCoordinator(
     }
 
     fun recordUntracked(seriesId: String) {
-        store.untrack(seriesId, redfruitAccount.currentAccountKey())
+        val accountKey = redfruitAccount.currentAccountKey()
+        store.untrack(seriesId, accountKey)
         refreshBadgeFromStore()
+        if (store.snapshot(accountKey).tracked.isEmpty()) {
+            ReservationCheckJobService.cancel(appContext)
+        }
     }
 
     fun removeLocalReleased(seriesId: String) {
@@ -134,7 +138,8 @@ internal class ReservationCheckCoordinator(
 
     suspend fun syncSchedule() {
         val enabled = settings.reservationNotifyEnabledNow()
-        if (enabled) {
+        val pendingCount = store.snapshot(redfruitAccount.currentAccountKey()).tracked.size
+        if (ReservationNotificationPolicy.shouldSchedulePeriodicJob(enabled, pendingCount)) {
             ReservationNotificationCenter.ensureChannel(appContext)
             ReservationCheckJobService.schedule(appContext)
         } else {
@@ -223,7 +228,9 @@ internal class ReservationCheckCoordinator(
                 Log.w(TAG, "cloud online check failed: ${err.message}")
             }
 
-            if (unreadText == null) {
+            if (unreadText == null &&
+                (!snap.baselineInitialized || snap.tracked.isNotEmpty() || !cloudComing.isNullOrEmpty() || !cloudOnline.isNullOrEmpty())
+            ) {
                 redfruitAccount.reservationUnreadSummary()?.let { summary ->
                     unreadText = summary
                 }
@@ -278,6 +285,12 @@ internal class ReservationCheckCoordinator(
         refreshBadgeFromStore()
 
         val notifyEnabled = settings.reservationNotifyEnabledNow()
+        if (ReservationNotificationPolicy.shouldSchedulePeriodicJob(notifyEnabled, evaluated.nextTracked.size)) {
+            ReservationNotificationCenter.ensureChannel(appContext)
+            ReservationCheckJobService.schedule(appContext)
+        } else {
+            ReservationCheckJobService.cancel(appContext)
+        }
         val posted = if (notifyEnabled && evaluated.alerts.isNotEmpty()) {
             ReservationNotificationCenter.postReleasedAlerts(appContext, evaluated.alerts)
         } else {
@@ -293,7 +306,7 @@ internal class ReservationCheckCoordinator(
 
     private companion object {
         const val TAG = "ReservationCheck"
-        const val FOREGROUND_COOLDOWN_MS = 10 * 60 * 1000L
+        const val FOREGROUND_COOLDOWN_MS = 30 * 60 * 1000L
         const val CLOUD_CHECK_LIMIT = 40
         const val MAX_LOCAL_PROBES_PER_RUN = 5
     }

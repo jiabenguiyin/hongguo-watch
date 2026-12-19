@@ -51,6 +51,15 @@ object ReservationNotificationPolicy {
     const val MAX_LOCAL_ONLINE_HISTORY = 50
     const val MAX_ALERTS_PER_CHECK = 3
 
+    /**
+     * 按需调度后台周期检测 Job：仅在「开启通知且确有待上线预约」时注册，
+     * 0 预约用户彻底取消周期任务，避免待机反复唤醒手表。
+     */
+    fun shouldSchedulePeriodicJob(
+        notifyEnabled: Boolean,
+        trackedPendingCount: Int,
+    ): Boolean = notifyEnabled && trackedPendingCount > 0
+
     data class EvaluationResult(
         val nextTracked: List<TrackedReservation>,
         val nextNotifiedIds: List<String>,

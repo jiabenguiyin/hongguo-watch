@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.data.ContentRepository
+import com.hongguo.watch.data.SharedHttpClients
 import com.hongguo.watch.data.audio.AudiobookCacheManager
 import com.hongguo.watch.data.audio.AudiobookHistoryEntry
 import com.hongguo.watch.data.audio.AudiobookHistoryStore
@@ -90,7 +91,7 @@ class AudiobookPlaybackController(
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = SharedHttpClients.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -100,6 +101,8 @@ class AudiobookPlaybackController(
     private var activeRemote: RemoteVideo? = null
     private var loadJob: Job? = null
     private var tickerJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var progressUiObservers = 0
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var hasAudioFocus = false
@@ -121,8 +124,15 @@ class AudiobookPlaybackController(
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             updateState { copy(isPlaying = isPlaying) }
+            if (isPlaying) {
+                refreshTicker()
+                scheduleSleepTimerIfNeeded()
+            } else {
+                stopTicker()
+                cancelSleepTimer()
+                persistProgressNow()
+            }
             syncPowerAndService()
-            if (!isPlaying) persistProgressNow()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -151,6 +161,8 @@ class AudiobookPlaybackController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            stopTicker()
+            cancelSleepTimer()
             updateState {
                 copy(
                     isPlaying = false,
@@ -215,6 +227,30 @@ class AudiobookPlaybackController(
         }
     }
 
+    /** 仅当听书播放页可见时开启 500ms 进度刷新；离开播放页或息屏时自动降为 30s 省电落盘。 */
+    fun registerProgressUiObserver() {
+        progressUiObservers++
+        val p = player
+        val s = _state.value
+        if (p != null && s.hasActiveSession) {
+            val pos = p.currentPosition.coerceAtLeast(0L)
+            val dur = p.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: s.durationMs
+            if (pos != s.positionMs || dur != s.durationMs) {
+                updateState { copy(positionMs = pos, durationMs = dur) }
+            }
+        }
+        if (progressUiObservers == 1 && _state.value.isPlaying) {
+            refreshTicker(restart = true)
+        }
+    }
+
+    fun unregisterProgressUiObserver() {
+        progressUiObservers = (progressUiObservers - 1).coerceAtLeast(0)
+        if (progressUiObservers == 0 && _state.value.isPlaying) {
+            refreshTicker(restart = true)
+        }
+    }
+
     fun play() {
         val p = player ?: return
         if (!_state.value.hasActiveSession) return
@@ -222,11 +258,14 @@ class AudiobookPlaybackController(
         p.playbackParameters = PlaybackParameters(_state.value.speed)
         p.playWhenReady = true
         p.play()
-        startTicker()
+        refreshTicker()
+        scheduleSleepTimerIfNeeded()
         syncPowerAndService()
     }
 
     fun pause() {
+        stopTicker()
+        cancelSleepTimer()
         player?.pause()
         updateState { copy(isPlaying = false) }
         persistProgressNow()
@@ -291,6 +330,7 @@ class AudiobookPlaybackController(
             0L
         }
         updateState { copy(sleepMode = mode, sleepDeadlineMs = deadline) }
+        scheduleSleepTimerIfNeeded()
     }
 
     fun stopAndClear() {
@@ -298,8 +338,8 @@ class AudiobookPlaybackController(
         loadGeneration++
         loadJob?.cancel()
         loadJob = null
-        tickerJob?.cancel()
-        tickerJob = null
+        stopTicker()
+        cancelSleepTimer()
         releasePlayerAndRemote()
         releaseWakeLock()
         abandonAudioFocus()
@@ -310,6 +350,8 @@ class AudiobookPlaybackController(
     private fun handleChapterCompleted() {
         val s = _state.value
         if (s.sleepMode == AudiobookSleepMode.END_OF_CHAPTER) {
+            stopTicker()
+            cancelSleepTimer()
             updateState {
                 copy(
                     isPlaying = false,
@@ -324,6 +366,8 @@ class AudiobookPlaybackController(
         if (s.currentIndex + 1 < s.chapters.size) {
             loadAndPlayChapter(index = s.currentIndex + 1, seekMs = 0L, toneId = s.currentToneId)
         } else {
+            stopTicker()
+            cancelSleepTimer()
             updateState { copy(isPlaying = false) }
             persistProgressNow()
             syncPowerAndService()
@@ -377,7 +421,8 @@ class AudiobookPlaybackController(
                     if (seekMs > 0L) exo.seekTo(seekMs)
                     exo.playWhenReady = true
                     updateState { copy(fromCache = true) }
-                    startTicker()
+                    refreshTicker()
+                    scheduleSleepTimerIfNeeded()
                     persistProgressNow()
                     syncPowerAndService()
                     return@launch
@@ -464,7 +509,8 @@ class AudiobookPlaybackController(
                 fromCache = false,
             )
         }
-        startTicker()
+        refreshTicker()
+        scheduleSleepTimerIfNeeded()
         persistProgressNow()
         syncPowerAndService()
     }
@@ -485,28 +531,73 @@ class AudiobookPlaybackController(
             }
     }
 
-    private fun startTicker() {
-        if (tickerJob?.isActive == true) return
+    private fun stopTicker() {
+        tickerJob?.cancel()
+        tickerJob = null
+    }
+
+    private fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+    }
+
+    /** 睡眠定时用单次精确挂起替代 500ms 轮询，息屏零空转。 */
+    private fun scheduleSleepTimerIfNeeded() {
+        cancelSleepTimer()
+        val s = _state.value
+        val deadline = s.sleepDeadlineMs
+        if (!s.hasActiveSession || s.sleepMode.minutes <= 0 || deadline <= 0L) return
+        if (!s.isPlaying && player?.playWhenReady != true) return
+        val remainingMs = deadline - System.currentTimeMillis()
+        if (remainingMs <= 0L) {
+            updateState { copy(sleepMode = AudiobookSleepMode.OFF, sleepDeadlineMs = 0L) }
+            pause()
+            return
+        }
+        sleepTimerJob = scope.launch {
+            delay(remainingMs)
+            val latest = _state.value
+            if (latest.sleepDeadlineMs == deadline && latest.sleepMode.minutes > 0) {
+                updateState { copy(sleepMode = AudiobookSleepMode.OFF, sleepDeadlineMs = 0L) }
+                pause()
+            }
+        }
+    }
+
+    private fun refreshTicker(restart: Boolean = false) {
+        val playing = _state.value.isPlaying || player?.playWhenReady == true
+        val intervalMs = tickerIntervalMs(
+            isPlaying = playing,
+            hasVisibleUiObserver = progressUiObservers > 0,
+        )
+        if (intervalMs == null) {
+            stopTicker()
+            return
+        }
+        if (!restart && tickerJob?.isActive == true) return
+        stopTicker()
         tickerJob = scope.launch {
             while (isActive) {
                 val p = player
                 val s = _state.value
-                if (p != null && s.hasActiveSession) {
+                val activePlay = s.isPlaying || p?.playWhenReady == true
+                if (p == null || !s.hasActiveSession || !activePlay) {
+                    break
+                }
+                val hasUi = progressUiObservers > 0
+                if (hasUi) {
                     val pos = p.currentPosition.coerceAtLeast(0L)
                     val dur = p.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: s.durationMs
                     if (pos != s.positionMs || dur != s.durationMs) {
                         updateState { copy(positionMs = pos, durationMs = dur) }
                     }
-                    if (s.isPlaying && s.sleepDeadlineMs > 0L && System.currentTimeMillis() >= s.sleepDeadlineMs) {
-                        updateState { copy(sleepMode = AudiobookSleepMode.OFF, sleepDeadlineMs = 0L) }
-                        pause()
-                    }
-                    val now = System.currentTimeMillis()
-                    if (s.isPlaying && now - lastHistorySavedAtMs >= 5_000L) {
-                        persistProgressNow()
-                    }
                 }
-                delay(500L)
+                val now = System.currentTimeMillis()
+                if (s.isPlaying && now - lastHistorySavedAtMs >= HISTORY_SAVE_INTERVAL_MS) {
+                    persistProgressNow()
+                }
+                val sleepMs = tickerIntervalMs(isPlaying = true, hasVisibleUiObserver = hasUi) ?: break
+                delay(sleepMs)
             }
         }
     }
@@ -627,5 +718,22 @@ class AudiobookPlaybackController(
 
     companion object {
         val SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+        const val UI_TICK_INTERVAL_MS = 500L
+        const val HISTORY_SAVE_INTERVAL_MS = 30_000L
+
+        /**
+         * 听书轮询节拍策略：
+         * - 暂停/未播 → `null`（彻底停转，零唤醒）；
+         * - 播放页在前台可见 → `500ms`（进度条顺滑更新）；
+         * - 息屏/后台播放 → `30s`（仅周期落盘续听进度，系统 MediaSession 自行推算锁屏进度）。
+         */
+        internal fun tickerIntervalMs(
+            isPlaying: Boolean,
+            hasVisibleUiObserver: Boolean,
+        ): Long? = when {
+            !isPlaying -> null
+            hasVisibleUiObserver -> UI_TICK_INTERVAL_MS
+            else -> HISTORY_SAVE_INTERVAL_MS
+        }
     }
 }

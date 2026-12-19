@@ -48,6 +48,7 @@ import com.hongguo.watch.upstream.AiSearchPhase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -484,10 +485,23 @@ class MainActivity : WatchDisplayActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                container.audiobookPlayer.state.collect { state ->
-                    renderAudioMiniBar(state)
-                    renderMineAudiobookCard(state)
-                }
+                container.audiobookPlayer.state
+                    .distinctUntilChangedBy { s ->
+                        listOf(
+                            s.hasActiveSession,
+                            s.book?.id,
+                            s.book?.title,
+                            s.book?.cover,
+                            s.currentChapter?.id,
+                            s.currentChapter?.title,
+                            s.isPlaying,
+                            s.isLoading,
+                        )
+                    }
+                    .collect { state ->
+                        renderAudioMiniBar(state)
+                        renderMineAudiobookCard(state)
+                    }
             }
         }
 

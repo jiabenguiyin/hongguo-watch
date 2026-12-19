@@ -37,10 +37,15 @@ internal data class NextEpisodePolicy(val mode: NextEpisodeMode, val playbackWif
     companion object {
         const val DATA_BYTES = 256 * 1024
         const val WIFI_BYTES = 512 * 1024
+        const val PRELOAD_WINDOW_MS = 45_000L
 
-        /** 先让本集稳定起播。长视频只在最后两分钟准备，避免链接太早过期。 */
+        /**
+         * 省电预加载窗口：至少观看到本集过半（且避开起播前 4 秒），并仅在剩余 ≤45 秒时
+         * 才预读下一集，避免快速划剧时白白发起网络签名、TLS 握手与 AES 解密。
+         */
         fun inWindow(positionMs: Long, durationMs: Long): Boolean =
-            durationMs > 0 && positionMs >= minOf(4_000L, durationMs / 4) &&
-                durationMs - positionMs in 1..120_000L
+            durationMs > 0 &&
+                positionMs >= maxOf(minOf(4_000L, durationMs / 4), durationMs / 2) &&
+                durationMs - positionMs in 1..PRELOAD_WINDOW_MS
     }
 }

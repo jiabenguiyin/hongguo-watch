@@ -62,6 +62,7 @@ import com.hongguo.watch.cast.DlnaNetwork
 import com.hongguo.watch.data.NoPlayableRenditionException
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.StreamSelection
+import com.hongguo.watch.data.SharedHttpClients
 import com.hongguo.watch.data.cache.CacheQualityLabel
 import com.hongguo.watch.data.cache.DownloadStatus
 import com.hongguo.watch.data.model.Episode
@@ -92,6 +93,7 @@ import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.PlayerGestureArbiter
 import com.hongguo.watch.player.PlayerGestureZones
 import com.hongguo.watch.player.PlayerKernel
+import com.hongguo.watch.player.PlayerPowerPolicy
 import com.hongguo.watch.player.PlayerSeekTracker
 import com.hongguo.watch.player.PlayerSleepTimer
 import com.hongguo.watch.player.PlayerSpeedBoostPolicy
@@ -120,12 +122,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import tv.danmaku.ijk.media.player.IMediaPlayer
 import java.io.EOFException
@@ -151,11 +155,19 @@ class PlayerActivity : WatchDisplayActivity() {
     private var decodePathPreference: DecodePath = DecodePath.AUTO
     private var softDecodePreferred: Boolean = true
     private var progressJob: Job? = null
+    private val progressWake = Channel<Unit>(Channel.CONFLATED)
     private var danmakuChoreographerActive = false
+    private var danmakuWakeScheduled = false
     private var resumeDanmakuAtPlayback = false
     private var lastDanmakuFrameNanos = 0L
     private val danmakuMinIntervalNs: Long by lazy {
         WatchDecodePolicy.danmakuFrameIntervalNs(this)
+    }
+    private val danmakuWakeRunnable = Runnable {
+        danmakuWakeScheduled = false
+        if (playerForeground && danmakuActive() && isClockAdvancing()) {
+            startDanmakuDrawLoop()
+        }
     }
     private val danmakuFrameCallback = object : android.view.Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -165,7 +177,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 tickDanmakuFrame()
             }
             if (danmakuChoreographerActive) {
-                android.view.Choreographer.getInstance().postFrameCallback(this)
+                postNextDanmakuFrame()
             }
         }
     }
@@ -1839,13 +1851,14 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun showControls(autoHide: Boolean) {
         if (locked) return
         controlsVisible = true
-        updateSeekUi()
+        updateSeekUi(forceAll = true)
         binding.controlsOverlay.visibility = View.VISIBLE
         updateDanmakuControlBounds()
         binding.miniProgress.visibility = View.GONE
         binding.seasonBanner.visibility = if (nextSeasonWork != null) View.VISIBLE else View.GONE
         // 状态条可能在 chrome 隐藏期间被 inset 回调设为 GONE，唤出时必须拉回。
         syncStatusHudWithChrome()
+        wakeProgressLoop()
         if (autoHide) scheduleHideControls() else hideControlsJob?.cancel()
     }
 
@@ -1853,7 +1866,7 @@ class PlayerActivity : WatchDisplayActivity() {
         ensureSheetScrimConsistent()
         if (binding.sheetScrim.visibility == View.VISIBLE) return
         controlsVisible = false
-        updateSeekUi()
+        updateSeekUi(forceAll = false)
         binding.controlsOverlay.visibility = View.GONE
         updateDanmakuControlBounds()
         binding.seasonBanner.visibility = View.GONE
@@ -2261,8 +2274,10 @@ class PlayerActivity : WatchDisplayActivity() {
         // 可选：评论 sheet 打开时暂缓弹幕绘制帧预算，关闭后恢复
         if (open) {
             binding.danmakuOverlay.setDrawingEnabled(false)
+            stopDanmakuDrawLoop()
         } else if (danmakuActive()) {
             binding.danmakuOverlay.setDrawingEnabled(true)
+            wakeDanmakuIfNeeded()
         }
     }
 
@@ -4153,15 +4168,18 @@ class PlayerActivity : WatchDisplayActivity() {
         ijkEngine?.play()
         player?.play()
         syncPlaybackPower()
-        if (danmakuActive()) startDanmakuDrawLoop()
+        wakeProgressLoop()
+        if (danmakuActive()) wakeDanmakuIfNeeded()
     }
 
     private fun pauseActive() {
         nextEpisode.stopLoading()
         reminderOverlay.pause()
+        stopDanmakuDrawLoop()
         ijkEngine?.pause()
         player?.pause()
         syncPlaybackPower()
+        flushTimeLockUsageAsync()
     }
 
     /** 同步 KEEP_SCREEN_ON / 息屏续听唤醒锁 / 音频焦点。 */
@@ -4193,7 +4211,7 @@ class PlayerActivity : WatchDisplayActivity() {
         val target = seekTracker.onSeekRequested(positionMs, duration, SystemClock.elapsedRealtime())
         ijkEngine?.seekTo(target)
         player?.seekTo(target)
-        applySeekWidgets(position = target, duration = duration, buffered = target)
+        applySeekWidgets(position = target, duration = duration, buffered = target, forceAll = true)
         danmakuClock.reset(target)
         danmakuClock.reconcile(target, isClockAdvancing(), effectivePlaybackSpeed())
         binding.danmakuOverlay.seekTo(target)
@@ -4202,6 +4220,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 rebuildDanmakuSchedule(currentDanmakuSourceItems(), incremental = false)
             }
             tickOnlineDanmakuIfNeeded(target)
+            wakeDanmakuIfNeeded()
         }
     }
 
@@ -4209,62 +4228,105 @@ class PlayerActivity : WatchDisplayActivity() {
         ijkEngine?.setSpeed(speed)
         player?.setPlaybackSpeed(speed)
         danmakuClock.reconcile(effectivePositionMs(), isClockAdvancing(), speed)
+        if (danmakuActive()) wakeDanmakuIfNeeded()
+    }
+
+    private fun wakeProgressLoop() {
+        progressWake.trySend(Unit)
+    }
+
+    private fun flushTimeLockUsageAsync() {
+        lifecycleScope.launch(Dispatchers.IO + NonCancellable) {
+            runCatching { timeLock.flushUsage() }
+        }
     }
 
     private fun startProgressLoop() {
         progressJob?.cancel()
         progressJob = lifecycleScope.launch {
-            var ticks = 0
+            var lastLoopElapsedMs = SystemClock.elapsedRealtime()
+            var lastHistorySaveElapsedMs = lastLoopElapsedMs
+            var lastPreloadCheckElapsedMs = 0L
+            var lastTimeLockCheckElapsedMs = 0L
             while (isActive) {
-                updateSeekUi()
-                maybePrepareSeason()
-                if (ticks % 5 == 0) maybePreloadNextEpisode()
-                if (playerForeground && danmakuActive()) {
-                    ensureDanmakuEpisodeBound()
-                    tickOnlineDanmakuIfNeeded(effectivePositionMs())
-                    if (!danmakuChoreographerActive && isClockAdvancing()) {
-                        startDanmakuDrawLoop()
+                val nowElapsedMs = SystemClock.elapsedRealtime()
+                val foreground = playerForeground
+                val playing = isActivelyPlaying()
+                if (foreground) {
+                    updateSeekUi()
+                    maybePrepareSeason()
+                    if (nowElapsedMs - lastPreloadCheckElapsedMs >= PlayerPowerPolicy.PRELOAD_CHECK_INTERVAL_MS) {
+                        lastPreloadCheckElapsedMs = nowElapsedMs
+                        maybePreloadNextEpisode()
                     }
-                } else if (danmakuChoreographerActive) {
-                    stopDanmakuDrawLoop()
-                }
-                if (playerForeground) {
+                    if (danmakuActive()) {
+                        ensureDanmakuEpisodeBound()
+                        val pos = effectivePositionMs()
+                        tickOnlineDanmakuIfNeeded(pos)
+                        if (!danmakuChoreographerActive && !danmakuWakeScheduled &&
+                            isClockAdvancing() && binding.danmakuOverlay.needsFrameAt(pos)
+                        ) {
+                            startDanmakuDrawLoop()
+                        }
+                    } else if (danmakuChoreographerActive || danmakuWakeScheduled) {
+                        stopDanmakuDrawLoop()
+                    }
                     reminderOverlay.tick {
                         !userSeeking && !anyPlayerSheetVisible() &&
                             binding.discussionImage.root.visibility != View.VISIBLE && isClockAdvancing()
                     }
+                } else if (danmakuChoreographerActive || danmakuWakeScheduled) {
+                    stopDanmakuDrawLoop()
                 }
-                delay(PROGRESS_TICK_MS)
-                ticks++
-                // ~8s 写一次历史（200ms×40）；暂停/退出另有 force 落盘
-                if (ticks % 40 == 0 && isActive) saveProgress(force = false)
-                // 时间锁 & 睡眠定时：播放中累计观看时长；到期自动暂停并落盘
-                if (isActivelyPlaying()) {
+
+                val tickDelayMs = PlayerPowerPolicy.progressTickDelayMs(
+                    foreground = foreground,
+                    controlsVisible = controlsVisible,
+                    locked = locked,
+                    activelyPlaying = playing,
+                )
+                withTimeoutOrNull(tickDelayMs) { progressWake.receive() }
+                val afterElapsedMs = SystemClock.elapsedRealtime()
+                val deltaMs = (afterElapsedMs - lastLoopElapsedMs).coerceIn(0L, 10_000L)
+                lastLoopElapsedMs = afterElapsedMs
+
+                val stillPlaying = isActivelyPlaying()
+                if (stillPlaying && afterElapsedMs - lastHistorySaveElapsedMs >= PlayerPowerPolicy.HISTORY_SAVE_INTERVAL_MS && isActive) {
+                    lastHistorySaveElapsedMs = afterElapsedMs
+                    saveProgress(force = false)
+                }
+                // 时间锁 & 睡眠定时：播放中按真实经过时长累计；内存批量汇总减少写盘。
+                if (stillPlaying) {
                     if (sleepTimer.isTimeExpired()) {
                         triggerSleepTimerPause(markCompleted = false)
                         continue
                     }
-                    timeLock.addUsage(PROGRESS_TICK_MS)
-                    if (ticks % 10 == 0 && timeLock.isBlocked()) {
-                        pauseActive()
-                        updatePlayPause()
-                        saveProgress(force = true)
-                        withContext(Dispatchers.Main) {
-                            TimeLockGate.showLockDialog(
-                                activity = this@PlayerActivity,
-                                timeLock = timeLock,
-                                onUnlocked = {
-                                    playActive()
-                                    updatePlayPause()
-                                },
-                                onCancel = { finish() },
-                            )
+                    if (deltaMs > 0L) {
+                        timeLock.addUsage(deltaMs)
+                    }
+                    if (afterElapsedMs - lastTimeLockCheckElapsedMs >= 2_000L) {
+                        lastTimeLockCheckElapsedMs = afterElapsedMs
+                        if (timeLock.isBlocked()) {
+                            pauseActive()
+                            updatePlayPause()
+                            saveProgress(force = true)
+                            withContext(Dispatchers.Main) {
+                                TimeLockGate.showLockDialog(
+                                    activity = this@PlayerActivity,
+                                    timeLock = timeLock,
+                                    onUnlocked = {
+                                        playActive()
+                                        updatePlayPause()
+                                    },
+                                    onCancel = { finish() },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-        startDanmakuDrawLoop()
+        wakeDanmakuIfNeeded()
     }
 
     private fun setupDanmaku() {
@@ -4307,7 +4369,40 @@ class PlayerActivity : WatchDisplayActivity() {
         )
     }
 
+    private fun postNextDanmakuFrame() {
+        val choreographer = android.view.Choreographer.getInstance()
+        if (danmakuMinIntervalNs >= 32_000_000L) {
+            // 30fps 档直接延迟 24ms 再挂 VSync，跳过中间帧回调，将 UI 线程唤醒减半。
+            choreographer.postFrameCallbackDelayed(danmakuFrameCallback, PlayerPowerPolicy.DANMAKU_30FPS_DELAY_MS)
+        } else {
+            choreographer.postFrameCallback(danmakuFrameCallback)
+        }
+    }
+
+    private fun cancelScheduledDanmakuWake() {
+        if (!danmakuWakeScheduled) return
+        danmakuWakeScheduled = false
+        gestureHandler.removeCallbacks(danmakuWakeRunnable)
+    }
+
+    private fun scheduleDanmakuWake(delayMs: Long) {
+        cancelScheduledDanmakuWake()
+        if (!playerForeground || !danmakuActive() || !isClockAdvancing()) return
+        danmakuWakeScheduled = true
+        gestureHandler.postDelayed(danmakuWakeRunnable, delayMs)
+    }
+
+    private fun wakeDanmakuIfNeeded() {
+        cancelScheduledDanmakuWake()
+        if (!playerForeground || !danmakuActive() || !isClockAdvancing()) {
+            stopDanmakuDrawLoop()
+            return
+        }
+        startDanmakuDrawLoop()
+    }
+
     private fun startDanmakuDrawLoop() {
+        cancelScheduledDanmakuWake()
         if (!playerForeground || !danmakuActive()) {
             stopDanmakuDrawLoop()
             return
@@ -4319,6 +4414,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun stopDanmakuDrawLoop() {
+        cancelScheduledDanmakuWake()
         if (!danmakuChoreographerActive) return
         danmakuChoreographerActive = false
         lastDanmakuFrameNanos = 0L
@@ -4481,10 +4577,21 @@ class PlayerActivity : WatchDisplayActivity() {
         val advancing = isClockAdvancing()
         danmakuClock.reconcile(position, advancing, speed)
         val clock = danmakuClock.current()
-        binding.danmakuOverlay.setClockPosition(clock)
         if (!advancing) {
-            // 暂停或缓冲时停止 VSync 回调，避免空转耗电与走表超前；恢复播放时由进度循环自动重启
+            binding.danmakuOverlay.setClockPosition(clock)
+            // 暂停或缓冲时停止 VSync 回调，避免空转耗电与走表超前；恢复播放时自动重启
             stopDanmakuDrawLoop()
+            return
+        }
+        val drew = binding.danmakuOverlay.setClockPosition(clock)
+        if (!drew) {
+            // 无在屏弹幕且当前无到期弹幕：暂停 Choreographer 避免空转，
+            // 若后续排布表中有待入场弹幕，按精确剩余时间单次定时唤醒。
+            stopDanmakuDrawLoop()
+            val waitMs = binding.danmakuOverlay.msUntilNextEntry(clock)
+            if (waitMs != null) {
+                scheduleDanmakuWake(PlayerPowerPolicy.danmakuWakeDelayMs(waitMs, speed))
+            }
         }
     }
 
@@ -4562,6 +4669,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 danmakuLayoutSignature = layoutSig
                 overlay.setRegion(region, lanes)
                 overlay.setScheduled(scheduled)
+                if (scheduled.isNotEmpty()) wakeDanmakuIfNeeded()
             }
         }
     }
@@ -4773,13 +4881,24 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun updateSeekUi() {
+    private fun updateSeekUi(forceAll: Boolean = false) {
         if (!::binding.isInitialized || !hasActiveEngine()) return
         if (userSeeking || scrubTarget != null) return
+        val updateFull = forceAll || PlayerPowerPolicy.shouldUpdateFullSeekWidgets(
+            foreground = playerForeground,
+            controlsVisible = controlsVisible,
+            locked = locked,
+        )
+        val updateMini = forceAll || PlayerPowerPolicy.shouldUpdateMiniProgress(
+            foreground = playerForeground,
+            controlsVisible = controlsVisible,
+            locked = locked,
+        )
+        if (!updateFull && !updateMini) return
         val duration = activeDuration().takeIf { it > 0L } ?: 0L
         val position = effectivePositionMs(duration)
         val buffered = player?.bufferedPosition?.coerceAtLeast(0L) ?: position
-        applySeekWidgets(position = position, duration = duration, buffered = buffered)
+        applySeekWidgets(position = position, duration = duration, buffered = buffered, forceAll = forceAll)
         if (controlsVisible && ijkEngine != null) {
             // IJK 无 isPlaying 回调：进度循环顺带校正播放键，避免偶发不同步
             updatePlayPause()
@@ -4788,35 +4907,49 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun resetSeekUi() {
         if (!::binding.isInitialized) return
-        applySeekWidgets(position = 0L, duration = 0L, buffered = 0L)
+        applySeekWidgets(position = 0L, duration = 0L, buffered = 0L, forceAll = true)
     }
 
     private fun markSeekCompleted() {
         if (!::binding.isInitialized) return
         val duration = activeDuration().takeIf { it > 0L } ?: return
-        applySeekWidgets(position = duration, duration = duration, buffered = duration)
+        applySeekWidgets(position = duration, duration = duration, buffered = duration, forceAll = true)
     }
 
     private fun applySeekWidgets(
         position: Long,
         duration: Long,
         buffered: Long,
+        forceAll: Boolean = false,
     ) {
-        binding.miniProgress.durationKnown = duration > 0
         val progress = PlayerSeekTracker.progressPermille(position, duration)
         val secondary = PlayerSeekTracker.progressPermille(maxOf(buffered, position), duration)
-        // 无论控件栏是否可见都同步主进度条与底部细条，避免隐藏期间冻结在旧位置，自动切集或唤出 UI 时闪旧进度
-        if (binding.seekBar.progress != progress) binding.seekBar.progress = progress
-        if (binding.seekBar.secondaryProgress != secondary) {
-            binding.seekBar.secondaryProgress = secondary
+        val updateFull = forceAll || PlayerPowerPolicy.shouldUpdateFullSeekWidgets(
+            foreground = playerForeground,
+            controlsVisible = controlsVisible,
+            locked = locked,
+        )
+        val updateMini = forceAll || PlayerPowerPolicy.shouldUpdateMiniProgress(
+            foreground = playerForeground,
+            controlsVisible = controlsVisible,
+            locked = locked,
+        )
+        if (updateFull) {
+            if (binding.seekBar.progress != progress) binding.seekBar.progress = progress
+            if (binding.seekBar.secondaryProgress != secondary) {
+                binding.seekBar.secondaryProgress = secondary
+            }
+            val totalText = formatTime(duration)
+            if (binding.timeTotal.text != totalText) binding.timeTotal.text = totalText
+            val curText = formatTime(position)
+            if (binding.timeCurrent.text != curText) binding.timeCurrent.text = curText
         }
-        val totalText = formatTime(duration)
-        if (binding.timeTotal.text != totalText) binding.timeTotal.text = totalText
-        val curText = formatTime(position)
-        if (binding.timeCurrent.text != curText) binding.timeCurrent.text = curText
-        if (binding.miniProgress.progress != progress) binding.miniProgress.progress = progress
-        if (binding.miniProgress.secondaryProgress != secondary) {
-            binding.miniProgress.secondaryProgress = secondary
+        if (updateMini || updateFull) {
+            binding.miniProgress.durationKnown = duration > 0
+            if (binding.miniProgress.progress != progress) binding.miniProgress.progress = progress
+            if (binding.miniProgress.secondaryProgress != secondary) {
+                binding.miniProgress.secondaryProgress = secondary
+            }
         }
     }
 
@@ -4899,7 +5032,9 @@ class PlayerActivity : WatchDisplayActivity() {
         scrubTarget = null
         seekTracker.clear()
         progressJob?.cancel()
+        progressJob = null
         stopDanmakuDrawLoop()
+        flushTimeLockUsageAsync()
         firstFrameWatchJob?.cancel()
         stallWatchJob?.cancel()
         if (save) saveProgress(force = true)
@@ -4950,15 +5085,17 @@ class PlayerActivity : WatchDisplayActivity() {
                     tickOnlineDanmakuIfNeeded(position)
                 }
             }
-            if (progressJob?.isActive != true) startProgressLoop()
+            if (progressJob?.isActive != true) startProgressLoop() else wakeProgressLoop()
             updatePlayPause()
-            updateSeekUi()
+            updateSeekUi(forceAll = true)
+            wakeDanmakuIfNeeded()
         }
     }
 
     override fun onPause() {
         nextEpisode.clear()
         if (::reminderOverlay.isInitialized) reminderOverlay.pause()
+        flushTimeLockUsageAsync()
         // 下层 Activity.onResume 早于本页 onStop；此处同步落盘，详情/历史才能读到最新进度。
         saveProgress(force = true, blocking = true)
         super.onPause()
@@ -4979,11 +5116,17 @@ class PlayerActivity : WatchDisplayActivity() {
         if (continuePlay) binding.danmakuOverlay.setDrawingEnabled(false)
         cancelGesture()
         if (continuePlay) {
-            // 息屏续听：不停播、不取消取流；清亮屏锁、持有 PARTIAL_WAKE_LOCK
+            // 息屏续听：不停播、不取消取流；清亮屏锁、持有 PARTIAL_WAKE_LOCK，进度循环切至 2s 低频
             saveProgress(force = true)
             syncPlaybackPower()
+            wakeProgressLoop()
             PlayerDiagLog.i("screen-off continue playing")
         } else {
+            // 非息屏续听：立即停掉进度轮询，彻底消除退后台/息屏空转耗电
+            if (!PlayerPowerPolicy.shouldRunProgressLoopInStop(continuePlay)) {
+                progressJob?.cancel()
+                progressJob = null
+            }
             // 只作废被打断的启动，保留已就绪内核的首帧、缓冲和播完回调。
             val interrupted = ScreenOffPlaybackPolicy.interruptedStart(
                 lookupActive = playJob?.isActive == true,
@@ -5038,8 +5181,6 @@ class PlayerActivity : WatchDisplayActivity() {
         private const val UNLOCK_CHIP_AUTO_HIDE_MS = 3_200L
         /** 长按临时加速倍率（松手恢复用户倍速）。 */
         private const val LONG_PRESS_BOOST_SPEED = 2.0f
-        /** 进度条刷新周期（ms）：5Hz 保持顺滑且几乎零开销。 */
-        private const val PROGRESS_TICK_MS = 200L
         private const val STATE_LANDSCAPE = "landscape_preferred"
         private const val STATE_RESIZE_MODE = "session_resize_mode"
 
@@ -5058,7 +5199,7 @@ class PlayerActivity : WatchDisplayActivity() {
         /** DEBUG：评论加载后自动打开首张附图/贴纸全屏（仅 BuildConfig.DEBUG）。 */
         const val EXTRA_DEBUG_OPEN_COMMENT_IMAGE = "debug_open_comment_image"
 
-        private val mediaHttp: OkHttpClient = OkHttpClient.Builder()
+        private val mediaHttp: OkHttpClient = SharedHttpClients.newBuilder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)

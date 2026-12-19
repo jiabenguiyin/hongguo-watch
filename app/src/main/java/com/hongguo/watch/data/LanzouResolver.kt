@@ -56,7 +56,8 @@ internal object LanzouResolver {
         val shareUrl = share.url.toHttpUrlOrNull() ?: throw ResolveException("蓝奏链接格式错误")
         val explicitPassword = share.password?.takeIf { it.isNotBlank() }
         val jar = MemoryCookieJar()
-        val client = OkHttpClient.Builder()
+        val client = SharedHttpClients.newBuilder()
+            .connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS))
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(25, TimeUnit.SECONDS)

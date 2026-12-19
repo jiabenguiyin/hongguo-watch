@@ -47,7 +47,7 @@ internal class SyncServiceException(message: String = "Invalid account sync resp
 
 internal class SyncTransport(
     configuredUrl: String,
-    client: OkHttpClient = OkHttpClient.Builder()
+    client: OkHttpClient = com.hongguo.watch.data.SharedHttpClients.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)

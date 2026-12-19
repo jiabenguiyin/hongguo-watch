@@ -165,4 +165,22 @@ class DanmakuFramesTest {
             assertEquals("step=$step", 30, seen.size)
         }
     }
+
+    @Test
+    fun nextEntryTimeReportsExactWakeTimeAndNullWhenExhausted() {
+        assertEquals(null, frames.nextEntryTimeMs(emptyList(), 0L))
+        val plan = listOf(comment(5_000, "first"), comment(18_000, "second"))
+        assertEquals(5_000L, frames.nextEntryTimeMs(plan, 1_000L))
+        assertEquals(5_000L, frames.nextEntryTimeMs(plan, 5_000L))
+        // 入场后在屏期间返回当前时刻（需持续推进）
+        assertEquals(1, draw(5_000L, plan).size)
+        assertEquals(6_000L, frames.nextEntryTimeMs(plan, 6_000L))
+        // 离屏后返回下一条入场时刻，期间无需 VSync 空转
+        assertTrue(draw(12_600L, plan).isEmpty())
+        assertEquals(18_000L, frames.nextEntryTimeMs(plan, 12_600L))
+        // 全部播完后返回 null，彻底休眠 Choreographer
+        assertEquals(1, draw(18_000L, plan).size)
+        assertTrue(draw(26_000L, plan).isEmpty())
+        assertEquals(null, frames.nextEntryTimeMs(plan, 26_000L))
+    }
 }

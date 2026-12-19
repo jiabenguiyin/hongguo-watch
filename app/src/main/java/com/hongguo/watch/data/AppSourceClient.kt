@@ -2011,7 +2011,7 @@ class AppSourceClient(
         private val SELECTOR_ID = Regex("^[a-zA-Z0-9_-]{1,80}$")
 
         private fun defaultClient(): OkHttpClient {
-            return OkHttpClient.Builder()
+            return SharedHttpClients.newBuilder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(20, TimeUnit.SECONDS)
                 .writeTimeout(10, TimeUnit.SECONDS)

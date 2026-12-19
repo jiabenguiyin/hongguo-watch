@@ -428,6 +428,29 @@
                         android:textSize="@dimen/watch_meta" />
                 </LinearLayout>
 
+                <LinearLayout
+                    android:id="@+id/cacheLocationButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.teal"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_settings_storage" />
+
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/settings_cache_location" />
+
+                        <TextView
+                            android:id="@+id/cacheLocationStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
+
+                    <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+                </LinearLayout>
+
                 <TextView
                     android:id="@+id/clearCacheButton"
                     style="@style/Widget.HongguoWatch.SettingsTextAction"

@@ -2,6 +2,7 @@ package com.hongguo.watch.ui
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.os.Bundle
 import android.util.TypedValue
@@ -24,6 +25,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.AppNotice
+import com.hongguo.watch.data.CategoryFilterPolicy
 import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.cache.DownloadNetwork
@@ -33,11 +35,16 @@ import com.hongguo.watch.data.cache.VideoCacheManager
 import com.hongguo.watch.data.cache.VideoCacheSeriesGroup
 import com.hongguo.watch.data.db.FavoriteEntity
 import com.hongguo.watch.data.db.WatchHistoryEntity
+import com.hongguo.watch.data.model.AiSearchState
+import com.hongguo.watch.data.model.Audiobook
+import com.hongguo.watch.data.model.CategorySelectorGroup
 import com.hongguo.watch.data.model.HomeCategory
 import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.redfruit.RedfruitAccountState
 import com.hongguo.watch.databinding.ActivityMainBinding
+import com.hongguo.watch.player.WatchDecodePolicy
+import com.hongguo.watch.upstream.AiSearchPhase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,13 +73,35 @@ class MainActivity : WatchDisplayActivity() {
         listOf(HomeCategory.recommend()) + HomeCategory.ranks()
     private var categoriesReady: Boolean = false
     private var selectedCategoryId: String = HomeCategory.ID_RECOMMEND
+    private var categoryFilterChipView: TextView? = null
     private var categoryChipViews: List<TextView> = emptyList()
     private var visibleChipCategories: List<HomeCategory> = emptyList()
+    /** 按 req_scene（default / comic_series / ai_series）缓存上游多维筛选组。 */
+    private val categorySelectorCache = mutableMapOf<String, List<CategorySelectorGroup>>()
+    /** 按 category.id 记录附加筛选项（画风/排序/频道/状态/上新/题材/年代/角色）。 */
+    private val categoryExtraFilters = mutableMapOf<String, Map<String, String>>()
     private var lastDisplaySettings = WatchDisplaySettings()
     private val roundLayout by lazy { WatchUi.useRoundLayout(this) }
     private val rectangularWatch by lazy { WatchUi.isRectangularWatch(this) }
     private val compactRound: Boolean
         get() = roundLayout && WatchUi.useCompactRoundLayout(this)
+    /**
+     * 22dp/26dp 紧凑二级芯片与搜索栏只用于真正的紧凑表盘。
+     * [WatchUi.isCompactWatch] 会把 360dp 宽的短屏手机也算进去，手机应保持 24dp/28dp。
+     */
+    private val compactWatchChrome: Boolean by lazy {
+        if (!WatchUi.isCompactWatch(this)) {
+            false
+        } else {
+            val metrics = resources.displayMetrics
+            val shortPx = minOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(1)
+            val longPx = maxOf(metrics.widthPixels, metrics.heightPixels)
+            val watchAspect = longPx.toFloat() / shortPx <= 4f / 3f
+            val watchUiMode = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
+                Configuration.UI_MODE_TYPE_WATCH
+            roundLayout || watchUiMode || WatchDecodePolicy.isWatchLike(this) || watchAspect
+        }
+    }
     private val shortWatch: Boolean
         get() = roundLayout || WatchUi.hasShortViewport(this)
     private val useLibraryMenu: Boolean
@@ -111,8 +140,13 @@ class MainActivity : WatchDisplayActivity() {
     private var listLoading = ListLoadingPolicy.Indicator.NONE
     /** 中心圈延迟显示；缓存/快路径命中前取消，避免半圈闪一下。 */
     private var centerLoadingDelayJob: Job? = null
-    /** 搜索发现品类芯片：全部 / 短剧 / 漫剧 / 爱情 / 古装。 */
+    /** 搜索发现品类芯片：AI搜剧 / 全部 / 短剧 / 漫剧 / AI剧 / 听书 / 爱情 / 古装。 */
     private var searchChipId: String = SEARCH_CHIP_ALL
+    private var aiSearchMode: Boolean = false
+    /** 听书子芯片：推荐 / 最近 / 离线 / 悬疑 / 玄幻 / 重生 / 都市 / 相声。 */
+    private var audioChipId: String = AUDIO_CHIP_RECOMMEND
+    private val audioChipCache = mutableMapOf<String, List<Audiobook>>()
+    private var lastMiniAudioCoverUrl: String = ""
     private var hotBatchOffset: Int = 0
     /** 首页+库布局：true=列表模式；false=三列模式（默认）。键 library_layout_classic。 */
     private var homeLayoutList = false
@@ -283,6 +317,13 @@ class MainActivity : WatchDisplayActivity() {
             applyListLoading(ListLoadingPolicy.Indicator.REFRESH)
             when (mode) {
                 Mode.HOME -> when {
+                    homeNav == HomeNav.AUDIO -> loadAudiobookTab(fromSwipe = true)
+                    homeNav == HomeNav.SEARCH && aiSearchMode && lastQuery.isNotBlank() ->
+                        runAiSearch(fromSwipe = true)
+                    homeNav == HomeNav.SEARCH && aiSearchMode -> {
+                        showAiSearchLanding()
+                        applyListLoading(ListLoadingPolicy.Indicator.NONE)
+                    }
                     homeNav == HomeNav.SEARCH && lastQuery.isNotBlank() -> runSearch(fromSwipe = true)
                     homeNav == HomeNav.SEARCH -> showSearchDiscovery(fromSwipe = true)
                     else -> showHome(forceReload = true, fromSwipe = true)
@@ -294,6 +335,7 @@ class MainActivity : WatchDisplayActivity() {
         binding.navRecommend.setOnClickListener { selectHomeNav(HomeNav.RECOMMEND) }
         binding.navRank.setOnClickListener { selectHomeNav(HomeNav.RANK) }
         binding.navCategory.setOnClickListener { selectHomeNav(HomeNav.CATEGORY) }
+        binding.navAudio.setOnClickListener { selectHomeNav(HomeNav.AUDIO) }
         binding.navSearch.setOnClickListener { selectHomeNav(HomeNav.SEARCH) }
         binding.tabHome.setOnClickListener { showHome() }
         binding.tabLibrary.setOnClickListener {
@@ -301,7 +343,11 @@ class MainActivity : WatchDisplayActivity() {
         }
         binding.tabSettings.setOnClickListener { showMine() }
         binding.networkRetry.setOnClickListener {
-            if (homeNav == HomeNav.SEARCH) runSearch() else showHome(forceReload = true)
+            when (homeNav) {
+                HomeNav.SEARCH -> runSearch()
+                HomeNav.AUDIO -> loadAudiobookTab()
+                else -> showHome(forceReload = true)
+            }
         }
         binding.networkOffline.setOnClickListener { openLibraryShortcut(LibrarySegmentPolicy.Segment.OFFLINE) }
         binding.offlineStatus.setOnClickListener {
@@ -353,9 +399,8 @@ class MainActivity : WatchDisplayActivity() {
         binding.librarySearchToggle.setOnClickListener { toggleLibrarySearch() }
         binding.compactLibrarySegment.setOnClickListener { showCompactLibrarySegments() }
         binding.compactLibraryOptions.setOnClickListener { showCompactLibraryOptions() }
-        binding.librarySearchClear.setOnClickListener {
-            binding.librarySearchInput.setText("")
-            applyLibrarySearchQuery("")
+        binding.librarySearchSubmit.setOnClickListener {
+            applyLibrarySearchQuery(binding.librarySearchInput.text?.toString().orEmpty())
             hideKeyboard()
         }
         binding.historyChipAll.setOnClickListener {
@@ -364,6 +409,9 @@ class MainActivity : WatchDisplayActivity() {
             if (mode == Mode.LIBRARY && librarySegment == LibrarySegmentPolicy.Segment.HISTORY) {
                 loadHistoryList(fromSwipe = false)
             }
+        }
+        binding.historyChipAudio.setOnClickListener {
+            openAudiobookHome(AUDIO_CHIP_RECENT)
         }
         binding.historyChipEp10.setOnClickListener {
             historyFilterCriteria = historyFilterCriteria.copy(
@@ -400,6 +448,22 @@ class MainActivity : WatchDisplayActivity() {
         }
         binding.mineQuickSettings.setOnClickListener(openSettings)
         binding.mineSettingsButton.setOnClickListener(openSettings)
+        binding.mineAudiobookCard.setOnClickListener {
+            if (container.audiobookPlayer.state.value.hasActiveSession) {
+                startActivity(Intent(this, AudiobookPlayerActivity::class.java))
+            } else {
+                openAudiobookHome(AUDIO_CHIP_RECOMMEND)
+            }
+        }
+        binding.audioMiniBar.setOnClickListener {
+            startActivity(Intent(this, AudiobookPlayerActivity::class.java))
+        }
+        binding.audioMiniPlayPause.setOnClickListener {
+            container.audiobookPlayer.togglePlayPause()
+        }
+        binding.audioMiniClose.setOnClickListener {
+            container.audiobookPlayer.stopAndClear()
+        }
         binding.mineReservationCard.setOnClickListener {
             val unread = container.reservationMonitor.badgeState.value.onlineUnreadText
             startActivity(
@@ -415,6 +479,14 @@ class MainActivity : WatchDisplayActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 container.reservationMonitor.badgeState.collect { badge ->
                     renderMineReservationBadge(badge)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.audiobookPlayer.state.collect { state ->
+                    renderAudioMiniBar(state)
+                    renderMineAudiobookCard(state)
                 }
             }
         }
@@ -585,7 +657,11 @@ class MainActivity : WatchDisplayActivity() {
         if (WatchDisplaySettings.load(this) != lastDisplaySettings) {
             applyWatchChrome()
             if (mode == Mode.HOME) {
-                if (homeNav == HomeNav.SEARCH) renderSearchChips() else renderSubChips()
+                when (homeNav) {
+                    HomeNav.SEARCH -> renderSearchChips()
+                    HomeNav.AUDIO -> renderAudioChips()
+                    else -> renderSubChips()
+                }
             }
         }
         if (firstResume) {
@@ -594,7 +670,13 @@ class MainActivity : WatchDisplayActivity() {
         }
         when (mode) {
             Mode.LIBRARY -> showLibrary(preserveScroll = true)
-            Mode.HOME -> refreshHomeLayoutIfNeeded()
+            Mode.HOME -> {
+                if (homeNav == HomeNav.AUDIO) {
+                    loadAudiobookTab(fromSwipe = false)
+                } else {
+                    refreshHomeLayoutIfNeeded()
+                }
+            }
             Mode.MINE -> {
                 refreshHomeLayoutIfNeeded()
                 showMine()
@@ -625,6 +707,9 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun applyHomeLayoutChange() {
         when {
+            homeNav == HomeNav.AUDIO -> loadAudiobookTab()
+            homeNav == HomeNav.SEARCH && aiSearchMode && lastQuery.isNotBlank() -> runAiSearch()
+            homeNav == HomeNav.SEARCH && aiSearchMode -> showAiSearchLanding()
             homeNav == HomeNav.SEARCH && lastQuery.isNotBlank() -> runSearch()
             homeNav == HomeNav.SEARCH -> showSearchDiscovery()
             else -> {
@@ -711,7 +796,13 @@ class MainActivity : WatchDisplayActivity() {
             shortWatch || rectangularWatch -> WatchUi.dp(this, 32f)
             else -> toolbarHeight
         }
-        val navTabs = listOf(binding.navRecommend, binding.navRank, binding.navCategory, binding.navSearch)
+        val navTabs = listOf(
+            binding.navRecommend,
+            binding.navRank,
+            binding.navCategory,
+            binding.navAudio,
+            binding.navSearch,
+        )
         navTabs.forEach { tab ->
             tab.layoutParams = (tab.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
                 width = 0
@@ -720,12 +811,12 @@ class MainActivity : WatchDisplayActivity() {
             }
             tab.minHeight = tabHeight
             tab.minimumHeight = tab.minHeight
-            tab.textSize = if (round) 12f else 13f
+            tab.textSize = if (round) 11f else 12f
             tab.setPadding(0, 0, 0, 0)
             tab.maxLines = 1
         }
         val labelWidth = navTabs.maxOf { tab -> kotlin.math.ceil(tab.paint.measureText(tab.text.toString())).toInt() }
-        val navWidth = (labelWidth + WatchUi.dp(this, 7f)) * navTabs.size
+        val navWidth = (labelWidth + WatchUi.dp(this, 5f)) * navTabs.size
         WatchUi.applySafePadding(
             binding.mainRoot, topChrome = binding.brandRow, bottomChrome = binding.bottomChrome,
             pillHeight = binding.bottomChrome.layoutParams.height,
@@ -754,12 +845,16 @@ class MainActivity : WatchDisplayActivity() {
             emptyPad,
             binding.emptyView.paddingBottom,
         )
-        if (WatchUi.isCompactWatch(this)) {
-            val h = WatchUi.dp(this, 40f)
-            binding.searchInput.layoutParams = binding.searchInput.layoutParams.apply { height = h }
-            binding.searchButton.layoutParams = binding.searchButton.layoutParams.apply { height = h }
-            binding.searchInput.requestLayout()
-            binding.searchButton.requestLayout()
+        val searchHeight = WatchUi.dp(this, if (compactWatchChrome) 26f else 28f)
+        val searchFields = listOf(
+            binding.searchInput,
+            binding.searchButton,
+            binding.librarySearchInput,
+            binding.librarySearchSubmit,
+        )
+        searchFields.forEach { view ->
+            view.layoutParams = view.layoutParams.apply { height = searchHeight }
+            view.requestLayout()
         }
     }
 
@@ -789,12 +884,18 @@ class MainActivity : WatchDisplayActivity() {
         applyHomeChrome()
         highlightHomeNav()
         when (nav) {
+            HomeNav.AUDIO -> {
+                adapter.showResumeHint = false
+                binding.librarySegmentRow.visibility = View.GONE
+                binding.favoritesFilterRow.visibility = View.GONE
+                loadAudiobookTab()
+            }
             HomeNav.SEARCH -> {
                 adapter.showResumeHint = false
                 binding.librarySegmentRow.visibility = View.GONE
                 binding.favoritesFilterRow.visibility = View.GONE
                 binding.searchInput.requestFocus()
-                showSearchDiscovery()
+                if (aiSearchMode) showAiSearchLanding() else showSearchDiscovery()
             }
             HomeNav.RECOMMEND, HomeNav.RANK, HomeNav.CATEGORY -> {
                 selectedCategoryId = HomeNavPolicy.resolveSelectedCategoryId(
@@ -846,9 +947,16 @@ class MainActivity : WatchDisplayActivity() {
         binding.libraryEditBar.visibility = View.GONE
         binding.libraryDeleteBar.visibility = View.GONE
         highlightBottomTabs(home = true)
-        if (homeNav == HomeNav.SEARCH && !forceReload && !switchingToHome) {
+        if ((homeNav == HomeNav.SEARCH || homeNav == HomeNav.AUDIO) && !forceReload && !switchingToHome) {
             applyHomeChrome()
             highlightHomeNav()
+            return
+        }
+        if (homeNav == HomeNav.AUDIO) {
+            applyHomeChrome()
+            highlightHomeNav()
+            binding.brandTitle.text = getString(R.string.app_name)
+            loadAudiobookTab(fromSwipe = fromSwipe)
             return
         }
         if (homeNav == HomeNav.SEARCH) {
@@ -875,7 +983,7 @@ class MainActivity : WatchDisplayActivity() {
             return
         }
 
-        val retainKey = HomeFeedRetainPolicy.memoryKey(homeNav, selectedCategoryId)
+        val retainKey = currentFeedMemoryKey(homeNav, selectedCategoryId)
         val hasRetain = retainKey != null && homeFeedMemory[retainKey]?.rows?.isNotEmpty() == true
         // 与旧行为一致：下拉 fromSwipe 不清空（原地整块替换）；仅强制硬刷新才 blank
         val hardReload = forceReload && !fromSwipe
@@ -1080,13 +1188,16 @@ class MainActivity : WatchDisplayActivity() {
         binding.searchRow.visibility =
             if (home && HomeNavPolicy.showSearchRow(homeNav)) View.VISIBLE else View.GONE
         binding.categoryScroll.visibility =
-            if (home && (HomeNavPolicy.showSubChips(homeNav) || homeNav == HomeNav.SEARCH)) {
+            if (home && (HomeNavPolicy.showSubChips(homeNav) || homeNav == HomeNav.SEARCH || homeNav == HomeNav.AUDIO)) {
                 View.VISIBLE
             } else {
                 View.GONE
             }
         if (home && homeNav == HomeNav.SEARCH) {
+            syncSearchChrome()
             renderSearchChips()
+        } else if (home && homeNav == HomeNav.AUDIO) {
+            renderAudioChips()
         }
     }
 
@@ -1124,6 +1235,79 @@ class MainActivity : WatchDisplayActivity() {
         renderMineAccount(container.redfruitAccount.status.value)
         container.reservationMonitor.refreshBadgeFromStore()
         renderMineReservationBadge(container.reservationMonitor.badgeState.value)
+        renderMineAudiobookCard(container.audiobookPlayer.state.value)
+    }
+
+    private fun renderAudioMiniBar(state: com.hongguo.watch.audio.AudiobookPlaybackState) {
+        val book = state.book
+        val chapter = state.currentChapter
+        val visible = state.hasActiveSession && book != null && chapter != null && !libraryEditMode
+        binding.audioMiniBar.isVisible = visible
+        if (!visible || book == null || chapter == null) return
+        if (book.cover != lastMiniAudioCoverUrl) {
+            lastMiniAudioCoverUrl = book.cover
+            binding.audioMiniCover.loadCoverFast(
+                url = book.cover,
+                width = WatchUi.dp(this, 24f),
+                height = WatchUi.dp(this, 24f),
+                radiusDp = 5f,
+            )
+        }
+        binding.audioMiniTitle.text = book.title
+        val statusPrefix = when {
+            state.isLoading -> getString(R.string.loading)
+            state.isPlaying -> getString(R.string.mine_audiobook_playing_badge)
+            else -> getString(R.string.mine_audiobook_paused_badge)
+        }
+        binding.audioMiniSubtitle.text = "$statusPrefix · ${chapter.title}"
+        binding.audioMiniPlayPause.setImageResource(
+            if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+        )
+        binding.audioMiniPlayPause.contentDescription = getString(
+            if (state.isPlaying) R.string.audiobook_action_pause else R.string.audiobook_action_play,
+        )
+    }
+
+    private fun renderMineAudiobookCard(state: com.hongguo.watch.audio.AudiobookPlaybackState) {
+        val book = state.book
+        val chapter = state.currentChapter
+        if (state.hasActiveSession && book != null && chapter != null) {
+            val playing = state.isPlaying || state.isLoading
+            binding.mineAudiobookBadge.isVisible = true
+            binding.mineAudiobookBadge.setText(
+                if (playing) R.string.mine_audiobook_playing_badge else R.string.mine_audiobook_paused_badge,
+            )
+            binding.mineAudiobookSummary.text = "${book.title} · ${chapter.title}"
+            binding.mineAudiobookSummary.setTextColor(
+                ContextCompat.getColor(this, if (playing) R.color.watch_rose else R.color.watch_label),
+            )
+            return
+        }
+        binding.mineAudiobookBadge.isVisible = false
+        binding.mineAudiobookSummary.setTextColor(ContextCompat.getColor(this, R.color.watch_label))
+        binding.mineAudiobookSummary.setText(
+            if (compactRound) R.string.mine_audiobook_compact_summary else R.string.mine_audiobook_summary,
+        )
+        if (mode == Mode.MINE) {
+            lifecycleScope.launch {
+                val latest = withContext(Dispatchers.IO) {
+                    container.audiobookHistory.list().firstOrNull()
+                }
+                if (latest != null && !container.audiobookPlayer.state.value.hasActiveSession) {
+                    binding.mineAudiobookSummary.text = "${latest.book.title} · 第${latest.chapterIndex}章"
+                }
+            }
+        }
+    }
+
+    private fun openAudiobookHome(chipId: String = AUDIO_CHIP_RECOMMEND) {
+        audioChipId = chipId
+        if (mode != Mode.HOME) {
+            mode = Mode.HOME
+        }
+        homeNav = HomeNav.AUDIO
+        renderAudioChips()
+        loadAudiobookTab(fromSwipe = false)
     }
 
     private fun renderMineReservationBadge(
@@ -1206,9 +1390,14 @@ class MainActivity : WatchDisplayActivity() {
         mineSettingsButton.minimumHeight = px(if (dense) 46 else 54)
         mineSettingsButton.isVisible = !compact
         mineQuickSettings.isVisible = compact
+        mineAudiobookCard.minimumHeight = px(if (tight) 38 else if (compact) 44 else if (dense) 48 else 54)
+        mineAudiobookCard.setPadding(px(8), px(if (tight) 3 else 6), px(7), px(if (tight) 3 else 6))
+        val resIcon = px(if (tight) 24 else if (dense) 28 else 32)
+        mineAudiobookIcon.updateLayoutParams { width = resIcon; height = resIcon }
+        mineAudiobookTitle.textSize = if (tight) 12f else 13f
+        mineAudiobookSummary.textSize = if (tight) 10f else 11f
         mineReservationCard.minimumHeight = px(if (tight) 38 else if (compact) 44 else if (dense) 48 else 54)
         mineReservationCard.setPadding(px(8), px(if (tight) 3 else 6), px(7), px(if (tight) 3 else 6))
-        val resIcon = px(if (tight) 24 else if (dense) 28 else 32)
         mineReservationIcon.updateLayoutParams { width = resIcon; height = resIcon }
         mineReservationTitle.textSize = if (tight) 12f else 13f
         mineReservationSummary.textSize = if (tight) 10f else 11f
@@ -1310,6 +1499,7 @@ class MainActivity : WatchDisplayActivity() {
         style(binding.navRecommend, homeNav == HomeNav.RECOMMEND)
         style(binding.navRank, homeNav == HomeNav.RANK)
         style(binding.navCategory, homeNav == HomeNav.CATEGORY)
+        style(binding.navAudio, homeNav == HomeNav.AUDIO)
         style(binding.navSearch, homeNav == HomeNav.SEARCH)
     }
 
@@ -1408,17 +1598,32 @@ class MainActivity : WatchDisplayActivity() {
         val scrollOffsetPx: Int,
     )
 
+    private fun activeCategoryExtraFilters(categoryId: String = selectedCategoryId): Map<String, String> =
+        categoryExtraFilters[categoryId].orEmpty()
+
+    private fun currentFeedMemoryKey(
+        nav: HomeNav = homeNav,
+        categoryId: String = selectedCategoryId,
+    ): String? {
+        val base = HomeFeedRetainPolicy.memoryKey(nav, categoryId) ?: return null
+        return if (nav == HomeNav.CATEGORY) {
+            CategoryFilterPolicy.memoryCategoryKey(base, activeCategoryExtraFilters(categoryId))
+        } else {
+            base
+        }
+    }
+
     /** 离开首页流前调用：保存 adapter 行 + 分页游标 + 滚动位置。 */
     private fun captureHomeFeedMemory() {
-        if (homeNav == HomeNav.SEARCH) return
-        val key = HomeFeedRetainPolicy.memoryKey(homeNav, selectedCategoryId) ?: return
+        if (homeNav == HomeNav.SEARCH || homeNav == HomeNav.AUDIO) return
+        val key = currentFeedMemoryKey(homeNav, selectedCategoryId) ?: return
         if (feedItems.isEmpty() && adapter.itemCount <= 0) return
         val rows = adapter.snapshotRows()
         if (rows.isEmpty()) return
         val lm = binding.seriesList.layoutManager as? LinearLayoutManager
         val pos = (lm?.findFirstVisibleItemPosition() ?: 0).coerceAtLeast(0)
         val child = lm?.findViewByPosition(pos)
-        val offset = child?.top ?: 0
+        val offset = (child?.top ?: binding.seriesList.paddingTop) - binding.seriesList.paddingTop
         homeFeedMemory[key] = HomeFeedMemory(
             nav = homeNav,
             categoryId = selectedCategoryId,
@@ -1444,7 +1649,7 @@ class MainActivity : WatchDisplayActivity() {
         if (homeNav == HomeNav.CATEGORY && (!categoriesReady || HomeNavPolicy.genreCategories(categories).isEmpty())) {
             return false
         }
-        val key = HomeFeedRetainPolicy.memoryKey(homeNav, selectedCategoryId) ?: return false
+        val key = currentFeedMemoryKey(homeNav, selectedCategoryId) ?: return false
         val mem = homeFeedMemory[key] ?: return false
         if (mem.nav != homeNav) return false
         if (mem.rows.isEmpty() && mem.feedItems.isEmpty()) return false
@@ -1482,10 +1687,12 @@ class MainActivity : WatchDisplayActivity() {
         adapter.submit(rows)
         adapter.setLoadingFooter(HomeFeedLoadMoreUi.State.HIDDEN)
         binding.emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
-        binding.seriesList.post {
-            val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return@post
-            lm.scrollToPositionWithOffset(
-                mem.firstVisiblePosition.coerceAtLeast(0),
+        // 同步写入 LinearLayoutManager 锚点，避免 post() 延迟到下一帧才滚导致顶部 Banner 一闪而过
+        binding.seriesList.stopScroll()
+        if (rows.isNotEmpty()) {
+            val lm = binding.seriesList.layoutManager as? LinearLayoutManager
+            lm?.scrollToPositionWithOffset(
+                mem.firstVisiblePosition.coerceIn(0, rows.lastIndex),
                 mem.scrollOffsetPx,
             )
         }
@@ -1608,6 +1815,7 @@ class MainActivity : WatchDisplayActivity() {
         feedToken: Int,
     ) {
         if (adapter.itemCount > 0) return
+        if (homeNav == HomeNav.CATEGORY && activeCategoryExtraFilters(cat.id).isNotEmpty()) return
         val cached = withContext(Dispatchers.IO) {
             container.homeFeedCache.read(cat.id)
         } ?: return
@@ -1617,6 +1825,7 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun persistHomeFeedCache(cat: HomeCategory, page: com.hongguo.watch.data.model.CatalogPage) {
         if (page.items.isEmpty()) return
+        if (homeNav == HomeNav.CATEGORY && activeCategoryExtraFilters(cat.id).isNotEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             container.homeFeedCache.write(cat.id, page)
         }
@@ -1625,6 +1834,7 @@ class MainActivity : WatchDisplayActivity() {
     private fun canMutateHomeFeed(listToken: Int, feedToken: Int): Boolean {
         return mode == Mode.HOME &&
             homeNav != HomeNav.SEARCH &&
+            homeNav != HomeNav.AUDIO &&
             listToken == listGeneration &&
             feedToken == feedGeneration
     }
@@ -1642,12 +1852,22 @@ class MainActivity : WatchDisplayActivity() {
             offset = offset,
             sessionId = sessionId,
         )
-        else -> repo.category(
-            filters = cat.filters,
-            withSelector = false,
-            offset = offset,
-            sessionId = sessionId,
-        )
+        else -> {
+            val extra = activeCategoryExtraFilters(cat.id)
+            val merged = CategoryFilterPolicy.mergeFilters(cat.filters, extra)
+            val reqScene = CategoryFilterPolicy.reqSceneFor(merged)
+            val needSelector = offset == 0 && !categorySelectorCache.containsKey(reqScene)
+            repo.category(
+                filters = merged,
+                withSelector = needSelector,
+                offset = offset,
+                sessionId = sessionId,
+            ).also { result ->
+                if (result.selectorGroups.isNotEmpty()) {
+                    categorySelectorCache[reqScene] = result.selectorGroups
+                }
+            }
+        }
     }
 
     private fun applyFeedPage(
@@ -1750,7 +1970,7 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun maybeLoadMoreFeed() {
-        if (mode != Mode.HOME || homeNav == HomeNav.SEARCH || lastQuery.isNotBlank()) return
+        if (mode != Mode.HOME || homeNav == HomeNav.SEARCH || homeNav == HomeNav.AUDIO || lastQuery.isNotBlank()) return
         if (!HomeFeedLoadMoreUi.allowAutoPrefetch(feedLoadMoreUi, feedHasMore, feedLoadingMore)) {
             return
         }
@@ -1806,12 +2026,129 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun categoryHeading(category: HomeCategory): HomeRow.Header? {
-        // 小方屏的分类已经在上方选中。保留有额外说明的榜单标题。
-        if (rectangularWatch && !category.isRank && visibleChipCategories.any { it.id == category.id }) return null
+        if (category.isRank) {
+            return HomeRow.Header(
+                title = category.label,
+                subtitle = getString(R.string.rank_header_hint),
+            )
+        }
+        val extra = activeCategoryExtraFilters(category.id)
+        val activeCount = CategoryFilterPolicy.activeCount(extra)
+        val reqScene = CategoryFilterPolicy.reqSceneFor(category.filters)
+        val isComicOrAi = reqScene == CategoryFilterPolicy.SCENE_COMIC ||
+            reqScene == CategoryFilterPolicy.SCENE_AI
+        if (rectangularWatch && !isComicOrAi && activeCount == 0 &&
+            visibleChipCategories.any { it.id == category.id }
+        ) {
+            return null
+        }
+        val groups = categorySelectorCache[reqScene].orEmpty()
+        val summary = CategoryFilterPolicy.summaryLabel(extra, groups)
+        val subtitle = when {
+            summary.isNotBlank() -> summary
+            reqScene == CategoryFilterPolicy.SCENE_COMIC -> getString(R.string.category_comic_filter_hint)
+            reqScene == CategoryFilterPolicy.SCENE_AI -> getString(R.string.category_ai_filter_hint)
+            else -> ""
+        }
+        val filterAction = if (activeCount > 0) {
+            getString(R.string.category_filter_chip_count, activeCount)
+        } else {
+            getString(R.string.category_filter_chip)
+        }
         return HomeRow.Header(
             title = category.label,
-            subtitle = if (category.isRank) getString(R.string.rank_header_hint) else "",
+            subtitle = subtitle,
+            actionLabel = filterAction,
+            onAction = { openCategoryFilterSheet(category) },
         )
+    }
+
+    private fun openCategoryFilterSheet(category: HomeCategory) {
+        if (mode != Mode.HOME || homeNav != HomeNav.CATEGORY) return
+        val reqScene = CategoryFilterPolicy.reqSceneFor(category.filters)
+        val cached = categorySelectorCache[reqScene]
+        if (!cached.isNullOrEmpty()) {
+            showCategoryFilterDialog(category, cached)
+            return
+        }
+        Toast.makeText(this, R.string.category_filter_loading, Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val loaded = runCatching {
+                repo.category(
+                    filters = category.filters,
+                    withSelector = true,
+                    offset = 0,
+                    sessionId = "",
+                ).selectorGroups
+            }.getOrDefault(emptyList())
+            if (isFinishing || isDestroyed || mode != Mode.HOME || homeNav != HomeNav.CATEGORY) {
+                return@launch
+            }
+            if (loaded.isEmpty()) {
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.category_filter_unavailable,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            }
+            categorySelectorCache[reqScene] = loaded
+            showCategoryFilterDialog(category, loaded)
+        }
+    }
+
+    private fun showCategoryFilterDialog(
+        category: HomeCategory,
+        allGroups: List<CategorySelectorGroup>,
+    ) {
+        val visible = CategoryFilterPolicy.visibleGroupsForSheet(category.filters, allGroups)
+        if (visible.isEmpty()) {
+            Toast.makeText(this, R.string.category_filter_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val currentExtra = CategoryFilterPolicy.sanitizeExtraFilters(
+            category.filters,
+            activeCategoryExtraFilters(category.id),
+            allGroups,
+        )
+        CategoryFilterSheet.show(
+            context = this,
+            title = getString(R.string.category_filter_title_named, category.label),
+            groups = visible,
+            initial = currentExtra,
+        ) { chosen ->
+            val sanitized = CategoryFilterPolicy.sanitizeExtraFilters(
+                category.filters,
+                chosen,
+                allGroups,
+            )
+            if (sanitized == currentExtra) return@show
+            captureHomeFeedMemory()
+            if (sanitized.isEmpty()) {
+                categoryExtraFilters.remove(category.id)
+            } else {
+                categoryExtraFilters[category.id] = sanitized
+            }
+            updateCategoryFilterChipAppearance()
+            currentFeedMemoryKey(HomeNav.CATEGORY, category.id)?.let { homeFeedMemory.remove(it) }
+            binding.emptyView.visibility = View.GONE
+            applyListLoading(ListLoadingPolicy.Indicator.CENTER)
+            val token = beginListLoad(clearAdapter = true)
+            listJob = lifecycleScope.launch {
+                try {
+                    if (token != listGeneration || mode != Mode.HOME) return@launch
+                    loadSelectedCategory(token)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (token != listGeneration || mode != Mode.HOME) return@launch
+                    showHomeError()
+                } finally {
+                    if (token == listGeneration) {
+                        applyListLoading(ListLoadingPolicy.Indicator.NONE)
+                    }
+                }
+            }
+        }
     }
 
     private fun selectCategory(category: HomeCategory) {
@@ -1852,23 +2189,47 @@ class MainActivity : WatchDisplayActivity() {
     private fun renderSubChips() {
         visibleChipCategories = HomeNavPolicy.chipsFor(homeNav, categories)
         binding.categoryRow.removeAllViews()
+        categoryFilterChipView = null
         if (visibleChipCategories.isEmpty()) {
             categoryChipViews = emptyList()
             binding.categoryScroll.visibility = View.GONE
             return
         }
         binding.categoryScroll.visibility = View.VISIBLE
-        val compact = WatchUi.isCompactWatch(this)
+        val compact = compactWatchChrome
         val round = WatchUi.useRoundLayout(this)
         val endPad = if (round) WatchUi.dp(this, 10f) else WatchUi.dp(this, 2f)
         binding.categoryScroll.setPadding(endPad, 0, endPad, 0)
-        val padH = WatchUi.dp(this, if (compact) 8f else 10f)
-        val padV = WatchUi.dp(this, 4f)
-        val gap = WatchUi.dp(this, if (compact) 5f else 6f)
-        val textSp = if (compact) 10f else 11f
-        val chipMinH = WatchUi.dp(this, if (rectangularWatch) 32f else 28f)
+        val padH = WatchUi.dp(this, if (compact) 7f else 8f)
+        val padV = WatchUi.dp(this, 2f)
+        val gap = WatchUi.dp(this, if (compact) 4f else 5f)
+        val textSp = if (compact) 10f else 10.5f
+        val chipMinH = WatchUi.dp(this, if (compact) 22f else 24f)
         val selectedColor = ContextCompat.getColor(this, R.color.accent)
         val idleColor = ContextCompat.getColor(this, R.color.text_secondary)
+        if (homeNav == HomeNav.CATEGORY) {
+            categoryFilterChipView = TextView(this).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
+                setPadding(padH, padV, padH, padV)
+                background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_home_sub_chip)
+                minHeight = chipMinH
+                gravity = android.view.Gravity.CENTER
+                includeFontPadding = false
+                setOnClickListener {
+                    val cat = categories.firstOrNull { it.id == selectedCategoryId }
+                        ?: visibleChipCategories.firstOrNull()
+                        ?: return@setOnClickListener
+                    openCategoryFilterSheet(cat)
+                }
+                val lp = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+                lp.marginEnd = gap
+                binding.categoryRow.addView(this, lp)
+            }
+            updateCategoryFilterChipAppearance()
+        }
         categoryChipViews = visibleChipCategories.map { cat ->
             val selected = cat.id == selectedCategoryId
             TextView(this).apply {
@@ -1894,6 +2255,25 @@ class MainActivity : WatchDisplayActivity() {
         binding.categoryScroll.post { scrollSelectedChipIntoView() }
     }
 
+    private fun updateCategoryFilterChipAppearance() {
+        val chip = categoryFilterChipView ?: return
+        val count = CategoryFilterPolicy.activeCount(activeCategoryExtraFilters(selectedCategoryId))
+        chip.text = if (count > 0) {
+            getString(R.string.category_filter_chip_count, count)
+        } else {
+            getString(R.string.category_filter_chip)
+        }
+        val active = count > 0
+        chip.isSelected = active
+        chip.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (active) R.color.accent else R.color.text_primary,
+            ),
+        )
+        chip.paint.isFakeBoldText = active
+    }
+
     private fun highlightCategoryChips() {
         val selectedColor = ContextCompat.getColor(this, R.color.accent)
         val idleColor = ContextCompat.getColor(this, R.color.text_secondary)
@@ -1904,12 +2284,13 @@ class MainActivity : WatchDisplayActivity() {
             view.setTextColor(if (selected) selectedColor else idleColor)
             view.paint.isFakeBoldText = selected
         }
+        updateCategoryFilterChipAppearance()
     }
 
     private fun scrollSelectedChipIntoView() {
         val index = visibleChipCategories.indexOfFirst { it.id == selectedCategoryId }
         if (index < 0) return
-        val child = binding.categoryRow.getChildAt(index) ?: return
+        val child = categoryChipViews.getOrNull(index) ?: return
         binding.categoryScroll.post {
             val scroll = binding.categoryScroll
             if (child.parent !== binding.categoryRow || child !== categoryChipViews.getOrNull(index)) return@post
@@ -1929,7 +2310,471 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun syncSearchChrome() {
+        binding.searchInput.setHint(
+            when {
+                aiSearchMode -> R.string.ai_search_hint
+                searchChipId == SEARCH_CHIP_AUDIO -> R.string.audio_search_hint
+                else -> R.string.search_hint
+            },
+        )
+        binding.searchButton.setText(
+            if (aiSearchMode) R.string.ai_search_button else R.string.search,
+        )
+        val padH = WatchUi.dp(this, if (compactWatchChrome) 7f else 9f)
+        binding.searchButton.setPadding(
+            padH,
+            binding.searchButton.paddingTop,
+            padH,
+            binding.searchButton.paddingBottom,
+        )
+    }
+
+    private fun renderAudioChips() {
+        val chips = listOf(
+            AUDIO_CHIP_RECOMMEND to getString(R.string.audio_chip_recommend),
+            AUDIO_CHIP_RECENT to getString(R.string.audio_chip_recent),
+            AUDIO_CHIP_OFFLINE to getString(R.string.audio_chip_offline),
+            AUDIO_CHIP_SUSPENSE to getString(R.string.audio_chip_suspense),
+            AUDIO_CHIP_FANTASY to getString(R.string.audio_chip_fantasy),
+            AUDIO_CHIP_REBIRTH to getString(R.string.audio_chip_rebirth),
+            AUDIO_CHIP_URBAN to getString(R.string.audio_chip_urban),
+            AUDIO_CHIP_CROSSTALK to getString(R.string.audio_chip_crosstalk),
+        )
+        binding.categoryRow.removeAllViews()
+        categoryFilterChipView = null
+        binding.categoryScroll.visibility = View.VISIBLE
+        val compact = compactWatchChrome
+        val round = WatchUi.useRoundLayout(this)
+        val endPad = if (round) WatchUi.dp(this, 10f) else WatchUi.dp(this, 2f)
+        binding.categoryScroll.setPadding(endPad, 0, endPad, 0)
+        val padH = WatchUi.dp(this, if (compact) 7f else 8f)
+        val padV = WatchUi.dp(this, 2f)
+        val gap = WatchUi.dp(this, if (compact) 4f else 5f)
+        val textSp = if (compact) 10f else 10.5f
+        val chipMinH = WatchUi.dp(this, if (compact) 22f else 24f)
+        val selectedColor = ContextCompat.getColor(this, R.color.accent)
+        val idleColor = ContextCompat.getColor(this, R.color.text_secondary)
+        chips.forEach { (id, label) ->
+            val selected = id == audioChipId
+            TextView(this).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
+                setPadding(padH, padV, padH, padV)
+                setTextColor(if (selected) selectedColor else idleColor)
+                paint.isFakeBoldText = selected
+                background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_home_sub_chip)
+                isSelected = selected
+                minHeight = chipMinH
+                gravity = android.view.Gravity.CENTER
+                includeFontPadding = false
+                setOnClickListener {
+                    if (audioChipId == id) return@setOnClickListener
+                    audioChipId = id
+                    renderAudioChips()
+                    loadAudiobookTab()
+                }
+                val lp = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+                lp.marginEnd = gap
+                binding.categoryRow.addView(this, lp)
+            }
+        }
+        categoryChipViews = emptyList()
+        visibleChipCategories = emptyList()
+    }
+
+    private fun openAudiobook(book: Audiobook) {
+        AudiobookDetailActivity.open(this, book)
+    }
+
+    private fun loadAudiobookTab(fromSwipe: Boolean = false) {
+        mode = Mode.HOME
+        homeNav = HomeNav.AUDIO
+        highlightBottomTabs(home = true)
+        highlightHomeNav()
+        applyHomeChrome()
+        binding.emptyView.visibility = View.GONE
+        adapter.showResumeHint = false
+        val localOnly = audioChipId == AUDIO_CHIP_RECENT || audioChipId == AUDIO_CHIP_OFFLINE
+        val cachedBooks = if (!fromSwipe && !localOnly) audioChipCache[audioChipId] else null
+        if (cachedBooks != null) {
+            beginListLoad(clearAdapter = false)
+            useSeriesAdapter(posterGrid = false)
+            val rows = mutableListOf<HomeRow>()
+            cachedBooks.forEach { book ->
+                rows += HomeRow.AudiobookRow(
+                    book = book,
+                    badgeText = if (book.isHumanNarrated) getString(R.string.audio_badge_human) else getString(R.string.audio_badge_ai),
+                    onTap = { openAudiobook(it) },
+                )
+            }
+            adapter.submit(rows)
+            binding.emptyView.visibility = if (cachedBooks.isEmpty()) View.VISIBLE else View.GONE
+            binding.emptyView.setText(R.string.audio_empty_list)
+            applyListLoading(ListLoadingPolicy.Indicator.NONE)
+            return
+        }
+        applyListLoading(
+            if (localOnly && !fromSwipe) {
+                ListLoadingPolicy.Indicator.NONE
+            } else {
+                ListLoadingPolicy.choose(
+                    swipeRefreshing = fromSwipe || binding.swipeRefresh.isRefreshing,
+                    clearingList = !fromSwipe,
+                    hasVisibleContent = fromSwipe && adapter.itemCount > 0,
+                )
+            },
+        )
+        val token = beginListLoad(clearAdapter = !fromSwipe && !localOnly)
+        listJob = lifecycleScope.launch {
+            try {
+                useSeriesAdapter(posterGrid = false)
+                if (token != listGeneration || mode != Mode.HOME || homeNav != HomeNav.AUDIO) {
+                    return@launch
+                }
+                val rows = mutableListOf<HomeRow>()
+                when (audioChipId) {
+                    AUDIO_CHIP_RECENT -> {
+                        val entries = withContext(Dispatchers.IO) { container.audiobookHistory.list() }
+                        if (token != listGeneration || mode != Mode.HOME || homeNav != HomeNav.AUDIO) {
+                            return@launch
+                        }
+                        entries.forEach { entry ->
+                            val badge = if (entry.book.isHumanNarrated) {
+                                getString(R.string.audio_badge_human)
+                            } else {
+                                getString(R.string.audio_badge_ai)
+                            }
+                            val timeMin = (entry.positionMs / 60_000L).toInt()
+                            val timeSec = ((entry.positionMs % 60_000L) / 1000L).toInt()
+                            val posStr = if (entry.positionMs > 0L) {
+                                String.format(java.util.Locale.US, " · %02d:%02d", timeMin, timeSec)
+                            } else {
+                                ""
+                            }
+                            rows += HomeRow.AudiobookRow(
+                                book = entry.book,
+                                badgeText = badge,
+                                metaOverride = "第${entry.chapterIndex}章$posStr · ${entry.chapterTitle}",
+                                onTap = { openAudiobook(it) },
+                                onLongPress = { target ->
+                                    WatchPanel(this@MainActivity, getText(R.string.audiobook_delete_history_title)).apply {
+                                        message(target.title)
+                                        actions(getText(R.string.library_delete)) {
+                                            lifecycleScope.launch(Dispatchers.IO) {
+                                                container.audiobookHistory.remove(target.id)
+                                            }
+                                            dismiss()
+                                            loadAudiobookTab()
+                                        }
+                                        show()
+                                    }
+                                    true
+                                },
+                            )
+                        }
+                        adapter.submit(rows)
+                        binding.emptyView.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
+                        binding.emptyView.setText(R.string.audio_empty_recent)
+                    }
+                    AUDIO_CHIP_OFFLINE -> {
+                        val groups = withContext(Dispatchers.IO) { container.audiobookCache.listGroups() }
+                        if (token != listGeneration || mode != Mode.HOME || homeNav != HomeNav.AUDIO) {
+                            return@launch
+                        }
+                        groups.forEach { group ->
+                            val sizeMb = String.format(java.util.Locale.US, "%.1fMB", group.totalBytes / (1024.0 * 1024.0))
+                            rows += HomeRow.AudiobookRow(
+                                book = group.book,
+                                badgeText = getString(R.string.audio_badge_offline),
+                                metaOverride = "已缓存 ${group.chapters.size} 章 · $sizeMb",
+                                onTap = { openAudiobook(it) },
+                                onLongPress = { target ->
+                                    WatchPanel(this@MainActivity, getText(R.string.audiobook_delete_offline_title)).apply {
+                                        message(target.title)
+                                        actions(getText(R.string.library_delete)) {
+                                            lifecycleScope.launch(Dispatchers.IO) {
+                                                container.audiobookCache.removeBook(target.id)
+                                            }
+                                            dismiss()
+                                            loadAudiobookTab()
+                                        }
+                                        show()
+                                    }
+                                    true
+                                },
+                            )
+                        }
+                        adapter.submit(rows)
+                        binding.emptyView.visibility = if (groups.isEmpty()) View.VISIBLE else View.GONE
+                        binding.emptyView.setText(R.string.audio_empty_offline)
+                    }
+                    AUDIO_CHIP_RECOMMEND -> {
+                        val page = repo.audiobookFeed(offset = 0, sessionId = "")
+                        if (token != listGeneration || mode != Mode.HOME || homeNav != HomeNav.AUDIO) {
+                            return@launch
+                        }
+                        if (page.items.isNotEmpty()) audioChipCache[AUDIO_CHIP_RECOMMEND] = page.items
+                        page.items.forEach { book ->
+                            rows += HomeRow.AudiobookRow(
+                                book = book,
+                                badgeText = if (book.isHumanNarrated) getString(R.string.audio_badge_human) else getString(R.string.audio_badge_ai),
+                                onTap = { openAudiobook(it) },
+                            )
+                        }
+                        adapter.submit(rows)
+                        binding.emptyView.visibility = if (page.items.isEmpty()) View.VISIBLE else View.GONE
+                        binding.emptyView.setText(R.string.audio_empty_list)
+                    }
+                    else -> {
+                        val keyword = when (audioChipId) {
+                            AUDIO_CHIP_SUSPENSE -> "悬疑"
+                            AUDIO_CHIP_FANTASY -> "玄幻"
+                            AUDIO_CHIP_REBIRTH -> "重生"
+                            AUDIO_CHIP_URBAN -> "都市"
+                            AUDIO_CHIP_CROSSTALK -> "相声"
+                            else -> "有声"
+                        }
+                        val page = repo.searchAudiobooks(keyword, page = 1)
+                        if (token != listGeneration || mode != Mode.HOME || homeNav != HomeNav.AUDIO) {
+                            return@launch
+                        }
+                        if (page.items.isNotEmpty()) audioChipCache[audioChipId] = page.items
+                        page.items.forEach { book ->
+                            rows += HomeRow.AudiobookRow(
+                                book = book,
+                                badgeText = if (book.isHumanNarrated) getString(R.string.audio_badge_human) else getString(R.string.audio_badge_ai),
+                                onTap = { openAudiobook(it) },
+                            )
+                        }
+                        adapter.submit(rows)
+                        binding.emptyView.visibility = if (page.items.isEmpty()) View.VISIBLE else View.GONE
+                        binding.emptyView.setText(R.string.audio_empty_list)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (token != listGeneration || mode != Mode.HOME) return@launch
+                showHomeError()
+            } finally {
+                if (token == listGeneration) {
+                    applyListLoading(ListLoadingPolicy.Indicator.NONE)
+                }
+            }
+        }
+    }
+
+    private fun switchToAiSearchAndRun(query: String) {
+        val clean = query.trim()
+        aiSearchMode = true
+        searchChipId = SEARCH_CHIP_AI
+        if (clean.isNotEmpty()) {
+            binding.searchInput.setText(clean)
+            binding.searchInput.setSelection(clean.length)
+        }
+        syncSearchChrome()
+        renderSearchChips()
+        if (clean.isEmpty()) showAiSearchLanding() else runAiSearch()
+    }
+
+    private fun switchToNormalSearchAndRun(query: String) {
+        val clean = query.trim()
+        aiSearchMode = false
+        if (searchChipId == SEARCH_CHIP_AI) searchChipId = SEARCH_CHIP_ALL
+        if (clean.isNotEmpty()) {
+            binding.searchInput.setText(clean)
+            binding.searchInput.setSelection(clean.length)
+        }
+        syncSearchChrome()
+        renderSearchChips()
+        if (clean.isEmpty()) showSearchDiscovery() else runSearch()
+    }
+
+    private fun showAiSearchLanding() {
+        mode = Mode.HOME
+        homeNav = HomeNav.SEARCH
+        aiSearchMode = true
+        searchChipId = SEARCH_CHIP_AI
+        lastQuery = ""
+        highlightBottomTabs(home = true)
+        highlightHomeNav()
+        applyHomeChrome()
+        binding.searchRow.visibility = View.VISIBLE
+        binding.emptyView.visibility = View.GONE
+        adapter.showResumeHint = false
+        applyListLoading(ListLoadingPolicy.Indicator.NONE)
+        beginListLoad(clearAdapter = false)
+        val examples = listOf(
+            getString(R.string.ai_search_example_1),
+            getString(R.string.ai_search_example_2),
+            getString(R.string.ai_search_example_3),
+            getString(R.string.ai_search_example_4),
+            getString(R.string.ai_search_example_5),
+        )
+        val rows = mutableListOf<HomeRow>(
+            HomeRow.AiSummary(
+                title = getString(R.string.ai_search_landing_title),
+                summary = if (shortWatch) "" else getString(R.string.ai_search_landing_body),
+            ),
+        )
+        if (!shortWatch) {
+            rows += HomeRow.Header(title = getString(R.string.ai_search_examples_header))
+        }
+        examples.forEach { example ->
+            rows += HomeRow.AiPrompt(prompt = example) { chosen ->
+                binding.searchInput.setText(chosen)
+                binding.searchInput.setSelection(chosen.length)
+                runAiSearch()
+            }
+        }
+        adapter.submit(rows)
+        binding.seriesList.scrollToPosition(0)
+    }
+
+    private fun runAiSearch(fromSwipe: Boolean = false) {
+        val query = binding.searchInput.text?.toString().orEmpty().trim()
+        if (query.isEmpty()) {
+            showAiSearchLanding()
+            applyListLoading(ListLoadingPolicy.Indicator.NONE)
+            return
+        }
+        hideKeyboard()
+        mode = Mode.HOME
+        homeNav = HomeNav.SEARCH
+        aiSearchMode = true
+        searchChipId = SEARCH_CHIP_AI
+        highlightBottomTabs(home = true)
+        highlightHomeNav()
+        lastQuery = query
+        applyHomeChrome()
+        binding.searchRow.visibility = View.VISIBLE
+        binding.emptyView.visibility = View.GONE
+        adapter.showResumeHint = false
+        if (!fromSwipe) {
+            applyListLoading(ListLoadingPolicy.Indicator.NONE)
+        }
+        val token = beginListLoad(clearAdapter = true)
+        listJob = lifecycleScope.launch {
+            try {
+                if (searchChipId == SEARCH_CHIP_AUDIO) {
+                    useSeriesAdapter(posterGrid = false)
+                    val page = repo.searchAudiobooks(query, page = 1)
+                    if (token != listGeneration || mode != Mode.HOME) return@launch
+                    val rows = mutableListOf<HomeRow>()
+                    if (page.items.isNotEmpty()) {
+                        rows += HomeRow.Header(getString(R.string.app_section))
+                        page.items.forEach { book ->
+                            rows += HomeRow.AudiobookRow(
+                                book = book,
+                                badgeText = if (book.isHumanNarrated) getString(R.string.audio_badge_human) else getString(R.string.audio_badge_ai),
+                                onTap = { openAudiobook(it) },
+                            )
+                        }
+                    }
+                    adapter.submit(rows)
+                    binding.emptyView.visibility = if (page.items.isEmpty()) View.VISIBLE else View.GONE
+                    binding.emptyView.setText(R.string.audio_empty_list)
+                    return@launch
+                }
+                ensureHomeLayoutPreference()
+                if (token != listGeneration || mode != Mode.HOME || homeNav != HomeNav.SEARCH) {
+                    return@launch
+                }
+                repo.aiSearch(query).collect { state ->
+                    if (token != listGeneration || mode != Mode.HOME || homeNav != HomeNav.SEARCH) {
+                        return@collect
+                    }
+                    renderAiSearchState(state)
+                    if (state.phase == AiSearchPhase.COMPLETED || state.phase == AiSearchPhase.FAILED) {
+                        applyListLoading(ListLoadingPolicy.Indicator.NONE)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (token != listGeneration || mode != Mode.HOME) return@launch
+                renderAiSearchState(
+                    AiSearchState(
+                        query = query,
+                        phase = AiSearchPhase.FAILED,
+                        errorMessage = e.message.orEmpty().ifBlank { getString(R.string.watch_unavailable) },
+                    ),
+                )
+            } finally {
+                if (token == listGeneration) {
+                    applyListLoading(ListLoadingPolicy.Indicator.NONE)
+                }
+            }
+        }
+    }
+
+    private fun renderAiSearchState(state: AiSearchState) {
+        val rows = mutableListOf<HomeRow>()
+        when (state.phase) {
+            AiSearchPhase.THINKING -> {
+                rows += HomeRow.AiSummary(
+                    title = getString(R.string.ai_search_thinking_title),
+                    summary = state.summary.ifBlank { getString(R.string.ai_search_thinking_body) },
+                    loading = true,
+                )
+            }
+            AiSearchPhase.STREAMING -> {
+                rows += HomeRow.AiSummary(
+                    title = getString(R.string.ai_search_streaming_title),
+                    summary = state.summary.ifBlank { getString(R.string.ai_search_thinking_body) },
+                    loading = true,
+                )
+            }
+            AiSearchPhase.COMPLETED -> {
+                if (state.items.isNotEmpty()) {
+                    rows += HomeRow.AiSummary(
+                        title = getString(R.string.ai_search_done_title, state.items.size),
+                        summary = state.summary,
+                        loading = false,
+                        actionLabel = getString(R.string.ai_search_switch_normal),
+                        onAction = { switchToNormalSearchAndRun(state.query) },
+                    )
+                } else {
+                    rows += HomeRow.AiSummary(
+                        title = getString(R.string.ai_search_done_empty_title),
+                        summary = state.summary.ifBlank { getString(R.string.ai_search_done_empty_body) },
+                        loading = false,
+                        actionLabel = getString(R.string.ai_search_switch_normal),
+                        onAction = { switchToNormalSearchAndRun(state.query) },
+                    )
+                }
+            }
+            AiSearchPhase.FAILED -> {
+                rows += HomeRow.AiSummary(
+                    title = getString(R.string.ai_search_failed_title),
+                    summary = state.errorMessage.ifBlank { getString(R.string.watch_unavailable) },
+                    loading = false,
+                    actionLabel = getString(R.string.ai_search_retry),
+                    onAction = { runAiSearch() },
+                )
+                rows += HomeRow.AiPrompt(
+                    prompt = "${getString(R.string.ai_search_switch_normal)}「${state.query}」",
+                ) {
+                    switchToNormalSearchAndRun(state.query)
+                }
+            }
+        }
+        state.items.forEach { rec ->
+            rows += HomeRow.AiResult(series = rec.series, reason = rec.reason)
+        }
+        binding.emptyView.visibility = View.GONE
+        adapter.submit(rows)
+    }
+
     private fun runSearch(fromSwipe: Boolean = false) {
+        if (aiSearchMode) {
+            runAiSearch(fromSwipe = fromSwipe)
+            return
+        }
         val query = binding.searchInput.text?.toString().orEmpty().trim()
         if (query.isEmpty()) {
             showSearchDiscovery(fromSwipe = fromSwipe)
@@ -1955,17 +2800,48 @@ class MainActivity : WatchDisplayActivity() {
         val token = beginListLoad(clearAdapter = true)
         listJob = lifecycleScope.launch {
             try {
+                if (searchChipId == SEARCH_CHIP_AUDIO) {
+                    useSeriesAdapter(posterGrid = false)
+                    val page = repo.searchAudiobooks(query, page = 1)
+                    if (token != listGeneration || mode != Mode.HOME) return@launch
+                    val rows = mutableListOf<HomeRow>()
+                    if (page.items.isNotEmpty()) {
+                        rows += HomeRow.Header(getString(R.string.app_section))
+                        page.items.forEach { book ->
+                            rows += HomeRow.AudiobookRow(
+                                book = book,
+                                badgeText = if (book.isHumanNarrated) getString(R.string.audio_badge_human) else getString(R.string.audio_badge_ai),
+                                onTap = { openAudiobook(it) },
+                            )
+                        }
+                    }
+                    adapter.submit(rows)
+                    binding.emptyView.visibility = if (page.items.isEmpty()) View.VISIBLE else View.GONE
+                    binding.emptyView.setText(R.string.audio_empty_list)
+                    return@launch
+                }
                 ensureHomeLayoutPreference()
                 if (token != listGeneration || mode != Mode.HOME) return@launch
                 val page = repo.search(query, page = 1)
                 if (token != listGeneration || mode != Mode.HOME) return@launch
                 val rows = mutableListOf<HomeRow>()
-                rows += HomeRow.Header(getString(R.string.app_section))
-                rows += page.items.map { homeContentRow(it) }
+                if (page.items.isEmpty()) {
+                    rows += HomeRow.AiSummary(
+                        title = getString(R.string.ai_search_fallback_title),
+                        summary = getString(R.string.ai_search_fallback_body, query),
+                        actionLabel = getString(R.string.ai_search_button),
+                        onAction = { switchToAiSearchAndRun(query) },
+                    )
+                } else {
+                    rows += HomeRow.Header(
+                        title = getString(R.string.app_section),
+                        actionLabel = getString(R.string.ai_search_button),
+                        onAction = { switchToAiSearchAndRun(query) },
+                    )
+                    rows += page.items.map { homeContentRow(it) }
+                }
                 adapter.submit(rows)
-                binding.emptyView.visibility = if (page.items.isEmpty()) View.VISIBLE else View.GONE
-                binding.emptyView.text =
-                    if (page.items.isEmpty()) getString(R.string.empty_search_result) else ""
+                binding.emptyView.visibility = View.GONE
             } catch (e: Exception) {
                 if (token != listGeneration || mode != Mode.HOME) return@launch
                 showHomeError()
@@ -2003,6 +2879,28 @@ class MainActivity : WatchDisplayActivity() {
                     return@launch
                 }
                 renderSearchChips()
+                if (searchChipId == SEARCH_CHIP_AUDIO) {
+                    useSeriesAdapter(posterGrid = false)
+                    val audioPage = repo.audiobookFeed(offset = 0, sessionId = "")
+                    if (token != listGeneration || mode != Mode.HOME || homeNav != HomeNav.SEARCH) {
+                        return@launch
+                    }
+                    val rows = mutableListOf<HomeRow>()
+                    if (audioPage.items.isNotEmpty()) {
+                        rows += HomeRow.Header(title = getString(R.string.nav_audio))
+                        audioPage.items.forEach { book ->
+                            rows += HomeRow.AudiobookRow(
+                                book = book,
+                                badgeText = if (book.isHumanNarrated) getString(R.string.audio_badge_human) else getString(R.string.audio_badge_ai),
+                                onTap = { openAudiobook(it) },
+                            )
+                        }
+                    }
+                    adapter.submit(rows)
+                    binding.emptyView.visibility = if (audioPage.items.isEmpty()) View.VISIBLE else View.GONE
+                    binding.emptyView.setText(R.string.audio_empty_list)
+                    return@launch
+                }
                 val rankKey = rankKeyForSearchChip(searchChipId)
                 val hotPage = repo.rank(
                     rankKey = rankKey,
@@ -2013,6 +2911,12 @@ class MainActivity : WatchDisplayActivity() {
                 val discoverPage = when (searchChipId) {
                     SEARCH_CHIP_COMIC -> repo.rank(
                         rankKey = "hot-comic-drama",
+                        page = 1,
+                        offset = 0,
+                        sessionId = "",
+                    )
+                    SEARCH_CHIP_AI_COMIC -> repo.rank(
+                        rankKey = "hot-ai-drama",
                         page = 1,
                         offset = 0,
                         sessionId = "",
@@ -2076,25 +2980,33 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun renderSearchChips() {
+        syncSearchChrome()
         val chips = listOf(
+            SEARCH_CHIP_AI to getString(R.string.chip_ai_search),
             SEARCH_CHIP_ALL to getString(R.string.chip_all),
             SEARCH_CHIP_SHORT to getString(R.string.chip_short),
             SEARCH_CHIP_COMIC to getString(R.string.chip_comic),
+            SEARCH_CHIP_AI_COMIC to getString(R.string.chip_ai_comic),
+            SEARCH_CHIP_AUDIO to getString(R.string.chip_audio),
             SEARCH_CHIP_ROMANCE to getString(R.string.chip_romance),
             SEARCH_CHIP_COSTUME to getString(R.string.chip_costume),
         )
         binding.categoryRow.removeAllViews()
+        categoryFilterChipView = null
         binding.categoryScroll.visibility = View.VISIBLE
-        val compact = WatchUi.isCompactWatch(this)
-        val padH = WatchUi.dp(this, if (compact) 8f else 10f)
-        val padV = WatchUi.dp(this, 4f)
-        val gap = WatchUi.dp(this, if (compact) 5f else 6f)
-        val textSp = if (compact) 10f else 11f
-        val chipMinH = WatchUi.dp(this, 28f)
+        val compact = compactWatchChrome
+        val round = WatchUi.useRoundLayout(this)
+        val endPad = if (round) WatchUi.dp(this, 10f) else WatchUi.dp(this, 2f)
+        binding.categoryScroll.setPadding(endPad, 0, endPad, 0)
+        val padH = WatchUi.dp(this, if (compact) 7f else 8f)
+        val padV = WatchUi.dp(this, 2f)
+        val gap = WatchUi.dp(this, if (compact) 4f else 5f)
+        val textSp = if (compact) 10f else 10.5f
+        val chipMinH = WatchUi.dp(this, if (compact) 22f else 24f)
         val selectedColor = ContextCompat.getColor(this, R.color.accent)
         val idleColor = ContextCompat.getColor(this, R.color.text_secondary)
         chips.forEach { (id, label) ->
-            val selected = id == searchChipId
+            val selected = if (aiSearchMode) id == SEARCH_CHIP_AI else id == searchChipId
             TextView(this).apply {
                 text = label
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
@@ -2107,7 +3019,16 @@ class MainActivity : WatchDisplayActivity() {
                 gravity = android.view.Gravity.CENTER
                 includeFontPadding = false
                 setOnClickListener {
-                    if (searchChipId == id) return@setOnClickListener
+                    if (id == SEARCH_CHIP_AI) {
+                        val currentInput = binding.searchInput.text?.toString().orEmpty().trim()
+                        if (aiSearchMode && currentInput.isEmpty() && lastQuery.isBlank()) {
+                            return@setOnClickListener
+                        }
+                        switchToAiSearchAndRun(currentInput)
+                        return@setOnClickListener
+                    }
+                    if (!aiSearchMode && searchChipId == id) return@setOnClickListener
+                    aiSearchMode = false
                     searchChipId = id
                     hotBatchOffset = 0
                     renderSearchChips()
@@ -2127,6 +3048,7 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun rankKeyForSearchChip(chipId: String): String = when (chipId) {
         SEARCH_CHIP_COMIC -> "hot-comic-drama"
+        SEARCH_CHIP_AI_COMIC -> "hot-ai-drama"
         SEARCH_CHIP_SHORT -> "hot-real-drama"
         else -> "hot-drama"
     }
@@ -2146,9 +3068,15 @@ class MainActivity : WatchDisplayActivity() {
         preserveScroll: Boolean = false,
     ) {
         libraryRowSwipe.closeOpenRow()
-        if (mode == Mode.HOME) captureHomeFeedMemory()
+        val wasHome = mode == Mode.HOME
+        if (wasHome) captureHomeFeedMemory()
         val switchingSegment = mode != Mode.LIBRARY || segment != librarySegment
         mode = Mode.LIBRARY
+        if (wasHome) {
+            // 离开首页切到库前同步清空旧列表，避免等待 DataStore 布局偏好期间首页内容闪现一帧
+            beginListLoad(clearAdapter = true)
+            binding.emptyView.visibility = View.GONE
+        }
         if (segment != LibrarySegmentPolicy.Segment.OFFLINE) {
             offlineAdapter.closeSeries()
         }
@@ -2212,19 +3140,19 @@ class MainActivity : WatchDisplayActivity() {
         val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return null
         val pos = lm.findFirstVisibleItemPosition()
         if (pos == RecyclerView.NO_POSITION) return null
-        val top = lm.findViewByPosition(pos)?.top ?: 0
+        val top = (lm.findViewByPosition(pos)?.top ?: binding.seriesList.paddingTop) -
+            binding.seriesList.paddingTop
         return pos to top
     }
 
     private fun restoreListScrollPosition(saved: Pair<Int, Int>?) {
         if (saved == null) return
         val (pos, offset) = saved
-        binding.seriesList.post {
-            val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return@post
-            val count = binding.seriesList.adapter?.itemCount ?: 0
-            if (count <= 0) return@post
-            lm.scrollToPositionWithOffset(pos.coerceIn(0, count - 1), offset)
-        }
+        val lm = binding.seriesList.layoutManager as? LinearLayoutManager ?: return
+        val count = binding.seriesList.adapter?.itemCount ?: 0
+        if (count <= 0) return
+        binding.seriesList.stopScroll()
+        lm.scrollToPositionWithOffset(pos.coerceIn(0, count - 1), offset)
     }
 
     private fun useSeriesAdapter(posterGrid: Boolean = false) {
@@ -2639,6 +3567,11 @@ class MainActivity : WatchDisplayActivity() {
                 }
                 option(getString(R.string.download_list_title)) {
                     DownloadsActivity.open(this@MainActivity, group?.seriesId)
+                }
+                if (group == null) {
+                    option(getString(R.string.library_audio_offline_entry)) {
+                        openAudiobookHome(AUDIO_CHIP_OFFLINE)
+                    }
                 }
                 if (group != null || offlineGroupsSnapshot.isNotEmpty()) {
                     option(getString(R.string.offline_multi_select)) { enterLibraryEditMode() }
@@ -3334,6 +4267,9 @@ class MainActivity : WatchDisplayActivity() {
                         option(getString(R.string.history_filter), selected = !historyFilterCriteria.isDefault) {
                             showHistoryFilterSheet()
                         }
+                        option(getString(R.string.library_audio_history_entry)) {
+                            openAudiobookHome(AUDIO_CHIP_RECENT)
+                        }
                     } else {
                         option(getString(R.string.favorites_folders_title)) {
                             startActivity(Intent(this@MainActivity, FavoritesFoldersActivity::class.java))
@@ -3472,6 +4408,7 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun refreshLibraryEditChrome() {
         binding.tabBar.isVisible = !libraryEditMode || !librarySegmentSupportsBatchEdit()
+        renderAudioMiniBar(container.audiobookPlayer.state.value)
         if (binding.tabBar.isVisible) {
             binding.libraryEditBar.visibility = View.GONE
             binding.libraryDeleteBar.visibility = View.GONE
@@ -3719,10 +4656,21 @@ class MainActivity : WatchDisplayActivity() {
         private const val STATE_LIBRARY = "showLibrary"
         private const val STATE_LIBRARY_SEGMENT = "librarySegment"
         private const val STATE_SEARCH = "searchQuery"
+        private const val SEARCH_CHIP_AI = "ai_search"
         private const val SEARCH_CHIP_ALL = "all"
         private const val SEARCH_CHIP_SHORT = "short"
         private const val SEARCH_CHIP_COMIC = "comic"
+        private const val SEARCH_CHIP_AI_COMIC = "ai_comic"
+        private const val SEARCH_CHIP_AUDIO = "audio"
         private const val SEARCH_CHIP_ROMANCE = "romance"
         private const val SEARCH_CHIP_COSTUME = "costume"
+        private const val AUDIO_CHIP_RECOMMEND = "recommend"
+        private const val AUDIO_CHIP_RECENT = "recent"
+        private const val AUDIO_CHIP_OFFLINE = "offline"
+        private const val AUDIO_CHIP_SUSPENSE = "suspense"
+        private const val AUDIO_CHIP_FANTASY = "fantasy"
+        private const val AUDIO_CHIP_REBIRTH = "rebirth"
+        private const val AUDIO_CHIP_URBAN = "urban"
+        private const val AUDIO_CHIP_CROSSTALK = "crosstalk"
     }
 }

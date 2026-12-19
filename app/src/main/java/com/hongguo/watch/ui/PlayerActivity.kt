@@ -361,6 +361,7 @@ class PlayerActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        (application as HongguoWatchApp).container.audiobookPlayer.pause()
         playerForeground = true
         landscapePreferred = savedInstanceState?.getBoolean(STATE_LANDSCAPE, false) == true
         sessionResizeMode = savedInstanceState?.getString(STATE_RESIZE_MODE)?.let { VideoResizeMode.fromStorage(it) }

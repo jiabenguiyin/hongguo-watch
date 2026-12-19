@@ -49,12 +49,25 @@ data class HomeCategory(
     }
 }
 
+data class CategorySelectorOption(
+    val id: String,
+    val label: String,
+)
+
+data class CategorySelectorGroup(
+    val key: String,
+    val label: String,
+    val options: List<CategorySelectorOption>,
+)
+
 data class CatalogPage(
     val items: List<Series>,
     val page: Int = 1,
     val hasMore: Boolean = false,
     /** 首次拉分类落地页时带回的可选分类（题材等）。 */
     val categories: List<HomeCategory> = emptyList(),
+    /** 分类落地页完整多维筛选组（画风/排序/频道/状态/上新/题材/年代/角色）。 */
+    val selectorGroups: List<CategorySelectorGroup> = emptyList(),
     /** 服务端续页游标（推荐/榜单/分类）。 */
     val nextOffset: Int = 0,
     val sessionId: String = "",

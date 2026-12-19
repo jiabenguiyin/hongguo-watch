@@ -2,11 +2,12 @@ package com.hongguo.watch.ui
 
 import com.hongguo.watch.data.model.HomeCategory
 
-/** 首页顶栏：推荐 / 榜单 / 分类 / 搜索。 */
+/** 首页顶栏：推荐 / 榜单 / 分类 / 听书 / 搜索。 */
 enum class HomeNav {
     RECOMMEND,
     RANK,
     CATEGORY,
+    AUDIO,
     SEARCH,
 }
 
@@ -32,7 +33,7 @@ object HomeNavPolicy {
     fun chipsFor(nav: HomeNav, all: List<HomeCategory>): List<HomeCategory> = when (nav) {
         HomeNav.RANK -> rankCategories(all)
         HomeNav.CATEGORY -> genreCategories(all)
-        HomeNav.RECOMMEND, HomeNav.SEARCH -> emptyList()
+        HomeNav.RECOMMEND, HomeNav.AUDIO, HomeNav.SEARCH -> emptyList()
     }
 
     /**
@@ -47,7 +48,7 @@ object HomeNavPolicy {
         val chips = chipsFor(nav, all)
         return when (nav) {
             HomeNav.RECOMMEND -> HomeCategory.ID_RECOMMEND
-            HomeNav.SEARCH -> currentId
+            HomeNav.AUDIO, HomeNav.SEARCH -> currentId
             HomeNav.RANK, HomeNav.CATEGORY -> {
                 if (chips.any { it.id == currentId }) currentId
                 else chips.firstOrNull()?.id.orEmpty()

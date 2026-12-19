@@ -1,9 +1,11 @@
 package com.hongguo.watch.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -15,7 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.DiffUtil
-import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
@@ -28,8 +30,10 @@ import com.hongguo.watch.data.redfruit.RedfruitReservationTab
 import com.hongguo.watch.databinding.ActivityReservationsBinding
 import com.hongguo.watch.databinding.ItemReservationBinding
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.EnumMap
 
 /**
  * 新剧预约通道（圆表 / 方表全适配）。
@@ -58,6 +62,17 @@ class ReservationsActivity : WatchDisplayActivity() {
         val busy: Boolean = false,
     )
 
+    private data class TabSnapshot(
+        val items: List<ReservationItemUi>,
+        val hasMore: Boolean,
+        val nextOffset: Int,
+        val sessionId: String,
+        val discoverUsesEditorFallback: Boolean,
+        val guestMode: Boolean,
+        val fetchedAtMs: Long,
+        val dirty: Boolean = false,
+    )
+
     private sealed class ListEntry {
         data class Row(val item: ReservationItemUi) : ListEntry()
         data class Footer(val loading: Boolean) : ListEntry()
@@ -66,7 +81,11 @@ class ReservationsActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityReservationsBinding
     private val container get() = (application as HongguoWatchApp).container
     private var currentTab = Tab.DISCOVER
-    private var loadJob: Job? = null
+    private var prefetchBootstrapJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private val tabFetchJobs = EnumMap<Tab, Job>(Tab::class.java)
+    private val tabScrollPositions = EnumMap<Tab, Pair<Int, Int>>(Tab::class.java)
+    private var skipNextResumeRefresh = false
     private var items: List<ReservationItemUi> = emptyList()
     private var hasMore = false
     private var nextOffset = 0
@@ -110,7 +129,8 @@ class ReservationsActivity : WatchDisplayActivity() {
 
         binding.reservationList.layoutManager = watchListLayout(binding.root)
         binding.reservationList.enableRectangularMotion()
-        if (WatchUi.useRoundLayout(this)) binding.reservationList.itemAnimator = null
+        // 三段切换需要 0ms 瞬切，关闭默认淡入淡出动画避免列表切换发黏
+        binding.reservationList.itemAnimator = null
         binding.reservationList.adapter = adapter
         binding.reservationList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
@@ -127,10 +147,13 @@ class ReservationsActivity : WatchDisplayActivity() {
         binding.tabOnline.setOnClickListener { selectTab(Tab.ONLINE) }
         binding.swipeRefresh.setColorSchemeResources(R.color.accent)
         binding.swipeRefresh.setDistanceToTriggerSync(WatchUi.dp(this, 104f))
-        binding.swipeRefresh.setOnRefreshListener { reload(fromSwipe = true) }
+        binding.swipeRefresh.setOnRefreshListener {
+            ensureTabFetch(currentTab, force = true, silent = tabCacheFor(currentTab) != null, fromSwipe = true)
+        }
 
         highlightTabs()
-        reload(fromSwipe = false)
+        skipNextResumeRefresh = true
+        startInitialLoadAndPrefetch()
     }
 
     override fun onResume() {
@@ -138,8 +161,12 @@ class ReservationsActivity : WatchDisplayActivity() {
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         applyChrome()
-        // 从登录页或详情页返回后刷新当前分段状态
-        reload(fromSwipe = false)
+        if (skipNextResumeRefresh) {
+            skipNextResumeRefresh = false
+            return
+        }
+        // 从登录页或详情页返回后：先保留已渲染画面，再静默校准当前及关联分段
+        refreshAfterResume()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -160,11 +187,137 @@ class ReservationsActivity : WatchDisplayActivity() {
         )
     }
 
+    private fun startInitialLoadAndPrefetch() {
+        val currentKey = container.redfruitAccount.currentAccountKey()
+        if (cachedAccountKey == currentKey) {
+            val cached = tabCacheFor(currentTab)
+            if (cached != null) {
+                applySnapshot(currentTab, cached, restoreScroll = false, resetAll = true)
+                binding.loading.isVisible = false
+            } else {
+                binding.loading.isVisible = true
+                binding.emptyContainer.isVisible = false
+            }
+        } else {
+            binding.loading.isVisible = true
+            binding.emptyContainer.isVisible = false
+        }
+
+        prefetchBootstrapJob?.cancel()
+        prefetchBootstrapJob = lifecycleScope.launch {
+            container.redfruitAccount.awaitRestored()
+            syncAccountCacheBoundary()
+            if (currentTab == Tab.ONLINE && container.redfruitAccount.hasCloudSession()) {
+                container.reservationMonitor.recordUnreadSummary("")
+            }
+            val nowCached = tabCacheFor(currentTab)
+            if (nowCached != null) {
+                applySnapshot(currentTab, nowCached, restoreScroll = false, resetAll = false)
+                binding.loading.isVisible = false
+                if (isSnapshotStale(nowCached)) {
+                    ensureTabFetch(currentTab, force = true, silent = true)
+                }
+            } else {
+                ensureTabFetch(currentTab, force = false, silent = false)
+            }
+            if (container.redfruitAccount.hasCloudSession()) {
+                prefetchSiblingTabs(exclude = currentTab)
+            }
+        }
+    }
+
+    private fun refreshAfterResume() {
+        prefetchBootstrapJob?.cancel()
+        prefetchBootstrapJob = lifecycleScope.launch {
+            container.redfruitAccount.awaitRestored()
+            val accountChanged = syncAccountCacheBoundary()
+            if (accountChanged) {
+                items = emptyList()
+                hasMore = false
+                nextOffset = 0
+                sessionId = ""
+                loadingMore = false
+                discoverUsesEditorFallback = false
+                submitList(resetAll = true)
+                binding.emptyContainer.isVisible = false
+                binding.loading.isVisible = true
+                ensureTabFetch(currentTab, force = true, silent = false)
+                if (container.redfruitAccount.hasCloudSession()) {
+                    prefetchSiblingTabs(exclude = currentTab, force = true)
+                }
+                return@launch
+            }
+            if (!container.redfruitAccount.hasCloudSession()) {
+                val snap = buildGuestSnapshot(currentTab)
+                putTabCache(currentTab, snap)
+                applySnapshot(currentTab, snap, restoreScroll = false, resetAll = false)
+                binding.loading.isVisible = false
+                return@launch
+            }
+            ensureTabFetch(currentTab, force = true, silent = tabCacheFor(currentTab) != null)
+            for (other in Tab.entries) {
+                if (other != currentTab) {
+                    markTabDirty(other)
+                    ensureTabFetch(other, force = true, silent = true)
+                }
+            }
+        }
+    }
+
+    private fun prefetchSiblingTabs(exclude: Tab, force: Boolean = false) {
+        for (other in Tab.entries) {
+            if (other == exclude) continue
+            val cached = tabCacheFor(other)
+            if (force || cached == null || isSnapshotStale(cached)) {
+                ensureTabFetch(other, force = force, silent = true)
+            }
+        }
+    }
+
     private fun selectTab(tab: Tab) {
-        if (currentTab == tab && items.isNotEmpty()) return
+        if (currentTab == tab && (items.isNotEmpty() || tabCacheFor(tab) != null)) return
+        captureCurrentTabScroll()
+        loadMoreJob?.cancel()
+        loadingMore = false
         currentTab = tab
         highlightTabs()
-        reload(fromSwipe = false)
+        binding.reservationList.stopScroll()
+        binding.swipeRefresh.isRefreshing = false
+        if (tab == Tab.ONLINE && container.redfruitAccount.hasCloudSession()) {
+            container.reservationMonitor.recordUnreadSummary("")
+        }
+
+        // 未登录态全本机秒算，不走协程等待
+        if (!container.redfruitAccount.status.value.restoring && !container.redfruitAccount.hasCloudSession()) {
+            syncAccountCacheBoundary()
+            val snap = buildGuestSnapshot(tab)
+            putTabCache(tab, snap)
+            applySnapshot(tab, snap, restoreScroll = true, resetAll = true)
+            binding.loading.isVisible = false
+            return
+        }
+
+        val cached = tabCacheFor(tab)
+        if (cached != null) {
+            applySnapshot(tab, cached, restoreScroll = true, resetAll = true)
+            binding.loading.isVisible = false
+            if (isSnapshotStale(cached)) {
+                ensureTabFetch(tab, force = true, silent = true)
+            }
+            return
+        }
+
+        // 首次冷命中：立刻清空旧分段并显示加载态，绝不让旧列表僵住造成点击延迟感；
+        // 若后台预取已在途，直接复用同一请求，避免取消重发。
+        items = emptyList()
+        hasMore = false
+        nextOffset = 0
+        sessionId = ""
+        discoverUsesEditorFallback = false
+        binding.emptyContainer.isVisible = false
+        binding.loading.isVisible = true
+        submitList(resetAll = true)
+        ensureTabFetch(tab, force = false, silent = false)
     }
 
     private fun highlightTabs() {
@@ -181,228 +334,337 @@ class ReservationsActivity : WatchDisplayActivity() {
         style(binding.tabOnline, currentTab == Tab.ONLINE)
     }
 
-    private fun reload(fromSwipe: Boolean) {
-        loadJob?.cancel()
-        loadingMore = false
-        hasMore = false
-        nextOffset = 0
-        sessionId = ""
-        discoverUsesEditorFallback = false
-        val tab = currentTab
-        if (!fromSwipe) {
-            binding.loading.isVisible = items.isEmpty()
+    private fun ensureTabFetch(
+        tab: Tab,
+        force: Boolean,
+        silent: Boolean,
+        fromSwipe: Boolean = false,
+    ) {
+        val existing = tabFetchJobs[tab]
+        if (!force && existing?.isActive == true) {
+            if (currentTab == tab && !silent && tabCacheFor(tab) == null) {
+                binding.loading.isVisible = true
+                binding.emptyContainer.isVisible = false
+            }
+            return
+        }
+        existing?.cancel()
+        if (currentTab == tab && !fromSwipe && !silent && tabCacheFor(tab) == null) {
+            binding.loading.isVisible = true
             binding.emptyContainer.isVisible = false
         }
-        loadJob = lifecycleScope.launch {
+        val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
             try {
                 container.redfruitAccount.awaitRestored()
-                val loggedIn = container.redfruitAccount.hasCloudSession()
-                if (!loggedIn) {
-                    renderGuestTab(tab)
-                    return@launch
-                }
-                when (tab) {
-                    Tab.DISCOVER -> {
-                        val result = container.redfruitAccount.discoverReservations(offset = 0)
-                        if (currentTab != tab) return@launch
-                        if (result == null) {
-                            renderGuestTab(tab)
-                            return@launch
-                        }
-                        discoverUsesEditorFallback = result.first == RedfruitReservationTab.EDITOR_DISCOVER
-                        val page = result.second
-                        hasMore = page.hasMore
-                        nextOffset = page.nextOffset
-                        sessionId = page.sessionId
-                        items = page.items.map { it.toUi(forceOnline = false, cloudBacked = true) }
-                        renderItems(emptyRes = R.string.reservations_empty_discover)
-                    }
-                    Tab.COMING -> {
-                        val page = container.redfruitAccount.libraryReservationPage(
-                            tab = RedfruitReservationTab.COMING,
-                            offset = 0,
-                        )
-                        if (currentTab != tab) return@launch
-                        if (page == null) {
-                            renderGuestTab(tab)
-                            return@launch
-                        }
-                        hasMore = page.hasMore
-                        nextOffset = page.nextOffset
-                        sessionId = page.sessionId
-                        container.reservationMonitor.absorbCloudComing(page.items)
-                        if (page.onlineUnreadCountText.isNotBlank()) {
-                            container.reservationMonitor.recordUnreadSummary(page.onlineUnreadCountText)
-                        }
-                        val cloudItems = page.items.map { it.toUi(forceOnline = false, cloudBacked = true) }
-                        val cloudIds = cloudItems.flatMap { listOf(it.seriesId, it.subscribeItemId) }.toSet()
-                        val localOnly = container.reservationMonitor.trackedPending()
-                            .filter { !it.cloudSynced && it.seriesId !in cloudIds }
-                            .map { tracked ->
-                                ReservationItemUi(
-                                    seriesId = tracked.seriesId,
-                                    subscribeItemId = tracked.subscribeItemId,
-                                    title = tracked.title,
-                                    cover = tracked.cover,
-                                    description = "",
-                                    meta = ReservationNotificationPolicy.buildCardMeta(
-                                        online = false,
-                                        episodeCount = 0,
-                                        expectedText = tracked.expectedText,
-                                        expectedPublishTimeSec = tracked.expectedPublishTimeSec,
-                                        hotText = "",
-                                        subInfo = "",
-                                    ),
-                                    online = false,
-                                    subscribed = true,
-                                    itemType = tracked.itemType,
-                                    expectedText = tracked.expectedText,
-                                    expectedPublishTimeSec = tracked.expectedPublishTimeSec,
-                                    cloudBacked = false,
-                                )
-                            }
-                        items = cloudItems + localOnly
-                        renderItems(emptyRes = R.string.reservations_empty_coming)
-                    }
-                    Tab.ONLINE -> {
-                        val page = container.redfruitAccount.libraryReservationPage(
-                            tab = RedfruitReservationTab.ONLINE,
-                            offset = 0,
-                        )
-                        if (currentTab != tab) return@launch
-                        if (page == null) {
-                            renderGuestTab(tab)
-                            return@launch
-                        }
-                        hasMore = page.hasMore
-                        nextOffset = page.nextOffset
-                        sessionId = page.sessionId
-                        // 进入「已上线」后刷新未读摘要，避免旧红点残留
+                syncAccountCacheBoundary(excludeJob = self)
+                val snapshot = fetchTabSnapshot(tab)
+                putTabCache(tab, snapshot)
+                if (currentTab == tab) {
+                    if (tab == Tab.ONLINE && !snapshot.guestMode) {
                         container.reservationMonitor.recordUnreadSummary("")
-                        items = page.items.map { it.toUi(forceOnline = true, cloudBacked = true) }
-                        renderItems(emptyRes = R.string.reservations_empty_online)
                     }
+                    applySnapshot(tab, snapshot, restoreScroll = false, resetAll = items.isEmpty())
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Exception) {
-                if (currentTab != tab) return@launch
                 if (err is RedfruitCloudException && err.authenticationRejected) {
-                    renderGuestTab(tab)
-                } else {
-                    items = emptyList()
-                    submitList()
-                    showEmpty(
-                        message = err.message?.takeIf { it.isNotBlank() }
-                            ?: getString(R.string.reservations_load_failed),
-                        actionLabel = getString(R.string.reservations_retry_action),
-                    ) { reload(fromSwipe = false) }
+                    val guestSnapshot = buildGuestSnapshot(tab)
+                    putTabCache(tab, guestSnapshot)
+                    if (currentTab == tab) {
+                        applySnapshot(tab, guestSnapshot, restoreScroll = false, resetAll = true)
+                    }
+                } else if (currentTab == tab) {
+                    val hasVisibleCache = tabCacheFor(tab) != null && items.isNotEmpty()
+                    if (!hasVisibleCache) {
+                        items = emptyList()
+                        hasMore = false
+                        submitList(resetAll = true)
+                        showEmpty(
+                            message = err.message?.takeIf { it.isNotBlank() }
+                                ?: getString(R.string.reservations_load_failed),
+                            actionLabel = getString(R.string.reservations_retry_action),
+                        ) { ensureTabFetch(tab, force = true, silent = false) }
+                    } else if (fromSwipe) {
+                        val msg = err.message?.takeIf { it.isNotBlank() }
+                            ?: getString(R.string.reservations_load_failed)
+                        Toast.makeText(this@ReservationsActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
                 }
             } finally {
-                binding.loading.isVisible = false
-                binding.swipeRefresh.isRefreshing = false
+                if (tabFetchJobs[tab] === self) {
+                    tabFetchJobs.remove(tab)
+                    if (currentTab == tab) {
+                        binding.loading.isVisible = false
+                        binding.swipeRefresh.isRefreshing = false
+                    }
+                }
+            }
+        }
+        tabFetchJobs[tab] = job
+        job.start()
+    }
+
+    private suspend fun fetchTabSnapshot(tab: Tab): TabSnapshot {
+        val loggedIn = container.redfruitAccount.hasCloudSession()
+        if (!loggedIn) return buildGuestSnapshot(tab)
+        return when (tab) {
+            Tab.DISCOVER -> {
+                val result = container.redfruitAccount.discoverReservations(offset = 0)
+                    ?: return buildGuestSnapshot(tab)
+                val page = result.second
+                TabSnapshot(
+                    items = page.items.map { it.toUi(forceOnline = false, cloudBacked = true) },
+                    hasMore = page.hasMore,
+                    nextOffset = page.nextOffset,
+                    sessionId = page.sessionId,
+                    discoverUsesEditorFallback = result.first == RedfruitReservationTab.EDITOR_DISCOVER,
+                    guestMode = false,
+                    fetchedAtMs = SystemClock.elapsedRealtime(),
+                )
+            }
+            Tab.COMING -> {
+                val page = container.redfruitAccount.libraryReservationPage(
+                    tab = RedfruitReservationTab.COMING,
+                    offset = 0,
+                ) ?: return buildGuestSnapshot(tab)
+                container.reservationMonitor.absorbCloudComing(page.items)
+                if (page.onlineUnreadCountText.isNotBlank()) {
+                    container.reservationMonitor.recordUnreadSummary(page.onlineUnreadCountText)
+                }
+                val cloudItems = page.items.map { it.toUi(forceOnline = false, cloudBacked = true) }
+                val cloudIds = cloudItems.flatMap { listOf(it.seriesId, it.subscribeItemId) }.toSet()
+                val localOnly = container.reservationMonitor.trackedPending()
+                    .filter { !it.cloudSynced && it.seriesId !in cloudIds }
+                    .map { tracked ->
+                        ReservationItemUi(
+                            seriesId = tracked.seriesId,
+                            subscribeItemId = tracked.subscribeItemId,
+                            title = tracked.title,
+                            cover = tracked.cover,
+                            description = "",
+                            meta = ReservationNotificationPolicy.buildCardMeta(
+                                online = false,
+                                episodeCount = 0,
+                                expectedText = tracked.expectedText,
+                                expectedPublishTimeSec = tracked.expectedPublishTimeSec,
+                                hotText = "",
+                                subInfo = "",
+                            ),
+                            online = false,
+                            subscribed = true,
+                            itemType = tracked.itemType,
+                            expectedText = tracked.expectedText,
+                            expectedPublishTimeSec = tracked.expectedPublishTimeSec,
+                            cloudBacked = false,
+                        )
+                    }
+                TabSnapshot(
+                    items = cloudItems + localOnly,
+                    hasMore = page.hasMore,
+                    nextOffset = page.nextOffset,
+                    sessionId = page.sessionId,
+                    discoverUsesEditorFallback = false,
+                    guestMode = false,
+                    fetchedAtMs = SystemClock.elapsedRealtime(),
+                )
+            }
+            Tab.ONLINE -> {
+                val page = container.redfruitAccount.libraryReservationPage(
+                    tab = RedfruitReservationTab.ONLINE,
+                    offset = 0,
+                ) ?: return buildGuestSnapshot(tab)
+                TabSnapshot(
+                    items = page.items.map { it.toUi(forceOnline = true, cloudBacked = true) },
+                    hasMore = page.hasMore,
+                    nextOffset = page.nextOffset,
+                    sessionId = page.sessionId,
+                    discoverUsesEditorFallback = false,
+                    guestMode = false,
+                    fetchedAtMs = SystemClock.elapsedRealtime(),
+                )
             }
         }
     }
 
-    private fun renderGuestTab(tab: Tab) {
-        hasMore = false
-        nextOffset = 0
-        sessionId = ""
-        when (tab) {
-            Tab.DISCOVER -> {
-                items = emptyList()
-                submitList()
+    private fun buildGuestSnapshot(tab: Tab): TabSnapshot {
+        val list = when (tab) {
+            Tab.DISCOVER -> emptyList()
+            Tab.COMING -> container.reservationMonitor.trackedPending().map { tracked ->
+                ReservationItemUi(
+                    seriesId = tracked.seriesId,
+                    subscribeItemId = tracked.subscribeItemId,
+                    title = tracked.title,
+                    cover = tracked.cover,
+                    description = "",
+                    meta = ReservationNotificationPolicy.buildCardMeta(
+                        online = false,
+                        episodeCount = 0,
+                        expectedText = tracked.expectedText,
+                        expectedPublishTimeSec = tracked.expectedPublishTimeSec,
+                        hotText = "",
+                        subInfo = "",
+                    ),
+                    online = false,
+                    subscribed = true,
+                    itemType = tracked.itemType,
+                    expectedText = tracked.expectedText,
+                    expectedPublishTimeSec = tracked.expectedPublishTimeSec,
+                    cloudBacked = false,
+                )
+            }
+            Tab.ONLINE -> container.reservationMonitor.releasedHistory().map { released ->
+                ReservationItemUi(
+                    seriesId = released.seriesId,
+                    subscribeItemId = released.seriesId,
+                    title = released.title,
+                    cover = released.cover,
+                    description = "",
+                    meta = ReservationNotificationPolicy.buildCardMeta(
+                        online = true,
+                        episodeCount = released.episodeCount,
+                        expectedText = "",
+                        expectedPublishTimeSec = 0L,
+                        hotText = "",
+                        subInfo = "",
+                    ),
+                    online = true,
+                    subscribed = true,
+                    itemType = RedfruitCloudLibrary.DEFAULT_SUBSCRIBE_ITEM_TYPE,
+                    expectedText = "",
+                    expectedPublishTimeSec = 0L,
+                    cloudBacked = false,
+                )
+            }
+        }
+        return TabSnapshot(
+            items = list,
+            hasMore = false,
+            nextOffset = 0,
+            sessionId = "",
+            discoverUsesEditorFallback = false,
+            guestMode = true,
+            fetchedAtMs = SystemClock.elapsedRealtime(),
+        )
+    }
+
+    private fun applySnapshot(
+        tab: Tab,
+        snapshot: TabSnapshot,
+        restoreScroll: Boolean,
+        resetAll: Boolean,
+    ) {
+        items = snapshot.items
+        hasMore = snapshot.hasMore
+        nextOffset = snapshot.nextOffset
+        sessionId = snapshot.sessionId
+        discoverUsesEditorFallback = snapshot.discoverUsesEditorFallback
+        loadingMore = false
+        renderCurrentState(tab = tab, guestMode = snapshot.guestMode, resetAll = resetAll)
+        if (restoreScroll) {
+            restoreTabScroll(tab)
+        }
+    }
+
+    private fun renderCurrentState(tab: Tab, guestMode: Boolean, resetAll: Boolean) {
+        if (items.isEmpty()) {
+            submitList(resetAll = resetAll)
+            if (guestMode) {
+                val emptyRes = when (tab) {
+                    Tab.DISCOVER -> R.string.reservations_discover_need_login
+                    Tab.COMING -> R.string.reservations_empty_coming_guest
+                    Tab.ONLINE -> R.string.reservations_empty_online_guest
+                }
                 showEmpty(
-                    message = getString(R.string.reservations_discover_need_login),
+                    message = getString(emptyRes),
                     actionLabel = getString(R.string.reservations_login_action),
                 ) {
                     startActivity(Intent(this, AccountSyncActivity::class.java))
                 }
+            } else {
+                val emptyRes = when (tab) {
+                    Tab.DISCOVER -> R.string.reservations_empty_discover
+                    Tab.COMING -> R.string.reservations_empty_coming
+                    Tab.ONLINE -> R.string.reservations_empty_online
+                }
+                showEmpty(message = getString(emptyRes))
             }
-            Tab.COMING -> {
-                items = container.reservationMonitor.trackedPending().map { tracked ->
-                    ReservationItemUi(
-                        seriesId = tracked.seriesId,
-                        subscribeItemId = tracked.subscribeItemId,
-                        title = tracked.title,
-                        cover = tracked.cover,
-                        description = "",
-                        meta = ReservationNotificationPolicy.buildCardMeta(
-                            online = false,
-                            episodeCount = 0,
-                            expectedText = tracked.expectedText,
-                            expectedPublishTimeSec = tracked.expectedPublishTimeSec,
-                            hotText = "",
-                            subInfo = "",
-                        ),
-                        online = false,
-                        subscribed = true,
-                        itemType = tracked.itemType,
-                        expectedText = tracked.expectedText,
-                        expectedPublishTimeSec = tracked.expectedPublishTimeSec,
-                        cloudBacked = false,
-                    )
-                }
-                if (items.isEmpty()) {
-                    submitList()
-                    showEmpty(
-                        message = getString(R.string.reservations_empty_coming_guest),
-                        actionLabel = getString(R.string.reservations_login_action),
-                    ) {
-                        startActivity(Intent(this, AccountSyncActivity::class.java))
-                    }
-                } else {
-                    binding.emptyContainer.isVisible = false
-                    submitList()
-                }
-            }
-            Tab.ONLINE -> {
-                items = container.reservationMonitor.releasedHistory().map { released ->
-                    ReservationItemUi(
-                        seriesId = released.seriesId,
-                        subscribeItemId = released.seriesId,
-                        title = released.title,
-                        cover = released.cover,
-                        description = "",
-                        meta = ReservationNotificationPolicy.buildCardMeta(
-                            online = true,
-                            episodeCount = released.episodeCount,
-                            expectedText = "",
-                            expectedPublishTimeSec = 0L,
-                            hotText = "",
-                            subInfo = "",
-                        ),
-                        online = true,
-                        subscribed = true,
-                        itemType = RedfruitCloudLibrary.DEFAULT_SUBSCRIBE_ITEM_TYPE,
-                        expectedText = "",
-                        expectedPublishTimeSec = 0L,
-                        cloudBacked = false,
-                    )
-                }
-                if (items.isEmpty()) {
-                    submitList()
-                    showEmpty(
-                        message = getString(R.string.reservations_empty_online_guest),
-                        actionLabel = getString(R.string.reservations_login_action),
-                    ) {
-                        startActivity(Intent(this, AccountSyncActivity::class.java))
-                    }
-                } else {
-                    binding.emptyContainer.isVisible = false
-                    submitList()
-                }
-            }
+        } else {
+            binding.emptyContainer.isVisible = false
+            submitList(resetAll = resetAll)
         }
     }
+
+    private fun captureCurrentTabScroll() {
+        val lm = binding.reservationList.layoutManager as? LinearLayoutManager ?: return
+        val first = lm.findFirstVisibleItemPosition()
+        if (first == RecyclerView.NO_POSITION) return
+        val top = lm.findViewByPosition(first)?.top?.minus(binding.reservationList.paddingTop) ?: 0
+        tabScrollPositions[currentTab] = first to top
+    }
+
+    private fun restoreTabScroll(tab: Tab) {
+        val lm = binding.reservationList.layoutManager as? LinearLayoutManager ?: return
+        val saved = tabScrollPositions[tab]
+        if (saved != null && saved.first in items.indices) {
+            lm.scrollToPositionWithOffset(saved.first, saved.second)
+        } else {
+            lm.scrollToPositionWithOffset(0, 0)
+        }
+    }
+
+    private fun syncAccountCacheBoundary(excludeJob: Job? = null): Boolean {
+        val key = container.redfruitAccount.currentAccountKey()
+        if (key == cachedAccountKey) return false
+        cachedAccountKey = key
+        cachedTabs.clear()
+        tabScrollPositions.clear()
+        val iter = tabFetchJobs.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            if (entry.value !== excludeJob) {
+                entry.value.cancel()
+                iter.remove()
+            }
+        }
+        loadMoreJob?.cancel()
+        return true
+    }
+
+    private fun tabCacheFor(tab: Tab): TabSnapshot? {
+        val currentKey = container.redfruitAccount.currentAccountKey()
+        if (!container.redfruitAccount.status.value.restoring && cachedAccountKey != currentKey) {
+            return null
+        }
+        val snap = cachedTabs[tab] ?: return null
+        if (SystemClock.elapsedRealtime() - snap.fetchedAtMs > CACHE_MAX_AGE_MS) {
+            cachedTabs.remove(tab)
+            return null
+        }
+        return snap
+    }
+
+    private fun putTabCache(tab: Tab, snapshot: TabSnapshot) {
+        cachedAccountKey = container.redfruitAccount.currentAccountKey()
+        cachedTabs[tab] = snapshot
+    }
+
+    private fun markTabDirty(tab: Tab) {
+        val snap = cachedTabs[tab] ?: return
+        cachedTabs[tab] = snap.copy(dirty = true)
+    }
+
+    private fun isSnapshotStale(snapshot: TabSnapshot): Boolean =
+        snapshot.dirty || (SystemClock.elapsedRealtime() - snapshot.fetchedAtMs >= STALE_REFRESH_MS)
 
     private fun loadMore() {
         if (!hasMore || loadingMore) return
         val tab = currentTab
         loadingMore = true
-        submitList()
-        lifecycleScope.launch {
+        submitList(resetAll = false)
+        loadMoreJob?.cancel()
+        loadMoreJob = lifecycleScope.launch {
             try {
                 val page = when (tab) {
                     Tab.DISCOVER -> container.redfruitAccount.discoverReservations(
@@ -434,6 +696,18 @@ class ReservationsActivity : WatchDisplayActivity() {
                         .map { it.toUi(forceOnline = tab == Tab.ONLINE, cloudBacked = true) }
                         .filter { it.seriesId !in existing }
                     items = items + appended
+                    putTabCache(
+                        tab,
+                        TabSnapshot(
+                            items = items,
+                            hasMore = hasMore,
+                            nextOffset = nextOffset,
+                            sessionId = sessionId,
+                            discoverUsesEditorFallback = discoverUsesEditorFallback,
+                            guestMode = !container.redfruitAccount.hasCloudSession(),
+                            fetchedAtMs = SystemClock.elapsedRealtime(),
+                        ),
+                    )
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -441,18 +715,8 @@ class ReservationsActivity : WatchDisplayActivity() {
                 hasMore = false
             } finally {
                 loadingMore = false
-                if (currentTab == tab) submitList()
+                if (currentTab == tab) submitList(resetAll = false)
             }
-        }
-    }
-
-    private fun renderItems(emptyRes: Int) {
-        if (items.isEmpty()) {
-            submitList()
-            showEmpty(message = getString(emptyRes))
-        } else {
-            binding.emptyContainer.isVisible = false
-            submitList()
         }
     }
 
@@ -470,7 +734,7 @@ class ReservationsActivity : WatchDisplayActivity() {
         binding.emptyContainer.isVisible = true
     }
 
-    private fun submitList() {
+    private fun submitList(resetAll: Boolean = false) {
         val entries = buildList<ListEntry>(items.size + 1) {
             for (item in items) {
                 add(ListEntry.Row(item.copy(busy = item.seriesId in busyIds)))
@@ -479,7 +743,7 @@ class ReservationsActivity : WatchDisplayActivity() {
                 add(ListEntry.Footer(loading = loadingMore))
             }
         }
-        adapter.submitList(entries)
+        adapter.submit(entries, resetAll = resetAll)
     }
 
     private fun openItemDetail(item: ReservationItemUi) {
@@ -531,7 +795,7 @@ class ReservationsActivity : WatchDisplayActivity() {
 
     private fun performSetReservation(item: ReservationItemUi, subscribe: Boolean) {
         busyIds += item.seriesId
-        submitList()
+        submitList(resetAll = false)
         lifecycleScope.launch {
             try {
                 if (item.cloudBacked && container.redfruitAccount.hasCloudSession()) {
@@ -559,19 +823,7 @@ class ReservationsActivity : WatchDisplayActivity() {
                     container.reservationMonitor.recordUntracked(item.seriesId)
                     Toast.makeText(this@ReservationsActivity, R.string.reservations_cancel_success, Toast.LENGTH_SHORT).show()
                 }
-                items = if (currentTab == Tab.COMING && !subscribe) {
-                    items.filterNot { it.seriesId == item.seriesId }
-                } else {
-                    items.map {
-                        if (it.seriesId == item.seriesId) it.copy(subscribed = subscribe) else it
-                    }
-                }
-                if (items.isEmpty() && currentTab == Tab.COMING) {
-                    renderItems(
-                        if (container.redfruitAccount.hasCloudSession()) R.string.reservations_empty_coming
-                        else R.string.reservations_empty_coming_guest,
-                    )
-                }
+                syncReservationChangeToCache(item, subscribe)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Exception) {
@@ -583,14 +835,57 @@ class ReservationsActivity : WatchDisplayActivity() {
                 ).show()
             } finally {
                 busyIds -= item.seriesId
-                submitList()
+                val activeSnap = tabCacheFor(currentTab)
+                if (activeSnap != null) {
+                    applySnapshot(currentTab, activeSnap, restoreScroll = false, resetAll = false)
+                } else {
+                    submitList(resetAll = false)
+                }
             }
+        }
+    }
+
+    private fun syncReservationChangeToCache(item: ReservationItemUi, subscribe: Boolean) {
+        // 同步更新「广场」缓存中的预约按钮态
+        cachedTabs[Tab.DISCOVER]?.let { snap ->
+            cachedTabs[Tab.DISCOVER] = snap.copy(
+                items = snap.items.map {
+                    if (it.seriesId == item.seriesId) it.copy(subscribed = subscribe) else it
+                },
+            )
+        }
+        // 同步更新「待上线」缓存，切过去 0ms 立刻看到变更
+        cachedTabs[Tab.COMING]?.let { snap ->
+            val updated = if (subscribe) {
+                if (snap.items.any { it.seriesId == item.seriesId }) {
+                    snap.items.map { if (it.seriesId == item.seriesId) it.copy(subscribed = true) else it }
+                } else {
+                    listOf(item.copy(subscribed = true, online = false, busy = false)) + snap.items
+                }
+            } else {
+                snap.items.filterNot { it.seriesId == item.seriesId }
+            }
+            cachedTabs[Tab.COMING] = snap.copy(items = updated, dirty = subscribe)
+        }
+        if (currentTab == Tab.COMING && cachedTabs[Tab.COMING] == null) {
+            items = if (!subscribe) {
+                items.filterNot { it.seriesId == item.seriesId }
+            } else {
+                items.map { if (it.seriesId == item.seriesId) it.copy(subscribed = true) else it }
+            }
+            renderCurrentState(
+                tab = Tab.COMING,
+                guestMode = !container.redfruitAccount.hasCloudSession(),
+                resetAll = false,
+            )
+        } else if (currentTab == Tab.DISCOVER && cachedTabs[Tab.DISCOVER] == null) {
+            items = items.map { if (it.seriesId == item.seriesId) it.copy(subscribed = subscribe) else it }
         }
     }
 
     private fun performDeleteOnlineRecord(item: ReservationItemUi) {
         busyIds += item.seriesId
-        submitList()
+        submitList(resetAll = false)
         lifecycleScope.launch {
             try {
                 if (item.cloudBacked && container.redfruitAccount.hasCloudSession()) {
@@ -600,14 +895,15 @@ class ReservationsActivity : WatchDisplayActivity() {
                     )
                 }
                 container.reservationMonitor.removeLocalReleased(item.seriesId)
-                items = items.filterNot { it.seriesId == item.seriesId }
-                Toast.makeText(this@ReservationsActivity, R.string.reservations_delete_success, Toast.LENGTH_SHORT).show()
-                if (items.isEmpty()) {
-                    renderItems(
-                        if (container.redfruitAccount.hasCloudSession()) R.string.reservations_empty_online
-                        else R.string.reservations_empty_online_guest,
+                cachedTabs[Tab.ONLINE]?.let { snap ->
+                    cachedTabs[Tab.ONLINE] = snap.copy(
+                        items = snap.items.filterNot { it.seriesId == item.seriesId },
                     )
                 }
+                if (currentTab == Tab.ONLINE) {
+                    items = items.filterNot { it.seriesId == item.seriesId }
+                }
+                Toast.makeText(this@ReservationsActivity, R.string.reservations_delete_success, Toast.LENGTH_SHORT).show()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Exception) {
@@ -619,7 +915,16 @@ class ReservationsActivity : WatchDisplayActivity() {
                 ).show()
             } finally {
                 busyIds -= item.seriesId
-                submitList()
+                val activeSnap = tabCacheFor(currentTab)
+                if (activeSnap != null) {
+                    applySnapshot(currentTab, activeSnap, restoreScroll = false, resetAll = false)
+                } else {
+                    renderCurrentState(
+                        tab = currentTab,
+                        guestMode = !container.redfruitAccount.hasCloudSession(),
+                        resetAll = false,
+                    )
+                }
             }
         }
     }
@@ -668,8 +973,43 @@ class ReservationsActivity : WatchDisplayActivity() {
         private val onRowLongClick: (ReservationItemUi) -> Boolean,
         private val onActionClick: (ReservationItemUi) -> Unit,
         private val onLoadMore: () -> Unit,
-    ) : ListAdapter<ListEntry, RecyclerView.ViewHolder>(Diff) {
-        override fun getItemViewType(position: Int): Int = when (getItem(position)) {
+    ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        private var entries: List<ListEntry> = emptyList()
+
+        @SuppressLint("NotifyDataSetChanged")
+        fun submit(newEntries: List<ListEntry>, resetAll: Boolean = false) {
+            val oldEntries = entries
+            entries = newEntries
+            if (resetAll || oldEntries.isEmpty() || newEntries.isEmpty()) {
+                notifyDataSetChanged()
+                return
+            }
+            val diff = DiffUtil.calculateDiff(
+                object : DiffUtil.Callback() {
+                    override fun getOldListSize(): Int = oldEntries.size
+                    override fun getNewListSize(): Int = newEntries.size
+                    override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                        val oldItem = oldEntries[oldItemPosition]
+                        val newItem = newEntries[newItemPosition]
+                        return when {
+                            oldItem is ListEntry.Row && newItem is ListEntry.Row ->
+                                oldItem.item.seriesId == newItem.item.seriesId
+                            oldItem is ListEntry.Footer && newItem is ListEntry.Footer -> true
+                            else -> false
+                        }
+                    }
+
+                    override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                        oldEntries[oldItemPosition] == newEntries[newItemPosition]
+                },
+                false,
+            )
+            diff.dispatchUpdatesTo(this)
+        }
+
+        override fun getItemCount(): Int = entries.size
+
+        override fun getItemViewType(position: Int): Int = when (entries[position]) {
             is ListEntry.Row -> TYPE_ROW
             is ListEntry.Footer -> TYPE_FOOTER
         }
@@ -699,7 +1039,7 @@ class ReservationsActivity : WatchDisplayActivity() {
             }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            when (val entry = getItem(position)) {
+            when (val entry = entries[position]) {
                 is ListEntry.Row -> (holder as RowHolder).bind(entry.item)
                 is ListEntry.Footer -> (holder as FooterHolder).bind(entry)
             }
@@ -764,16 +1104,6 @@ class ReservationsActivity : WatchDisplayActivity() {
             }
         }
 
-        private object Diff : DiffUtil.ItemCallback<ListEntry>() {
-            override fun areItemsTheSame(oldItem: ListEntry, newItem: ListEntry): Boolean = when {
-                oldItem is ListEntry.Row && newItem is ListEntry.Row -> oldItem.item.seriesId == newItem.item.seriesId
-                oldItem is ListEntry.Footer && newItem is ListEntry.Footer -> true
-                else -> false
-            }
-
-            override fun areContentsTheSame(oldItem: ListEntry, newItem: ListEntry): Boolean = oldItem == newItem
-        }
-
         private companion object {
             const val TYPE_ROW = 0
             const val TYPE_FOOTER = 1
@@ -783,5 +1113,9 @@ class ReservationsActivity : WatchDisplayActivity() {
     companion object {
         const val EXTRA_INITIAL_TAB = "initial_tab"
         private const val STATE_TAB = "reservation_tab"
+        private const val STALE_REFRESH_MS = 30_000L
+        private const val CACHE_MAX_AGE_MS = 180_000L
+        private var cachedAccountKey: String = ""
+        private val cachedTabs = EnumMap<Tab, TabSnapshot>(Tab::class.java)
     }
 }

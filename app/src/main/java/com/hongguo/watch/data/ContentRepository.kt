@@ -3,6 +3,11 @@ package com.hongguo.watch.data
 import com.hongguo.watch.data.db.FavoriteDao
 import com.hongguo.watch.data.db.FavoriteEntity
 import com.hongguo.watch.data.db.WatchHistoryEntity
+import com.hongguo.watch.data.model.AiSearchState
+import com.hongguo.watch.data.model.Audiobook
+import com.hongguo.watch.data.model.AudiobookDetail
+import com.hongguo.watch.data.model.AudiobookPage
+import com.hongguo.watch.data.model.AudiobookStream
 import com.hongguo.watch.data.model.CatalogPage
 import com.hongguo.watch.data.model.HomeCategory
 import com.hongguo.watch.data.model.RelatedWork
@@ -11,13 +16,21 @@ import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.model.SeriesDetail
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
+import com.hongguo.watch.upstream.AiSearchPhase
 import com.hongguo.watch.upstream.DanmakuWindow
 import com.hongguo.watch.upstream.EpisodeCommentPage
 import com.hongguo.watch.upstream.HevcSearch
 import com.hongguo.watch.upstream.Rendition
 import com.hongguo.watch.upstream.RequestScope
 import com.hongguo.watch.upstream.SeriesReviewPage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
@@ -33,6 +46,63 @@ class ContentRepository internal constructor(
     suspend fun search(query: String, page: Int = 1): SearchPage = withContext(Dispatchers.IO) {
         appSource.search(query, page)
     }
+
+    suspend fun audiobookFeed(
+        offset: Int = 0,
+        sessionId: String = "",
+    ): AudiobookPage = withContext(Dispatchers.IO) {
+        appSource.fetchAudiobookFeed(offset = offset, sessionId = sessionId)
+    }
+
+    suspend fun searchAudiobooks(query: String, page: Int = 1): AudiobookPage =
+        withContext(Dispatchers.IO) {
+            appSource.searchAudiobooks(query = query, page = page)
+        }
+
+    suspend fun audiobookDetail(bookId: String, knownBook: Audiobook? = null): AudiobookDetail =
+        withContext(Dispatchers.IO) {
+            cancellableRequest { appSource.fetchAudiobookDetail(bookId, knownBook) }
+        }
+
+    suspend fun audiobookStream(
+        bookId: String,
+        chapterId: String,
+        toneId: Long,
+    ): AudiobookStream = withContext(Dispatchers.IO) {
+        cancellableRequest { appSource.fetchAudiobookStream(bookId, chapterId, toneId) }
+    }
+
+    /** AI 搜剧流式检索：支持协程取消即时中断 SSE 长连接。 */
+    fun aiSearch(query: String): Flow<AiSearchState> = callbackFlow {
+        val keyword = query.trim()
+        val request = RequestScope()
+        trySend(AiSearchState(query = keyword, phase = AiSearchPhase.THINKING))
+        val worker = launch(Dispatchers.IO) {
+            try {
+                request.run {
+                    appSource.streamAiSearch(keyword) { state ->
+                        trySend(state)
+                    }
+                }
+                close()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                trySend(
+                    AiSearchState(
+                        query = keyword,
+                        phase = AiSearchPhase.FAILED,
+                        errorMessage = e.message.orEmpty().ifBlank { "AI 搜剧暂时不可用" },
+                    ),
+                )
+                close()
+            }
+        }
+        awaitClose {
+            request.cancel()
+            worker.cancel()
+        }
+    }.buffer(Channel.UNLIMITED)
 
     /** 首页推荐流（书城 tab_type=16）；传 offset/sessionId 续页。 */
     suspend fun recommend(

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/categoryFilterRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:orientation="vertical"
+    android:paddingHorizontal="@dimen/watch_pad"
+    android:paddingTop="@dimen/watch_pad_tight"
+    android:paddingBottom="@dimen/watch_pad_tight">
+
+    <LinearLayout
+        android:id="@+id/categoryFilterHeader"
+        style="@style/WatchPageToolbar">
+
+        <ImageButton
+            android:id="@+id/categoryFilterDismiss"
+            style="@style/WatchToolbarBack"
+            android:contentDescription="@string/history_filter_close"
+            app:tint="@color/text_primary" />
+
+        <TextView
+            android:id="@+id/categoryFilterTitle"
+            style="@style/WatchToolbarTitle"
+            android:text="@string/category_filter_title" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/categoryFilterScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/categoryFilterGroups"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="@dimen/watch_pad" />
+    </ScrollView>
+
+    <LinearLayout
+        android:id="@+id/categoryFilterActions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/watch_pad_tight"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/categoryFilterReset"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_watch_quiet"
+            android:gravity="center"
+            android:minHeight="@dimen/watch_control_h"
+            android:text="@string/category_filter_reset"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/categoryFilterApply"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_watch_primary"
+            android:gravity="center"
+            android:minHeight="@dimen/watch_control_h"
+            android:text="@string/history_filter_confirm"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

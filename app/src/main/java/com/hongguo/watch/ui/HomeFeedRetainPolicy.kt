@@ -15,7 +15,7 @@ object HomeFeedRetainPolicy {
             HomeNav.CATEGORY -> id.takeIf {
                 it.isNotEmpty() && it != HomeCategory.ID_RECOMMEND && !it.startsWith("rank:")
             }
-            HomeNav.SEARCH -> null
+            HomeNav.AUDIO, HomeNav.SEARCH -> null
         }
     }
 

@@ -3,6 +3,13 @@ package com.hongguo.watch.data
 import android.content.Context
 import android.os.Process
 import android.os.SystemClock
+import com.hongguo.watch.data.model.AiRecommendedSeries
+import com.hongguo.watch.data.model.AiSearchState
+import com.hongguo.watch.data.model.Audiobook
+import com.hongguo.watch.data.model.AudiobookChapter
+import com.hongguo.watch.data.model.AudiobookDetail
+import com.hongguo.watch.data.model.AudiobookPage
+import com.hongguo.watch.data.model.AudiobookStream
 import com.hongguo.watch.data.model.CatalogPage
 import com.hongguo.watch.data.model.HomeCategory
 import com.hongguo.watch.data.model.RelatedWork
@@ -13,6 +20,10 @@ import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.deviceByteVc2Policy
+import com.hongguo.watch.upstream.AiSearchParser
+import com.hongguo.watch.upstream.AiSearchPhase
+import com.hongguo.watch.upstream.AiSearchSnapshot
+import com.hongguo.watch.upstream.AudiobookParser
 import com.hongguo.watch.upstream.ByteVc2Policy
 import com.hongguo.watch.upstream.DanmakuIdentityException
 import com.hongguo.watch.upstream.DanmakuWindow
@@ -191,6 +202,380 @@ class AppSourceClient(
         )
     }
 
+    /** 书城听书推荐流：`GET .../reading/bookapi/bookmall/tab/v1/`（`bottom_tab_type=0, tab_type=5`）。 */
+    fun fetchAudiobookFeed(
+        offset: Int = 0,
+        sessionId: String = "",
+    ): AudiobookPage {
+        require(offset in 0..100_000)
+        ensureDevice()
+        val values = audioIdentity().toMutableMap()
+        values.putAll(
+            linkedMapOf(
+                "tab_type" to "5",
+                "bottom_tab_type" to "0",
+                "landing_bottom_tab_type" to "0",
+                "offset" to offset.toString(),
+                "client_req_type" to if (offset == 0) "1" else "2",
+            ),
+        )
+        if (sessionId.isNotBlank()) values["session_id"] = sessionId
+        val cookies = registerCookies()
+        var last: Exception? = null
+        for (host in FEED_HOSTS) {
+            try {
+                val signed = signer.sign("https://$host/reading/bookapi/bookmall/tab/v1/", values)
+                val root = JSONObject(execute(signed, cookies))
+                root.requireAppSuccess("听书推荐暂不可用")
+                val page = AudiobookParser.parseBookmallFeed(root, offset, ::safeCover)
+                if (page.items.isNotEmpty()) return page
+                throw IllegalStateException("听书推荐未返回内容")
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw IllegalStateException(last?.message ?: "听书推荐暂时无法加载", last)
+    }
+
+    /** 听书搜索：`GET .../reading/bookapi/search/tab/v`（`tab_type=2`, `72232`）。 */
+    fun searchAudiobooks(query: String, page: Int = 1): AudiobookPage {
+        val keyword = query.trim()
+        require(keyword.isNotEmpty()) { "请输入听书关键词" }
+        ensureDevice()
+        val offset = ((page - 1).coerceAtLeast(0)) * 12
+        val values = VendorConstants.device.toMutableMap()
+        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
+            values[k] = "72232"
+        }
+        values["version_name"] = "7.2.2.32"
+        values["device_id"] = prefs.getString(KEY_DEVICE_ID, "").orEmpty()
+        values["iid"] = prefs.getString(KEY_IID, "").orEmpty()
+        values["cdid"] = prefs.getString(KEY_CDID, "").orEmpty()
+        values.putAll(
+            linkedMapOf(
+                "query" to keyword,
+                "count" to "12",
+                "offset" to offset.toString(),
+                "tab_type" to "2",
+                "bookshelf_search_plan" to "4",
+                "use_correct" to "true",
+                "user_is_login" to "0",
+            ),
+        )
+        val cookies = registerCookies()
+        val signed = signer.sign(
+            "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/search/tab/v",
+            values,
+        )
+        val root = JSONObject(execute(signed, cookies))
+        if (root.optInt("code", -1) != 0) throw IllegalStateException("听书搜索暂不可用")
+        return AudiobookParser.parseSearchTab(root, offset, ::safeCover)
+    }
+
+    /** 听书详情 + 音色列表 + 全部章节目录（匿名零登录）。 */
+    fun fetchAudiobookDetail(bookId: String, knownBook: Audiobook? = null): AudiobookDetail {
+        val id = bookId.trim()
+        require(SERIES_ID.matches(id)) { "无效有声书 ID" }
+        ensureDevice()
+        val cookies = registerCookies()
+
+        fun getOnFeedHost(path: String, extra: Map<String, String>): JSONObject {
+            val values = audioIdentity().toMutableMap().apply { putAll(extra) }
+            var last: Exception? = null
+            for (host in FEED_HOSTS) {
+                try {
+                    val signed = signer.sign("https://$host$path", values)
+                    val root = JSONObject(execute(signed, cookies))
+                    if (root.optInt("code", 0) == 0) return root
+                    last = IllegalStateException(root.str("message").ifBlank { "上游错误 ${root.optInt("code")}" })
+                } catch (e: Exception) {
+                    last = e
+                }
+            }
+            throw IllegalStateException(last?.message ?: "听书数据获取失败", last)
+        }
+
+        val detailRoot = runCatching {
+            getOnFeedHost("/reading/bookapi/audio/detail/", mapOf("book_id" to id))
+        }.getOrNull()
+        val detailData = detailRoot?.optJSONObject("data")
+
+        val toneRoot = runCatching {
+            getOnFeedHost("/reading/bookapi/audio/toneinfo/", mapOf("book_id" to id))
+        }.getOrNull()
+        val toneData = toneRoot?.optJSONObject("data")
+        val (tones, defaultToneId) = if (toneData != null) {
+            AudiobookParser.parseTones(toneData)
+        } else {
+            emptyList<com.hongguo.watch.data.model.AudiobookTone>() to 0L
+        }
+
+        val dirRootPrimary = runCatching {
+            getOnFeedHost(
+                "/reading/bookapi/directory/all_items/v",
+                mapOf("book_id" to id, "need_version" to "true", "book_type" to "1"),
+            )
+        }.getOrNull()
+        val dirDataPrimary = dirRootPrimary?.optJSONObject("data")
+        var chapters: List<AudiobookChapter> =
+            if (dirDataPrimary != null) AudiobookParser.parseDirectory(dirDataPrimary, id) else emptyList()
+        var dirBookInfo = dirDataPrimary?.optJSONObject("book_info")
+
+        if (chapters.isEmpty()) {
+            val dirRootFallback = runCatching {
+                getOnFeedHost(
+                    "/reading/bookapi/directory/all_items/v",
+                    mapOf("book_id" to id, "need_version" to "true", "book_type" to "0"),
+                )
+            }.getOrNull()
+            val dirDataFallback = dirRootFallback?.optJSONObject("data")
+            if (dirDataFallback != null) {
+                chapters = AudiobookParser.parseDirectory(dirDataFallback, id)
+                if (dirBookInfo == null) dirBookInfo = dirDataFallback.optJSONObject("book_info")
+            }
+        }
+        if (chapters.isEmpty()) {
+            throw IllegalStateException("该有声书暂无可播放章节")
+        }
+
+        val toneBookObj = toneData?.optJSONArray("book_infos")?.optJSONObject(0)
+        val parsedBook = listOfNotNull(detailData, toneBookObj, dirBookInfo)
+            .firstNotNullOfOrNull { AudiobookParser.parseBook(it, ::safeCover) }
+
+        val mergedBook = when {
+            parsedBook != null && knownBook != null -> parsedBook.copy(
+                title = parsedBook.title.ifBlank { knownBook.title },
+                cover = parsedBook.cover.ifBlank { knownBook.cover },
+                author = parsedBook.author.ifBlank { knownBook.author },
+                abstractText = parsedBook.abstractText.ifBlank { knownBook.abstractText },
+                chapterCount = maxOf(parsedBook.chapterCount, chapters.size),
+                score = parsedBook.score.ifBlank { knownBook.score },
+                listenCountText = parsedBook.listenCountText.ifBlank { knownBook.listenCountText },
+                tags = parsedBook.tags.ifEmpty { knownBook.tags },
+                isHumanNarrated = tones.any { it.isHuman } || parsedBook.isHumanNarrated,
+            )
+            parsedBook != null -> parsedBook.copy(
+                chapterCount = maxOf(parsedBook.chapterCount, chapters.size),
+                isHumanNarrated = tones.any { it.isHuman } || parsedBook.isHumanNarrated,
+            )
+            knownBook != null -> knownBook.copy(
+                chapterCount = maxOf(knownBook.chapterCount, chapters.size),
+                isHumanNarrated = tones.any { it.isHuman } || knownBook.isHumanNarrated,
+            )
+            else -> Audiobook(
+                id = id,
+                title = "有声书",
+                chapterCount = chapters.size,
+                isHumanNarrated = tones.any { it.isHuman },
+            )
+        }
+
+        return AudiobookDetail(
+            book = mergedBook,
+            tones = tones,
+            defaultToneId = defaultToneId,
+            chapters = chapters,
+        )
+    }
+
+    /**
+     * 获取单章音频流（含 `MediaCrypto.deriveKey` 派生密钥）。
+     * 优先 `GET /reading/reader/audio/playinfo/`，失败回退 `POST /reading/bookapi/audio/playurl/`；
+     * 若命中 `NO_THIS_TONE`（真人/AI 音色不匹配），自动试探备选 tone_id。
+     */
+    fun fetchAudiobookStream(
+        bookId: String,
+        chapterId: String,
+        toneId: Long,
+    ): AudiobookStream {
+        val bid = bookId.trim()
+        val cid = chapterId.trim()
+        require(SERIES_ID.matches(bid) && SERIES_ID.matches(cid)) { "无效章节参数" }
+        ensureDevice()
+        val cookies = registerCookies()
+        val tonesToTry = buildList {
+            add(toneId)
+            if (toneId != 0L) add(0L)
+            if (toneId != 1L) add(1L)
+            if (toneId != 74L) add(74L)
+        }
+
+        var lastError: Exception? = null
+        for (candidateTone in tonesToTry) {
+            var noSuchTone = false
+            for (host in FEED_HOSTS) {
+                // 1) GET /reading/reader/audio/playinfo/
+                try {
+                    val values = audioIdentity().toMutableMap().apply {
+                        put("book_id", bid)
+                        put("item_ids", cid)
+                        put("tone_id", candidateTone.toString())
+                    }
+                    val signed = signer.sign("https://$host/reading/reader/audio/playinfo/", values)
+                    val root = JSONObject(execute(signed, cookies))
+                    val code = root.optInt("code", 0)
+                    val msg = root.str("message")
+                    if (AudiobookParser.isNoSuchToneError(code, msg)) {
+                        noSuchTone = true
+                        break
+                    }
+                    AudiobookParser.parsePlayStream(root, candidateTone)?.let { return it }
+                } catch (e: Exception) {
+                    lastError = e
+                }
+                // 2) Fallback: POST /reading/bookapi/audio/playurl/ (numeric IDs)
+                val bidNum = bid.toLongOrNull()
+                val cidNum = cid.toLongOrNull()
+                if (bidNum != null && cidNum != null) {
+                    try {
+                        val bodyBytes = JSONObject()
+                            .put("book_id", bidNum)
+                            .put("item_id", cidNum)
+                            .put("tone_id", candidateTone)
+                            .toString()
+                            .toByteArray(Charsets.UTF_8)
+                        val signed = signer.sign(
+                            "https://$host/reading/bookapi/audio/playurl/",
+                            audioIdentity(),
+                            body = bodyBytes,
+                        )
+                        val root = JSONObject(execute(signed, cookies))
+                        val code = root.optInt("code", 0)
+                        val msg = root.str("message")
+                        if (AudiobookParser.isNoSuchToneError(code, msg)) {
+                            noSuchTone = true
+                            break
+                        }
+                        AudiobookParser.parsePlayStream(root, candidateTone)?.let { return it }
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
+                }
+            }
+            if (!noSuchTone && lastError == null) {
+                // 非音色错误且未拿到流，继续试下一个备选音色
+                continue
+            }
+        }
+        throw IllegalStateException(lastError?.message ?: "本章音频暂时无法获取", lastError)
+    }
+
+    private fun audioIdentity(): Map<String, String> {
+        val base = identityQuery().toMutableMap()
+        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
+            base[k] = "74532"
+        }
+        base["version_name"] = "7.4.5.32"
+        return base
+    }
+
+    /**
+     * AI 搜剧零登录流式检索：`POST .../reading/ai_answer_card_stream/v`（SSE）。
+     * 逐帧解析摘要与带推荐理由的短剧/漫剧卡片，按 [FEED_HOSTS] 顺序容灾。
+     */
+    fun streamAiSearch(
+        query: String,
+        onUpdate: (AiSearchState) -> Unit,
+    ): AiSearchState {
+        val keyword = query.trim()
+        require(keyword.isNotEmpty()) { "请输入剧情描述或关键词" }
+        ensureDevice()
+        val body = JSONObject()
+            .put("query", keyword)
+            .put("conv_app_id", 1000)
+            .put("ai_answer_card_scene", 1)
+            .put("scene", "search")
+            .put("event", "user_query")
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        val values = feedIdentity()
+        val cookies = registerCookies()
+        val streamClient = client.newBuilder()
+            .readTimeout(40, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
+            .build()
+        var lastError: Exception? = null
+        for (host in FEED_HOSTS) {
+            var emittedUseful = false
+            try {
+                val signed = signer.sign(
+                    "https://$host/reading/ai_answer_card_stream/v",
+                    values,
+                    body = body,
+                )
+                val builder = Request.Builder()
+                    .url(signed.url)
+                    .header("User-Agent", VendorConstants.VIDEO_UA)
+                    .header("Accept", "text/event-stream")
+                    .header("Accept-Language", "zh-CN,zh;q=0.9")
+                    .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                signed.headers.forEach { (k, v) -> builder.header(k, v) }
+                if (cookies.isNotEmpty()) {
+                    builder.header(
+                        "Cookie",
+                        cookies.entries.joinToString("; ") { "${it.key}=${it.value}" },
+                    )
+                }
+                val accumulator = AiSearchParser.SseAccumulator(keyword)
+                val finalState = RequestScope.execute(streamClient.newCall(builder.build())) { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("HTTP ${response.code}")
+                    }
+                    val respBody = response.body ?: throw IllegalStateException("AI 搜剧空响应")
+                    respBody.charStream().buffered().use { reader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            val changed = accumulator.feedLine(line) ?: continue
+                            val mapped = mapAiSnapshot(changed)
+                            if (mapped.summary.isNotBlank() || mapped.items.isNotEmpty()) {
+                                emittedUseful = true
+                            }
+                            onUpdate(mapped)
+                        }
+                    }
+                    mapAiSnapshot(accumulator.finish())
+                }
+                if (finalState.phase == AiSearchPhase.FAILED && !emittedUseful) {
+                    throw IllegalStateException(finalState.errorMessage.ifBlank { "AI 搜剧暂不可用" })
+                }
+                onUpdate(finalState)
+                return finalState
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                if (emittedUseful) {
+                    throw e
+                }
+            }
+        }
+        throw IllegalStateException(lastError?.message ?: "AI 搜剧暂时不可用", lastError)
+    }
+
+    private fun mapAiSnapshot(snapshot: AiSearchSnapshot): AiSearchState = AiSearchState(
+        query = snapshot.query,
+        phase = snapshot.phase,
+        summary = snapshot.summary,
+        items = snapshot.items.map { item ->
+            AiRecommendedSeries(
+                series = Series(
+                    id = item.seriesId,
+                    title = item.title,
+                    cover = safeCover(item.cover),
+                    description = item.description,
+                    episodeCount = item.episodeCount,
+                    tags = item.tags,
+                    source = SeriesSource.APP,
+                    collectCount = item.collectCount,
+                    ratingText = item.ratingText,
+                    heatText = item.heatText,
+                ),
+                reason = item.reason,
+            )
+        },
+        errorMessage = snapshot.errorMessage,
+    )
+
     /**
      * 书城推荐流。对照 hongguoTV `RecommendationFeed`：
      * `GET .../reading/bookapi/bookmall/tab/v1/`，`tab_type=16`。
@@ -335,7 +720,7 @@ class AppSourceClient(
         require(offset in 0..200_000)
         ensureDevice()
         val selected = JSONObject()
-        for (key in SELECTOR_KEYS) {
+        for (key in CategoryFilterPolicy.SELECTOR_KEYS) {
             selected.put(key, JSONArray().apply {
                 filters[key]?.takeIf { it.isNotBlank() }?.let { put(it) }
             })
@@ -349,13 +734,7 @@ class AppSourceClient(
             .put("req_type", if (offset == 0) "default" else "only_content")
             .put("client_req_type", 3)
             .put("filter_ids", "")
-            .put(
-                "req_scene",
-                when (filters["genre"]) {
-                    "comic_series", "ai_series" -> filters.getValue("genre")
-                    else -> "default"
-                },
-            )
+            .put("req_scene", CategoryFilterPolicy.reqSceneFor(filters))
         val body = bodyObj.toString().toByteArray(Charsets.UTF_8)
         val values = feedIdentity()
         var last: Exception? = null
@@ -372,7 +751,8 @@ class AppSourceClient(
                     ?: throw IllegalStateException("分类数据缺失")
                 val items = parseLandpageVideos(data)
                 val categories = if (withSelector) parseSelectorCategories(data) else emptyList()
-                if (items.isEmpty() && categories.isEmpty()) {
+                val selectorGroups = if (withSelector) CategoryFilterPolicy.parseSelectorGroups(data) else emptyList()
+                if (items.isEmpty() && categories.isEmpty() && selectorGroups.isEmpty()) {
                     throw IllegalStateException("分类未返回内容")
                 }
                 val nextOffset = data.optInt("next_offset", offset + items.size)
@@ -382,6 +762,7 @@ class AppSourceClient(
                     page = if (offset == 0) 1 else (offset / 24) + 1,
                     hasMore = data.optBoolean("has_more", false) && items.isNotEmpty(),
                     categories = categories,
+                    selectorGroups = selectorGroups,
                     nextOffset = nextOffset.coerceAtLeast(offset + items.size.coerceAtLeast(1)),
                     sessionId = nextSession,
                 )
@@ -1626,16 +2007,6 @@ class AppSourceClient(
             "human" to setOf(1),
             "comic_series_rank" to setOf(1004),
             "ai_playlet" to setOf(1004),
-        )
-        private val SELECTOR_KEYS = listOf(
-            "genre",
-            "category_dim_theme",
-            "category_dim_role",
-            "category_dim_epoch",
-            "sort",
-            "gender",
-            "online_time",
-            "creation_status",
         )
         private val SELECTOR_ID = Regex("^[a-zA-Z0-9_-]{1,80}$")
 

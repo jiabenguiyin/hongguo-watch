@@ -232,6 +232,7 @@ object UpdateApkInstaller {
         urls: List<String> = listOf(url),
         expectedSize: Long = 0L,
         expectedSha256: String? = null,
+        headers: Map<String, String> = emptyMap(),
         onProgress: (percent: Int) -> Unit = {},
     ): File {
         val target = resolveLocalFile(context, apkName, versionName)
@@ -258,6 +259,7 @@ object UpdateApkInstaller {
                     expectedSize = expectedSize,
                     expectedSha256 = expectedSha256,
                     onProgress = onProgress,
+                    headers = headers,
                 )
             } catch (cancelled: InterruptedException) {
                 throw cancelled
@@ -276,17 +278,20 @@ object UpdateApkInstaller {
         expectedSize: Long,
         expectedSha256: String?,
         onProgress: (percent: Int) -> Unit,
+        headers: Map<String, String>,
     ): File {
         val partial = File(target.parentFile, "${target.name}.part")
         if (partial.exists()) partial.delete()
         onProgress(0)
 
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/octet-stream")
             .header("User-Agent", "HongguoWatch/${BuildConfig.VERSION_NAME}")
-            .get()
-            .build()
+        headers.forEach { (name, value) ->
+            if (name.isNotBlank() && value.isNotBlank()) builder.header(name, value)
+        }
+        val request = builder.get().build()
 
         try {
             http.newCall(request).execute().use { response ->

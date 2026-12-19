@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import android.view.View
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -15,6 +16,7 @@ import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.LanzouShare
+import com.hongguo.watch.data.LanzouResolver
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
@@ -144,58 +146,66 @@ internal class UpdateDialogs(
 
         downloadJob = activity.lifecycleScope.launch {
             try {
-                val preference = (activity.application as HongguoWatchApp)
-                    .container.settings.updateMirrorPreferenceNow()
-                val fallback = UpdateMirrorPolicy.downloadCandidateUrls(preference, url)
-                val connection = UpdateTestNetwork.capture(activity)
-                val target = UpdateMirrorSpeedTest.targetFrom(result)
-                val probed = if (preference.mode == UpdateMirrorPolicy.Mode.AUTO &&
-                    connection != null && !connection.metered && target != null
-                ) {
-                    views.progressBar.isIndeterminate = true
-                    views.progressLabel.setText(R.string.update_mirror_test_progress)
-                    val measurements = try {
-                        withTimeoutOrNull(3_500) {
-                            UpdateMirrorSpeedTest.measure(connection.network, target, UpdateMirrorSpeedTest.Profile.QUICK)
+                var file: File? = if (result.lanzou != null) {
+                    downloadViaLanzou(result, cancel, views, dialog)
+                } else {
+                    null
+                }
+                if (file == null) {
+                    val preference = (activity.application as HongguoWatchApp)
+                        .container.settings.updateMirrorPreferenceNow()
+                    val fallback = UpdateMirrorPolicy.downloadCandidateUrls(preference, url)
+                    val connection = UpdateTestNetwork.capture(activity)
+                    val target = UpdateMirrorSpeedTest.targetFrom(result)
+                    val probed = if (preference.mode == UpdateMirrorPolicy.Mode.AUTO &&
+                        connection != null && !connection.metered && target != null
+                    ) {
+                        views.progressBar.isIndeterminate = true
+                        views.progressLabel.setText(R.string.update_mirror_test_progress)
+                        val measurements = try {
+                            withTimeoutOrNull(3_500) {
+                                UpdateMirrorSpeedTest.measure(connection.network, target, UpdateMirrorSpeedTest.Profile.QUICK)
+                            }
+                        } catch (_: IOException) {
+                            null
                         }
-                    } catch (_: IOException) {
-                        null
-                    }
-                    if (connection.isCurrent) {
-                        measurements.orEmpty().filter { it.elapsedMs != null }
-                            .map { UpdateMirrorPolicy.rewrite(url, it.base) }
+                        if (connection.isCurrent) {
+                            measurements.orEmpty().filter { it.elapsedMs != null }
+                                .map { UpdateMirrorPolicy.rewrite(url, it.base) }
+                        } else {
+                            emptyList()
+                        }
                     } else {
                         emptyList()
                     }
-                } else {
-                    emptyList()
-                }
-                val candidates = (probed + fallback).distinct()
-                views.progressBar.isIndeterminate = false
-                views.progressLabel.text = activity.getString(R.string.update_downloading_body, 0)
-                val file = withContext(Dispatchers.IO) {
-                    UpdateApkInstaller.download(
-                        context = activity.applicationContext,
-                        url = url,
-                        apkName = result.apkName,
-                        versionName = result.versionName,
-                        cancel = cancel,
-                        urls = candidates,
-                        expectedSize = result.apkSize,
-                        expectedSha256 = result.apkSha256,
-                    ) { percent ->
-                        activity.runOnUiThread {
-                            if (!activity.isDestroyed && dialog.isShowing) {
-                                views.progressBar.progress = percent
-                                views.progressLabel.text = activity.getString(R.string.update_downloading_body, percent)
+                    val candidates = (probed + fallback).distinct()
+                    views.progressBar.isIndeterminate = false
+                    views.progressLabel.text = activity.getString(R.string.update_downloading_body, 0)
+                    file = withContext(Dispatchers.IO) {
+                        UpdateApkInstaller.download(
+                            context = activity.applicationContext,
+                            url = url,
+                            apkName = result.apkName,
+                            versionName = result.versionName,
+                            cancel = cancel,
+                            urls = candidates,
+                            expectedSize = result.apkSize,
+                            expectedSha256 = result.apkSha256,
+                        ) { percent ->
+                            activity.runOnUiThread {
+                                if (!activity.isDestroyed && dialog.isShowing) {
+                                    views.progressBar.progress = percent
+                                    views.progressLabel.text = activity.getString(R.string.update_downloading_body, percent)
+                                }
                             }
                         }
                     }
                 }
+                val completed = file
                 activity.lifecycle.withResumed {
                     if (!activity.isFinishing) {
                         dialog.dismiss()
-                        showDownloadDone(file)
+                        showDownloadDone(completed)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -217,6 +227,51 @@ internal class UpdateDialogs(
             } finally {
                 if (dialog.isShowing) dialog.dismiss()
             }
+        }
+    }
+
+    private suspend fun downloadViaLanzou(
+        result: UpdateChecker.Result,
+        cancel: AtomicBoolean,
+        views: DialogUpdateProgressBinding,
+        dialog: WatchPanel,
+    ): File? {
+        val lanzou = result.lanzou ?: return null
+        return try {
+            views.progressBar.isIndeterminate = true
+            views.progressLabel.setText(R.string.update_lanzou_resolving)
+            val resolved = withContext(Dispatchers.IO) { LanzouResolver.resolve(lanzou, cancel) }
+            if (cancel.get()) throw InterruptedException("cancelled")
+            views.progressBar.isIndeterminate = false
+            views.progressLabel.text = activity.getString(R.string.update_downloading_body, 0)
+            withContext(Dispatchers.IO) {
+                UpdateApkInstaller.download(
+                    context = activity.applicationContext,
+                    url = resolved.url,
+                    apkName = result.apkName,
+                    versionName = result.versionName,
+                    cancel = cancel,
+                    urls = listOf(resolved.url),
+                    expectedSize = result.apkSize,
+                    expectedSha256 = result.apkSha256,
+                    headers = resolved.headers,
+                ) { percent ->
+                    activity.runOnUiThread {
+                        if (!activity.isDestroyed && dialog.isShowing) {
+                            views.progressBar.progress = percent
+                            views.progressLabel.text = activity.getString(R.string.update_downloading_body, percent)
+                        }
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (cancelled: InterruptedException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (cancel.get()) throw InterruptedException("cancelled")
+            Log.w("UpdateApk", "lanzou auto download failed: ${error.message}")
+            null
         }
     }
 

@@ -28,7 +28,19 @@ import com.hongguo.watch.data.PlaybackRoutePreference
 import com.hongguo.watch.data.ReservationNotificationCenter
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.UpdateMirrorPolicy
+import com.hongguo.watch.data.cache.CacheStorageKind
+import com.hongguo.watch.data.cache.CacheStorageOption
+import com.hongguo.watch.data.audio.AudiobookCacheManager
+import com.hongguo.watch.data.cache.CacheStoragePolicy
+import com.hongguo.watch.data.cache.DanmakuCacheStore
+import com.hongguo.watch.data.cache.DownloadStatus
+import com.hongguo.watch.data.cache.ResolvedCacheLocation
+import com.hongguo.watch.data.cache.SwitchCacheLocationResult
+import com.hongguo.watch.data.cache.VideoCacheManager
+import com.hongguo.watch.data.cache.WriteCheckFailure
+import com.hongguo.watch.data.cache.WriteCheckResult
 import com.hongguo.watch.databinding.ActivitySettingsBinding
+import com.hongguo.watch.databinding.PanelCachePathBinding
 import com.hongguo.watch.databinding.PanelPlaybackProxyBinding
 import com.hongguo.watch.player.DanmakuArea
 import com.hongguo.watch.player.DecodePath
@@ -45,6 +57,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.File
 import java.io.IOException
 import java.net.URI
 
@@ -70,6 +83,8 @@ class SettingsActivity : WatchDisplayActivity() {
     private var showingDanmakuSettings = false
     private var updateChecking = false
     private var reservationChecking = false
+    private var cacheLocationSwitching = false
+    private var pendingStorageTarget: File? = null
     private val roundLayout by lazy { WatchUi.useRoundLayout(this) }
     private val updateDialogs by lazy { UpdateDialogs(this) }
 
@@ -79,6 +94,18 @@ class SettingsActivity : WatchDisplayActivity() {
         refreshReservationNotifyStatus()
         if (!granted) {
             Toast.makeText(this, R.string.settings_reservation_permission_denied, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val requestLegacyStoragePermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val target = pendingStorageTarget
+        pendingStorageTarget = null
+        if (granted && target != null) {
+            beginSwitchCacheLocation(target, isDefault = false)
+        } else if (!granted) {
+            Toast.makeText(this, R.string.cache_location_permission_denied, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -252,6 +279,8 @@ class SettingsActivity : WatchDisplayActivity() {
                 },
             )
         }
+        binding.cacheLocationButton.setOnClickListener { showCacheLocationPicker() }
+        refreshCacheLocationUi()
 
         binding.aboutButton.setOnClickListener {
             startActivity(Intent(this, AboutActivity::class.java))
@@ -279,7 +308,7 @@ class SettingsActivity : WatchDisplayActivity() {
                     withContext(Dispatchers.IO) {
                         @Suppress("OPT_IN_USAGE")
                         imageLoader.diskCache?.clear()
-                        // 只清临时缓存。视频和离线弹幕在 filesDir 中。
+                        // 只清临时缓存。视频和离线弹幕位于当前设置的离线缓存目录中。
                         cacheDir.listFiles()?.forEach { child ->
                             if (!child.name.startsWith("hongguo_watch.db")) child.deleteRecursively()
                         }
@@ -437,6 +466,7 @@ class SettingsActivity : WatchDisplayActivity() {
             )
         }
         refreshVideoCacheUi()
+        refreshCacheLocationUi()
         refreshTimeLockStatus()
         refreshReservationNotifyStatus()
         lifecycleScope.launch {
@@ -756,6 +786,395 @@ class SettingsActivity : WatchDisplayActivity() {
             summary.usedLabel.replace(" ", ""),
             summary.budgetLabel.replace(" ", ""),
         )
+    }
+
+    private fun refreshCacheLocationUi() {
+        if (cacheLocationSwitching) {
+            binding.cacheLocationStatus.setText(R.string.cache_location_status_switching)
+            binding.cacheLocationButton.isEnabled = false
+            return
+        }
+        binding.cacheLocationButton.isEnabled = true
+        if (container.cacheStorage.configuredPath().isEmpty()) {
+            binding.cacheLocationStatus.setText(R.string.cache_location_status_internal)
+            return
+        }
+        lifecycleScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                val loc = container.cacheStorage.resolveActiveLocation()
+                val currentBase = container.videoCache.rootDirectory().parentFile
+                    ?: container.cacheStorage.internalBaseDir()
+                if (!loc.fallbackToInternal &&
+                    !CacheStoragePolicy.isSameLocation(currentBase, loc.activeBaseDir) &&
+                    !hasActiveOfflineTransfers()
+                ) {
+                    runCatching {
+                        container.videoCache.switchRootDirectory(
+                            File(loc.activeBaseDir, VideoCacheManager.DIR_NAME),
+                        )
+                        container.danmakuCache.switchRootDirectory(
+                            File(loc.activeBaseDir, DanmakuCacheStore.DIR_NAME),
+                        )
+                        container.audiobookCache.switchRootDirectory(
+                            File(loc.activeBaseDir, AudiobookCacheManager.DIR_NAME),
+                        )
+                    }
+                }
+                loc
+            }
+            if (isFinishing || isDestroyed || cacheLocationSwitching) return@launch
+            binding.cacheLocationStatus.text = formatLocationStatus(resolved)
+            refreshVideoCacheUi()
+        }
+    }
+
+    private fun hasActiveOfflineTransfers(): Boolean {
+        val hasQueued = container.downloads.tasks.value.any { it.status == DownloadStatus.QUEUED }
+        val hasProgress = container.downloads.progress.value != null
+        return hasQueued || hasProgress ||
+            container.videoCache.activeDownloadCount() > 0 ||
+            container.offlineDanmaku.activeCount() > 0
+    }
+
+    private fun formatLocationStatus(location: ResolvedCacheLocation): String = when {
+        location.fallbackToInternal -> getString(R.string.cache_location_status_fallback)
+        location.kind == CacheStorageKind.INTERNAL -> getString(R.string.cache_location_status_internal)
+        location.kind == CacheStorageKind.EXTERNAL_APP -> getString(R.string.cache_location_status_external_app)
+        location.kind == CacheStorageKind.EXTERNAL_SD -> {
+            if (location.optionIndex > 1) {
+                getString(R.string.cache_location_status_sd_indexed, location.optionIndex)
+            } else {
+                getString(R.string.cache_location_status_sd)
+            }
+        }
+        else -> {
+            val leaf = location.activeBaseDir.name.ifBlank {
+                CacheStoragePolicy.formatCompactPath(location.activeBaseDir.absolutePath, 14)
+            }
+            getString(R.string.cache_location_status_custom, leaf.take(14))
+        }
+    }
+
+    private fun formatPresetOptionLabel(option: CacheStorageOption): String {
+        val freeLabel = VideoCacheManager.formatBytes(option.freeBytes).replace(" ", "")
+        return when (option.kind) {
+            CacheStorageKind.INTERNAL -> getString(R.string.cache_location_option_internal, freeLabel)
+            CacheStorageKind.EXTERNAL_APP -> getString(R.string.cache_location_option_external_app, freeLabel)
+            CacheStorageKind.EXTERNAL_SD -> when {
+                option.requiresPermission -> getString(
+                    R.string.cache_location_option_sd_legacy,
+                    option.volumeTag.ifBlank { "SD" },
+                    freeLabel,
+                )
+                option.index > 1 -> getString(
+                    R.string.cache_location_option_sd_app_indexed,
+                    option.index,
+                    freeLabel,
+                )
+                else -> getString(R.string.cache_location_option_sd_app, freeLabel)
+            }
+            CacheStorageKind.CUSTOM -> getString(
+                R.string.cache_location_option_custom_current,
+                CacheStoragePolicy.formatCompactPath(option.baseDir.absolutePath, 22),
+                freeLabel,
+            )
+        }
+    }
+
+    private fun showCacheLocationPicker() {
+        if (cacheLocationSwitching) return
+        if (hasActiveOfflineTransfers()) {
+            Toast.makeText(this, R.string.cache_location_busy_downloading, Toast.LENGTH_SHORT).show()
+            return
+        }
+        binding.cacheLocationButton.isEnabled = false
+        lifecycleScope.launch {
+            val (resolved, presets) = try {
+                withContext(Dispatchers.IO) {
+                    container.cacheStorage.resolveActiveLocation() to
+                        container.cacheStorage.discoverPresetOptions()
+                }
+            } finally {
+                if (!cacheLocationSwitching) binding.cacheLocationButton.isEnabled = true
+            }
+            if (isFinishing || isDestroyed) return@launch
+
+            val activeDir = container.videoCache.rootDirectory().parentFile
+                ?: container.cacheStorage.internalBaseDir()
+            val choiceEntries = ArrayList<CacheStorageOption?>(presets.size + 2)
+            val labels = ArrayList<CharSequence>(presets.size + 2)
+            var checkedIndex = -1
+
+            presets.forEach { option ->
+                choiceEntries += option
+                labels += formatPresetOptionLabel(option)
+                if (!resolved.fallbackToInternal &&
+                    CacheStoragePolicy.isSameLocation(option.baseDir, activeDir)
+                ) {
+                    checkedIndex = choiceEntries.lastIndex
+                }
+            }
+
+            if (checkedIndex < 0 && !resolved.fallbackToInternal &&
+                resolved.kind == CacheStorageKind.CUSTOM
+            ) {
+                val customOption = CacheStorageOption(
+                    kind = CacheStorageKind.CUSTOM,
+                    baseDir = resolved.activeBaseDir,
+                    freeBytes = runCatching {
+                        VideoCacheManager.availableBytes(resolved.activeBaseDir)
+                    }.getOrDefault(0L),
+                    totalBytes = runCatching {
+                        VideoCacheManager.totalBytes(resolved.activeBaseDir)
+                    }.getOrDefault(0L),
+                    removable = false,
+                    requiresPermission = false,
+                )
+                choiceEntries += customOption
+                labels += formatPresetOptionLabel(customOption)
+                checkedIndex = choiceEntries.lastIndex
+            }
+
+            choiceEntries += null // 手动输入自定义路径
+            labels += getText(R.string.cache_location_option_custom_input)
+
+            WatchPanel(this@SettingsActivity, getText(R.string.settings_cache_location)).apply {
+                if (resolved.fallbackToInternal) {
+                    message(
+                        getString(
+                            R.string.cache_location_fallback_notice,
+                            CacheStoragePolicy.formatCompactPath(resolved.configuredPath, 34),
+                        ),
+                        sizeSp = 11f,
+                    )
+                } else {
+                    message(
+                        getString(
+                            R.string.cache_location_current_path,
+                            CacheStoragePolicy.formatCompactPath(activeDir.absolutePath, 36),
+                        ),
+                        sizeSp = 11f,
+                    )
+                }
+                choices(labels, checkedIndex, allowPairs = false) { index ->
+                    val picked = choiceEntries[index]
+                    if (picked == null) {
+                        showCustomCachePathDialog(resolved)
+                    } else {
+                        beginSwitchCacheLocation(
+                            targetDir = picked.baseDir,
+                            isDefault = picked.kind == CacheStorageKind.INTERNAL,
+                        )
+                    }
+                }
+                message(getText(R.string.cache_location_picker_hint), sizeSp = 11f)
+                show()
+            }
+        }
+    }
+
+    private fun showCustomCachePathDialog(resolved: ResolvedCacheLocation) {
+        val fields = PanelCachePathBinding.inflate(layoutInflater)
+        val panel = WatchPanel(this, getText(R.string.settings_cache_location))
+        panel.body(fields.root)
+        val initialText = resolved.configuredPath.ifBlank {
+            container.videoCache.rootDirectory().parentFile?.absolutePath.orEmpty()
+        }
+        fields.cachePathInput.setText(initialText)
+        fields.cachePathInput.setSelection(initialText.length)
+        fields.cachePathReset.isVisible = resolved.configuredPath.isNotEmpty()
+        fields.cachePathReset.setOnClickListener {
+            panel.dismiss()
+            beginSwitchCacheLocation(
+                targetDir = container.cacheStorage.internalBaseDir(),
+                isDefault = true,
+            )
+        }
+        panel.actions(getText(R.string.display_apply)) {
+            val raw = fields.cachePathInput.text?.toString().orEmpty()
+            val normalized = CacheStoragePolicy.normalizeCustomPath(raw)
+            if (normalized == null) {
+                fields.cachePathError.setText(R.string.cache_location_invalid_path)
+                fields.cachePathError.isVisible = true
+                fields.cachePathInput.requestFocus()
+                return@actions
+            }
+            val target = File(normalized)
+            val currentBase = container.videoCache.rootDirectory().parentFile
+                ?: container.cacheStorage.internalBaseDir()
+            if (!CacheStoragePolicy.isSameLocation(currentBase, target) &&
+                CacheStoragePolicy.pathsOverlap(currentBase, target)
+            ) {
+                fields.cachePathError.setText(R.string.cache_location_nested_path)
+                fields.cachePathError.isVisible = true
+                fields.cachePathInput.requestFocus()
+                return@actions
+            }
+            panel.dismiss()
+            beginSwitchCacheLocation(
+                targetDir = target,
+                isDefault = CacheStoragePolicy.isSameLocation(target, container.cacheStorage.internalBaseDir()),
+            )
+        }
+        panel.show()
+    }
+
+    private fun beginSwitchCacheLocation(targetDir: File, isDefault: Boolean) {
+        if (cacheLocationSwitching) return
+        if (hasActiveOfflineTransfers()) {
+            Toast.makeText(this, R.string.cache_location_busy_downloading, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!isDefault && container.cacheStorage.needsPermissionFor(targetDir)) {
+            pendingStorageTarget = targetDir
+            requestLegacyStoragePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        lifecycleScope.launch {
+            val check = withContext(Dispatchers.IO) {
+                if (isDefault) WriteCheckResult(ok = true)
+                else container.cacheStorage.checkTargetPath(targetDir)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (!check.ok) {
+                showCacheLocationBlocked(check)
+                return@launch
+            }
+            val currentBase = container.videoCache.rootDirectory().parentFile
+                ?: container.cacheStorage.internalBaseDir()
+            val configured = container.cacheStorage.configuredPath()
+            if (CacheStoragePolicy.isSameLocation(currentBase, targetDir)) {
+                if (isDefault && configured.isNotEmpty()) {
+                    executeSwitchCacheLocation(targetDir = null, migrateExisting = false)
+                } else {
+                    Toast.makeText(this@SettingsActivity, R.string.cache_location_already_active, Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
+
+            val (videoCount, usedBytes, danmakuCount) = withContext(Dispatchers.IO) {
+                Triple(
+                    container.videoCache.listReady().size,
+                    container.videoCache.usedBytes(),
+                    container.danmakuCache.snapshotMeta().size,
+                )
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (videoCount == 0 && danmakuCount == 0) {
+                executeSwitchCacheLocation(
+                    targetDir = if (isDefault) null else targetDir,
+                    migrateExisting = false,
+                )
+                return@launch
+            }
+
+            val detail = if (videoCount > 0) {
+                getString(
+                    R.string.cache_location_migrate_body_video,
+                    videoCount,
+                    VideoCacheManager.formatBytes(usedBytes).replace(" ", ""),
+                )
+            } else {
+                getString(R.string.cache_location_migrate_body_danmaku, danmakuCount)
+            }
+            WatchPanel(this@SettingsActivity, getText(R.string.cache_location_migrate_title)).apply {
+                message(detail)
+                option(getText(R.string.cache_location_migrate_move), selected = true) {
+                    executeSwitchCacheLocation(
+                        targetDir = if (isDefault) null else targetDir,
+                        migrateExisting = true,
+                    )
+                }
+                option(getText(R.string.cache_location_migrate_only_switch), selected = false) {
+                    executeSwitchCacheLocation(
+                        targetDir = if (isDefault) null else targetDir,
+                        migrateExisting = false,
+                    )
+                }
+                show()
+            }
+        }
+    }
+
+    private fun executeSwitchCacheLocation(targetDir: File?, migrateExisting: Boolean) {
+        if (cacheLocationSwitching) return
+        cacheLocationSwitching = true
+        refreshCacheLocationUi()
+        lifecycleScope.launch {
+            val result = try {
+                withContext(NonCancellable) {
+                    container.cacheStorage.switchLocation(
+                        targetBaseDir = targetDir,
+                        migrateExisting = migrateExisting,
+                        videoCache = container.videoCache,
+                        danmakuCache = container.danmakuCache,
+                    )
+                }
+            } finally {
+                cacheLocationSwitching = false
+            }
+            if (isFinishing || isDestroyed) return@launch
+            refreshVideoCacheUi()
+            refreshCacheLocationUi()
+            when (result) {
+                is SwitchCacheLocationResult.Success -> {
+                    container.audiobookCache.switchRootDirectory(
+                        File(result.location.activeBaseDir, AudiobookCacheManager.DIR_NAME),
+                    )
+                    val m = result.migration
+                    val toastText = when {
+                        m != null && m.videoFilesCopied > 0 ->
+                            getString(R.string.cache_location_switched_migrated, m.videoFilesCopied)
+                        m != null && m.danmakuFilesCopied > 0 ->
+                            getString(R.string.cache_location_switched_migrated_danmaku, m.danmakuFilesCopied)
+                        result.location.isDefaultInternal ->
+                            getString(R.string.cache_location_restored_default)
+                        else ->
+                            getString(R.string.cache_location_switched)
+                    }
+                    Toast.makeText(this@SettingsActivity, toastText, Toast.LENGTH_SHORT).show()
+                }
+                is SwitchCacheLocationResult.AlreadyActive -> {
+                    val msg = if (result.location.isDefaultInternal) {
+                        R.string.cache_location_restored_default
+                    } else {
+                        R.string.cache_location_already_active
+                    }
+                    Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_SHORT).show()
+                }
+                is SwitchCacheLocationResult.Blocked -> showCacheLocationBlocked(result.check)
+                is SwitchCacheLocationResult.Failed -> {
+                    val msg = if (result.lowStorage) {
+                        getString(R.string.cache_location_low_storage)
+                    } else {
+                        getString(R.string.cache_location_switch_failed, result.message.ifBlank { "未知错误" })
+                    }
+                    Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun showCacheLocationBlocked(check: WriteCheckResult) {
+        when (check.failure) {
+            WriteCheckFailure.SCOPED_STORAGE_BLOCKED -> {
+                WatchPanel(this, getText(R.string.cache_location_scoped_blocked_title)).apply {
+                    message(getText(R.string.cache_location_scoped_blocked_body))
+                    confirm(getText(R.string.update_ok)) {}
+                    show()
+                }
+            }
+            WriteCheckFailure.PERMISSION_DENIED -> {
+                Toast.makeText(this, R.string.cache_location_permission_denied, Toast.LENGTH_LONG).show()
+            }
+            else -> {
+                Toast.makeText(
+                    this,
+                    getString(R.string.cache_location_not_writable, check.detail.ifBlank { "权限不足" }),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
     }
 
     private fun refreshPlaybackLabels() {

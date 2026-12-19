@@ -308,10 +308,22 @@ object WatchUi {
                     val end = if (rectangular) {
                         val radius = WatchDisplayGeometry.rectangularRadius(shortEdge, roundedCornerRadius(insets, false))
                         max(bottom, WatchDisplayGeometry.cornerSideInset(radius, min(left, right)) + clearance)
-                    } else bottom
+                    } else {
+                        // 圆屏滚到底部时，让满宽选项卡片底部完全露出在可见弦长内，不被底弧裁切
+                        val radius = (shortEdge / 2).coerceAtLeast(1)
+                        max(bottom, WatchDisplayGeometry.cornerSideInset(radius, min(left, right)) + clearance)
+                    }
                     for (body in scrollBodies) {
-                        body.clipToPadding = false
-                        body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, end)
+                        if (body is android.widget.ScrollView && body.childCount > 0) {
+                            // WearOS / 高版本 ScrollView 在子内容本身高度低于视口高度时，仅设外层 paddingBottom 可能无法触发滑动；
+                            // 将底部安全留白落在内容容器上，确保滚动范围稳定生效且末项可滚出圆弧裁切区。
+                            body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, 0)
+                            val child = body.getChildAt(0)
+                            child.setPadding(child.paddingLeft, child.paddingTop, child.paddingRight, end)
+                        } else {
+                            body.clipToPadding = false
+                            body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, end)
+                        }
                     }
                     bottom = 0
                 }

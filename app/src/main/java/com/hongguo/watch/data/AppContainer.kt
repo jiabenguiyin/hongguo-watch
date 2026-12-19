@@ -3,6 +3,10 @@ package com.hongguo.watch.data
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import com.hongguo.watch.BuildConfig
+import com.hongguo.watch.audio.AudiobookPlaybackController
+import com.hongguo.watch.data.audio.AudiobookCacheManager
+import com.hongguo.watch.data.audio.AudiobookHistoryStore
+import com.hongguo.watch.data.cache.CacheStorageManager
 import com.hongguo.watch.data.cache.DanmakuCacheStore
 import com.hongguo.watch.data.cache.OfflineDanmakuManager
 import com.hongguo.watch.data.cache.VideoCacheManager
@@ -23,11 +27,16 @@ class AppContainer(context: Context) {
     val chaseUpdates = ChaseUpdateStore(appContext)
     /** 首页分类最近一次成功结果；冷启动先画再刷。 */
     val homeFeedCache = HomeFeedCache(appContext)
-    /** 离线弹幕磁盘存储；与视频缓存联动清理。 */
-    val danmakuCache = DanmakuCacheStore(appContext)
-    /** 预算按本机存储动态计算，见 [com.hongguo.watch.data.cache.VideoCacheBudget]。 */
+    /** 离线缓存存储位置管理器（同步读取 SharedPreferences，确保冷启动即命中外置 SD 卡目录）。 */
+    val cacheStorage = CacheStorageManager(appContext)
+    private val initialCacheLocation = cacheStorage.resolveActiveLocation()
+    /** 离线弹幕磁盘存储；与视频缓存共用根目录并联动清理。 */
+    val danmakuCache = DanmakuCacheStore(
+        File(initialCacheLocation.activeBaseDir, DanmakuCacheStore.DIR_NAME),
+    )
+    /** 预算按当前缓存所在存储动态计算，见 [com.hongguo.watch.data.cache.VideoCacheBudget]。 */
     val videoCache = VideoCacheManager(
-        context = appContext,
+        rootDir = File(initialCacheLocation.activeBaseDir, VideoCacheManager.DIR_NAME),
         onEpisodeRemoved = { seriesId, episodeId -> danmakuCache.remove(seriesId, episodeId) },
         onSeriesRemoved = { seriesId -> danmakuCache.removeSeries(seriesId) },
         onAllCleared = { danmakuCache.clearAll() },
@@ -66,6 +75,22 @@ class AppContainer(context: Context) {
     )
 
     internal val downloads = offlineQueue(appContext)
+    /** 听书收听历史与断点续听存储。 */
+    val audiobookHistory = AudiobookHistoryStore(appContext)
+    /** 听书离线缓存（与视频/弹幕共用缓存根目录，自动支持外置 SD/TF 卡）。 */
+    val audiobookCache = AudiobookCacheManager(
+        initialRootDir = File(initialCacheLocation.activeBaseDir, AudiobookCacheManager.DIR_NAME),
+        fetchStream = { bookId, chapterId, toneId ->
+            repository.audiobookStream(bookId, chapterId, toneId)
+        },
+    )
+    /** 全局听书后台播放控制器（ExoPlayer + RemoteVideo 解密 + 息屏续听）。 */
+    val audiobookPlayer = AudiobookPlaybackController(
+        context = appContext,
+        repository = repository,
+        historyStore = audiobookHistory,
+        cacheManager = audiobookCache,
+    )
     internal val reservationMonitor = ReservationCheckCoordinator(
         context = appContext,
         redfruitAccount = redfruitAccount,

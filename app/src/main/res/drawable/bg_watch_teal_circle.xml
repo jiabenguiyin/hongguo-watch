@@ -1,3 +1,3 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="@color/watch_teal_background" />
+    <solid android:color="#262DD4BF" />
 </shape>

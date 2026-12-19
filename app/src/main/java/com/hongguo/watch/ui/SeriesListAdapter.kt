@@ -20,8 +20,13 @@ import coil.dispose
 import coil.load
 import com.hongguo.watch.R
 import com.hongguo.watch.data.CoverUrls
+import com.hongguo.watch.data.model.Audiobook
 import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.ChaseUpdatePolicy
+import com.hongguo.watch.databinding.ItemAiSearchPromptBinding
+import com.hongguo.watch.databinding.ItemAiSearchResultBinding
+import com.hongguo.watch.databinding.ItemAiSearchSummaryBinding
+import com.hongguo.watch.databinding.ItemAudiobookBinding
 import com.hongguo.watch.databinding.ItemBannerBinding
 import com.hongguo.watch.databinding.ItemDiscoveryStripBinding
 import com.hongguo.watch.databinding.ItemHotSearchBinding
@@ -164,6 +169,36 @@ sealed class HomeRow {
         val rank: Int? = null,
         val progressPercent: Int? = null,
         val recentWatching: Boolean = false,
+    ) : HomeRow()
+
+    /** AI 搜剧总览卡 / 状态卡 / 降级入口卡（通栏）。 */
+    data class AiSummary(
+        val title: String,
+        val summary: String = "",
+        val loading: Boolean = false,
+        val actionLabel: String = "",
+        val onAction: (() -> Unit)? = null,
+    ) : HomeRow()
+
+    /** AI 搜剧单部推荐卡（封面 + 评分/集数 + AI 推荐理由，通栏）。 */
+    data class AiResult(
+        val series: Series,
+        val reason: String = "",
+    ) : HomeRow()
+
+    /** AI 搜剧快捷示例词（点按即搜，免小屏打字，通栏）。 */
+    data class AiPrompt(
+        val prompt: String,
+        val onTap: (String) -> Unit,
+    ) : HomeRow()
+
+    /** 有声书条目卡（通栏，支持听书首页 / 搜索 / 最近听 / 离线缓存）。 */
+    data class AudiobookRow(
+        val book: Audiobook,
+        val badgeText: String = "",
+        val metaOverride: String = "",
+        val onTap: (Audiobook) -> Unit,
+        val onLongPress: ((Audiobook) -> Boolean)? = null,
     ) : HomeRow()
 
     /** 触底续页提示；通栏，不参与 snapshot / 滚动复位。 */
@@ -312,6 +347,10 @@ class SeriesListAdapter(
         is HomeRow.SearchDiscoveryStrip -> 4
         is HomeRow.Poster -> 5
         is HomeRow.LoadingFooter -> 6
+        is HomeRow.AiSummary -> 8
+        is HomeRow.AiResult -> 9
+        is HomeRow.AiPrompt -> 10
+        is HomeRow.AudiobookRow -> 11
     }
 
     /** GridLayoutManager：海报占 1 列，其它行通栏。 */
@@ -330,6 +369,10 @@ class SeriesListAdapter(
             5 -> PosterHolder(ItemLibraryPosterBinding.inflate(inflater, parent, false), parent)
             6 -> LoadingFooterHolder(ItemLoadingFooterBinding.inflate(inflater, parent, false))
             7 -> RoundFeedHolder(ItemRoundFeedBinding.inflate(inflater, parent, false))
+            8 -> AiSummaryHolder(ItemAiSearchSummaryBinding.inflate(inflater, parent, false))
+            9 -> AiResultHolder(ItemAiSearchResultBinding.inflate(inflater, parent, false))
+            10 -> AiPromptHolder(ItemAiSearchPromptBinding.inflate(inflater, parent, false))
+            11 -> AudiobookHolder(ItemAudiobookBinding.inflate(inflater, parent, false))
             else -> ItemHolder(ItemSeriesBinding.inflate(inflater, parent, false))
         }
     }
@@ -345,6 +388,122 @@ class SeriesListAdapter(
             is HomeRow.SearchDiscoveryStrip -> (holder as DiscoveryStripHolder).bind(row)
             is HomeRow.Poster -> (holder as PosterHolder).bind(row)
             is HomeRow.LoadingFooter -> (holder as LoadingFooterHolder).bind(loadingFooterMode)
+            is HomeRow.AiSummary -> (holder as AiSummaryHolder).bind(row)
+            is HomeRow.AiResult -> (holder as AiResultHolder).bind(row)
+            is HomeRow.AiPrompt -> (holder as AiPromptHolder).bind(row)
+            is HomeRow.AudiobookRow -> (holder as AudiobookHolder).bind(row)
+        }
+    }
+
+    private inner class AiSummaryHolder(
+        private val binding: ItemAiSearchSummaryBinding,
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(row: HomeRow.AiSummary) {
+            binding.aiSummaryTitle.text = row.title
+            binding.aiSummaryProgress.isVisible = row.loading
+            if (row.summary.isBlank()) {
+                binding.aiSummaryBody.isVisible = false
+                binding.aiSummaryBody.text = ""
+            } else {
+                binding.aiSummaryBody.isVisible = true
+                binding.aiSummaryBody.text = row.summary
+            }
+            if (row.actionLabel.isNotBlank() && row.onAction != null) {
+                binding.aiSummaryAction.isVisible = true
+                binding.aiSummaryAction.text = row.actionLabel
+                binding.aiSummaryAction.setOnClickListener { row.onAction.invoke() }
+                binding.root.setOnClickListener { row.onAction.invoke() }
+            } else {
+                binding.aiSummaryAction.isVisible = false
+                binding.aiSummaryAction.setOnClickListener(null)
+                binding.root.setOnClickListener(null)
+                binding.root.isClickable = false
+            }
+        }
+    }
+
+    private inner class AiResultHolder(
+        private val binding: ItemAiSearchResultBinding,
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(row: HomeRow.AiResult) {
+            val ctx = binding.root.context
+            val series = row.series
+            if (WatchUi.useCompactRoundLayout(ctx)) {
+                binding.aiResultCover.updateLayoutParams {
+                    width = WatchUi.dp(ctx, 32f)
+                    height = WatchUi.dp(ctx, 43f)
+                }
+            }
+            binding.aiResultCover.loadCoverFast(
+                url = series.cover,
+                width = 120,
+                height = 160,
+                radiusDp = 6f,
+            )
+            binding.aiResultTitle.text = series.title
+            val metaParts = buildList {
+                val primaryTag = series.tags.firstOrNull {
+                    !it.contains("万") && !it.contains("热度") && !it.contains("播放")
+                }
+                if (!primaryTag.isNullOrBlank()) add(primaryTag)
+                if (series.ratingText.isNotBlank()) add("${series.ratingText}分")
+                if (series.episodeCount > 0) add("全${series.episodeCount}集")
+                if (series.heatText.isNotBlank()) add("${series.heatText}热度")
+            }
+            val meta = metaParts.joinToString(" · ").ifBlank { seriesMetaLine(ctx, series) }
+            binding.aiResultMeta.text = meta
+            binding.aiResultMeta.isVisible = meta.isNotBlank()
+            val reason = row.reason.trim()
+            if (reason.isNotBlank()) {
+                binding.aiResultReason.isVisible = true
+                binding.aiResultReason.text = reason
+            } else {
+                binding.aiResultReason.isVisible = false
+                binding.aiResultReason.text = ""
+            }
+            binding.root.setOnClickListener { onClick(series) }
+        }
+    }
+
+    private inner class AudiobookHolder(
+        private val binding: ItemAudiobookBinding,
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(row: HomeRow.AudiobookRow) {
+            val ctx = binding.root.context
+            val book = row.book
+            if (WatchUi.useCompactRoundLayout(ctx)) {
+                val size = WatchUi.dp(ctx, 34f)
+                binding.audioCover.updateLayoutParams { width = size; height = size }
+            }
+            binding.audioCover.loadCoverFast(book.cover, width = 120, height = 120, radiusDp = 8f)
+            binding.audioTitle.text = book.title
+            if (row.badgeText.isNotBlank()) {
+                binding.audioBadge.isVisible = true
+                binding.audioBadge.text = row.badgeText
+            } else {
+                binding.audioBadge.isVisible = false
+            }
+            val meta = row.metaOverride.ifBlank {
+                buildList {
+                    if (book.score.isNotBlank()) add("${book.score}分")
+                    if (book.chapterCount > 0) add("共${book.chapterCount}章")
+                    if (book.listenCountText.isNotBlank()) add(book.listenCountText)
+                    else if (book.author.isNotBlank()) add(book.author)
+                }.joinToString(" · ")
+            }
+            binding.audioMeta.text = meta
+            binding.audioMeta.isVisible = meta.isNotBlank()
+            binding.root.setOnClickListener { row.onTap(book) }
+            binding.root.setOnLongClickListener { row.onLongPress?.invoke(book) == true }
+        }
+    }
+
+    private inner class AiPromptHolder(
+        private val binding: ItemAiSearchPromptBinding,
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(row: HomeRow.AiPrompt) {
+            binding.aiPromptText.text = row.prompt
+            binding.root.setOnClickListener { row.onTap(row.prompt) }
         }
     }
 

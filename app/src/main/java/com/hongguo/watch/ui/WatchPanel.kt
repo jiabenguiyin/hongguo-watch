@@ -50,7 +50,7 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     private val footer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
     private val scroll = ScrollView(context).apply {
-        isFillViewport = true
+        isFillViewport = false
         isVerticalScrollBarEnabled = false
         addView(content, -1, -2)
     }

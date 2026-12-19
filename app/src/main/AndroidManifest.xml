@@ -14,6 +14,13 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 预约上线 JobScheduler 重启后保持周期检测 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Android 10 及以下外置 SD/TF 卡自定义路径按需动态申请（应用私有 SD 目录免权限） -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
 
     <uses-feature
         android:name="android.hardware.touchscreen"
@@ -42,6 +49,10 @@
             android:name=".cast.CastPlaybackService"
             android:exported="false"
             android:stopWithTask="true"
+            android:foregroundServiceType="mediaPlayback" />
+        <service
+            android:name=".audio.AudiobookPlaybackService"
+            android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
         <service
             android:name=".data.ReservationCheckJobService"
@@ -94,6 +105,17 @@
         <activity
             android:name=".ui.DetailActivity"
             android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".ui.AudiobookDetailActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".ui.AudiobookPlayerActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
             android:screenOrientation="portrait" />
 
         <activity

@@ -3,12 +3,18 @@ package com.hongguo.watch.data.cache
 /**
  * 按设备存储动态计算视频缓存预算（纯逻辑，可单测）。
  *
- * 公式（手表安全：始终预留系统/应用头寸）：
+ * 剩余空间分档（可用 = 空闲 + 已用缓存，回收缓存不会越用预算越虚低）：
+ * - 可用 < 1GB：不给缓存预算；
+ * - 可用 1GB–2GB：预留 1GB；
+ * - 可用 ≥ 2GB：预留 2GB。
+ *
+ * 公式：
  * ```
- * headroom = max(128MB, total × 5%)
- * usable   = max(0, free + usedCache − headroom)
- * raw      = min(usable × 40%, total × 20%)
- * budget   = min(usable, clamp(raw, floor=min(256MB, usable), ceiling=8GB))
+ * available = free + usedCache
+ * headroom  = 0 if available < 1GB; 1GB if < 2GB; else 2GB
+ * usable    = max(0, available − headroom)
+ * raw       = min(usable × 40%, total × 20%)
+ * budget    = min(usable, clamp(raw, floor=min(256MB, usable), ceiling=8GB))
  * ```
  *
  * - [freeBytes]：StatFs 当前可用（不含已占用的缓存文件）
@@ -17,7 +23,8 @@ package com.hongguo.watch.data.cache
  */
 object VideoCacheBudget {
     const val HEADROOM_MIN_BYTES = 128L * 1024L * 1024L
-    const val HEADROOM_TOTAL_FRACTION = 0.05
+    const val HEADROOM_LOW_FREE_BYTES = 1L * 1024L * 1024L * 1024L
+    const val HEADROOM_HIGH_FREE_BYTES = 2L * 1024L * 1024L * 1024L
     const val USABLE_FRACTION = 0.40
     const val TOTAL_FRACTION = 0.20
     const val FLOOR_BYTES = 256L * 1024L * 1024L
@@ -27,11 +34,14 @@ object VideoCacheBudget {
         val free = freeBytes.coerceAtLeast(0L)
         val total = totalBytes.coerceAtLeast(0L)
         val used = usedCacheBytes.coerceAtLeast(0L)
-        val headroom = maxOf(
-            HEADROOM_MIN_BYTES,
-            if (total > 0L) (total * HEADROOM_TOTAL_FRACTION).toLong() else HEADROOM_MIN_BYTES,
-        )
-        val usable = (free + used - headroom).coerceAtLeast(0L)
+        val available = free + used
+        if (available < HEADROOM_LOW_FREE_BYTES) return 0L
+        val headroom = if (available < HEADROOM_HIGH_FREE_BYTES) {
+            HEADROOM_LOW_FREE_BYTES
+        } else {
+            HEADROOM_HIGH_FREE_BYTES
+        }
+        val usable = (available - headroom).coerceAtLeast(0L)
         if (usable <= 0L) return 0L
 
         val fromUsable = (usable * USABLE_FRACTION).toLong()

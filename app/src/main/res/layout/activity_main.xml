@@ -151,7 +151,7 @@
         android:id="@+id/favoritesFilterRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="3dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingBottom="2dp"
@@ -164,50 +164,50 @@
             android:background="@drawable/bg_history_filter_chip"
             android:gravity="center"
             android:includeFontPadding="false"
-            android:minHeight="28dp"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="4dp"
+            android:minHeight="24dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="2dp"
             android:text="@string/favorites_filter_all"
             android:textColor="@color/accent"
-            android:textSize="11sp"
+            android:textSize="10.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/favoritesFilterFolders"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="5dp"
             android:background="@drawable/bg_history_filter_chip"
             android:gravity="center"
             android:includeFontPadding="false"
-            android:minHeight="28dp"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="4dp"
+            android:minHeight="24dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="2dp"
             android:text="@string/favorites_folders_title"
             android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
+            android:textSize="10.5sp" />
 
         <TextView
             android:id="@+id/favoritesFilterEdit"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="5dp"
             android:background="@drawable/bg_history_filter_chip"
             android:gravity="center"
             android:includeFontPadding="false"
-            android:minHeight="28dp"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="4dp"
+            android:minHeight="24dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="2dp"
             android:text="@string/library_edit"
             android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
+            android:textSize="10.5sp" />
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/librarySearchRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
@@ -215,7 +215,7 @@
         <EditText
             android:id="@+id/librarySearchInput"
             android:layout_width="0dp"
-            android:layout_height="@dimen/watch_control_h"
+            android:layout_height="28dp"
             android:layout_weight="1"
             android:background="@drawable/bg_panel"
             android:hint="@string/library_search_hint"
@@ -223,21 +223,21 @@
             android:importantForAutofill="no"
             android:inputType="text"
             android:maxLines="1"
-            android:paddingHorizontal="10dp"
+            android:paddingHorizontal="8dp"
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_secondary"
-            android:textSize="@dimen/watch_meta" />
+            android:textSize="11sp" />
 
         <TextView
-            android:id="@+id/librarySearchClear"
+            android:id="@+id/librarySearchSubmit"
             android:layout_width="wrap_content"
-            android:layout_height="@dimen/watch_control_h"
+            android:layout_height="28dp"
             android:layout_marginStart="4dp"
             android:background="@drawable/bg_control_button"
             android:gravity="center"
             android:minWidth="44dp"
             android:paddingHorizontal="8dp"
-            android:text="@string/library_search_clear"
+            android:text="@string/search"
             android:textColor="@color/text_primary"
             android:textSize="@dimen/watch_meta" />
     </LinearLayout>
@@ -268,58 +268,73 @@
                 android:background="@drawable/bg_history_filter_chip"
                 android:gravity="center"
                 android:includeFontPadding="false"
-                android:minHeight="28dp"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="4dp"
+                android:minHeight="24dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp"
                 android:text="@string/chip_all"
                 android:textColor="@color/text_primary"
-                android:textSize="11sp"
+                android:textSize="10.5sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/historyChipEp10"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="5dp"
                 android:background="@drawable/bg_history_filter_chip"
                 android:gravity="center"
                 android:includeFontPadding="false"
-                android:minHeight="28dp"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="4dp"
+                android:minHeight="24dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp"
                 android:text="@string/history_filter_ep_over_10"
                 android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:id="@+id/historyChipAudio"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_history_filter_chip"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minHeight="24dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp"
+                android:text="@string/library_audio_history_entry"
+                android:textColor="@color/text_secondary"
+                android:textSize="10.5sp" />
 
             <TextView
                 android:id="@+id/historyChipFilter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="5dp"
                 android:background="@drawable/bg_history_filter_chip"
                 android:gravity="center"
                 android:includeFontPadding="false"
-                android:minHeight="28dp"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="4dp"
+                android:minHeight="24dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp"
                 android:text="@string/history_filter"
                 android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+                android:textSize="10.5sp" />
 
             <TextView
                 android:id="@+id/historyChipEdit"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="5dp"
                 android:background="@drawable/bg_history_filter_chip"
                 android:gravity="center"
                 android:includeFontPadding="false"
-                android:minHeight="28dp"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="4dp"
+                android:minHeight="24dp"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp"
                 android:text="@string/library_edit"
                 android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+                android:textSize="10.5sp" />
         </LinearLayout>
     </HorizontalScrollView>
 
@@ -386,6 +401,21 @@
                 android:textSize="12sp" />
 
             <TextView
+                android:id="@+id/navAudio"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_top_tab_idle"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minHeight="@dimen/watch_chip_min_h"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:text="@string/nav_audio"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <TextView
                 android:id="@+id/navSearch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -406,39 +436,39 @@
         android:id="@+id/searchRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="0dp"
         android:orientation="horizontal"
         android:visibility="gone">
 
         <EditText
             android:id="@+id/searchInput"
             android:layout_width="0dp"
-            android:layout_height="44dp"
+            android:layout_height="28dp"
             android:layout_weight="1"
             android:background="@drawable/bg_search"
             android:hint="@string/search_hint"
             android:imeOptions="actionSearch"
             android:importantForAutofill="no"
             android:inputType="text"
-            android:paddingHorizontal="14dp"
+            android:paddingHorizontal="8dp"
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_secondary"
-            android:textSize="@dimen/watch_body" />
+            android:textSize="11sp" />
 
         <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/searchButton"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="6dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
             android:background="@drawable/bg_play_now"
             android:gravity="center"
-            android:minWidth="56dp"
+            android:minWidth="38dp"
             android:minHeight="0dp"
-            android:paddingHorizontal="14dp"
+            android:paddingHorizontal="8dp"
             android:text="@string/search"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="@dimen/watch_body"
+            android:textSize="11sp"
             android:textStyle="bold"
             app:backgroundTint="@null" />
     </LinearLayout>
@@ -447,7 +477,7 @@
         android:id="@+id/categoryScroll"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="3dp"
         android:clipToPadding="false"
         android:overScrollMode="never"
         android:scrollbars="none"
@@ -777,6 +807,56 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/mineAudiobookCard"
+                    style="@style/WatchProfileAction"
+                    android:layout_marginBottom="6dp">
+
+                    <ImageView
+                        android:id="@+id/mineAudiobookIcon"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:background="@drawable/bg_watch_teal_circle"
+                        android:importantForAccessibility="no"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_watch_headphones"
+                        app:tint="@color/watch_teal" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/mineAudiobookTitle"
+                            style="@style/WatchTextSingle"
+                            android:text="@string/mine_audiobook_title"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/mineAudiobookSummary"
+                            style="@style/WatchTextSingle.Sub"
+                            android:text="@string/mine_audiobook_summary" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/mineAudiobookBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/bg_watch_primary"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="2dp"
+                        android:textColor="@color/text_primary"
+                        android:textSize="10sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+
+                    <ImageView style="@style/WatchChevron" android:contentDescription="@null" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/mineReservationCard"
                     style="@style/WatchProfileAction"
                     android:layout_marginBottom="6dp">
@@ -860,6 +940,82 @@
             </LinearLayout>
         </ScrollView>
     </FrameLayout>
+
+    <!-- 全局听书迷你控制条：只要后台在播/暂停，在首页/库/我的任何页面都能一键回到播放器或直接暂停 -->
+    <LinearLayout
+        android:id="@+id/audioMiniBar"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:layout_marginTop="3dp"
+        android:background="@drawable/bg_audio_mini_bar"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="6dp"
+        android:paddingEnd="5dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/audioMiniCover"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:background="@drawable/bg_cover"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/audioMiniTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/audioMiniSubtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/text_secondary"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/audioMiniPlayPause"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:background="@drawable/bg_watch_primary"
+            android:contentDescription="@string/audiobook_action_play"
+            android:padding="6dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_pause" />
+
+        <ImageButton
+            android:id="@+id/audioMiniClose"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="2dp"
+            android:background="@drawable/bg_icon_borderless"
+            android:contentDescription="@string/audiobook_action_stop"
+            android:padding="5dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_close" />
+    </LinearLayout>
 
     <FrameLayout
         android:id="@+id/bottomChrome"

@@ -8,6 +8,7 @@ import okio.Path.Companion.toOkioPath
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 
@@ -42,11 +43,22 @@ class DanmakuCacheStore(dir: File) {
         File(context.applicationContext.filesDir, DIR_NAME).also { it.mkdirs() },
     )
 
-    private val rootDir = dir.also { it.mkdirs() }
+    @Volatile
+    private var rootDir: File = dir.also { it.mkdirs() }
     private val metaCache = ConcurrentHashMap<String, CachedDanmakuMeta>()
 
     @Volatile
     private var metaScanned = false
+
+    fun rootDirectory(): File = rootDir
+
+    @Synchronized
+    fun switchRootDirectory(newDir: File) {
+        newDir.mkdirs()
+        rootDir = newDir
+        metaCache.clear()
+        metaScanned = false
+    }
 
     fun has(seriesId: String, episodeId: String): Boolean =
         readMeta(seriesId, episodeId) != null
@@ -108,11 +120,16 @@ class DanmakuCacheStore(dir: File) {
                 },
             )
         val target = fileFor(sId, eId)
+        target.parentFile?.mkdirs()
         val tmp = File(target.parentFile, "${target.name}.tmp")
         try {
             tmp.writeText(payload.toString(), StandardCharsets.UTF_8)
-            // 只允许同目录重命名，避免复制中断时截断上次成功的文件。
-            FileSystem.SYSTEM.atomicMove(tmp.toOkioPath(), target.toOkioPath())
+            // 首选同目录原子重命名；FAT32 / exFAT / FUSE 外置卡不支持 atomicMove 时回退安全替换。
+            try {
+                FileSystem.SYSTEM.atomicMove(tmp.toOkioPath(), target.toOkioPath())
+            } catch (_: IOException) {
+                CacheStoragePolicy.safeReplaceFile(tmp, target)
+            }
         } finally {
             if (tmp.isFile) tmp.delete()
         }
@@ -210,7 +227,7 @@ class DanmakuCacheStore(dir: File) {
     }.getOrNull()
 
     companion object {
-        private const val DIR_NAME = "danmaku_cache"
+        const val DIR_NAME = "danmaku_cache"
         private const val VERSION = 1
         const val MAX_ITEMS = 480
     }

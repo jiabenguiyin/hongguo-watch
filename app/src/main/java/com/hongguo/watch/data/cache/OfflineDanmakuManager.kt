@@ -43,6 +43,8 @@ class OfflineDanmakuManager(
         return activeJobs[id]?.isActive == true
     }
 
+    fun activeCount(): Int = activeJobs.values.count { it.isActive }
+
     /** 后台单集拉取并落盘（详情页下载调用）。 */
     fun enqueue(
         seriesId: String,

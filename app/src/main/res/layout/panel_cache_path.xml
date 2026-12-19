@@ -1,0 +1,44 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        style="@style/WatchMenuLabel"
+        android:labelFor="@id/cachePathInput"
+        android:text="@string/cache_location_custom_input_title" />
+
+    <androidx.appcompat.widget.AppCompatEditText
+        android:id="@+id/cachePathInput"
+        style="@style/WatchPanelField"
+        android:hint="@string/cache_location_custom_input_hint"
+        android:imeOptions="actionDone|flagNoPersonalizedLearning"
+        android:inputType="textUri|textNoSuggestions" />
+
+    <TextView
+        android:id="@+id/cachePathError"
+        style="@style/WatchMenuError"
+        android:text="@string/cache_location_invalid_path" />
+
+    <TextView
+        android:id="@+id/cachePathHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:text="@string/cache_location_custom_input_desc"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/cachePathReset"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="7dp"
+        android:background="@drawable/bg_watch_quiet"
+        android:focusable="true"
+        android:gravity="center"
+        android:minHeight="35dp"
+        android:text="@string/cache_location_reset_default"
+        android:textColor="@color/watch_rose"
+        android:textSize="12sp" />
+</LinearLayout>

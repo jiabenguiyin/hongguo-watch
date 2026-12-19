@@ -38,18 +38,18 @@ import kotlin.coroutines.CoroutineContext
 /**
  * 短剧集本地缓存：解密落盘 → 本地文件播放；LRU + 磁盘预算；空间不足时软失败。
  *
- * 目录：`filesDir/video_cache/`（与 Coil / 更新包隔离）。
+ * 目录：`<baseDir>/video_cache/`（默认 `filesDir/video_cache/`，可切换到外置 SD/TF 卡或自定义路径）。
  * 写入由详情页用户发起（多选 / 全季）；[listReady] 供库·离线管理。
  */
 class VideoCacheManager internal constructor(
-    private val rootDir: File,
+    rootDir: File,
     private val http: OkHttpClient = defaultHttp,
     /** 测试可注入；默认按本机 StatFs + 已用缓存动态计算。 */
     private val budgetProvider: (() -> Long)? = null,
     private val onEpisodeRemoved: ((seriesId: String, episodeId: String) -> Unit)? = null,
     private val onSeriesRemoved: ((seriesId: String) -> Unit)? = null,
     private val onAllCleared: (() -> Unit)? = null,
-    private val freeSpaceProvider: () -> Long = { availableBytes(rootDir) },
+    private val freeSpaceProvider: (() -> Long)? = null,
 ) {
     constructor(
         context: Context,
@@ -63,13 +63,17 @@ class VideoCacheManager internal constructor(
         onEpisodeRemoved, onSeriesRemoved, onAllCleared,
     )
 
+    @Volatile
+    private var activeRootDir: File = rootDir
+
     init {
-        rootDir.mkdirs()
+        activeRootDir.mkdirs()
         // 只在启动、还没有任务时清理上次进程退出遗留的临时文件。
-        rootDir.listFiles { file -> file.name.endsWith(".part") }?.forEach { it.delete() }
+        activeRootDir.listFiles { file -> file.name.endsWith(".part") }?.forEach { it.delete() }
     }
 
-    private val indexFile = File(rootDir, INDEX_NAME)
+    private val indexFile: File
+        get() = File(activeRootDir, INDEX_NAME)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val indexMutex = Mutex()
     private val downloadSemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
@@ -78,7 +82,23 @@ class VideoCacheManager internal constructor(
     @Volatile
     private var memoryIndex: List<VideoCacheEntry> = loadIndexUnlocked()
 
-    fun rootDirectory(): File = rootDir
+    fun rootDirectory(): File = activeRootDir
+
+    /**
+     * 热切换视频缓存目录（例如从内置存储切至外置 SD 卡）。
+     * 调用方应先确认离线队列无进行中任务；此处仍会取消残留任务并在索引锁内原子切换。
+     */
+    suspend fun switchRootDirectory(newRootDir: File) = withContext(Dispatchers.IO) {
+        cancelAllDownloads()
+        indexMutex.withLock {
+            if (!newRootDir.exists() && !newRootDir.mkdirs() && !newRootDir.isDirectory) {
+                throw IOException("无法创建缓存目录: ${newRootDir.absolutePath}")
+            }
+            newRootDir.listFiles { file -> file.name.endsWith(".part") }?.forEach { it.delete() }
+            activeRootDir = newRootDir
+            memoryIndex = loadIndexUnlocked()
+        }
+    }
 
     /**
      * 动态预算：每次调用按当前空闲/总量与已用缓存重算（下载前、清空后、空间摘要均走此路径）。
@@ -91,9 +111,11 @@ class VideoCacheManager internal constructor(
 
     fun usedBytes(): Long = VideoCacheLru.totalReadyBytes(snapshot())
 
-    fun freeSpaceBytes(): Long = runCatching { freeSpaceProvider() }.getOrDefault(0L)
+    fun freeSpaceBytes(): Long = runCatching {
+        freeSpaceProvider?.invoke() ?: availableBytes(activeRootDir)
+    }.getOrDefault(0L)
 
-    fun totalSpaceBytes(): Long = runCatching { totalBytes(rootDir) }.getOrDefault(0L)
+    fun totalSpaceBytes(): Long = runCatching { totalBytes(activeRootDir) }.getOrDefault(0L)
 
     private fun computeDynamicBudget(): Long {
         val free = freeSpaceBytes()
@@ -151,7 +173,7 @@ class VideoCacheManager internal constructor(
             val entry = memoryIndex.firstOrNull {
                 it.seriesId == seriesId && it.episodeId == episodeId && it.ready
             } ?: return@withLock null
-            val file = File(rootDir, entry.fileName)
+            val file = File(activeRootDir, entry.fileName)
             if (!file.isFile || file.length() <= 0L) {
                 memoryIndex = memoryIndex.filterNot { it.id == entry.id }
                 persistIndexUnlocked()
@@ -204,8 +226,8 @@ class VideoCacheManager internal constructor(
         jobs.remove(id)?.cancel()
         indexMutex.withLock {
             val entry = memoryIndex.firstOrNull { it.id == id } ?: return@withLock false
-            runCatching { File(rootDir, entry.fileName).delete() }
-            runCatching { File(rootDir, "${entry.fileName}.part").delete() }
+            runCatching { File(activeRootDir, entry.fileName).delete() }
+            runCatching { File(activeRootDir, "${entry.fileName}.part").delete() }
             memoryIndex = memoryIndex.filterNot { it.id == id }
             persistIndexUnlocked()
             runCatching { onEpisodeRemoved?.invoke(entry.seriesId, entry.episodeId) }
@@ -223,8 +245,8 @@ class VideoCacheManager internal constructor(
             if (victims.isEmpty()) return@withLock 0
             victims.forEach { entry ->
                 jobs.remove(entry.id)?.cancel()
-                runCatching { File(rootDir, entry.fileName).delete() }
-                runCatching { File(rootDir, "${entry.fileName}.part").delete() }
+                runCatching { File(activeRootDir, entry.fileName).delete() }
+                runCatching { File(activeRootDir, "${entry.fileName}.part").delete() }
             }
             memoryIndex = memoryIndex.filterNot { it.seriesId == id }
             persistIndexUnlocked()
@@ -255,12 +277,12 @@ class VideoCacheManager internal constructor(
         cancelAllDownloads()
         indexMutex.withLock {
             memoryIndex.toList().forEach { entry ->
-                runCatching { File(rootDir, entry.fileName).delete() }
-                runCatching { File(rootDir, "${entry.fileName}.part").delete() }
+                runCatching { File(activeRootDir, entry.fileName).delete() }
+                runCatching { File(activeRootDir, "${entry.fileName}.part").delete() }
             }
             memoryIndex = emptyList()
             persistIndexUnlocked()
-            rootDir.listFiles()?.forEach { child ->
+            activeRootDir.listFiles()?.forEach { child ->
                 if (child.name != INDEX_NAME && !child.name.endsWith(".part")) runCatching { child.deleteRecursively() }
             }
             runCatching { onAllCleared?.invoke() }
@@ -287,9 +309,11 @@ class VideoCacheManager internal constructor(
     ) {
         val id = VideoCacheEntry.cacheId(request.seriesId, request.episodeId)
         val fileName = sanitizeFileName("${id.hashCode().toUInt().toString(16)}.mp4")
-        val target = File(rootDir, fileName)
+        val dir = activeRootDir
+        dir.mkdirs()
+        val target = File(dir, fileName)
         // 取消后可以立刻重试同一集。旧任务只清理自己创建的文件。
-        val part = File.createTempFile("$fileName-", ".part", rootDir)
+        val part = File.createTempFile("$fileName-", ".part", dir)
         try {
             val key = stream.decryptionKey
             if (key != null) {
@@ -314,9 +338,10 @@ class VideoCacheManager internal constructor(
             )
             indexMutex.withLock {
                 currentCoroutineContext().ensureActive()
+                if (activeRootDir != dir) throw IOException("缓存路径已切换")
                 ensureRoomForUnlocked(size, keepId = id)
                 currentCoroutineContext().ensureActive()
-                if (!part.renameTo(target)) throw IOException("无法保存缓存文件")
+                CacheStoragePolicy.safeReplaceFile(part, target)
                 val previous = memoryIndex
                 memoryIndex = previous.filterNot { it.id == id } + entry
                 try {
@@ -431,8 +456,8 @@ class VideoCacheManager internal constructor(
             neededBytes = neededBytes,
         )
         for (victim in victims) {
-            runCatching { File(rootDir, victim.fileName).delete() }
-            runCatching { File(rootDir, "${victim.fileName}.part").delete() }
+            runCatching { File(activeRootDir, victim.fileName).delete() }
+            runCatching { File(activeRootDir, "${victim.fileName}.part").delete() }
             runCatching { onEpisodeRemoved?.invoke(victim.seriesId, victim.episodeId) }
             used -= victim.sizeBytes
         }
@@ -474,7 +499,7 @@ class VideoCacheManager internal constructor(
                 if (entry.seriesId.isBlank() || entry.episodeId.isBlank() || entry.fileName.isBlank()) {
                     continue
                 }
-                val file = File(rootDir, entry.fileName)
+                val file = File(activeRootDir, entry.fileName)
                 if (entry.ready && (!file.isFile || file.length() <= 0L)) continue
                 out += if (file.isFile) entry.copy(sizeBytes = file.length()) else entry
             }
@@ -503,11 +528,13 @@ class VideoCacheManager internal constructor(
                     .put("cover", entry.cover),
             )
         }
-        val tmp = File(rootDir, "$INDEX_NAME.tmp")
+        activeRootDir.mkdirs()
+        val tmp = File(activeRootDir, "$INDEX_NAME.tmp")
         tmp.writeText(arr.toString())
-        if (!tmp.renameTo(indexFile)) {
-            tmp.copyTo(indexFile, overwrite = true)
-            tmp.delete()
+        try {
+            CacheStoragePolicy.safeReplaceFile(tmp, indexFile)
+        } finally {
+            if (tmp.isFile) tmp.delete()
         }
     }
 
@@ -534,16 +561,19 @@ class VideoCacheManager internal constructor(
             name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "clip.mp4" }
 
         fun availableBytes(dir: File): Long {
-            val path = if (dir.exists()) dir else dir.parentFile ?: dir
+            val path = existingStatPath(dir)
             val stat = StatFs(path.absolutePath)
             return stat.availableBlocksLong * stat.blockSizeLong
         }
 
         fun totalBytes(dir: File): Long {
-            val path = if (dir.exists()) dir else dir.parentFile ?: dir
+            val path = existingStatPath(dir)
             val stat = StatFs(path.absolutePath)
             return stat.blockCountLong * stat.blockSizeLong
         }
+
+        private fun existingStatPath(dir: File): File =
+            generateSequence(dir) { it.parentFile }.firstOrNull { it.exists() } ?: dir
 
         fun isNoSpace(err: Throwable): Boolean {
             var cur: Throwable? = err

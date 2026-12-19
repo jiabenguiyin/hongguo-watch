@@ -571,6 +571,7 @@
     <string name="update_download_failed_body">%1$s\n\n可以重试，或改用蓝奏云下载。</string>
     <string name="update_retry">重试</string>
     <string name="update_lanzou_download">蓝奏云下载</string>
+    <string name="update_lanzou_resolving">正在解析蓝奏云链接…</string>
     <string name="update_lanzou_password_copied">提取码 %1$s 已复制，打开页面后粘贴</string>
     <string name="update_lanzou_copied_fallback">链接已复制，可发到手机浏览器打开</string>
     <string name="update_no_apk">未找到匹配的安装包，请打开发布页手动下载</string>

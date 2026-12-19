@@ -7,6 +7,8 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
@@ -59,7 +61,14 @@ class CastRelayTest {
                 assertEquals("bytes 123-231/${bytes.size}", response.header("Content-Range"))
                 assertArrayEquals(bytes.copyOfRange(123,232), response.body!!.bytes())
             }
-            assertTrue(it.firstBytes.isCompleted)
+            assertTrue(
+                runBlocking {
+                    withTimeoutOrNull(1_000) {
+                        it.firstBytes.await()
+                        true
+                    } ?: false
+                },
+            )
             request(it.url, "bytes=999999-").use { invalid -> assertEquals(416, invalid.code) }
             request(it.url).use { all -> assertArrayEquals(bytes, all.body!!.bytes()) }
         }

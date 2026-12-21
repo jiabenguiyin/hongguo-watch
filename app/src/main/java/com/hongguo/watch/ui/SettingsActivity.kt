@@ -11,12 +11,15 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.children
 import androidx.core.view.doOnLayout
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import coil.imageLoader
@@ -40,6 +43,10 @@ import com.hongguo.watch.data.cache.VideoCacheManager
 import com.hongguo.watch.data.cache.WriteCheckFailure
 import com.hongguo.watch.data.cache.WriteCheckResult
 import com.hongguo.watch.databinding.ActivitySettingsBinding
+import com.hongguo.watch.databinding.SettingsDanmakuBinding
+import com.hongguo.watch.databinding.SettingsHelpBinding
+import com.hongguo.watch.databinding.SettingsNetworkStorageBinding
+import com.hongguo.watch.databinding.SettingsPlaybackBinding
 import com.hongguo.watch.databinding.PanelCachePathBinding
 import com.hongguo.watch.databinding.PanelPlaybackProxyBinding
 import com.hongguo.watch.player.DanmakuArea
@@ -53,7 +60,7 @@ import com.hongguo.watch.upstream.MetaSecPlayback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -63,6 +70,18 @@ import java.net.URI
 
 class SettingsActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivitySettingsBinding
+    private lateinit var playback: SettingsPlaybackBinding
+    private lateinit var networkStorage: SettingsNetworkStorageBinding
+    private lateinit var helpSettings: SettingsHelpBinding
+    private lateinit var danmaku: SettingsDanmakuBinding
+    private lateinit var values: SettingsStore.ScreenValues
+    private val rectangularGroups = mutableListOf<LinearLayout>()
+    private var cacheSummaryJob: Job? = null
+    private var cacheLocationJob: Job? = null
+    private var pendingJump: Int? = null
+    private var restoreScrollY: Int? = null
+    private var firstLayoutReady = false
+    private var lastDisplay: WatchDisplaySettings? = null
     private lateinit var toolbarClock: WatchToolbarClock
     private val container get() = (application as HongguoWatchApp).container
     private var currentQuality = 480
@@ -113,165 +132,210 @@ class SettingsActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(
-            binding.settingsRoot, topChrome = binding.settingsToolbar,
-            scrollBodies = listOf(binding.settingsScroll, binding.danmakuSettingsScroll),
-        )
+        applySettingsPadding()
         toolbarClock = WatchToolbarClock(this, binding.toolbarClock)
 
         onBackPressedDispatcher.addCallback(this) {
             if (showingDanmakuSettings) displayDanmakuSettings(false) else finish()
         }
         binding.backButton.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
-        binding.danmakuSettingsButton.setOnClickListener { displayDanmakuSettings(true) }
         binding.sectionPicker.setOnClickListener { showSettingsSections() }
-        if (roundLayout) {
-            separateRoundRows()
-            binding.danmakuSettingsScroll.useWatchScroll(binding.root)
-            binding.wifiOnlySwitch.setText(R.string.watch_wifi_short)
-            binding.screenOffHint.setText(R.string.watch_screen_off_short)
-            binding.reservationNotifyHint.setText(R.string.settings_reservation_notify_short)
-            fitRoundSwitches()
-            binding.settingsScroll.useWatchScroll(binding.root, cards = true)
-        } else {
-            val groups = (binding.settingsScroll.getChildAt(0) as ViewGroup).children
-                .filterIsInstance<LinearLayout>().toList()
-            binding.settingsScroll.useRectangularScroll(groups, includeDirectRows = false)
-            binding.danmakuSettingsScroll.useRectangularScroll()
-        }
-        displayDanmakuSettings(savedInstanceState?.getBoolean(STATE_DANMAKU_SETTINGS) == true)
         binding.displaySettingsButton.setOnClickListener {
             startActivity(Intent(this, DisplaySettingsActivity::class.java))
         }
-        binding.timeLockButton.setOnClickListener {
+        prepareRows(0)
+        if (roundLayout) {
+            binding.reservationNotifySwitch.setText(R.string.settings_reservation_notify_title_short)
+            binding.reservationNotifyHint.setText(R.string.settings_reservation_notify_short)
+            fitRoundSwitches(binding.libraryLayoutListSwitch, binding.reservationCardSwitch, binding.reservationNotifySwitch)
+            binding.settingsScroll.useWatchScroll(binding.root, cards = true)
+        } else {
+            binding.settingsScroll.useRectangularScroll(rectangularGroups, includeDirectRows = false)
+        }
+
+        // 系统恢复滚动位置之前，先还原原有视图层级。普通进入只创建首屏。
+        if (savedInstanceState != null) {
+            restoreScrollY = savedInstanceState.getInt(STATE_SETTINGS_SCROLL).takeIf { it > 0 }
+            while (!::helpSettings.isInitialized) appendNextSection()
+        }
+        displayDanmakuSettings(savedInstanceState?.getBoolean(STATE_DANMAKU_SETTINGS) == true)
+        binding.root.doOnPreDraw {
+            firstLayoutReady = true
+            scheduleSections()
+        }
+        lifecycleScope.launch {
+            values = container.settings.screenValues()
+            bindGeneral()
+            if (::playback.isInitialized) bindPlayback()
+            if (::networkStorage.isInitialized) bindNetworkStorage()
+            if (::helpSettings.isInitialized) bindHelp()
+            if (::danmaku.isInitialized) bindDanmaku()
+            // 选项状态换行或硬件专属行显示后，初次布局可能已将原滚动位置截短。
+            if (restoreScrollY != null) {
+                binding.settingsScroll.doOnLayout { scroll ->
+                    restoreScrollY?.let { y -> if (scroll.scrollY < y) scroll.scrollTo(0, y) }
+                    restoreScrollY = null
+                }
+            }
+        }
+    }
+
+    private fun applySettingsPadding() {
+        WatchUi.applySafePadding(
+            binding.settingsRoot, topChrome = binding.settingsToolbar,
+            scrollBodies = listOfNotNull(binding.settingsScroll, if (::danmaku.isInitialized) danmaku.root else null),
+        )
+    }
+
+    /** 先把首屏和点击焦点交给用户，避免后台分组的布局抢在焦点回调之前。 */
+    private fun scheduleSections() {
+        if (!firstLayoutReady || ::helpSettings.isInitialized) return
+        binding.root.removeCallbacks(appendSection)
+        // 悬浮窗可能持续占用焦点。只要设置页仍在前台，就不能无限等待系统回调。
+        if (hasWindowFocus()) binding.root.postOnAnimation(appendSection)
+        else binding.root.postOnAnimationDelayed(appendSection, FOCUS_GRACE_MS)
+    }
+
+    /** 每帧只追加一组。离开页面就停，回来从尚未创建的部分继续。 */
+    private val appendSection = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed ||
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            ) return
+            if (::helpSettings.isInitialized) return
+            appendNextSection()
+            if (::helpSettings.isInitialized) {
+                pendingJump?.let { jumpToSection(it) }
+            } else {
+                binding.root.postOnAnimation(this)
+            }
+        }
+    }
+
+    private fun appendNextSection() {
+        val column = binding.settingsContent
+        val first = column.childCount
+        when {
+            !::playback.isInitialized -> {
+                playback = SettingsPlaybackBinding.inflate(layoutInflater, column)
+                prepareRows(first)
+                if (roundLayout) {
+                    playback.screenOffHint.setText(R.string.watch_screen_off_short)
+                    fitRoundSwitches(playback.screenOffContinueSwitch, playback.episodeWheelSwitch)
+                }
+                if (::values.isInitialized) bindPlayback()
+            }
+            !::networkStorage.isInitialized -> {
+                networkStorage = SettingsNetworkStorageBinding.inflate(layoutInflater, column)
+                prepareRows(first)
+                if (roundLayout) {
+                    networkStorage.wifiOnlySwitch.setText(R.string.watch_wifi_short)
+                    fitRoundSwitches(networkStorage.wifiOnlySwitch)
+                }
+                if (::values.isInitialized) bindNetworkStorage()
+            }
+            !::helpSettings.isInitialized -> {
+                helpSettings = SettingsHelpBinding.inflate(layoutInflater, column)
+                prepareRows(first)
+                if (roundLayout) fitRoundSwitches(helpSettings.metasecExperimentalSwitch)
+                if (::values.isInitialized) bindHelp()
+            }
+        }
+    }
+
+    private fun bindGeneral() {
+        binding.libraryLayoutListSwitch.isChecked = values.libraryLayoutList
+        binding.reservationCardSwitch.isChecked = values.reservationCardVisible
+        binding.reservationNotifySwitch.isChecked = values.reservationNotifyEnabled
+        binding.libraryLayoutListSwitch.setOnCheckedChangeListener { _, checked ->
+            lifecycleScope.launch {
+                withContext(NonCancellable) {
+                    container.settings.setLibraryLayoutList(checked)
+                }
+            }
+        }
+        binding.reservationCardSwitch.setOnCheckedChangeListener { _, checked ->
+            lifecycleScope.launch {
+                withContext(NonCancellable) { container.settings.setReservationCardVisible(checked) }
+            }
+        }
+        binding.reservationNotifySwitch.setOnCheckedChangeListener { _, checked ->
+            lifecycleScope.launch {
+                container.settings.setReservationNotifyEnabled(checked)
+                container.reservationMonitor.syncSchedule()
+                refreshReservationNotifyStatus()
+                if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !ReservationNotificationCenter.hasRuntimePermission(this@SettingsActivity)
+                ) {
+                    requestReservationNotifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+        binding.libraryLayoutListSwitch.isEnabled = true
+        binding.reservationCardSwitch.isEnabled = true
+        binding.reservationNotifySwitch.isEnabled = true
+        refreshReservationNotifyStatus()
+        binding.checkReservationNowButton.setOnClickListener { checkReservationsNow() }
+    }
+
+    private fun bindPlayback() {
+        playback.danmakuSettingsButton.setOnClickListener { displayDanmakuSettings(true) }
+        playback.timeLockButton.setOnClickListener {
             startActivity(Intent(this, TimeLockActivity::class.java))
         }
-        binding.versionLabel.text =
-            getString(R.string.setting_version_status, BuildConfig.VERSION_NAME)
-
-        lifecycleScope.launch {
-            binding.wifiOnlySwitch.isChecked = container.settings.wifiOnly.first()
-            binding.screenOffContinueSwitch.isChecked =
-                container.settings.screenOffContinue.first()
-            binding.libraryLayoutListSwitch.isChecked =
-                container.settings.libraryLayoutList.first()
-            binding.reservationNotifySwitch.isChecked =
-                container.settings.reservationNotifyEnabled.first()
-            binding.wifiOnlySwitch.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch { container.settings.setWifiOnly(checked) }
-            }
-            binding.screenOffContinueSwitch.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch { container.settings.setScreenOffContinue(checked) }
-            }
-            binding.libraryLayoutListSwitch.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                        container.settings.setLibraryLayoutList(checked)
-                    }
-                }
-            }
-            binding.reservationNotifySwitch.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch {
-                    container.settings.setReservationNotifyEnabled(checked)
-                    container.reservationMonitor.syncSchedule()
-                    refreshReservationNotifyStatus()
-                    if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        !ReservationNotificationCenter.hasRuntimePermission(this@SettingsActivity)
-                    ) {
-                        requestReservationNotifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                }
-            }
-            binding.wifiOnlySwitch.isEnabled = true
-            binding.screenOffContinueSwitch.isEnabled = true
-            binding.libraryLayoutListSwitch.isEnabled = true
-            binding.reservationNotifySwitch.isEnabled = true
-            refreshReservationNotifyStatus()
-            binding.checkReservationNowButton.setOnClickListener { checkReservationsNow() }
-            if (EpisodeWheel.findSensor(this@SettingsActivity) != null) {
-                binding.episodeWheelSwitch.isChecked = container.settings.episodeWheelEnabled.first()
-                binding.episodeWheelSwitch.setOnCheckedChangeListener { _, checked ->
-                    lifecycleScope.launch { container.settings.setEpisodeWheelEnabled(checked) }
-                }
-                binding.episodeWheelRow.visibility = View.VISIBLE
-            }
-            currentQuality = container.settings.maxQuality.first()
-            defaultAspect = container.settings.defaultResizeModeNow()
-            currentKernel = container.settings.playerKernel.first()
-            currentDecode = container.settings.decodePath.first()
-            currentRoute = container.settings.playbackRouteNow()
-            nextEpisodeMode = container.settings.nextEpisodePolicy.first().mode
-            binding.nextPreloadStatus.setText(preloadLabel(nextEpisodeMode))
-            binding.nextPreloadButton.setOnClickListener { showNextPreloadDialog() }
-            binding.nextPreloadButton.isEnabled = true
-            currentProxyUrl = container.settings.playbackProxyUrlNow()
-            currentProxyToken = container.settings.playbackProxyTokenNow()
-            val hasMetaSec = MetaSecPlayback.isNativePresent()
-            binding.metasecExperimentalRow.isVisible = hasMetaSec
-            currentMetasecExperimental = hasMetaSec && container.settings.metasecExperimentalNow()
-            currentDanmakuEnabled = container.settings.danmakuEnabledNow()
-            currentDanmakuArea = container.settings.danmakuAreaNow()
-            currentDanmakuOpacity = container.settings.danmakuOpacityNow()
-            currentDanmakuTextScale = container.settings.danmakuTextScaleNow()
-            currentDanmakuSpeed = container.settings.danmakuSpeedNow()
-            currentDanmakuMerge = container.settings.danmakuMergeNow()
-            refreshPlaybackLabels()
-            refreshPlaybackRouteLabel()
-            refreshPlaybackProxyLabel()
-            refreshDanmakuLabels()
-            binding.qualityButton.setOnClickListener { showQualityDialog() }
-            binding.defaultAspectButton.setOnClickListener { showDefaultAspectDialog() }
-            binding.kernelButton.setOnClickListener { showKernelDialog() }
-            binding.decodeButton.setOnClickListener { showDecodeDialog() }
-            binding.playbackRouteButton.setOnClickListener { showPlaybackRouteDialog() }
-            binding.playbackProxyButton.setOnClickListener { showPlaybackProxyDialog() }
-            binding.updateMirrorButton.setOnClickListener { UpdateMirrorActivity.open(this@SettingsActivity) }
-            binding.metasecExperimentalSwitch.isChecked = currentMetasecExperimental
-            binding.metasecExperimentalSwitch.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch {
-                    currentMetasecExperimental = checked
-                    container.settings.setMetasecExperimental(checked)
-                    MetaSecPlayback.setExperimentalEnabled(checked)
-                }
-            }
-            binding.danmakuEnabledSwitch.isChecked = currentDanmakuEnabled
-            binding.danmakuMergeSwitch.isChecked = currentDanmakuMerge
-            binding.danmakuEnabledSwitch.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch {
-                    currentDanmakuEnabled = checked
-                    container.settings.setDanmakuEnabled(checked)
-                    refreshDanmakuLabels()
-                }
-            }
-            binding.danmakuMergeSwitch.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch {
-                    currentDanmakuMerge = checked
-                    container.settings.setDanmakuMerge(checked)
-                }
-            }
-            binding.danmakuAreaButton.setOnClickListener { showDanmakuAreaDialog() }
-            binding.danmakuOpacityButton.setOnClickListener { showDanmakuOpacityDialog() }
-            binding.danmakuTextScaleButton.setOnClickListener { showDanmakuTextScaleDialog() }
-            binding.danmakuSpeedButton.setOnClickListener { showDanmakuSpeedDialog() }
-            binding.qualityButton.isEnabled = true
-            binding.defaultAspectButton.isEnabled = true
-            binding.kernelButton.isEnabled = true
-            binding.decodeButton.isEnabled = true
-            binding.playbackRouteButton.isEnabled = true
-            binding.playbackProxyButton.isEnabled = true
-            binding.metasecExperimentalSwitch.isEnabled = hasMetaSec
-            binding.updateMirrorButton.isEnabled = true
-            binding.danmakuEnabledSwitch.isEnabled = true
-            binding.danmakuMergeSwitch.isEnabled = true
-            binding.danmakuAreaButton.isEnabled = true
-            binding.danmakuOpacityButton.isEnabled = true
-            binding.danmakuTextScaleButton.isEnabled = true
-            binding.danmakuSpeedButton.isEnabled = true
-            refreshDanmakuDetailEnabled()
+        playback.screenOffContinueSwitch.isChecked = values.screenOffContinue
+        playback.screenOffContinueSwitch.setOnCheckedChangeListener { _, checked ->
+            lifecycleScope.launch { container.settings.setScreenOffContinue(checked) }
         }
+        playback.screenOffContinueSwitch.isEnabled = true
+        val fingerprintWheel = EpisodeWheel.findSensor(this@SettingsActivity) != null
+        if (fingerprintWheel || EpisodeWheel.offersRotary(this@SettingsActivity)) {
+            if (!fingerprintWheel) playback.episodeWheelSwitch.setText(R.string.settings_crown_episode)
+            playback.episodeWheelSwitch.isChecked = values.episodeWheelEnabled
+            playback.episodeWheelSwitch.setOnCheckedChangeListener { _, checked ->
+                lifecycleScope.launch { container.settings.setEpisodeWheelEnabled(checked) }
+            }
+            playback.episodeWheelRow.visibility = View.VISIBLE
+        }
+        currentQuality = values.maxQuality
+        defaultAspect = values.defaultResizeMode
+        currentKernel = values.playerKernel
+        currentDecode = values.decodePath
+        currentRoute = values.playbackRoute
+        nextEpisodeMode = values.nextEpisodePolicy.mode
+        playback.nextPreloadStatus.setText(preloadLabel(nextEpisodeMode))
+        playback.nextPreloadButton.setOnClickListener { showNextPreloadDialog() }
+        playback.nextPreloadButton.isEnabled = true
+        currentDanmakuEnabled = values.danmakuEnabled
+        currentDanmakuArea = values.danmakuArea
+        currentDanmakuOpacity = values.danmakuOpacity
+        currentDanmakuTextScale = values.danmakuTextScale
+        currentDanmakuSpeed = values.danmakuSpeed
+        currentDanmakuMerge = values.danmakuMerge
+        refreshPlaybackLabels()
+        refreshPlaybackRouteLabel()
+        refreshDanmakuLabels()
+        playback.qualityButton.setOnClickListener { showQualityDialog() }
+        playback.defaultAspectButton.setOnClickListener { showDefaultAspectDialog() }
+        playback.playbackRouteButton.setOnClickListener { showPlaybackRouteDialog() }
+        playback.qualityButton.isEnabled = true
+        playback.defaultAspectButton.isEnabled = true
+        playback.playbackRouteButton.isEnabled = true
+        refreshTimeLockStatus()
+    }
 
-        binding.manageOfflineButton.setOnClickListener {
+    private fun bindNetworkStorage() {
+        networkStorage.wifiOnlySwitch.isChecked = values.wifiOnly
+        networkStorage.wifiOnlySwitch.setOnCheckedChangeListener { _, checked ->
+            lifecycleScope.launch { container.settings.setWifiOnly(checked) }
+        }
+        networkStorage.wifiOnlySwitch.isEnabled = true
+        currentProxyUrl = values.playbackProxyUrl
+        currentProxyToken = values.playbackProxyToken
+        refreshPlaybackProxyLabel()
+        networkStorage.playbackProxyButton.setOnClickListener { showPlaybackProxyDialog() }
+        networkStorage.playbackProxyButton.isEnabled = true
+        networkStorage.manageOfflineButton.setOnClickListener {
             startActivity(
                 Intent(this, MainActivity::class.java).apply {
                     putExtra(MainActivity.EXTRA_OPEN_LIBRARY_OFFLINE, true)
@@ -279,16 +343,10 @@ class SettingsActivity : WatchDisplayActivity() {
                 },
             )
         }
-        binding.cacheLocationButton.setOnClickListener { showCacheLocationPicker() }
-        refreshCacheLocationUi()
-
-        binding.aboutButton.setOnClickListener {
-            startActivity(Intent(this, AboutActivity::class.java))
-        }
-        binding.checkUpdateButton.setOnClickListener { checkForUpdate() }
-        binding.uploadDiagButton.setOnClickListener { confirmUploadDiagnostics() }
-
-        binding.clearHistoryButton.setOnClickListener {
+        networkStorage.downloadModeButton.setOnClickListener { showDownloadMode() }
+        networkStorage.videoBudgetButton.setOnClickListener { showVideoBudget() }
+        networkStorage.cacheLocationButton.setOnClickListener { showCacheLocationPicker() }
+        networkStorage.clearHistoryButton.setOnClickListener {
             val detail = if (container.redfruitAccount.isLoggedIn()) {
                 R.string.settings_clear_watch_history_logged_in_message
             } else R.string.menu_history_detail
@@ -301,7 +359,7 @@ class SettingsActivity : WatchDisplayActivity() {
                 }
             }
         }
-        binding.clearCacheButton.setOnClickListener {
+        networkStorage.clearCacheButton.setOnClickListener {
             confirmWatchAction(R.string.menu_cache_confirm, getText(R.string.menu_cache_detail), R.string.menu_clear) {
                 imageLoader.memoryCache?.clear()
                 lifecycleScope.launch {
@@ -317,28 +375,91 @@ class SettingsActivity : WatchDisplayActivity() {
                 }
             }
         }
+        refreshStorage()
+    }
 
+    private fun bindHelp() {
+        helpSettings.versionLabel.text =
+            getString(R.string.setting_version_status, BuildConfig.VERSION_NAME)
+        helpSettings.aboutButton.setOnClickListener {
+            startActivity(Intent(this, AboutActivity::class.java))
+        }
+        helpSettings.checkUpdateButton.setOnClickListener { checkForUpdate() }
+        helpSettings.uploadDiagButton.setOnClickListener { confirmUploadDiagnostics() }
+        val hasMetaSec = MetaSecPlayback.isNativePresent()
+        helpSettings.metasecExperimentalRow.isVisible = hasMetaSec
+        currentMetasecExperimental = hasMetaSec && values.metasecExperimental
+        helpSettings.kernelButton.setOnClickListener { showKernelDialog() }
+        helpSettings.decodeButton.setOnClickListener { showDecodeDialog() }
+        helpSettings.updateMirrorButton.setOnClickListener { UpdateMirrorActivity.open(this@SettingsActivity) }
+        helpSettings.metasecExperimentalSwitch.isChecked = currentMetasecExperimental
+        helpSettings.metasecExperimentalSwitch.setOnCheckedChangeListener { _, checked ->
+            lifecycleScope.launch {
+                currentMetasecExperimental = checked
+                container.settings.setMetasecExperimental(checked)
+                MetaSecPlayback.setExperimentalEnabled(checked)
+            }
+        }
+        helpSettings.kernelButton.isEnabled = true
+        helpSettings.decodeButton.isEnabled = true
+        helpSettings.metasecExperimentalSwitch.isEnabled = hasMetaSec
+        helpSettings.updateMirrorButton.isEnabled = true
+        refreshPlaybackLabels()
+        refreshMirror()
         // 底部 QQ 群：轻量展示；点按/长按复制群号
         val copyQq = View.OnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("qq", "1130845653"))
             Toast.makeText(this, R.string.qq_group_copied, Toast.LENGTH_SHORT).show()
         }
-        binding.qqGroupLabel.setOnClickListener(copyQq)
-        binding.qqGroupLabel.setOnLongClickListener {
+        helpSettings.qqGroupLabel.setOnClickListener(copyQq)
+        helpSettings.qqGroupLabel.setOnLongClickListener {
             copyQq.onClick(it)
             true
         }
     }
 
+    private fun bindDanmaku() {
+        danmaku.danmakuEnabledSwitch.isChecked = currentDanmakuEnabled
+        danmaku.danmakuMergeSwitch.isChecked = currentDanmakuMerge
+        danmaku.danmakuEnabledSwitch.setOnCheckedChangeListener { _, checked ->
+            lifecycleScope.launch {
+                currentDanmakuEnabled = checked
+                container.settings.setDanmakuEnabled(checked)
+                refreshDanmakuLabels()
+            }
+        }
+        danmaku.danmakuMergeSwitch.setOnCheckedChangeListener { _, checked ->
+            lifecycleScope.launch {
+                currentDanmakuMerge = checked
+                container.settings.setDanmakuMerge(checked)
+            }
+        }
+        danmaku.danmakuAreaButton.setOnClickListener { showDanmakuAreaDialog() }
+        danmaku.danmakuOpacityButton.setOnClickListener { showDanmakuOpacityDialog() }
+        danmaku.danmakuTextScaleButton.setOnClickListener { showDanmakuTextScaleDialog() }
+        danmaku.danmakuSpeedButton.setOnClickListener { showDanmakuSpeedDialog() }
+        danmaku.danmakuEnabledSwitch.isEnabled = true
+        refreshDanmakuLabels()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
+        if (hasFocus) {
+            if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
+            scheduleSections()
+        }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        restoreScrollY = null
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_DANMAKU_SETTINGS, showingDanmakuSettings)
+        outState.putInt(STATE_SETTINGS_SCROLL, restoreScrollY ?: binding.settingsScroll.scrollY)
     }
 
     private fun refreshReservationNotifyStatus() {
@@ -393,10 +514,16 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     /** 一组播放选项可能比表盘还高。圆屏只拆开外层分组，保留每项的说明和原控件。 */
-    private fun separateRoundRows() {
-        val column = binding.settingsScroll.getChildAt(0) as LinearLayout
+    private fun prepareRows(first: Int) {
+        val column = binding.settingsContent
+        if (!roundLayout) {
+            for (i in first until column.childCount) {
+                (column.getChildAt(i) as? LinearLayout)?.let { rectangularGroups.add(it) }
+            }
+            return
+        }
         val gap = WatchUi.dp(this, 4f)
-        for (i in column.childCount - 1 downTo 0) {
+        for (i in column.childCount - 1 downTo first) {
             val group = column.getChildAt(i) as? LinearLayout ?: continue
             if (group.showDividers != LinearLayout.SHOW_DIVIDER_MIDDLE) continue
             column.removeViewAt(i)
@@ -411,12 +538,7 @@ class SettingsActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun fitRoundSwitches() = with(binding) {
-        val switches = listOf(
-            libraryLayoutListSwitch, reservationNotifySwitch, wifiOnlySwitch,
-            screenOffContinueSwitch, episodeWheelSwitch,
-            metasecExperimentalSwitch, danmakuEnabledSwitch, danmakuMergeSwitch,
-        )
+    private fun fitRoundSwitches(vararg switches: TextView) {
         switches.forEach { toggle ->
             toggle.doOnLayout {
                 if (toggle.lineCount > 1) {
@@ -427,23 +549,47 @@ class SettingsActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun showSettingsSections() = with(binding) {
-        val headings = listOf(
-            sectionLibrary, sectionPlayback, sectionNetwork, sectionStorage, sectionCompatibility, sectionHelp,
-        )
-        val labels = if (resources.configuration.fontScale > 1.1f || WatchUi.availableWidthDp(this@SettingsActivity) < 150) {
+    private fun showSettingsSections() {
+        val labels = if (resources.configuration.fontScale > 1.1f || WatchUi.availableWidthDp(this) < 150) {
             resources.getStringArray(R.array.watch_short_sections).toList()
-        } else headings.map { it.text }
-        WatchPanel(this@SettingsActivity, getString(R.string.watch_settings_jump)).apply {
-            optionsGrid(labels) { index -> settingsScroll.smoothScrollTo(0, headings[index].top) }
+        } else listOf(
+            R.string.settings_section_library, R.string.settings_section_playback, R.string.settings_section_network,
+            R.string.settings_section_storage, R.string.settings_section_compatibility, R.string.settings_section_help,
+        ).map { getText(it) }
+        WatchPanel(this, getString(R.string.watch_settings_jump)).apply {
+            optionsGrid(labels, ::jumpToSection)
             show()
         }
     }
 
+    private fun jumpToSection(index: Int) {
+        if (!::helpSettings.isInitialized) {
+            pendingJump = index
+            return
+        }
+        pendingJump = null
+        val heading = listOf(
+            binding.sectionLibrary, playback.sectionPlayback, networkStorage.sectionNetwork,
+            networkStorage.sectionStorage, helpSettings.sectionCompatibility, helpSettings.sectionHelp,
+        ).getOrNull(index) ?: return
+        binding.settingsScroll.doOnLayout { binding.settingsScroll.smoothScrollTo(0, heading.top) }
+    }
+
     private fun displayDanmakuSettings(show: Boolean) {
+        if (show && !::danmaku.isInitialized) {
+            danmaku = SettingsDanmakuBinding.inflate(layoutInflater, binding.root, true)
+            if (roundLayout) {
+                fitRoundSwitches(danmaku.danmakuEnabledSwitch, danmaku.danmakuMergeSwitch)
+                danmaku.root.useWatchScroll(binding.root)
+            } else {
+                danmaku.root.useRectangularScroll()
+            }
+            applySettingsPadding()
+            if (::values.isInitialized) bindDanmaku()
+        }
         showingDanmakuSettings = show
         binding.settingsScroll.isVisible = !show
-        binding.danmakuSettingsScroll.isVisible = show
+        if (::danmaku.isInitialized) danmaku.root.isVisible = show
         binding.settingsTitle.setText(if (show) R.string.settings_danmaku_title else R.string.tab_settings)
         binding.sectionPicker.isVisible = roundLayout && !show
         binding.toolbarClock.isVisible = roundLayout || !show || WatchUi.availableWidthDp(this) >= 165
@@ -453,11 +599,8 @@ class SettingsActivity : WatchDisplayActivity() {
         super.onResume()
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
-        WatchUi.applySafePadding(
-            binding.settingsRoot, topChrome = binding.settingsToolbar,
-            scrollBodies = listOf(binding.settingsScroll, binding.danmakuSettingsScroll),
-        )
         val display = WatchDisplaySettings.load(this)
+        if (lastDisplay != null && display != lastDisplay) applySettingsPadding()
         binding.displaySettingsStatus.text = when (display.scaleMode) {
             WatchDisplaySettings.ScaleMode.SYSTEM -> getString(R.string.watch_scale_follow)
             WatchDisplaySettings.ScaleMode.MANUAL -> getString(R.string.display_scale_value, display.scalePercent)
@@ -465,13 +608,30 @@ class SettingsActivity : WatchDisplayActivity() {
                 if (display == WatchDisplaySettings()) R.string.display_shape_auto else R.string.settings_display_custom,
             )
         }
-        refreshVideoCacheUi()
+        if (lastDisplay != null && ::values.isInitialized) {
+            refreshReservationNotifyStatus()
+            if (::playback.isInitialized) refreshTimeLockStatus()
+            if (::networkStorage.isInitialized) refreshStorage()
+            if (::helpSettings.isInitialized) refreshMirror()
+        }
+        lastDisplay = display
+        scheduleSections()
+    }
+
+    override fun onPause() {
+        binding.root.removeCallbacks(appendSection)
+        super.onPause()
+    }
+
+    private fun refreshStorage() {
         refreshCacheLocationUi()
-        refreshTimeLockStatus()
-        refreshReservationNotifyStatus()
+        refreshVideoCacheUi()
+    }
+
+    private fun refreshMirror() {
         lifecycleScope.launch {
             val preference = container.settings.updateMirrorPreferenceNow()
-            binding.updateMirrorStatus.text = if (preference.mode == UpdateMirrorPolicy.Mode.AUTO) {
+            helpSettings.updateMirrorStatus.text = if (preference.mode == UpdateMirrorPolicy.Mode.AUTO) {
                 getText(R.string.update_mirror_auto)
             } else {
                 UpdateMirrorPolicy.displayLabel(preference)
@@ -483,12 +643,12 @@ class SettingsActivity : WatchDisplayActivity() {
         lifecycleScope.launch {
             val lock = container.timeLock
             if (lock.enabledNow()) {
-                binding.timeLockStatus.text = getString(
+                playback.timeLockStatus.text = getString(
                     R.string.time_lock_status_on,
                     com.hongguo.watch.data.TimeLockStore.formatLimitLabel(lock.dailyLimitMinutesNow()),
                 )
             } else {
-                binding.timeLockStatus.setText(R.string.time_lock_status_off)
+                playback.timeLockStatus.setText(R.string.time_lock_status_off)
             }
         }
     }
@@ -497,8 +657,8 @@ class SettingsActivity : WatchDisplayActivity() {
     private fun checkForUpdate() {
         if (updateChecking) return
         updateChecking = true
-        binding.checkUpdateButton.isEnabled = false
-        binding.checkUpdateLabel.setText(R.string.checking_update)
+        helpSettings.checkUpdateButton.isEnabled = false
+        helpSettings.checkUpdateLabel.setText(R.string.checking_update)
         val updates = (application as HongguoWatchApp).appUpdates
         lifecycleScope.launch {
             try {
@@ -517,15 +677,15 @@ class SettingsActivity : WatchDisplayActivity() {
                 }
             } finally {
                 updateChecking = false
-                binding.checkUpdateButton.isEnabled = true
-                binding.checkUpdateLabel.setText(R.string.check_update)
+                helpSettings.checkUpdateButton.isEnabled = true
+                helpSettings.checkUpdateLabel.setText(R.string.check_update)
             }
         }
     }
 
     private fun confirmUploadDiagnostics() {
-        if (!binding.uploadDiagButton.isEnabled) return
-        binding.uploadDiagButton.isEnabled = false
+        if (!helpSettings.uploadDiagButton.isEnabled) return
+        helpSettings.uploadDiagButton.isEnabled = false
         lifecycleScope.launch {
             val result = try {
                 val explanation = buildString {
@@ -537,7 +697,7 @@ class SettingsActivity : WatchDisplayActivity() {
                     R.string.diag_upload_confirm_action, R.string.update_cancel,
                 )
                 if (!approved) return@launch
-                binding.uploadDiagLabel.setText(R.string.diag_uploading)
+                helpSettings.uploadDiagLabel.setText(R.string.diag_uploading)
                 withContext(Dispatchers.IO) {
                     PlayerDiagLog.uploadDiagnostics(applicationContext, reason = "manual_settings")
                 }
@@ -549,8 +709,8 @@ class SettingsActivity : WatchDisplayActivity() {
                 Toast.makeText(this@SettingsActivity, message, Toast.LENGTH_LONG).show()
                 return@launch
             } finally {
-                binding.uploadDiagLabel.setText(R.string.upload_diagnostics)
-                binding.uploadDiagButton.isEnabled = true
+                helpSettings.uploadDiagLabel.setText(R.string.upload_diagnostics)
+                helpSettings.uploadDiagButton.isEnabled = true
             }
             showUploadResult(result)
         }
@@ -622,15 +782,15 @@ class SettingsActivity : WatchDisplayActivity() {
                 val chosen = options[index]
                 if (chosen == defaultAspect) return@choices
                 lifecycleScope.launch {
-                    binding.defaultAspectButton.isEnabled = false
+                    playback.defaultAspectButton.isEnabled = false
                     try {
                         withContext(NonCancellable) { container.settings.setDefaultResizeMode(chosen) }
                         defaultAspect = chosen
-                        binding.defaultAspectStatus.setText(chosen.labelRes)
+                        playback.defaultAspectStatus.setText(chosen.labelRes)
                     } catch (_: IOException) {
                         Toast.makeText(this@SettingsActivity, R.string.settings_default_aspect_failed, Toast.LENGTH_SHORT).show()
                     } finally {
-                        binding.defaultAspectButton.isEnabled = true
+                        playback.defaultAspectButton.isEnabled = true
                     }
                 }
             }
@@ -684,8 +844,9 @@ class SettingsActivity : WatchDisplayActivity() {
 
     private fun showNextPreloadDialog() {
         val options = listOf(NextEpisodeMode.OFF, NextEpisodeMode.WIFI, NextEpisodeMode.ALL)
+        val wifiOnly = if (::networkStorage.isInitialized) networkStorage.wifiOnlySwitch.isChecked else values.wifiOnly
         val hint = when {
-            binding.wifiOnlySwitch.isChecked -> R.string.next_preload_wifi_limit
+            wifiOnly -> R.string.next_preload_wifi_limit
             nextEpisodeMode == NextEpisodeMode.ASK_ON_DATA -> R.string.next_preload_hint
             else -> R.string.next_preload_hint_chosen
         }
@@ -695,7 +856,7 @@ class SettingsActivity : WatchDisplayActivity() {
                 lifecycleScope.launch {
                     withContext(NonCancellable) { container.settings.setNextEpisodeMode(mode) }
                     nextEpisodeMode = mode
-                    binding.nextPreloadStatus.setText(preloadLabel(mode))
+                    playback.nextPreloadStatus.setText(preloadLabel(mode))
                 }
             }
             message(getText(hint), sizeSp = 11f)
@@ -753,14 +914,14 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     private fun refreshPlaybackRouteLabel() {
-        binding.playbackRouteStatus.setText(
+        playback.playbackRouteStatus.setText(
             if (roundLayout && currentRoute == PlaybackRoutePreference.AUTO) R.string.display_shape_auto
             else playbackRouteLabel(currentRoute),
         )
     }
 
     private fun refreshPlaybackProxyLabel() {
-        binding.playbackProxyStatus.text = if (currentProxyUrl.isEmpty()) {
+        networkStorage.playbackProxyStatus.text = if (currentProxyUrl.isEmpty()) {
             getString(R.string.playback_proxy_off)
         } else {
             runCatching { URI(currentProxyUrl).host }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -780,26 +941,72 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     private fun refreshVideoCacheUi() {
-        val summary = container.videoCache.spaceSummary()
-        binding.videoCacheUsage.text = getString(
-            R.string.video_cache_usage,
-            summary.usedLabel.replace(" ", ""),
-            summary.budgetLabel.replace(" ", ""),
+        networkStorage.downloadModeStatus.setText(
+            if (container.cacheStorage.smartDownloads.value) R.string.download_mode_smart else R.string.download_mode_single,
         )
+        networkStorage.videoBudgetStatus.setText(
+            if (container.cacheStorage.storeMore) R.string.video_budget_more else R.string.video_budget_auto,
+        )
+        cacheSummaryJob?.cancel()
+        cacheSummaryJob = lifecycleScope.launch {
+            val (used, budget) = withContext(Dispatchers.IO) {
+                val cache = container.videoCache
+                cache.formatUsedLabel() to VideoCacheManager.formatBytes(cache.budgetBytes())
+            }
+            networkStorage.videoCacheUsage.text = getString(
+                R.string.video_cache_usage, used.replace(" ", ""), budget.replace(" ", ""),
+            )
+        }
+    }
+
+    private fun showDownloadMode() {
+        val storage = container.cacheStorage
+        WatchPanel(this, getText(R.string.download_mode_title)).apply {
+            choices(
+                listOf(getText(R.string.download_mode_smart), getText(R.string.download_mode_single)),
+                if (storage.smartDownloads.value) 0 else 1, allowPairs = false,
+            ) { index ->
+                storage.setSmartDownloads(index == 0)
+                refreshVideoCacheUi()
+            }
+            message(getText(R.string.download_mode_hint), sizeSp = 11f)
+            show()
+        }
+    }
+
+    private fun showVideoBudget() {
+        lifecycleScope.launch {
+            val storage = container.cacheStorage
+            val cache = container.videoCache
+            val sizes = withContext(Dispatchers.IO) { listOf(cache.budgetBytes(false), cache.budgetBytes(true)) }
+            if (isFinishing || isDestroyed) return@launch
+            val labels = listOf(R.string.video_budget_auto, R.string.video_budget_more).mapIndexed { index, label ->
+                getString(R.string.video_budget_choice, getString(label), VideoCacheManager.formatBytes(sizes[index]))
+            }
+            WatchPanel(this@SettingsActivity, getText(R.string.video_budget_title)).apply {
+                choices(labels, if (storage.storeMore) 1 else 0, allowPairs = false) { index ->
+                    storage.storeMore = index == 1
+                    refreshVideoCacheUi()
+                }
+                message(getText(if (sizes.last() == 0L) R.string.video_budget_low else R.string.video_budget_hint), sizeSp = 11f)
+                show()
+            }
+        }
     }
 
     private fun refreshCacheLocationUi() {
+        cacheLocationJob?.cancel()
         if (cacheLocationSwitching) {
-            binding.cacheLocationStatus.setText(R.string.cache_location_status_switching)
-            binding.cacheLocationButton.isEnabled = false
+            networkStorage.cacheLocationStatus.setText(R.string.cache_location_status_switching)
+            networkStorage.cacheLocationButton.isEnabled = false
             return
         }
-        binding.cacheLocationButton.isEnabled = true
+        networkStorage.cacheLocationButton.isEnabled = true
         if (container.cacheStorage.configuredPath().isEmpty()) {
-            binding.cacheLocationStatus.setText(R.string.cache_location_status_internal)
+            networkStorage.cacheLocationStatus.setText(R.string.cache_location_status_internal)
             return
         }
-        lifecycleScope.launch {
+        cacheLocationJob = lifecycleScope.launch {
             val resolved = withContext(Dispatchers.IO) {
                 val loc = container.cacheStorage.resolveActiveLocation()
                 val currentBase = container.videoCache.rootDirectory().parentFile
@@ -823,14 +1030,14 @@ class SettingsActivity : WatchDisplayActivity() {
                 loc
             }
             if (isFinishing || isDestroyed || cacheLocationSwitching) return@launch
-            binding.cacheLocationStatus.text = formatLocationStatus(resolved)
+            networkStorage.cacheLocationStatus.text = formatLocationStatus(resolved)
             refreshVideoCacheUi()
         }
     }
 
     private fun hasActiveOfflineTransfers(): Boolean {
         val hasQueued = container.downloads.tasks.value.any { it.status == DownloadStatus.QUEUED }
-        val hasProgress = container.downloads.progress.value != null
+        val hasProgress = container.downloads.progress.value.isNotEmpty()
         return hasQueued || hasProgress ||
             container.videoCache.activeDownloadCount() > 0 ||
             container.offlineDanmaku.activeCount() > 0
@@ -887,7 +1094,7 @@ class SettingsActivity : WatchDisplayActivity() {
             Toast.makeText(this, R.string.cache_location_busy_downloading, Toast.LENGTH_SHORT).show()
             return
         }
-        binding.cacheLocationButton.isEnabled = false
+        networkStorage.cacheLocationButton.isEnabled = false
         lifecycleScope.launch {
             val (resolved, presets) = try {
                 withContext(Dispatchers.IO) {
@@ -895,7 +1102,7 @@ class SettingsActivity : WatchDisplayActivity() {
                         container.cacheStorage.discoverPresetOptions()
                 }
             } finally {
-                if (!cacheLocationSwitching) binding.cacheLocationButton.isEnabled = true
+                if (!cacheLocationSwitching) networkStorage.cacheLocationButton.isEnabled = true
             }
             if (isFinishing || isDestroyed) return@launch
 
@@ -1178,40 +1385,42 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     private fun refreshPlaybackLabels() {
-        binding.qualityStatus.text = qualityLabel(currentQuality)
-        binding.defaultAspectStatus.setText(defaultAspect.labelRes)
-        binding.kernelStatus.setText(
+        playback.qualityStatus.text = qualityLabel(currentQuality)
+        playback.defaultAspectStatus.setText(defaultAspect.labelRes)
+        if (!::helpSettings.isInitialized) return
+        helpSettings.kernelStatus.setText(
             when (currentKernel) {
                 PlayerKernel.AUTO -> R.string.player_kernel_auto
                 PlayerKernel.MEDIA3 -> R.string.player_kernel_media3
                 PlayerKernel.IJK -> R.string.player_kernel_ijk
             },
         )
-        binding.decodeStatus.setText(decodeLabel(currentDecode))
+        helpSettings.decodeStatus.setText(decodeLabel(currentDecode))
     }
 
     private fun refreshDanmakuLabels() {
-        binding.danmakuSettingsStatus.setText(
+        if (::playback.isInitialized) playback.danmakuSettingsStatus.setText(
             if (currentDanmakuEnabled) R.string.settings_danmaku_on else R.string.settings_danmaku_off,
         )
-        binding.danmakuAreaStatus.setText(danmakuAreaLabel(currentDanmakuArea))
-        binding.danmakuOpacityStatus.text = SettingsStore.formatDanmakuOpacity(currentDanmakuOpacity)
-        binding.danmakuTextScaleStatus.text = SettingsStore.formatDanmakuTextScale(currentDanmakuTextScale)
-        binding.danmakuSpeedStatus.text = SettingsStore.formatDanmakuSpeed(currentDanmakuSpeed)
+        if (!::danmaku.isInitialized) return
+        danmaku.danmakuAreaStatus.setText(danmakuAreaLabel(currentDanmakuArea))
+        danmaku.danmakuOpacityStatus.text = SettingsStore.formatDanmakuOpacity(currentDanmakuOpacity)
+        danmaku.danmakuTextScaleStatus.text = SettingsStore.formatDanmakuTextScale(currentDanmakuTextScale)
+        danmaku.danmakuSpeedStatus.text = SettingsStore.formatDanmakuSpeed(currentDanmakuSpeed)
         refreshDanmakuDetailEnabled()
     }
 
     private fun refreshDanmakuDetailEnabled() {
         val on = currentDanmakuEnabled
-        binding.danmakuAreaButton.isEnabled = on
-        binding.danmakuOpacityButton.isEnabled = on
-        binding.danmakuTextScaleButton.isEnabled = on
-        binding.danmakuSpeedButton.isEnabled = on
-        binding.danmakuMergeSwitch.isEnabled = on
-        binding.danmakuAreaButton.alpha = if (on) 1f else 0.45f
-        binding.danmakuOpacityButton.alpha = if (on) 1f else 0.45f
-        binding.danmakuTextScaleButton.alpha = if (on) 1f else 0.45f
-        binding.danmakuSpeedButton.alpha = if (on) 1f else 0.45f
+        danmaku.danmakuAreaButton.isEnabled = on
+        danmaku.danmakuOpacityButton.isEnabled = on
+        danmaku.danmakuTextScaleButton.isEnabled = on
+        danmaku.danmakuSpeedButton.isEnabled = on
+        danmaku.danmakuMergeSwitch.isEnabled = on
+        danmaku.danmakuAreaButton.alpha = if (on) 1f else 0.45f
+        danmaku.danmakuOpacityButton.alpha = if (on) 1f else 0.45f
+        danmaku.danmakuTextScaleButton.alpha = if (on) 1f else 0.45f
+        danmaku.danmakuSpeedButton.alpha = if (on) 1f else 0.45f
     }
 
     private fun showDanmakuAreaDialog() {
@@ -1287,6 +1496,8 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     private companion object {
+        const val FOCUS_GRACE_MS = 300L
+        const val STATE_SETTINGS_SCROLL = "settings_scroll_y"
         const val STATE_DANMAKU_SETTINGS = "settings_danmaku_page"
     }
 }

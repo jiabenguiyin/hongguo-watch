@@ -14,7 +14,11 @@ import java.io.IOException
 import java.io.InputStream
 
 @OptIn(UnstableApi::class)
-class VideoDataSource(private val video: RemoteVideo) : BaseDataSource(true) {
+class VideoDataSource(
+    private val video: RemoteVideo,
+    unmeteredWifi: () -> Boolean = { false },
+) : BaseDataSource(true) {
+    private val ranges = VideoRangeReader(unmeteredWifi, video::openRead)
     private var position = 0L
     private var remaining = 0L
     private var reader: InputStream? = null
@@ -52,8 +56,8 @@ class VideoDataSource(private val video: RemoteVideo) : BaseDataSource(true) {
                 bytes.size
             } else {
                 if (reader == null) {
-                    rangeRemaining = minOf(512 * 1024L, remaining).toInt()
-                    reader = video.openRead(position, rangeRemaining)
+                    reader = ranges.openAt(position, remaining)
+                    rangeRemaining = ranges.size
                 }
                 val n = reader!!.read(
                     target,

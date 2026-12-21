@@ -13,10 +13,8 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import java.util.Locale
 
 /**
- * 手表 / 展讯·联发低配 SoC 上的解码策略：
- * - 默认优先软件视频解码（硬解常「成功」却只出黑帧、音频正常）
- * - 黑屏二段回退：仅保留软件 MediaCodec（排除硬解）
- * - 清晰度选择侧再强偏 AVC，避免 HEVC 硬解黑屏
+ * Android 10 及以上的手表优先系统解码。旧系统和已知黑屏机型保留兼容路径。
+ * 播放内核与解码方式分别尊重用户选择，不为换解码器而提升清晰度。
  */
 object WatchDecodePolicy {
     private const val WATCH_MAX_SHORT_SIDE_PX = 480
@@ -45,16 +43,46 @@ object WatchDecodePolicy {
         SoftwareOnly,
     }
 
-    fun shouldPreferSoftwareDecode(context: Context): Boolean {
-        if (isWatchLike(context)) return true
-        if (isFragileSoc()) return true
-        val mem = memoryClassMb(context)
-        return mem in 1..LOW_MEM_CLASS_MB
+    internal data class Plan(val kernel: PlayerKernel, val softFirst: Boolean)
+
+    /** A small screen or a small Dalvik heap alone says nothing about the video decoder. */
+    internal fun playbackPlan(
+        sdk: Int,
+        watch: Boolean,
+        fragile: Boolean,
+        memoryClass: Int,
+        ijkAvailable: Boolean,
+        kernel: PlayerKernel,
+        decode: DecodePath,
+    ): Plan {
+        val legacy = fragile || if (watch) sdk < 29 else memoryClass in 1..LOW_MEM_CLASS_MB
+        val selected = when {
+            !ijkAvailable -> PlayerKernel.MEDIA3
+            kernel != PlayerKernel.AUTO -> kernel
+            decode == DecodePath.HARDWARE -> PlayerKernel.MEDIA3
+            legacy -> PlayerKernel.IJK
+            else -> PlayerKernel.MEDIA3
+        }
+        val soft = when (decode) {
+            DecodePath.HARDWARE -> false
+            DecodePath.SOFTWARE -> true
+            DecodePath.AUTO -> selected == PlayerKernel.IJK || legacy
+        }
+        return Plan(selected, soft)
     }
+
+    internal fun playbackPlan(context: Context, kernel: PlayerKernel, decode: DecodePath): Plan =
+        playbackPlan(
+            Build.VERSION.SDK_INT, isWatchLike(context), isFragileSoc(), memoryClassMb(context),
+            IjkPlayerEngine.isAbiSupported(), kernel, decode,
+        )
+
+    fun shouldPreferSoftwareDecode(context: Context) =
+        playbackPlan(context, PlayerKernel.AUTO, DecodePath.AUTO).softFirst
 
     /** 脆弱 SoC / 手表：首帧超时更短，尽快切到 AVC + 更强软解。 */
     fun firstFrameTimeoutMs(context: Context): Long {
-        return if (shouldPreferSoftwareDecode(context)) 3_500L else 5_000L
+        return if (isWatchLike(context) || shouldPreferSoftwareDecode(context)) 3_500L else 5_000L
     }
 
     /**
@@ -75,26 +103,8 @@ object WatchDecodePolicy {
     fun shouldForceAvcOnlyInitially(context: Context): Boolean =
         shouldForceAvcOnlyInitially(PlayerKernel.MEDIA3)
 
-    fun resolveKernel(context: Context, preference: PlayerKernel): PlayerKernel {
-        val resolved = when (preference) {
-            PlayerKernel.MEDIA3 -> PlayerKernel.MEDIA3
-            PlayerKernel.IJK -> PlayerKernel.IJK
-            PlayerKernel.AUTO ->
-                if (shouldPreferSoftwareDecode(context)) PlayerKernel.IJK else PlayerKernel.MEDIA3
-        }
-        if (resolved == PlayerKernel.IJK && !IjkPlayerEngine.isAbiSupported()) {
-            return PlayerKernel.MEDIA3
-        }
-        return resolved
-    }
-
-    fun resolveSoftDecode(context: Context, preference: DecodePath): Boolean {
-        return when (preference) {
-            DecodePath.HARDWARE -> false
-            DecodePath.SOFTWARE -> true
-            DecodePath.AUTO -> shouldPreferSoftwareDecode(context)
-        }
-    }
+    fun resolveSoftDecode(context: Context, preference: DecodePath): Boolean =
+        playbackPlan(context, PlayerKernel.AUTO, preference).softFirst
 
     /**
      * 有效清晰度上限：尊重用户设置（默认仍为 ≤480p）。
@@ -177,7 +187,7 @@ object WatchDecodePolicy {
 
     /** IJK 软解在脆弱 SoC 上减轻解码/缓冲压力（丢帧；不砍默认清晰度）。 */
     fun preferLightIjkSoftLoad(context: Context, softDecode: Boolean): Boolean =
-        softDecode && (isFragileSoc() || shouldPreferSoftwareDecode(context))
+        softDecode && (isWatchLike(context) || shouldPreferSoftwareDecode(context))
 
     /**
      * 弹幕重绘最小帧间隔（ns）：

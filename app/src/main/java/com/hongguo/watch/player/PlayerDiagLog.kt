@@ -57,6 +57,7 @@ object PlayerDiagLog {
         private set
 
     private val firstFrame = FirstFrameTimer()
+    private val firstPlayback = FirstFrameTimer()
     private var lookupRef = "-"
     val firstFrameMs: Long get() = firstFrame.elapsedMs
 
@@ -102,6 +103,7 @@ object PlayerDiagLog {
         lastQuality = ""
         lastVideoMode = ""
         firstFrame.clear()
+        firstPlayback.clear()
     }
 
     /** Random per playback request. Never derived from an episode, account or device. */
@@ -111,7 +113,9 @@ object PlayerDiagLog {
     }
 
     fun markPlayStart(codec: String, quality: String, mode: String) {
-        firstFrame.start(SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        firstFrame.start(now)
+        firstPlayback.start(now)
         lastVideoDecoder = ""
         lastAudioDecoder = ""
         lastCodec = codec
@@ -123,6 +127,11 @@ object PlayerDiagLog {
     fun markFirstFrame() {
         val ms = firstFrame.rendered(SystemClock.elapsedRealtime()) ?: return
         i("first frame after ${ms}ms decoder=$lastVideoDecoder ref=$lookupRef")
+    }
+
+    fun markPlaying() {
+        val ms = firstPlayback.rendered(SystemClock.elapsedRealtime()) ?: return
+        i("video playing after ${ms}ms ref=$lookupRef")
     }
 
     fun markVideoDecoder(name: String) {

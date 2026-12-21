@@ -141,6 +141,17 @@ internal class NextEpisodePreloader(
         entry?.job?.cancel()
     }
 
+    /** 不让已预取的同档 HEVC 跳过卡顿后的重新选源。保留已选好的 AVC 或更低档。 */
+    fun invalidateSlowHevc(quality: Int) {
+        val current = entry ?: return
+        if (current.target.cap < quality) return
+        val selected = current.selection?.stream
+        if (selected != null && (!CodecLabels.isHevc(selected.codec) ||
+                CacheQualityLabel.heightOrZero(selected.quality) < quality)
+        ) return
+        clear()
+    }
+
     fun clear() {
         val old = entry ?: return
         entry = null

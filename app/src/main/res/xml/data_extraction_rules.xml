@@ -2,8 +2,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="diag_install_id" />
+        <exclude domain="sharedpref" path="local_books.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="diag_install_id" />
+        <exclude domain="sharedpref" path="local_books.xml" />
     </device-transfer>
 </data-extraction-rules>

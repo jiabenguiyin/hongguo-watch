@@ -25,6 +25,16 @@
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
     <!-- 通用侧载包同时支持普通安卓手表和小屏安卓设备，不声明仅限 Wear OS 的硬件要求。 -->
 
     <application
@@ -104,6 +114,39 @@
 
         <activity
             android:name=".ui.DetailActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".ui.BookImportActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:label="@string/reader_import_title">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/epub+zip" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/epub+zip" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ui.NovelStoreActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustPan" />
+        <activity
+            android:name=".ui.BookshelfActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name=".ui.BookReaderActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
 

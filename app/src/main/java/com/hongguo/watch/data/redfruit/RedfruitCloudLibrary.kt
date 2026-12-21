@@ -2,6 +2,10 @@
 package com.hongguo.watch.data.redfruit
 
 import com.hongguo.watch.data.CoverUrls
+import com.hongguo.watch.data.reader.Novel
+import com.hongguo.watch.data.reader.ReadingCursor
+import com.hongguo.watch.data.reader.ReadingSync
+import com.hongguo.watch.upstream.objects
 import com.hongguo.watch.data.db.FavoriteEntity
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.SeriesSource
@@ -187,6 +191,103 @@ internal class RedfruitCloudLibrary(
             userId ?: id,
             avatarUrl = avatar,
         )
+    }
+
+    suspend fun novelCatalog(credentials: RedfruitCredentials, path: String, params: Map<String, String>): JSONObject {
+        require(path in setOf("search/tab/v", "directory/all_items/v", "bookmall/tab/v1/"))
+        val args = if (path == "search/tab/v") params + ("user_is_login" to "1") else params
+        return request(credentials, "/reading/bookapi/$path", args)
+    }
+
+    suspend fun deviceId(): String {
+        val registered = device()
+        return registered["device_id"]?.takeIf { it.isSeriesId() }
+            ?: throw RedfruitCloudException("红果账号设备尚未注册")
+    }
+
+    /**
+     * 通过官方 Passport 接口补查纯数字 64 位 `user_id`（`/reading/user/info/v1/` 返回的 `user_id`
+     * 实际是 `encode_user_id` 编码串，不能直接用于 `/reading/crypt/registerkey`）。
+     */
+    suspend fun passportUserId(credentials: RedfruitCredentials): String? {
+        val root = requestOnHost(
+            credentials = credentials,
+            origin = API_ORIGIN,
+            host = API_HOST,
+            path = PASSPORT_ACCOUNT_INFO_PATH,
+            params = emptyMap(),
+            body = null,
+            validateCode = false,
+        )
+        if (root.optString("message") != "success") return null
+        val data = root.optJSONObject("data") ?: return null
+        val textId = data.optString("user_id_str").trim()
+        val numericId = data.exactNumber("user_id").orEmpty()
+        val resolved = textId.ifBlank { numericId }
+        return resolved.takeIf { it.isSeriesId() }
+    }
+
+    suspend fun registerReaderKey(credentials: RedfruitCredentials, body: JSONObject): JSONObject =
+        requestOnHost(
+            credentials = credentials,
+            origin = API_ORIGIN,
+            host = API_HOST,
+            path = READER_REGISTER_KEY_PATH,
+            params = emptyMap(),
+            body = body.toString().toByteArray(Charsets.UTF_8),
+            validateCode = false,
+        )
+
+    suspend fun novelChapterFull(credentials: RedfruitCredentials, params: Map<String, String>): JSONObject =
+        requestOnHost(
+            credentials = credentials,
+            origin = API_ORIGIN,
+            host = API_HOST,
+            path = READER_FULL_PATH,
+            params = params,
+            body = null,
+            validateCode = false,
+        )
+
+    suspend fun readingProgress(credentials: RedfruitCredentials): List<ReadingCursor> {
+        val root = request(credentials, "/reading/bookapi/read_progress/list/v1/",
+            mapOf("book_types" to "0", "limit" to "50"))
+        return ReadingSync.progress(root)
+    }
+
+    suspend fun readingShelf(credentials: RedfruitCredentials): List<Novel> {
+        val root = request(credentials, "/reading/bookapi/bookshelf/list/v1/", mapOf("server_time" to "0"))
+        val ids = ReadingSync.textIds(root)
+        if (ids.isEmpty()) return emptyList()
+        val resolved = linkedMapOf<String, Novel>()
+        // Load the most recent covers only. Older items can still open their own catalog by ID.
+        for (batch in ids.take(60).chunked(20)) {
+            val details = try {
+                request(credentials, "/reading/bookapi/multi-detail/v1/",
+                    mapOf("book_id" to batch.joinToString(","), "book_type" to "0"))
+            } catch (_: IOException) { break }
+            for (row in details.optJSONArray("data")?.objects().orEmpty()) {
+                val book = ReadingSync.parseBook(row) ?: continue
+                if (book.id in batch) resolved[book.id] = book
+            }
+        }
+        return ids.mapIndexed { i, id -> resolved[id] ?: Novel(id, "云端书籍 " + (i + 1)) }
+    }
+
+    suspend fun uploadReadingProgress(credentials: RedfruitCredentials, cursor: ReadingCursor) {
+        request(credentials, "/reading/bookapi/read_progress/upload/v1/", emptyMap(), cursor.payload())
+    }
+
+    suspend fun addReadingBook(credentials: RedfruitCredentials, book: Novel) {
+        require(Novel.ID.matches(book.id))
+        val item = JSONObject().put("book_id", book.id).put("book_type", 0).put("book_name", book.title)
+            .put("modify_time", System.currentTimeMillis()/1000)
+        val payload = JSONObject().put("add_book_source", 0).put("book_id", JSONArray().put(book.id))
+            .put("identify_data", JSONArray().put(item))
+        val answer = request(credentials, "/reading/bookapi/bookshelf/add/v1/", emptyMap(), payload.toString().toByteArray())
+        if ((answer.optJSONArray("retryable_identify_data")?.length() ?: 0) > 0) {
+            throw RedfruitCloudException("红果书架暂未确认，请稍后重试")
+        }
     }
 
     suspend fun history(credentials: RedfruitCredentials): List<WatchHistoryEntity> {
@@ -582,7 +683,8 @@ internal class RedfruitCloudLibrary(
     }
 
     /**
-     * Upload the local playback cursor to the account's official reading history.
+     * Upload the playback cursor. The phone's history list is a separate write,
+     * [uploadWatchRecords] updates both and the manager verifies the history list.
      *
      * [WatchHistoryEntity.episodeNumber] is one-based throughout this app and is sent
      * as the official `vid_index` value. The cloud API accepts a zero episode count
@@ -630,6 +732,42 @@ internal class RedfruitCloudLibrary(
         )
     }
 
+    /** Do not let a successful read_progress response stand in for a history entry. */
+    suspend fun uploadWatchRecords(
+        credentials: RedfruitCredentials,
+        rows: List<WatchHistoryEntity>,
+    ) {
+        for (batch in RedfruitSyncPolicy.latestBySeries(rows).sortedBy { it.updatedAt }
+            .chunked(HISTORY_UPDATE_BATCH_SIZE)
+        ) {
+            val updates = JSONArray()
+            for (row in batch) {
+                val bookId = row.seriesId.toLongOrNull()?.takeIf { it > 0 }
+                    ?: throw RedfruitCloudException("红果观看历史剧集编号无效")
+                val vid = row.episodeId.toLongOrNull()?.takeIf { it > 0 }
+                    ?: throw RedfruitCloudException("红果观看历史分集编号无效")
+                require(row.episodeNumber > 0 && row.updatedAt > 0 && row.source == "APP")
+                val position = row.positionMs.coerceAtLeast(0L)
+                updates.put(
+                    JSONObject()
+                        .put("book_id", bookId)
+                        .put("book_type", 2)
+                        .put("is_delete", false)
+                        .put("read_timestamp_ms", row.updatedAt)
+                        .put("update_timestamp_ms", row.updatedAt)
+                        .put("vid", vid)
+                        .put("vid_index", row.episodeNumber)
+                        .put("current_play_position", position)
+                        .put("current_total_time", row.durationMs.coerceAtLeast(0L))
+                        .put("episode_cnt", maxOf(row.episodeCount, row.episodeNumber)),
+                )
+            }
+            // Keep independent continuation and history requests in chronological order.
+            for (row in batch) uploadProgress(credentials, row, maxOf(row.episodeCount, row.episodeNumber))
+            updateHistory(credentials, updates)
+        }
+    }
+
     /**
      * 删除红果云端观看历史。
      * SoT：官方 DEX `VideoRecordImpl.deleteRemoteRecordAsync` / `doUploadVideoRecord` →
@@ -660,35 +798,24 @@ internal class RedfruitCloudLibrary(
                         .put("update_timestamp_ms", deletedAtMs),
                 )
             }
-            val body = JSONObject()
-                .put("update_datas", updateDatas)
-                .toString()
-                .toByteArray(Charsets.UTF_8)
-            val response = try {
-                request(
-                    credentials,
-                    HISTORY_UPDATE_PATH_V1,
-                    params = emptyMap(),
-                    body = body,
-                )
-            } catch (error: RedfruitCloudException) {
-                if (error.httpStatus != 404 && error.httpStatus != 405) throw error
-                request(
-                    credentials,
-                    HISTORY_UPDATE_PATH_V,
-                    params = emptyMap(),
-                    body = body,
-                )
-            }
-            val failed = response.optJSONObject("data")?.optJSONArray("update_fail_datas")
-            if (failed != null && failed.length() > 0) {
-                val sentIds = chunk.mapTo(mutableSetOf()) { it.first }
-                for (index in 0 until failed.length()) {
-                    val failId = failed.optJSONObject(index)?.validSeriesId("book_id_str", "book_id")
-                    if (failId != null && failId in sentIds) {
-                        throw RedfruitCloudException("红果云端未确认删除全部观看历史")
-                    }
-                }
+            updateHistory(credentials, updateDatas)
+        }
+    }
+
+    private suspend fun updateHistory(credentials: RedfruitCredentials, updates: JSONArray) {
+        val body = JSONObject().put("update_datas", updates).toString().toByteArray(Charsets.UTF_8)
+        val response = try {
+            request(credentials, HISTORY_UPDATE_PATH_V1, params = emptyMap(), body = body)
+        } catch (error: RedfruitCloudException) {
+            // A timeout may already have committed. Only fall back when the route is absent.
+            if (error.httpStatus != 404 && error.httpStatus != 405) throw error
+            request(credentials, HISTORY_UPDATE_PATH_V, params = emptyMap(), body = body)
+        }
+        val failed = response.optJSONObject("data")?.optJSONArray("update_fail_datas") ?: return
+        for (index in 0 until failed.length()) {
+            val id = failed.optJSONObject(index)?.validSeriesId("book_id_str", "book_id")
+            if (id == null || (0 until updates.length()).any { updates.getJSONObject(it).exactNumber("book_id") == id }) {
+                throw RedfruitCloudException("红果云端未确认全部观看历史变更")
             }
         }
     }
@@ -1196,6 +1323,7 @@ internal class RedfruitCloudLibrary(
         body: ByteArray?,
         acceptedCodes: Set<String> = setOf("0"),
         extraHeaders: Map<String, String> = emptyMap(),
+        validateCode: Boolean = true,
     ): JSONObject {
         val cookie = credentials.cookie
         val token = credentials.token
@@ -1238,7 +1366,7 @@ internal class RedfruitCloudLibrary(
             if (body == null) get()
             else post(body.toRequestBody(JSON_MEDIA_TYPE))
         }.build()
-        return read(request, acceptedCodes)
+        return read(request, acceptedCodes, validateCode)
     }
 
     private suspend fun requestVariants(
@@ -1261,6 +1389,7 @@ internal class RedfruitCloudLibrary(
     private suspend fun read(
         request: Request,
         acceptedCodes: Set<String> = setOf("0"),
+        validateCode: Boolean = true,
     ): JSONObject = suspendCancellableCoroutine { continuation ->
         val call = http.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
@@ -1271,13 +1400,16 @@ internal class RedfruitCloudLibrary(
 
             override fun onResponse(call: Call, response: Response) {
                 continuation.resumeWith(
-                    runCatching { response.use { it.readCloudJson(acceptedCodes) } },
+                    runCatching { response.use { it.readCloudJson(acceptedCodes, validateCode) } },
                 )
             }
         })
     }
 
-    private fun Response.readCloudJson(acceptedCodes: Set<String> = setOf("0")): JSONObject {
+    private fun Response.readCloudJson(
+        acceptedCodes: Set<String> = setOf("0"),
+        validateCode: Boolean = true,
+    ): JSONObject {
         if (!isSuccessful) {
             val message = when (code) {
                 401 -> "红果账号会话已失效，请重新登录"
@@ -1297,6 +1429,7 @@ internal class RedfruitCloudLibrary(
         } catch (_: JSONException) {
             throw RedfruitCloudException("红果账号返回的数据格式无效")
         }
+        if (!validateCode) return json
         val code = json.exactNumber("code")
         val innerCode = json.optJSONObject("data")?.exactNumber("error_code")
         val codeOk = code != null && code in acceptedCodes
@@ -1318,6 +1451,9 @@ internal class RedfruitCloudLibrary(
         const val SUBSCRIBE_LIST_PATH_V = "/reading/user/subscribe/list/v"
         const val UNCOVER_SUBSCRIBE_PATH_V1 = "/reading/bookapi/search/uncover_subscribe/v1/"
         const val SUBSCRIBE_DELETE_PATH_V1 = "/reading/user/subscribe/delete/v1/"
+        const val READER_REGISTER_KEY_PATH = "/reading/crypt/registerkey"
+        const val READER_FULL_PATH = "/reading/reader/full/v"
+        const val PASSPORT_ACCOUNT_INFO_PATH = "/passport/account/info/v2/"
         const val RESERVATIONS_DISCOVER_PAGE_SIZE = 20
         private const val API_ORIGIN = "https://api5-normal-sinfonlinea.fqnovel.com"
         val API_HOST = API_ORIGIN.toHttpUrl().host
@@ -1493,6 +1629,11 @@ internal fun parseHistory(rows: JSONArray): List<WatchHistoryEntity> {
         val seriesId = row.validSeriesId("book_id_str", "series_id_str", "book_id", "series_id")
             ?: throw RedfruitCloudException("红果观看历史剧集编号无效")
         val video = row.optJSONObject("video_data") ?: row.optJSONObject("book_data")
+        val count = maxOf(row.episodeCount(), video?.episodeCount() ?: 0)
+        // /read_history/list can report the combined runtime of every episode as
+        // "duration". Only a per-episode time is suitable for the progress bar.
+        val singleDuration = row.boundedNumber("current_total_time", max = 86_400_000)
+            .takeIf { it > 0 } ?: if (count <= 1) row.boundedNumber("duration", max = 86_400_000) else 0L
         result.add(
             WatchHistoryEntity(
                 seriesId = seriesId,
@@ -1501,10 +1642,10 @@ internal fun parseHistory(rows: JSONArray): List<WatchHistoryEntity> {
                 episodeId = row.validSeriesId("vid_str", "item_id_str", "vid", "item_id").orEmpty(),
                 episodeNumber = row.boundedNumber("vid_index", "episode_number", max = 100_000).toInt(),
                 positionMs = row.boundedNumber("current_play_position", "current_play_time", max = 86_400_000),
-                durationMs = row.boundedNumber("duration", "current_total_time", max = 86_400_000),
+                durationMs = singleDuration,
                 updatedAt = row.epochMillis("read_timestamp_ms", "last_watch_time"),
                 source = SeriesSource.APP.name,
-                episodeCount = maxOf(row.episodeCount(), video?.episodeCount() ?: 0),
+                episodeCount = count,
             ),
         )
     }

@@ -224,10 +224,22 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
 
     fun choices(labels: List<CharSequence>, checked: Int, allowPairs: Boolean, onSelect: (Int) -> Unit) {
         optionList = true
-        val paint = TextView(context).apply { textSize = 13f }.paint
-        val longest = labels.maxOfOrNull { paint.measureText(it.toString()) } ?: 0f
-        val available = context.resources.displayMetrics.widthPixels - 2 * WatchUi.edgeInsetPx(context)
-        val columns = if (allowPairs && longest + dp(38) <= (available - dp(5)) / 2) 2 else 1
+        // Measure the widest *selected* label, including bold text and its tick.
+        // The unchecked text alone can fit two columns while the selected month wraps.
+        val available = WatchUi.windowSize(context).x - 2 * WatchUi.edgeInsetPx(context)
+        val columns = if (allowPairs) {
+            val probe = CheckedTextView(context).apply {
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(10), dp(4), dp(9), dp(4))
+                setCheckMarkDrawable(R.drawable.ic_menu_checked)
+            }
+            val longest = labels.maxByOrNull { probe.paint.measureText(it.toString()) }
+            probe.text = longest
+            val unconstrained = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            probe.measure(unconstrained, unconstrained)
+            if (probe.measuredWidth + dp(5) <= (available - dp(5)) / 2) 2 else 1
+        } else 1
         val rows = labels.chunked(columns)
         val rowHeight = if (rows.size >= 4 && WatchUi.useRoundLayout(context)) 33 else 39
         rows.forEachIndexed { line, items ->

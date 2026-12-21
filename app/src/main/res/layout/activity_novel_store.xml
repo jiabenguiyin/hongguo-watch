@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical">
+    <LinearLayout android:id="@+id/storeBar" style="@style/WatchPageToolbar">
+        <ImageButton android:id="@+id/backButton" style="@style/WatchToolbarBack"
+            android:contentDescription="@string/settings_back" />
+        <TextView android:id="@+id/storeTitle" style="@style/WatchToolbarTitle" android:text="@string/reader_store" />
+        <TextView android:id="@+id/shelfButton" android:gravity="center" android:minWidth="33dp"
+            android:layout_width="wrap_content" android:layout_height="@dimen/watch_top_h"
+            android:background="@drawable/bg_icon_borderless" android:text="@string/reader_shelf_short"
+            android:textColor="@color/watch_rose" android:textStyle="bold" android:textSize="12sp" />
+        <TextView android:id="@+id/toolbarClock" style="@style/WatchToolbarClock" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/searchRow" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginBottom="5dp"
+        android:gravity="center_vertical" android:focusable="true" android:focusableInTouchMode="true">
+        <EditText android:id="@+id/query"
+            android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1"
+            android:background="@drawable/bg_watch_surface" android:paddingLeft="10dp"
+            android:paddingRight="6dp" android:textColorHint="@color/watch_label"
+            android:singleLine="true" android:imeOptions="actionSearch|flagNoExtractUi"
+            android:inputType="text" android:hint="@string/reader_search" android:maxLength="80"
+            android:textColor="@color/text_primary" android:textSize="12sp" />
+        <TextView android:id="@+id/search" android:layout_width="wrap_content" android:layout_height="32dp"
+            android:layout_marginStart="4dp" android:paddingLeft="10dp" android:paddingRight="10dp"
+            android:gravity="center" android:text="@string/reader_search_go" android:focusable="true"
+            android:textColor="@color/text_primary" android:background="@drawable/bg_watch_primary"
+            android:textSize="12sp" android:textStyle="bold" />
+    </LinearLayout>
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/books"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:overScrollMode="never" android:clipToPadding="false" />
+    <TextView android:id="@+id/status" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:visibility="gone"
+        android:textColor="@color/watch_label" android:textSize="12sp" android:gravity="center" />
+</LinearLayout>

@@ -9,6 +9,19 @@ class HevcFrameHistoryTest {
     private val hardware = HevcFrameHistory.Path(PlayerKernel.MEDIA3, false, WatchDecodePolicy.VideoCodecMode.Default)
 
     @Test
+    fun modernAutomaticWatchBoundsTheFirstExactHevcSearchButStillChecksForAvc() {
+        val history = HevcFrameHistory { 2_000L }
+        assertEquals(HevcSearch.BRIEF, history.search(hardware, 480, false, automaticWatch = true))
+        assertEquals(HevcSearch.FULL, history.search(hardware, 720, false, automaticWatch = true))
+        assertEquals(HevcSearch.FULL, history.search(hardware, 480, true, automaticWatch = true))
+        assertEquals(HevcSearch.FULL, history.search(hardware, 480, false))
+        history.recordFrame(hardware, "hevc", 480, 480)
+        assertEquals(HevcSearch.VERIFIED, history.search(hardware, 480, false, automaticWatch = true))
+        history.recordStutter(hardware, "hevc", 480)
+        assertEquals(HevcSearch.FULL, history.search(hardware, 480, false, automaticWatch = true))
+    }
+
+    @Test
     fun onlyInCapHevcFramesVerifyTheActiveDecoder() {
         val history = HevcFrameHistory { 1_000L }
         for (codec in listOf("h264", "bytevc2", "")) history.recordFrame(hardware, codec, 480, 480)
@@ -47,6 +60,27 @@ class HevcFrameHistoryTest {
         assertEquals(HevcSearch.FULL, history.search(bundled, 480, false))
         history.recordFrame(bundled, "hevc", 480, 480)
         assertEquals(HevcSearch.VERIFIED, history.search(bundled, 480, false))
+    }
+
+    @Test
+    fun visibleStutterTemporarilyOverridesFirstFrameOnlyForTheAffectedPathAndQuality() {
+        var now = 1_000L
+        val history = HevcFrameHistory { now }
+        val soft = HevcFrameHistory.Path(PlayerKernel.IJK, true, WatchDecodePolicy.VideoCodecMode.SoftwareFirst)
+        history.recordFrame(soft, "bytevc1", 720, 720)
+        assertEquals(false, history.recordStutter(soft, "h264", 480))
+        assertEquals(HevcSearch.VERIFIED, history.search(soft, 480, false))
+        assertEquals(true, history.recordStutter(soft, "bytevc1", 480))
+        history.recordFrame(soft, "hevc", 480, 480)
+        assertEquals(HevcSearch.FULL, history.search(soft, 480, false))
+        assertEquals(HevcSearch.FULL, history.search(soft, 720, false))
+        assertEquals(HevcSearch.VERIFIED, history.search(soft, 360, false))
+        assertEquals(false, history.recordStutter(soft, "hevc", 720))
+        now += 120_001L
+        assertEquals(HevcSearch.VERIFIED, history.search(soft, 480, false))
+        history.recordStutter(soft, "hevc", 480)
+        history.clear()
+        assertEquals(HevcSearch.BRIEF, history.search(soft, 480, false))
     }
 
     @Test

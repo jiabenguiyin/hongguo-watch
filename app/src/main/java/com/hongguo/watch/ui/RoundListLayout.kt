@@ -126,6 +126,10 @@ internal fun ScrollView.useWatchScroll(surface: View, cards: Boolean = false) {
         else indicator.update(surface, position.toFloat() / range, viewport.toFloat() / content.height)
     }
     setOnScrollChangeListener { _, _, _, _, _ -> update() }
+    // 设置分组可能在首帧后追加。外框大小不变时也要更新弧条和末行缩放。
+    if (cards) content.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+        if (oldBottom > oldTop && bottom - top != oldBottom - oldTop) update()
+    }
     surface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> update() }
 }
 

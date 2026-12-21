@@ -128,6 +128,7 @@ object VideoDetailParser {
                 heatText = heatText,
             ),
             episodes = normalizeCompleteEpisodeNumbers(episodes, declared, list.length()),
+            originalNovel = com.hongguo.watch.data.reader.OriginalNovel.resolve(requestedSeriesId, nodes),
         )
     }
 

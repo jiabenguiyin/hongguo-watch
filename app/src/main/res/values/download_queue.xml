@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="download_list_title">下载列表</string>
+    <string name="download_mode_title">同时下载</string>
+    <string name="download_mode_smart">智能双集</string>
+    <string name="download_mode_single">单集</string>
+    <string name="download_mode_hint">Wi-Fi 下最多同时下载两集。\n播放或用流量时改为逐集下载。</string>
+    <string name="video_budget_title">缓存额度</string>
+    <string name="video_budget_auto">自动</string>
+    <string name="video_budget_more">多存一些</string>
+    <string name="video_budget_choice">%1$s · %2$s</string>
+    <string name="video_budget_hint">两档都给系统留空间。\n下载超额时先清最久没看的集。</string>
+    <string name="video_budget_low">可用空间不足，请清理文件或更换离线缓存位置。</string>
     <string name="download_series_list">本剧下载</string>
     <string name="download_list_all">全部下载任务</string>
     <string name="download_list_options">管理下载</string>

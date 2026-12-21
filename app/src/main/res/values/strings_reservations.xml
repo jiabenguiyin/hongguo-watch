@@ -46,9 +46,12 @@
     <string name="reservation_notify_body_episodes">你预约的新剧已上线（全 %1$d 集），点击立即观看</string>
     <string name="reservation_notify_body_generic">你预约的新剧已上线，点击立即观看</string>
 
+    <string name="settings_reservation_card_title">预约入口</string>
+    <string name="settings_reservation_card_hint">在「我的」显示新剧预约</string>
     <string name="settings_reservation_notify_title">新剧上线通知</string>
+    <string name="settings_reservation_notify_title_short">上线通知</string>
     <string name="settings_reservation_notify_hint">后台定期检测预约新剧，上线后在手表提醒</string>
-    <string name="settings_reservation_notify_short">预约新剧上线后发手表提醒</string>
+    <string name="settings_reservation_notify_short">预约的新剧上线时提醒</string>
     <string name="settings_reservation_check_now">检查预约上线</string>
     <string name="settings_reservation_check_checking">正在检查…</string>
     <string name="settings_reservation_check_found">发现 %1$d 部新剧已上线</string>

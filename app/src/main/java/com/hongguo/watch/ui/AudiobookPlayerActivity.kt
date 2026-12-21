@@ -153,7 +153,7 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
         }
         binding.playerChapterTitle.text = chapter.title
         val sourceTag = if (state.fromCache) {
-            getString(R.string.audiobook_source_cache)
+            getString(R.string.audiobook_source_cache) + " · " + state.currentToneLabel
         } else {
             state.currentToneLabel
         }
@@ -206,7 +206,7 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
         val current = controller.state.value.speed
         val options = AudiobookPlaybackController.SPEED_OPTIONS
         val labels = options.map { formatSpeed(it) }
-        val checked = options.indexOfFirst { kotlin.math.abs(it - current) < 0.05f }.coerceAtLeast(1)
+        val checked = options.indexOfFirst { kotlin.math.abs(it - current) < 0.05f }.coerceAtLeast(0)
         WatchPanel(this, getText(R.string.audiobook_speed_panel_title)).apply {
             choices(labels, checked = checked, allowPairs = true) { idx ->
                 options.getOrNull(idx)?.let { controller.setSpeed(it) }
@@ -235,17 +235,16 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
     private fun openChaptersPanel() {
         val state = controller.state.value
         if (state.chapters.isEmpty()) return
-        // 取当前章节前后共 60 章展示，避免上千章在弹窗里卡顿
-        val start = (state.currentIndex - 15).coerceAtLeast(0)
-        val end = minOf(state.chapters.size, start + 60)
-        val window = state.chapters.subList(start, end)
-        val labels = window.map { "${it.index}. ${it.title}" }
-        val checked = (state.currentIndex - start).coerceIn(0, window.lastIndex)
-        WatchPanel(this, getText(R.string.audiobook_chapters_header)).apply {
-            choices(labels, checked = checked, allowPairs = false) { offset ->
-                controller.playChapterAt(start + offset)
+        chapterDirectory(state.chapters.size, state.currentIndex,
+            label = { state.chapters[it].let { c ->
+                if (c.title.trimStart().startsWith("第")) c.title else "${c.index}. ${c.title}"
+            } },
+        ) { index ->
+            val current = controller.state.value
+            if (current.book?.id == state.book?.id) {
+                val id = state.chapters[index].id
+                current.chapters.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let(controller::playChapterAt)
             }
-            show()
         }
     }
 

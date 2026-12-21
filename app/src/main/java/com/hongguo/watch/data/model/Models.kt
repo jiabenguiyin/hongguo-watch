@@ -14,6 +14,9 @@ data class Series(
     val ratingText: String = "",
     /** 热度主体（不含「热度」）；空=未知。 */
     val heatText: String = "",
+    /** 上游给出的当前榜单主指标，例如「229万收藏」「17.9万人在追」。 */
+    val rankMetric: String = "",
+    val rankReservation: RankReservation? = null,
 )
 
 enum class SeriesSource {
@@ -22,30 +25,21 @@ enum class SeriesSource {
 }
 
 /**
- * 首页分类 Tab：推荐流 / App 热播榜 / 落地页筛选。
- * 榜单对照 jackotom/hongguo-drama `hongguo-app-catalog.js` RANKS。
+ * 首页分类 Tab。榜单共用一个入口，分区、榜种、榜期和筛选由 [RankCatalog] 管理。
  */
 data class HomeCategory(
     val id: String,
     val label: String,
     val filters: Map<String, String> = emptyMap(),
-    /** 非空时为 App 热播榜 slug（如 hot-drama）。 */
-    val rankKey: String? = null,
 ) {
     val isRecommend: Boolean get() = id == ID_RECOMMEND
-    val isRank: Boolean get() = !rankKey.isNullOrBlank()
+    val isRank: Boolean get() = id == ID_RANK
 
     companion object {
         const val ID_RECOMMEND = "recommend"
+        const val ID_RANK = "rank:official"
         fun recommend(): HomeCategory = HomeCategory(ID_RECOMMEND, "推荐")
-
-        /** 手表首屏短标签；对应 App 四类热播榜。无独立「飙升」App 榜。 */
-        fun ranks(): List<HomeCategory> = listOf(
-            HomeCategory(id = "rank:hot-drama", label = "热榜", rankKey = "hot-drama"),
-            HomeCategory(id = "rank:hot-real-drama", label = "真人榜", rankKey = "hot-real-drama"),
-            HomeCategory(id = "rank:hot-comic-drama", label = "漫剧榜", rankKey = "hot-comic-drama"),
-            HomeCategory(id = "rank:hot-ai-drama", label = "AI榜", rankKey = "hot-ai-drama"),
-        )
+        fun homeTabs() = listOf(recommend(), HomeCategory(ID_RANK, "榜单"))
     }
 }
 
@@ -71,6 +65,7 @@ data class CatalogPage(
     /** 服务端续页游标（推荐/榜单/分类）。 */
     val nextOffset: Int = 0,
     val sessionId: String = "",
+    val rankPage: RankPage? = null,
 )
 
 data class Episode(
@@ -85,6 +80,7 @@ data class Episode(
 data class SeriesDetail(
     val series: Series,
     val episodes: List<Episode>,
+    val originalNovel: com.hongguo.watch.data.reader.Novel? = null,
 )
 
 data class StreamInfo(

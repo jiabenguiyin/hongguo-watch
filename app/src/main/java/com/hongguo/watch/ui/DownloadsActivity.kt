@@ -30,6 +30,8 @@ import com.hongguo.watch.data.cache.VideoCacheManager
 import com.hongguo.watch.databinding.ActivityDownloadsBinding
 import com.hongguo.watch.databinding.ItemDownloadBinding
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 internal fun Context.downloadSummary(tasks: List<DownloadTask>, network: DownloadNetwork): String {
@@ -38,7 +40,7 @@ internal fun Context.downloadSummary(tasks: List<DownloadTask>, network: Downloa
     val status = when {
         tasks.any { it.status == DownloadStatus.QUALITY } -> getString(R.string.download_need_quality)
         tasks.all { it.status == DownloadStatus.PAUSED } -> getString(R.string.download_paused)
-        tasks.any { it.status == DownloadStatus.QUEUED } && network != DownloadNetwork.READY ->
+        tasks.any { it.status == DownloadStatus.QUEUED } && !network.available ->
             getString(if (network == DownloadNetwork.WAIT_WIFI) R.string.download_wait_wifi else R.string.download_wait_network)
         failed > 0 -> getString(R.string.download_failed_count, failed)
         else -> return getString(R.string.download_list_count, tasks.size)
@@ -85,8 +87,15 @@ class DownloadsActivity : WatchDisplayActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    downloads.tasks.collect { all ->
-                        val items = if (seriesId == null) all else all.filter { it.request.seriesId == seriesId }
+                    // 跨季同时下载时，两条进度都放在列表开头。百分比变化不重新排序。
+                    val active = downloads.progress.map { rows -> rows.mapValues { it.value.batch } }.distinctUntilChanged()
+                    downloads.tasks.combine(active) { all, running ->
+                        val visible = if (seriesId == null) all else all.filter { it.request.seriesId == seriesId }
+                        val (working, waiting) = visible.partition {
+                            it.status == DownloadStatus.QUEUED && running[it.id] == it.batch
+                        }
+                        working + waiting
+                    }.collect { items ->
                         binding.emptyDownloads.isVisible = items.isEmpty()
                         binding.downloadList.isVisible = items.isNotEmpty()
                         binding.downloadOptions.visibility =
@@ -175,10 +184,10 @@ private class DownloadAdapter(private val onClick: (DownloadTask) -> Unit) :
         override fun areContentsTheSame(oldItem: DownloadTask, newItem: DownloadTask) = oldItem == newItem
     }) {
     class Holder(val row: ItemDownloadBinding) : RecyclerView.ViewHolder(row.root)
-    private var progress: DownloadProgress? = null
+    private var progress: Map<String, DownloadProgress> = emptyMap()
     private var network = DownloadNetwork.OFFLINE
 
-    fun updateProgress(next: DownloadProgress?, state: DownloadNetwork) {
+    fun updateProgress(next: Map<String, DownloadProgress>, state: DownloadNetwork) {
         val previous = progress
         progress = next
         val changed = network != state
@@ -187,7 +196,7 @@ private class DownloadAdapter(private val onClick: (DownloadTask) -> Unit) :
             notifyItemRangeChanged(0, itemCount)
         } else {
             currentList.forEachIndexed { index, task ->
-                if (task.id == previous?.id || task.id == next?.id) notifyItemChanged(index)
+                if (previous[task.id] != next[task.id]) notifyItemChanged(index)
             }
         }
     }
@@ -198,7 +207,7 @@ private class DownloadAdapter(private val onClick: (DownloadTask) -> Unit) :
     override fun onBindViewHolder(holder: Holder, position: Int) = with(holder.row) {
         val item = getItem(position)
         val ctx = root.context
-        val active = progress?.takeIf { it.id == item.id && item.status == DownloadStatus.QUEUED }
+        val active = progress[item.id]?.takeIf { it.batch == item.batch && item.status == DownloadStatus.QUEUED }
         val percent = active?.takeIf { it.total > 0 }?.let {
             (it.bytes.toDouble() / it.total * 100).toInt().coerceIn(0, 100)
         }

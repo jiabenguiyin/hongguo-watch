@@ -22,12 +22,14 @@ class IjkPlayerEngine(
     private val textureView: TextureView,
     private val softDecode: Boolean,
     private val listener: Listener,
-    /** 脆弱 SoC 软解：更强丢帧 + 更小缓冲，降低久播发热/PPT。 */
+    /** 低配手表的软解策略，按清晰度区分解码负担。 */
     private val lightSoftLoad: Boolean = false,
 ) {
     interface Listener {
         fun onPrepared()
         fun onFirstFrame()
+        fun onFramePresented()
+        fun onSurfaceChanged()
         fun onBuffering(buffering: Boolean)
         fun onCompletion()
         fun onError(what: Int, extra: Int, message: String?)
@@ -36,6 +38,7 @@ class IjkPlayerEngine(
 
     private var player: IjkMediaPlayer? = null
     private var surface: Surface? = null
+    private var surfaceListener: TextureView.SurfaceTextureListener? = null
     private var remote: RemoteVideo? = null
     private val released = AtomicBoolean(false)
     private var firstFrameNotified = false
@@ -182,6 +185,19 @@ class IjkPlayerEngine(
 
     fun isBuffering(): Boolean = buffering
 
+    /** 仅异常时读取，避免给每帧引入额外的原生调用。 */
+    internal data class FrameStats(val decodedFps: Int, val outputFps: Int, val videoBufferMs: Long, val audioBufferMs: Long)
+
+    internal fun frameStats(): FrameStats? {
+        val ijk = player ?: return null
+        return runCatching {
+            FrameStats(
+                ijk.videoDecodeFramesPerSecond.toInt(), ijk.videoOutputFramesPerSecond.toInt(),
+                ijk.videoCachedDuration, ijk.audioCachedDuration,
+            )
+        }.getOrNull()
+    }
+
     fun currentPosition(): Long = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
 
     fun duration(): Long = player?.duration?.coerceAtLeast(0L) ?: 0L
@@ -203,6 +219,10 @@ class IjkPlayerEngine(
     fun release() {
         released.set(true)
         buffering = false
+        if (surfaceListener != null && textureView.surfaceTextureListener === surfaceListener) {
+            textureView.surfaceTextureListener = null
+        }
+        surfaceListener = null
         // Cancel outstanding HTTP reads before native player teardown waits for the reader.
         remote?.close()
         remote = null
@@ -215,19 +235,14 @@ class IjkPlayerEngine(
     }
 
     private fun bindSurface(ijk: IjkMediaPlayer) {
-        val st = textureView.surfaceTexture
-        if (st != null) {
-            surface = Surface(st)
-            ijk.setSurface(surface)
-            applyAspect()
-            return
-        }
-        textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+        // 切集时 TextureView 通常已经就绪，也必须将后续的销毁/重建回调交给新引擎。
+        val callbacks = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, w: Int, h: Int) {
                 if (released.get()) return
+                listener.onSurfaceChanged()
                 surface?.release()
                 surface = Surface(surfaceTexture)
-                player?.setSurface(surface)
+                ijk.setSurface(surface)
                 applyAspect()
             }
 
@@ -236,11 +251,21 @@ class IjkPlayerEngine(
             }
 
             override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                listener.onSurfaceChanged()
                 player?.setSurface(null)
+                this@IjkPlayerEngine.surface?.release()
+                this@IjkPlayerEngine.surface = null
                 return true
             }
 
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                if (firstFrameNotified && !released.get()) listener.onFramePresented()
+            }
+        }
+        surfaceListener = callbacks
+        textureView.surfaceTextureListener = callbacks
+        textureView.surfaceTexture?.let {
+            callbacks.onSurfaceTextureAvailable(it, textureView.width, textureView.height)
         }
     }
 
@@ -306,7 +331,9 @@ class IjkPlayerEngine(
                 "max_cached_duration",
                 if (softDecode && lightSoftLoad) 8_000L else 6_000L,
             )
-            player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "min-frames", 5)
+            // 预读停止条件，非首帧起播条件。5 包时音频常只剩几百毫秒，
+            // 网络分段或存储短时没有数据就会停播。保留上面的字节上限，不增加解码帧队列。
+            player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "min-frames", 96)
             val discardNonRef = shouldDiscardNonRefFrames(softDecode, lightSoftLoad, qualityLabel)
             if (discardNonRef) {
                 // 软解 720p/1080p：强丢帧 + 跳 B 帧，防久播发热/PPT

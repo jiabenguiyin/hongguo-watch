@@ -29,27 +29,46 @@ class AudiobookHistoryStore(private val file: File) {
     )
 
     private val lock = Any()
+    private val pending = java.util.concurrent.ConcurrentHashMap<String, AudiobookHistoryEntry>()
 
     fun list(): List<AudiobookHistoryEntry> = synchronized(lock) {
         readLocked().sortedByDescending { it.updatedAtMs }
     }
 
-    fun get(bookId: String): AudiobookHistoryEntry? = synchronized(lock) {
-        readLocked().firstOrNull { it.book.id == bookId }
+    fun get(bookId: String): AudiobookHistoryEntry? =
+        pending[bookId] ?: synchronized(lock) { readLocked().firstOrNull { it.book.id == bookId } }
+
+    /** Reserve the new user intent before dispatching IO. Slow writes cannot undo a rewind or chapter switch. */
+    internal fun stage(entry: AudiobookHistoryEntry): () -> Unit {
+        pending[entry.book.id] = entry
+        return {
+            synchronized(lock) {
+                if (pending[entry.book.id] === entry) {
+                    try { commit(entry) } finally { pending.remove(entry.book.id, entry) }
+                }
+            }
+        }
     }
 
     fun save(entry: AudiobookHistoryEntry) = synchronized(lock) {
+        pending.remove(entry.book.id)
+        commit(entry)
+    }
+
+    private fun commit(entry: AudiobookHistoryEntry) {
         val current = readLocked().filterNot { it.book.id == entry.book.id }.toMutableList()
         current.add(0, entry)
         writeLocked(current.take(MAX_ENTRIES))
     }
 
     fun remove(bookId: String) = synchronized(lock) {
+        pending.remove(bookId)
         val next = readLocked().filterNot { it.book.id == bookId }
         writeLocked(next)
     }
 
     fun clear() = synchronized(lock) {
+        pending.clear()
         writeLocked(emptyList())
     }
 

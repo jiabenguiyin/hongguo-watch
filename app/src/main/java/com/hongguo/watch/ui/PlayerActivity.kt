@@ -90,6 +90,9 @@ import com.hongguo.watch.player.PlayerChromeInsets
 import com.hongguo.watch.player.PlayerControlsVisibilityPolicy
 import com.hongguo.watch.player.PlayerControlsVisibilityPolicy.LoadOrigin
 import com.hongguo.watch.player.PlayerDiagLog
+import com.hongguo.watch.player.PlaybackContinuity
+import com.hongguo.watch.player.PlaybackBuffer
+import com.hongguo.watch.player.PlaybackHealth
 import com.hongguo.watch.player.PlayerGestureArbiter
 import com.hongguo.watch.player.PlayerGestureZones
 import com.hongguo.watch.player.PlayerKernel
@@ -160,9 +163,13 @@ class PlayerActivity : WatchDisplayActivity() {
     private var danmakuWakeScheduled = false
     private var resumeDanmakuAtPlayback = false
     private var lastDanmakuFrameNanos = 0L
+    private var lastDanmakuSyncMs = 0L
     private val danmakuMinIntervalNs: Long by lazy {
         WatchDecodePolicy.danmakuFrameIntervalNs(this)
     }
+    private val playbackHealth = PlaybackHealth()
+    private var ijkPresented = 0
+    private var lowerOverlayRate = false
     private val danmakuWakeRunnable = Runnable {
         danmakuWakeScheduled = false
         if (playerForeground && danmakuActive() && isClockAdvancing()) {
@@ -173,14 +180,15 @@ class PlayerActivity : WatchDisplayActivity() {
         override fun doFrame(frameTimeNanos: Long) {
             if (!danmakuChoreographerActive || isFinishing || isDestroyed) return
             val elapsedNs = if (lastDanmakuFrameNanos == 0L) Long.MAX_VALUE else frameTimeNanos - lastDanmakuFrameNanos
-            if (elapsedNs >= danmakuMinIntervalNs) {
+            val interval = if (lowerOverlayRate) PlaybackHealth.BUSY_DANMAKU_NS else danmakuMinIntervalNs
+            if (elapsedNs >= interval) {
                 lastDanmakuFrameNanos = frameTimeNanos
                 tickDanmakuFrame()
                 if (danmakuChoreographerActive) {
-                    postNextDanmakuFrame(remainingNs = danmakuMinIntervalNs)
+                    postNextDanmakuFrame(remainingNs = interval)
                 }
             } else if (danmakuChoreographerActive) {
-                postNextDanmakuFrame(remainingNs = danmakuMinIntervalNs - elapsedNs)
+                postNextDanmakuFrame(remainingNs = interval - elapsedNs)
             }
         }
     }
@@ -222,6 +230,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var playGeneration = 0
     private var playerForeground = false
     private var episodeWheelEnabled = false
+    private var episodeWheelBound = false
     /** 设置「息屏续听」；默认关。 */
     private var screenOffContinue = ScreenOffPlaybackPolicy.DEFAULT_CONTINUE_ENABLED
     private lateinit var powerController: PlaybackPowerController
@@ -230,6 +239,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private lateinit var reminderOverlay: PlayerReminderOverlay
 
     private val appContainer get() = (application as HongguoWatchApp).container
+    private val playbackToken = Any()
     private val repo get() = appContainer.repository
     private val settings get() = appContainer.settings
     private val videoCache get() = appContainer.videoCache
@@ -286,6 +296,11 @@ class PlayerActivity : WatchDisplayActivity() {
     /** 黑屏回退：仅取 AVC 档（Media3 路径）；IJK 路径默认不永久禁 HEVC。 */
     private var forceAvcOnly = false
     private var videoFrameRendered = false
+    // Limit compatibility recovery to this player session. Leave the user's settings untouched.
+    private var fallbackToIjk = false
+    private val automaticWatch: Boolean
+        get() = watchGestures && kernelPreference == PlayerKernel.AUTO && decodePathPreference == DecodePath.AUTO
+    private val continuity = PlaybackContinuity()
     private val hevcFrames = HevcFrameHistory()
     private fun decodePath() = HevcFrameHistory.Path(activeKernel, softDecodePreferred, videoCodecMode)
     private var firstFrameWatchJob: Job? = null
@@ -450,6 +465,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.playerView.setKeepContentOnPlayerReset(true)
         applyVideoTransform()
         applyRoundPlayerChrome()
+        if (compactPlayerControls) WatchUi.fitButtonLabel(binding.episodesButton)
         bindControls()
         bindSheets()
         onBackPressedDispatcher.addCallback(
@@ -605,7 +621,10 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun bindEpisodeWheel() {
-        val wheel = EpisodeWheel.create(this, ::onEpisodeWheelStep) ?: return
+        if (episodeWheelBound) return
+        val wheel = EpisodeWheel.create(this, ::onEpisodeWheelStep)
+        if (wheel == null && !EpisodeWheel.offersRotary(this)) return
+        episodeWheelBound = true
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 try {
@@ -617,11 +636,12 @@ class PlayerActivity : WatchDisplayActivity() {
                                 "enabled=$enabled index=$episodeIndex total=${episodeIds.size} focus=${hasWindowFocus()}",
                             )
                         }
-                        wheel.setEnabled(enabled)
-                        episodeWheelScrollBridge?.setEnabled(enabled)
+                        wheel?.setEnabled(enabled)
+                        episodeWheelScrollBridge?.setEnabled(enabled && wheel != null)
                     }
                 } finally {
-                    wheel.setEnabled(false)
+                    episodeWheelEnabled = false
+                    wheel?.setEnabled(false)
                     episodeWheelScrollBridge?.setEnabled(false)
                 }
             }
@@ -642,6 +662,17 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         if (!episodeWheelEnabled) return
         EpisodeWheel.frameworkScrollStep(scrollDelta)?.let(::onEpisodeWheelStep)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (episodeWheelEnabled && playerForeground && hasWindowFocus() && ::binding.isInitialized &&
+            binding.sheetScrim.visibility != View.VISIBLE && casting == null) {
+            WatchPageInput.rotation(ev)?.let { step ->
+                onEpisodeWheelStep(step)
+                return true
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev)
     }
 
     private fun onEpisodeWheelStep(step: Int) {
@@ -1085,6 +1116,7 @@ class PlayerActivity : WatchDisplayActivity() {
         val sidePad = safe?.let { maxOf(it.left, it.right) } ?: preferred.horizontal
         val size = WatchUi.windowSize(this)
         val metrics = resources.displayMetrics
+        val diameter = minOf(size.x, size.y)
         val settings = WatchDisplaySettings.load(this)
         val rectangular = WatchDisplayGeometry.isRectangularWatch(size.x, size.y, cornerSafe, round)
         rectangularPlayerControls = rectangular
@@ -1092,13 +1124,13 @@ class PlayerActivity : WatchDisplayActivity() {
         val lowerRadius = WatchUi.roundedCornerRadius(insets, upper = false)
         binding.miniProgress.fit(
             if (round || rectangular) PlayerChromeInsets.miniTrack(
-                minOf(size.x, size.y), round, lowerRadius, metrics.density,
+                diameter, round, lowerRadius, metrics.density,
                 safe?.system ?: androidx.core.graphics.Insets.NONE,
             ) else null,
         )
         val rows = if (safe != null && (round || rectangular)) {
             PlayerChromeInsets.watchRows(
-                diameter = minOf(size.x, size.y),
+                diameter = diameter,
                 density = metrics.density,
                 clockTextPx = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 10f, metrics),
                 round = round, pad = safe,
@@ -1154,15 +1186,24 @@ class PlayerActivity : WatchDisplayActivity() {
             bottomSidePad,
             bottomSafe,
         )
-        applyBottomRoundControlsFit(bottomSidePad)
+        applyBottomRoundControlsFit(bottomSidePad, rows?.roundButtonSize)
         val timeRow = binding.timeCurrent.parent as? android.view.View
         val seekSide = rows?.seekSide ?: sidePad
         timeRow?.setPadding(seekSide, timeRow.paddingTop, seekSide, timeRow.paddingBottom)
         // 保留拖动区域的 34dp 高度，只让轨道和两侧时间再靠近播放键，给画面和字幕留空间。
-        val shift = if (rows == null) 0 else WatchUi.dp(this, 5f)
+        val shift = rows?.seekShift ?: 0
         binding.seekBar.apply { setPaddingRelative(paddingStart, shift * 2, paddingEnd, 0) }
         binding.timeCurrent.translationY = shift.toFloat()
         binding.timeTotal.translationY = shift.toFloat()
+        if (round) {
+            // 跟随字体偏好，极小表盘上给轨道和底部按钮留出高度。
+            val timeSize = minOf(resources.getDimension(R.dimen.watch_meta), diameter * .05f)
+            val timeWidth = minOf(WatchUi.dp(this, 28f), diameter * 11 / 100)
+            for (label in listOf(binding.timeCurrent, binding.timeTotal)) {
+                label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, timeSize)
+                if (label.minWidth != timeWidth) label.minWidth = timeWidth
+            }
+        }
         binding.playerNotice.setPadding(sidePad, binding.playerNotice.paddingTop, sidePad, binding.playerNotice.paddingBottom)
         if (round) {
             // 弹出的整块菜单比状态行宽，不能随控制栏一起挪到圆弧上。
@@ -1213,7 +1254,7 @@ class PlayerActivity : WatchDisplayActivity() {
             topSidePad,
             binding.topBar.paddingBottom,
         )
-        applyTopChromeFit(topSidePad)
+        applyTopChromeFit(topSidePad, rows?.roundClockSize)
         refreshPlayerTitle()
         // 解锁芯片靠左：与 midControls 左 padding 对齐
         (binding.unlockButton.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
@@ -1230,7 +1271,7 @@ class PlayerActivity : WatchDisplayActivity() {
      * 底栏圆形控件：始终 width=height，空间不够整体缩小方寸。
      * 行：选集 · 上 · 播 · 下 · 横屏；倍速在中区右侧，不占底栏。
      */
-    private fun applyBottomRoundControlsFit(bottomSidePad: Int) {
+    private fun applyBottomRoundControlsFit(bottomSidePad: Int, roundButtonSize: Int?) {
         val density = resources.displayMetrics.density
         val available = (resources.displayMetrics.widthPixels - bottomSidePad * 2).coerceAtLeast(0)
         val spec = PlayerRoundControlsFit.fit(availablePx = available, density = density)
@@ -1248,8 +1289,8 @@ class PlayerActivity : WatchDisplayActivity() {
             view.setPadding(pad, pad, pad, pad)
         }
 
-        val playSize = if (compactPlayerControls) WatchUi.dp(this, 42f) else spec.playSizePx
-        val playPad = if (compactPlayerControls) WatchUi.dp(this, 10f) else spec.playPadPx
+        val playSize = if (compactPlayerControls) roundButtonSize ?: WatchUi.dp(this, 42f) else spec.playSizePx
+        val playPad = if (compactPlayerControls) (playSize * .22f).roundToInt() else spec.playPadPx
         setSquareNoWeight(binding.playPauseButton, playSize, playPad)
         if (!compactPlayerControls) {
             setSquareNoWeight(binding.episodesButton, spec.pillSizePx, minOf(spec.pillPadHPx, WatchUi.dp(this, 3.5f)))
@@ -1260,7 +1301,7 @@ class PlayerActivity : WatchDisplayActivity() {
         } else {
             listOf(binding.prevButton, binding.nextButton)
         }
-        val touchHeight = if (compactPlayerControls) WatchUi.dp(this, 42f) else spec.prevNextMinPx
+        val touchHeight = if (compactPlayerControls) playSize else spec.prevNextMinPx
         weightedButtons.forEach { button ->
             val lp = button.layoutParams as? LinearLayout.LayoutParams ?: return@forEach
             if (lp.height != touchHeight || lp.weight != 1f) {
@@ -1271,7 +1312,7 @@ class PlayerActivity : WatchDisplayActivity() {
             }
             button.minimumWidth = if (compactPlayerControls) 0 else spec.prevNextMinPx
             button.minimumHeight = touchHeight
-            val pad = if (compactPlayerControls) WatchUi.dp(this, 4f) else spec.iconPadPx
+            val pad = if (compactPlayerControls) minOf(WatchUi.dp(this, 4f), playSize / 10) else spec.iconPadPx
             button.setPadding(pad, pad, pad, pad)
         }
         if (compactPlayerControls) {
@@ -1324,7 +1365,7 @@ class PlayerActivity : WatchDisplayActivity() {
     /**
      * 小屏 / 界面缩放：收顶栏动作（横屏已改底栏右角，不再预留右上）。
      */
-    private fun applyTopChromeFit(topSidePad: Int) {
+    private fun applyTopChromeFit(topSidePad: Int, clockSizePx: Float?) {
         val density = resources.displayMetrics.density
         val available = (resources.displayMetrics.widthPixels - topSidePad * 2).coerceAtLeast(0)
         val spec = if (rectangularPlayerControls) {
@@ -1358,8 +1399,10 @@ class PlayerActivity : WatchDisplayActivity() {
             binding.playerTitle.gravity = android.view.Gravity.CENTER
             binding.playerTitle.ellipsize = android.text.TextUtils.TruncateAt.END
             binding.topBar.setPadding(topSidePad, 0, topSidePad, WatchUi.dp(this, 3f))
-            binding.statusClock.textSize = 10f
-            binding.statusBatteryText.textSize = 10f
+            if (clockSizePx != null) {
+                binding.statusClock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, clockSizePx)
+                binding.statusBatteryText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, clockSizePx)
+            }
             return
         }
 
@@ -2487,6 +2530,7 @@ class PlayerActivity : WatchDisplayActivity() {
         loadingShowJob = null
         if (!visible) {
             loadingWanted = false
+            if (!isActivelyPlaying()) appContainer.prioritizeVideo(playbackToken, false)
             loadingProlonged = false
             loadingPhaseOverride = null
             loadingProlongedJob?.cancel()
@@ -2495,6 +2539,7 @@ class PlayerActivity : WatchDisplayActivity() {
             return
         }
         loadingWanted = true
+        if (playerForeground) appContainer.prioritizeVideo(playbackToken, true)
         // null = 按首帧/久卡自动推导；显式相位（如跨季）写入覆盖
         loadingPhaseOverride = phaseOverride
         if (phaseOverride != null) {
@@ -3009,9 +3054,14 @@ class PlayerActivity : WatchDisplayActivity() {
         return true
     }
 
+    private fun initialPlaybackPlan() =
+        if (fallbackToIjk) WatchDecodePolicy.Plan(PlayerKernel.IJK, softFirst = true)
+        else WatchDecodePolicy.playbackPlan(this, kernelPreference, decodePathPreference)
+
     private fun resetDecodePolicyForDevice() {
-        softDecodePreferred = WatchDecodePolicy.resolveSoftDecode(this, decodePathPreference)
-        activeKernel = WatchDecodePolicy.resolveKernel(this, kernelPreference)
+        val plan = initialPlaybackPlan()
+        softDecodePreferred = plan.softFirst
+        activeKernel = plan.kernel
         videoCodecMode =
             if (softDecodePreferred) {
                 WatchDecodePolicy.VideoCodecMode.SoftwareFirst
@@ -3029,19 +3079,15 @@ class PlayerActivity : WatchDisplayActivity() {
         val fullTitle = getString(R.string.playing_now, seriesTitle, episodeNumber)
         val title = binding.playerTitle
         val narrow = rectangularPlayerControls && title.width > 0 && title.width < title.textSize * 6
-        val label = when {
-            compactPlayerControls -> getString(R.string.player_episode_compact, episodeNumber)
-            narrow -> {
-                val short = getString(R.string.player_episode_short, episodeNumber)
-                val compact = getString(R.string.player_episode_compact, episodeNumber)
-                when {
-                    title.paint.measureText(compact) <= title.width -> compact
-                    title.paint.measureText(short) <= title.width -> short
-                    else -> episodeNumber.toString()
-                }
+        val label = if (compactPlayerControls || narrow) {
+            val short = getString(R.string.player_episode_short, episodeNumber)
+            val compact = getString(R.string.player_episode_compact, episodeNumber)
+            when {
+                title.width == 0 || title.paint.measureText(compact) <= title.width -> compact
+                title.paint.measureText(short) <= title.width -> short
+                else -> episodeNumber.toString()
             }
-            else -> fullTitle
-        }
+        } else fullTitle
         if (title.text.toString() != label) title.text = label
         title.contentDescription = fullTitle
         title.isSelected = !compactPlayerControls && !narrow
@@ -3104,7 +3150,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     PlayerDiagLog.i("play from cache codec=${codec.ifBlank { "?" }}")
                     nextEpisode.clear()
                     setPlayingFromCache(true)
-                    playCachedFile(cachedFile, codec, startPositionMs, token)
+                    playCachedFile(cachedFile, codec, cachedEntry?.quality.orEmpty(), startPositionMs, token)
                     return@launch
                 }
             }
@@ -3404,6 +3450,7 @@ class PlayerActivity : WatchDisplayActivity() {
             hevcSearch = hevcFrames.search(
                 decodePath(), effectiveMax,
                 recovering = forceAvcOnly || playbackFailoverAttempts > 0 || failedStreamKeys.isNotEmpty(),
+                automaticWatch = automaticWatch,
             ),
         )
     }
@@ -3447,7 +3494,9 @@ class PlayerActivity : WatchDisplayActivity() {
 
     /** 本地解密文件：IJK / Media3 均走 file URI，不再经过 RemoteVideo。 */
     @OptIn(UnstableApi::class)
-    private suspend fun playCachedFile(file: File, cachedCodec: String, positionMs: Long, token: Int) {
+    private suspend fun playCachedFile(
+        file: File, cachedCodec: String, cachedQuality: String, positionMs: Long, token: Int,
+    ) {
         if (!playerForeground || token != playGeneration) return
         val isByteVc2 = CodecLabels.isByteVc2(cachedCodec)
         if (isByteVc2) {
@@ -3455,12 +3504,13 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         val local = StreamInfo(
             url = file.toURI().toString(),
-            quality = getString(R.string.cache_ready),
+            quality = cachedQuality.ifBlank { getString(R.string.cache_ready) },
             isPreview = false,
             decryptionKey = null,
             codec = cachedCodec,
         )
         releasePlayer(save = false)
+        activeStreamInfo = local
         refreshQualityUi()
         videoFrameRendered = false
         firstFrameWatchJob?.cancel()
@@ -3482,6 +3532,14 @@ class PlayerActivity : WatchDisplayActivity() {
         val stream = activeStreamInfo ?: return
         if (playingFromCache || !playerForeground || forceAvcOnly) return
         hevcFrames.recordFrame(decodePath(), stream.codec, decodedVideoQuality, resolveEffectiveMaxQuality())
+    }
+
+    private fun noteSlowVideo(stream: StreamInfo) {
+        val quality = decodedVideoQuality.takeIf { it > 0 } ?: CacheQualityLabel.heightOrZero(stream.quality)
+        if (hevcFrames.recordStutter(decodePath(), stream.codec, quality)) {
+            nextEpisode.invalidateSlowHevc(quality)
+            PlayerDiagLog.i("HEVC slow at ${quality}p, check AVC for next episode")
+        }
     }
 
     private fun onCurrentFirstFrame() {
@@ -3541,12 +3599,34 @@ class PlayerActivity : WatchDisplayActivity() {
                 override fun onFirstFrame() {
                     if (ijkEngine !== engine || token != playGeneration) return
                     onCurrentFirstFrame()
+                    if (engine.isPlaying()) PlayerDiagLog.markPlaying()
+                }
+
+                override fun onSurfaceChanged() = continuity.reset()
+
+                override fun onFramePresented() {
+                    if (ijkEngine !== engine || token != playGeneration || !playerForeground) return
+                    if (userSeeking || seekTracker.hasPendingSeek()) {
+                        continuity.reset()
+                        return
+                    }
+                    ijkPresented++
+                    val gap = continuity.frame(SystemClock.elapsedRealtime())
+                    if (gap > 0 && engine.isPlaying()) {
+                        reduceCompetingWork()
+                        val stats = engine.frameStats()
+                        PlayerDiagLog.w("frame gapMs=$gap local=$playingFromCache $stats")
+                        if (stats != null && stats.videoBufferMs >= 250 && stats.outputFps in 1..15) {
+                            noteSlowVideo(stream)
+                        }
+                    }
                 }
 
                 override fun onBuffering(buffering: Boolean) {
-                    if (token != playGeneration) return
+                    if (ijkEngine !== engine || token != playGeneration) return
                     setLoadingIndicator(visible = buffering, immediate = false)
                     watchStall(buffering, token, stream)
+                    if (!buffering && danmakuActive()) wakeDanmakuIfNeeded()
                 }
 
                 override fun onCompletion() {
@@ -3605,20 +3685,33 @@ class PlayerActivity : WatchDisplayActivity() {
         setLoadingIndicator(visible = true, immediate = warm == null)
     }
 
-    private suspend fun prepareRemoteVideo(stream: StreamInfo, staged: RemoteVideo? = null): RemoteVideo =
-        (staged ?: RemoteVideo(
+    private suspend fun prepareRemoteVideo(stream: StreamInfo, staged: RemoteVideo? = null): RemoteVideo {
+        val started = SystemClock.elapsedRealtime()
+        val remote = (staged ?: RemoteVideo(
             mediaHttp,
             UpstreamStreamInfo(stream.url, stream.decryptionKey, stream.quality, stream.isCdnBackup),
         )).prepareForPlayback()
+        PlayerDiagLog.i(
+            "video prepare ms=" + (SystemClock.elapsedRealtime() - started) +
+                " prefixKiB=" + remote.cachedBytes(0) / 1024 + " preloaded=" + (staged != null),
+        )
+        return remote
+    }
 
     @OptIn(UnstableApi::class)
     private suspend fun playWithMedia3(stream: StreamInfo, positionMs: Long, token: Int, warm: RemoteVideo? = null) {
         binding.ijkTexture.visibility = View.GONE
         binding.playerView.visibility = View.VISIBLE
         applyVideoTransform()
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(1_500, 8_000, 1_000, 1_500)
-            .build()
+        val localFile = stream.url.startsWith("file:", ignoreCase = true)
+        val watch = WatchDecodePolicy.isWatchLike(this)
+        val network = if (watch && !localFile) getSystemService(ConnectivityManager::class.java) else null
+        val buffer = PlaybackBuffer.select(watch, localFile, unmeteredWifi(network))
+        val loadControl = DefaultLoadControl.Builder().apply {
+            setBufferDurationsMs(buffer.minimumMs, buffer.maximumMs, PlaybackBuffer.START_MS, buffer.afterStallMs)
+            if (buffer == PlaybackBuffer.WATCH_WIFI) setTargetBufferBytes(PlaybackBuffer.WATCH_TARGET_BYTES)
+        }.build()
+        if (!localFile) PlayerDiagLog.i("video buffer profile=$buffer")
         val renderersFactory = if (CodecLabels.isByteVc2(stream.codec)) {
             ByteVc2RenderersFactory(this, videoCodecMode)
         } else {
@@ -3631,7 +3724,6 @@ class PlayerActivity : WatchDisplayActivity() {
             DefaultExtractorsFactory()
         }
 
-        val localFile = stream.url.startsWith("file:", ignoreCase = true)
         if (isByteVc2) {
             PlayerDiagLog.i(
                 "ByteVC2 Media3 source setup key=${stream.decryptionKey != null} " +
@@ -3648,7 +3740,7 @@ class PlayerActivity : WatchDisplayActivity() {
             ExoPlayer.Builder(this, renderersFactory)
                 .setMediaSourceFactory(
                     ProgressiveMediaSource.Factory(
-                        { VideoDataSource(remote) },
+                        { VideoDataSource(remote) { unmeteredWifi(network) } },
                         extractorsFactory,
                     ),
                 )
@@ -3704,6 +3796,24 @@ class PlayerActivity : WatchDisplayActivity() {
         }
 
         exo.addAnalyticsListener(object : AnalyticsListener {
+            private var lastDropLog = 0L
+
+            override fun onDroppedVideoFrames(
+                eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long,
+            ) {
+                if (player !== exo || token != playGeneration || !playerForeground || !videoFrameRendered ||
+                    userSeeking || seekTracker.hasPendingSeek() || droppedFrames < 5
+                ) return
+                val now = SystemClock.elapsedRealtime()
+                if (lastDropLog != 0L && now - lastDropLog < 10_000L) return
+                lastDropLog = now
+                PlayerDiagLog.w("video dropped=$droppedFrames durationMs=$elapsedMs local=$playingFromCache")
+                if (droppedFrames >= 10 && elapsedMs in 1L..5_000L && exo.totalBufferedDuration >= 250) {
+                    reduceCompetingWork()
+                    noteSlowVideo(stream)
+                }
+            }
+
             override fun onVideoDecoderInitialized(
                 eventTime: AnalyticsListener.EventTime,
                 decoderName: String,
@@ -3776,9 +3886,12 @@ class PlayerActivity : WatchDisplayActivity() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (player !== exo || token != playGeneration) return
                 updatePlayPause()
                 syncPlaybackPower()
                 if (isPlaying) {
+                    PlayerDiagLog.markPlaying()
+                    if (danmakuActive()) wakeDanmakuIfNeeded()
                     if (PlayerControlsVisibilityPolicy.shouldScheduleAutoHide(locked, controlsVisible)) {
                         scheduleHideControls()
                     }
@@ -3814,7 +3927,9 @@ class PlayerActivity : WatchDisplayActivity() {
                     "player error code=${error.errorCode} status=$status cause=${error.cause?.javaClass?.simpleName}",
                 )
                 val reason = when {
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                         error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
                         error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
                         "decode_error"
@@ -3922,6 +4037,16 @@ class PlayerActivity : WatchDisplayActivity() {
 
     /** 首帧后长时间缓冲且进度不前进 → 软解久播先降档，再切流。 */
     private fun watchStall(buffering: Boolean, token: Int, stream: StreamInfo) {
+        if (buffering) playbackHealth.interrupt()
+        if (playerForeground && videoFrameRendered && !userSeeking && !seekTracker.hasPendingSeek()) {
+            val elapsed = continuity.buffering(buffering, SystemClock.elapsedRealtime())
+            if (elapsed > 0) {
+                reduceCompetingWork()
+                PlayerDiagLog.w("rebuffer durationMs=$elapsed local=$playingFromCache")
+            }
+        } else {
+            continuity.reset()
+        }
         if (!buffering || !videoFrameRendered || playingFromCache) {
             stallWatchJob?.cancel()
             return
@@ -3978,6 +4103,18 @@ class PlayerActivity : WatchDisplayActivity() {
             return false
         }
         if (trySameQualityBackup && tryCdnBackup(stream, positionMs, reason)) return true
+        // Keep a good source and its quality when the decoder itself failed. For a
+        // downloaded file loadCurrent resolves it locally before doing any network work.
+        if (activeKernel == PlayerKernel.MEDIA3 && !fallbackToIjk &&
+            automaticWatch &&
+            (reason == "decode_error" || reason == "null_video_decoder" || reason == "first_frame_timeout") &&
+            !CodecLabels.isByteVc2(stream.codec) && blackScreenRecoveryStage == 0 &&
+            IjkPlayerEngine.isAbiSupported() &&
+            playbackFailoverAttempts < StreamFailover.MAX_ATTEMPTS
+        ) {
+            fallbackToIjk = true
+            return tryDecodeRecovery(stream, positionMs, reason)
+        }
         if (playbackFailoverAttempts >= StreamFailover.MAX_ATTEMPTS) {
             PlayerDiagLog.w("failover cap reached ($playbackFailoverAttempts) reason=$reason")
             return false
@@ -4168,6 +4305,7 @@ class PlayerActivity : WatchDisplayActivity() {
         ijkEngine?.duration() ?: player?.duration?.coerceAtLeast(0L) ?: 0L
 
     private fun playActive() {
+        continuity.reset()
         ijkEngine?.play()
         player?.play()
         syncPlaybackPower()
@@ -4176,6 +4314,8 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun pauseActive() {
+        continuity.reset()
+        playbackHealth.interrupt()
         nextEpisode.stopLoading()
         reminderOverlay.pause()
         stopDanmakuDrawLoop()
@@ -4188,9 +4328,11 @@ class PlayerActivity : WatchDisplayActivity() {
     /** 同步 KEEP_SCREEN_ON / 息屏续听唤醒锁 / 音频焦点。 */
     private fun syncPlaybackPower() {
         if (!::powerController.isInitialized) return
+        val playing = isActivelyPlaying()
+        appContainer.prioritizeVideo(playbackToken, playing || (playerForeground && loadingWanted))
         powerController.sync(
             foreground = playerForeground,
-            playing = isActivelyPlaying(),
+            playing = playing,
         )
     }
 
@@ -4209,6 +4351,8 @@ class PlayerActivity : WatchDisplayActivity() {
         seekTracker.resolvePosition(activePosition(), durationMs, SystemClock.elapsedRealtime())
 
     private fun seekActive(positionMs: Long) {
+        continuity.reset()
+        playbackHealth.interrupt()
         val duration = activeDuration().takeIf { it > 0L } ?: 0L
         val prevPos = effectivePositionMs(duration)
         val target = seekTracker.onSeekRequested(positionMs, duration, SystemClock.elapsedRealtime())
@@ -4228,6 +4372,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun setActiveSpeed(speed: Float) {
+        playbackHealth.interrupt()
         ijkEngine?.setSpeed(speed)
         player?.setPlaybackSpeed(speed)
         danmakuClock.reconcile(effectivePositionMs(), isClockAdvancing(), speed)
@@ -4241,6 +4386,50 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun flushTimeLockUsageAsync() {
         lifecycleScope.launch(Dispatchers.IO + NonCancellable) {
             runCatching { timeLock.flushUsage() }
+        }
+    }
+
+    private fun reduceCompetingWork() {
+        if (!watchGestures) return
+        playbackHealth.backOff(SystemClock.elapsedRealtime())
+        lowerOverlayRate = true
+        if (nextEpisode.isLoading) nextEpisode.stopLoading()
+    }
+
+    /** Compare decoder output, buffering and missed progress ticks without polling on each frame. */
+    @OptIn(UnstableApi::class)
+    private fun samplePlayback(now: Long, delayMs: Long) {
+        if (!watchGestures) return
+        lowerOverlayRate = playbackHealth.busy(now)
+        if (!playerForeground || !videoFrameRendered || userSeeking || seekTracker.hasPendingSeek() ||
+            !isClockAdvancing()
+        ) {
+            playbackHealth.interrupt()
+            return
+        }
+        if (!playbackHealth.due(now, delayMs)) return
+        val exo = player
+        val counters = exo?.videoDecoderCounters
+        if (exo != null && counters == null) return
+        counters?.ensureUpdated()
+        val stats = if (exo == null) ijkEngine?.frameStats() else null
+        val window = playbackHealth.sample(
+            now,
+            counters?.renderedOutputBufferCount ?: ijkPresented,
+            counters?.droppedBufferCount ?: 0,
+            exo?.totalBufferedDuration ?: stats?.videoBufferMs ?: 0L,
+            positionMs = activePosition(),
+            speed = effectivePlaybackSpeed(),
+        ) ?: return
+        if (window.busy) reduceCompetingWork()
+        if (window.log) {
+            val drops = if (counters != null) window.drops.toString() else "unknown"
+            PlayerDiagLog.i(
+                "frame sample kernel=$activeKernel local=$playingFromCache ms=${window.durationMs} " +
+                    "out=${window.output} drops=$drops uiLateMs=${window.uiDelayMs} " +
+                    "clockLagMs=${window.clockLagMs} bufferMs=${window.bufferMs} " +
+                    "busy=${window.busy} danmaku=${danmakuActive()}",
+            )
         }
     }
 
@@ -4294,6 +4483,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 lastLoopElapsedMs = afterElapsedMs
 
                 val stillPlaying = isActivelyPlaying()
+                samplePlayback(afterElapsedMs, (deltaMs - tickDelayMs).coerceAtLeast(0L))
                 if (stillPlaying && afterElapsedMs - lastHistorySaveElapsedMs >= PlayerPowerPolicy.HISTORY_SAVE_INTERVAL_MS && isActive) {
                     lastHistorySaveElapsedMs = afterElapsedMs
                     saveProgress(force = false)
@@ -4414,6 +4604,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (danmakuChoreographerActive) return
         danmakuChoreographerActive = true
         lastDanmakuFrameNanos = 0L
+        lastDanmakuSyncMs = 0L
         android.view.Choreographer.getInstance().postFrameCallback(danmakuFrameCallback)
     }
 
@@ -4572,14 +4763,18 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun tickDanmakuFrame() {
         if (!::binding.isInitialized) return
         val speed = effectivePlaybackSpeed()
-        val position = effectivePositionMs()
         if (!playerForeground || !danmakuActive()) {
-            danmakuClock.reconcile(position, false, speed)
+            danmakuClock.reconcile(effectivePositionMs(), false, speed)
             stopDanmakuDrawLoop()
             return
         }
         val advancing = isClockAdvancing()
-        danmakuClock.reconcile(position, advancing, speed)
+        // 走表期间靠单调时钟插值，避免每一帧都跨 JNI 读时长和进度。拖动、倍速另有即时校准。
+        val now = SystemClock.elapsedRealtime()
+        if (!advancing || lastDanmakuSyncMs == 0L || now - lastDanmakuSyncMs >= 200L) {
+            danmakuClock.reconcile(effectivePositionMs(), advancing, speed)
+            lastDanmakuSyncMs = now
+        }
         val clock = danmakuClock.current()
         if (!advancing) {
             binding.danmakuOverlay.setClockPosition(clock)
@@ -4738,7 +4933,8 @@ class PlayerActivity : WatchDisplayActivity() {
             }
             return
         }
-        if (userSeeking || loadingWanted || !isClockAdvancing() || SystemClock.elapsedRealtime() < nextNetworkCheckMs ||
+        if (userSeeking || loadingWanted || !isClockAdvancing() ||
+            playbackHealth.busy(SystemClock.elapsedRealtime()) || SystemClock.elapsedRealtime() < nextNetworkCheckMs ||
             !NextEpisodePolicy.inWindow(activePosition(), activeDuration()) ||
             isDownloadedOrQueued(seriesId, episode)
         ) return
@@ -4759,13 +4955,12 @@ class PlayerActivity : WatchDisplayActivity() {
         }
 
         // 下一集重新按设备配置选流，不能把本集的越级授权、降档或故障回退带过去。
-        val kernel = WatchDecodePolicy.resolveKernel(this, kernelPreference)
-        val soft = WatchDecodePolicy.resolveSoftDecode(this, decodePathPreference)
+        val (kernel, soft) = initialPlaybackPlan()
         val cap = WatchDecodePolicy.effectiveMaxQuality(this, currentQuality, soft)
         val avcOnly = WatchDecodePolicy.shouldForceAvcOnlyInitially(kernel)
         val mode = if (soft) WatchDecodePolicy.VideoCodecMode.SoftwareFirst else WatchDecodePolicy.VideoCodecMode.Default
         val path = HevcFrameHistory.Path(kernel, soft, mode)
-        val search = hevcFrames.search(path, cap, recovering = avcOnly)
+        val search = hevcFrames.search(path, cap, recovering = avcOnly, automaticWatch = automaticWatch)
         val target = NextEpisodePreloader.Target(seriesId, episode, cap, avcOnly)
         val generation = playGeneration
         preloadNetwork = connection
@@ -5030,6 +5225,10 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun releasePlayer(save: Boolean = true) {
+        continuity.reset()
+        playbackHealth.reset()
+        lowerOverlayRate = false
+        ijkPresented = 0
         if (::reminderOverlay.isInitialized) reminderOverlay.pause()
         cancelGesture()
         userSeeking = false
@@ -5097,6 +5296,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     override fun onPause() {
+        playbackHealth.interrupt()
         nextEpisode.clear()
         if (::reminderOverlay.isInitialized) reminderOverlay.pause()
         flushTimeLockUsageAsync()
@@ -5106,6 +5306,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     override fun onStop() {
+        continuity.reset()
         val continuePlay = ScreenOffPlaybackPolicy.shouldContinueWhenStopping(
             continueEnabled = screenOffContinue,
             isFinishing = isFinishing,
@@ -5159,6 +5360,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
     override fun onDestroy() {
         playerForeground = false
+        appContainer.prioritizeVideo(playbackToken, false)
         casting?.detach(isFinishing && !isChangingConfigurations)
         nextEpisode.clear()
         cancelLongPressArm()
@@ -5178,6 +5380,16 @@ class PlayerActivity : WatchDisplayActivity() {
 
     companion object {
         private const val WHEEL_LOG_TAG = "HgwWheelScroll"
+
+        private fun unmeteredWifi(manager: ConnectivityManager?): Boolean {
+            if (manager == null) return false
+            return runCatching {
+                val caps = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            }.getOrDefault(false)
+        }
         private const val EPISODE_WHEEL_DEBOUNCE_MS = 500L
 
         private const val TAG = PlayerDiagLog.TAG

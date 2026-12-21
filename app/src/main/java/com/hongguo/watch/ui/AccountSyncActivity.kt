@@ -296,6 +296,8 @@ class AccountSyncActivity : WatchDisplayActivity() {
         // 自动同步开启时，常规核对状态已收进顶部头卡；仅在关闭自动同步或失败时单独提示
         val secondaryWriteStatus = when {
             !state.autoSyncEnabled -> getString(R.string.redfruit_sync_disabled)
+            state.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS && state.uploadedHistoryCount > 0 ->
+                getString(R.string.redfruit_sync_phone_hint)
             else -> null
         }
         binding.writeSyncStatus.isVisible = secondaryWriteStatus != null

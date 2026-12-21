@@ -70,6 +70,13 @@ internal class EpisodeWheel private constructor(
         private const val SENSOR_TYPE = 65597
         private const val SENSOR_STRING_TYPE = "android.sensor.wheel"
 
+        fun offersRotary(context: Context): Boolean {
+            if (context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)) return true
+            return android.os.Build.VERSION.SDK_INT >= 26 && android.view.InputDevice.getDeviceIds().any { id ->
+                android.view.InputDevice.getDevice(id)?.supportsSource(android.view.InputDevice.SOURCE_ROTARY_ENCODER) == true
+            }
+        }
+
         fun frameworkScrollStep(scrollDelta: Int): Int? = when {
             scrollDelta > 0 -> 1
             scrollDelta < 0 -> -1

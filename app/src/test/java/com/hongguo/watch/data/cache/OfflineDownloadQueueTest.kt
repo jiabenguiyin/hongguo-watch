@@ -11,6 +11,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -64,6 +65,100 @@ class OfflineDownloadQueueTest {
 
     private fun success(text: String = "test clip") = server.enqueue(MockResponse().setBody(text))
 
+    private fun slowClip() = server.enqueue(
+        MockResponse().setBody("v".repeat(16 * 1024)).throttleBody(1024, 160, TimeUnit.MILLISECONDS),
+    )
+
+    @Test
+    fun twoRealTransfersHaveIndependentProgressAndPausingOneFillsOnlyItsSlot() = runBlocking {
+        slowClip()
+        slowClip()
+        success("third")
+        val queue = queue()
+        queue.enqueue((1..3).map { episode(it) }, 480, true)
+        val runner = queue.start(scope, network)
+        val both = withTimeout(5_000) {
+            queue.progress.first { rows -> rows.size == 2 && rows.values.all { it.bytes in 1L until it.total } }
+        }
+        assertEquals(setOf("a::e1", "a::e2"), both.keys)
+        assertEquals(2, server.requestCount)
+        queue.pause { it.id == "a::e1" }
+        queue.until { list -> list.none { it.id == "a::e3" } }
+        assertEquals("third", cache.resolvePlayFile("a", "e3")?.readText())
+        assertTrue("a::e2" in queue.progress.value)
+        queue.until { it.size == 1 && it.single().status == DownloadStatus.PAUSED }
+        assertEquals(3, server.requestCount)
+        assertEquals(16384L, cache.resolvePlayFile("a", "e2")?.length())
+        assertFalse(cache.isReady("a", "e1"))
+        assertEquals(listOf("e2", "e3"), comments.sorted())
+        runner.cancelAndJoin()
+        assertTrue(queue.progress.value.isEmpty())
+        assertTrue(directory.listFiles().orEmpty().none { it.extension == "part" })
+    }
+
+    @Test
+    fun anotherSeasonGetsTheNextFreeSlotWithoutRestartingItsNeighbor() = runBlocking {
+        val first = CompletableDeferred<Unit>()
+        val queue = queue { task ->
+            if (task.id == "a::e1") first.await() else awaitCancellation()
+            stream(task.id)
+        }
+        queue.enqueue((1..50).map { episode(it) }, 480, false)
+        queue.enqueue(listOf(episode(1, "b"), episode(2, "b")), 480, false)
+        queue.enqueue(listOf(episode(1, "c")), 480, false)
+        val runner = queue.start(scope, network)
+        withTimeout(5_000) { queue.progress.first { it.keys == setOf("a::e1", "b::e1") } }
+        success()
+        first.complete(Unit)
+        withTimeout(5_000) { queue.progress.first { it.keys == setOf("b::e1", "c::e1") } }
+        queue.pause { it.request.seriesId == "c" }
+        withTimeout(5_000) { queue.progress.first { it.keys == setOf("a::e2", "b::e1") } }
+        network.value = DownloadNetwork.WAIT_WIFI
+        withTimeout(5_000) { queue.network.first { it == DownloadNetwork.WAIT_WIFI } }
+        assertTrue(queue.progress.value.isEmpty())
+        assertEquals(1, resolved.count { it == "b::e1" })
+        assertEquals(52, store.read().size)
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun reducingParallelismLetsCurrentJobsFinishAndHonorsCellularAndPlaybackLimits() = runBlocking {
+        val gates = List(5) { CompletableDeferred<Unit>() }
+        val parallel = MutableStateFlow(true)
+        val queue = queue {
+            gates[it.request.episodeNumber - 1].await()
+            stream(it.id)
+        }
+        repeat(5) { success() }
+        queue.enqueue((1..5).map { episode(it) }, 480, false)
+        val runner = queue.start(scope, network, parallel)
+        suspend fun active(vararg episodes: Int) = withTimeout(5_000) {
+            val ids = episodes.map { "a::e$it" }.toSet()
+            queue.progress.first { it.keys == ids }
+        }
+        active(1, 2)
+        network.value = DownloadNetwork.MOBILE
+        withTimeout(5_000) { queue.network.first { it == DownloadNetwork.MOBILE } }
+        gates[0].complete(Unit)
+        active(2)
+        gates[1].complete(Unit)
+        active(3)
+        parallel.value = false
+        network.value = DownloadNetwork.READY
+        withTimeout(5_000) { queue.network.first { it == DownloadNetwork.READY } }
+        gates[2].complete(Unit)
+        active(4)
+        assertFalse("a::e5" in resolved)
+        parallel.value = true
+        active(4, 5)
+        gates[3].complete(Unit)
+        gates[4].complete(Unit)
+        queue.until { it.isEmpty() }
+        assertEquals(5, server.requestCount)
+        assertEquals(5, resolved.size)
+        runner.cancelAndJoin()
+    }
+
     @After
     fun cleanup() {
         scope.cancel()
@@ -82,9 +177,9 @@ class OfflineDownloadQueueTest {
         assertEquals(0, first.enqueue(batch, 480, false))
         assertTrue(resolved.isEmpty())
         success()
-        val job = first.start(scope, network)
+        val job = first.start(scope, network, parallelAllowed = flowOf(false))
         first.until { it.size == 49 }
-        withTimeout(4_000) { first.progress.first { it?.id == "a::e2" } }
+        withTimeout(4_000) { first.progress.first { "a::e2" in it } }
         job.cancelAndJoin()
         assertFalse(file.readText().contains("private"))
         assertFalse(file.readText().contains("http"))
@@ -102,7 +197,7 @@ class OfflineDownloadQueueTest {
         assertTrue(second.tasks.value.all { it.status == DownloadStatus.PAUSED })
         assertEquals(listOf(1, 2, 3), rebuilt.listReady().map { it.episodeNumber }.sorted())
         assertEquals(1, resolved.count { it == "a::e1" })
-        assertEquals(listOf("e1", "e2", "e3"), comments.toList())
+        assertEquals(listOf("e1", "e2", "e3"), comments.sorted())
         assertEquals(47, store.read().size)
         restarted.cancelAndJoin()
     }
@@ -167,7 +262,7 @@ class OfflineDownloadQueueTest {
         val queue = queue()
         queue.enqueue(listOf(episode(1)), 480, false)
         val job = queue.start(scope, network)
-        withTimeout(5_000) { queue.progress.first { it != null && it.bytes > 0 && it.total > it.bytes } }
+        withTimeout(5_000) { queue.progress.first { rows -> rows.values.any { it.bytes > 0 && it.total > it.bytes } } }
         network.value = DownloadNetwork.WAIT_WIFI
         withTimeout(5_000) { queue.network.first { it == DownloadNetwork.WAIT_WIFI } }
         assertFalse(cache.isReady("a", "e1"))
@@ -204,8 +299,10 @@ class OfflineDownloadQueueTest {
         success()
         success()
         val second = queue(resolve = lookup)
+        network.value = DownloadNetwork.OFFLINE
         val next = second.start(scope, network)
-        withTimeout(5_000) { second.progress.first { it != null } }
+        second.until { it.size == 2 }
+        network.value = DownloadNetwork.READY
         second.until { it.isEmpty() }
         assertEquals(2, server.requestCount)
         assertFalse(cache.isReady("b", "e1"))
@@ -244,7 +341,7 @@ class OfflineDownloadQueueTest {
         val started = CompletableDeferred<Unit>()
         val queue = queue { started.complete(Unit); awaitCancellation() }
         queue.enqueue(listOf(episode(1), episode(2)), 480, false)
-        val job = queue.start(scope, network)
+        val job = queue.start(scope, network, parallelAllowed = flowOf(false))
         withTimeout(5_000) { started.await() }
         queue.pause { true }
         queue.cancel { it.request.episodeNumber == 1 }
@@ -260,6 +357,70 @@ class OfflineDownloadQueueTest {
         next.cancel { true }
         assertTrue(store.read().isEmpty())
         runner.cancelAndJoin()
+    }
+
+    @Test
+    fun budgetIncludesBothPartialFilesUntilTheyBecomePlayable() = runBlocking {
+        val totalFree = 2L * 1024 * 1024 * 1024
+        var more = false
+        val target = VideoCacheManager(
+            directory,
+            freeSpaceProvider = {
+                totalFree - directory.listFiles().orEmpty()
+                    .filter { it.extension in setOf("part", "mp4") }.sumOf { it.length() }
+            },
+            storeMore = { more },
+        )
+        val autoLimit = target.budgetBytes()
+        val largerLimit = target.budgetBytes(true)
+        slowClip()
+        slowClip()
+        val queue = queue(target)
+        queue.enqueue(listOf(episode(1), episode(2)), 480, false)
+        val runner = queue.start(scope, network)
+        withTimeout(5_000) {
+            queue.progress.first { rows -> rows.size == 2 && rows.values.all { it.bytes > 0 } }
+        }
+        assertEquals(0, target.listReady().size)
+        assertTrue(target.freeSpaceBytes() < totalFree)
+        assertEquals(autoLimit, target.budgetBytes())
+        more = true
+        assertTrue(largerLimit > autoLimit)
+        assertEquals(largerLimit, target.budgetBytes())
+        queue.until { it.isEmpty() }
+        assertEquals(largerLimit, target.budgetBytes())
+        assertEquals(2, target.listReady().size)
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun twoDownloadsCannotReserveTheSameRemainingBytesAndUnknownLengthIsBounded() = runBlocking {
+        val headroom = VideoCacheManager.STORAGE_HEADROOM_BYTES
+        val writing = CompletableDeferred<Unit>()
+        free = headroom + 16 * 1024
+        slowClip()
+        val first = checkNotNull(cache.enqueue(episode(1), stream("one")) { written, _ ->
+            free = headroom + 16 * 1024 - written
+            writing.complete(Unit)
+        })
+        withTimeout(4_000) { writing.await() }
+        success("second")
+        val second = checkNotNull(cache.enqueue(episode(2), stream("two")))
+        assertTrue(VideoCacheManager.isNoSpace(checkNotNull(runCatching { second.await() }.exceptionOrNull())))
+        first.cancelAndJoin()
+        free = headroom + 1024
+        server.enqueue(MockResponse().setChunkedBody("x".repeat(4096), 512))
+        val chunked = checkNotNull(cache.enqueue(episode(3), stream("three")) { written, _ ->
+            free = headroom + 1024 - written
+        })
+        assertTrue(VideoCacheManager.isNoSpace(checkNotNull(runCatching { chunked.await() }.exceptionOrNull())))
+        assertTrue(free >= headroom)
+        assertTrue(directory.listFiles().orEmpty().none { it.extension == "part" })
+        free = headroom + 1024 // 删除未完成文件后可用空间恢复。
+        success("fits")
+        checkNotNull(cache.enqueue(episode(2), stream("retry"))).await()
+        assertEquals("fits", cache.resolvePlayFile("a", "e2")?.readText())
+        assertTrue(directory.listFiles().orEmpty().none { it.extension == "part" })
     }
 
     @Test

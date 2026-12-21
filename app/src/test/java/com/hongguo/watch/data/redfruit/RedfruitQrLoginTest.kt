@@ -58,6 +58,7 @@ class RedfruitQrLoginTest {
         val result = login.poll() as RedfruitQrResult.Approved
         assertEquals("sessionid=website-session", result.credentials.cookie)
         assertEquals("first-party-app-token", result.credentials.token)
+        assertEquals("7705824595416190014", result.credentials.passportUserId)
         assertFalse(result.toString().contains("website-session"))
         assertEquals(RedfruitQrResult.Expired, login.poll())
     }

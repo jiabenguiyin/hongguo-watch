@@ -27,8 +27,8 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.AppNotice
 import com.hongguo.watch.data.CategoryFilterPolicy
 import com.hongguo.watch.data.ChaseUpdatePolicy
+import com.hongguo.watch.data.RankUnavailable
 import com.hongguo.watch.data.UpdateApkInstaller
-import com.hongguo.watch.data.cache.DownloadNetwork
 import com.hongguo.watch.data.cache.DownloadStatus
 import com.hongguo.watch.data.cache.VideoCacheEntry
 import com.hongguo.watch.data.cache.VideoCacheManager
@@ -39,6 +39,9 @@ import com.hongguo.watch.data.model.AiSearchState
 import com.hongguo.watch.data.model.Audiobook
 import com.hongguo.watch.data.model.CategorySelectorGroup
 import com.hongguo.watch.data.model.HomeCategory
+import com.hongguo.watch.data.model.RankBoard
+import com.hongguo.watch.data.model.RankCatalog
+import com.hongguo.watch.data.model.RankQuery
 import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.redfruit.RedfruitAccountState
@@ -48,6 +51,8 @@ import com.hongguo.watch.upstream.AiSearchPhase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
@@ -70,8 +75,11 @@ class MainActivity : WatchDisplayActivity() {
     private var librarySegment = LibrarySegmentPolicy.Segment.FAVORITES
     private var homeNav = HomeNav.RECOMMEND
     private var lastQuery: String = ""
-    private var categories: List<HomeCategory> =
-        listOf(HomeCategory.recommend()) + HomeCategory.ranks()
+    private var categories: List<HomeCategory> = HomeCategory.homeTabs()
+    private var rankCatalog = RankCatalog.initial
+    private var rankQuery = RankQuery()
+    private var rankVersion = ""
+    private val rankMenu by lazy { RankMenu(this, ::selectRank) }
     private var categoriesReady: Boolean = false
     private var selectedCategoryId: String = HomeCategory.ID_RECOMMEND
     private var categoryFilterChipView: TextView? = null
@@ -131,6 +139,11 @@ class MainActivity : WatchDisplayActivity() {
     private var lastCloudFavoritesSignature: String? = null
     private var lastCloudHistorySignature: String? = null
     private var mineLibraryKey: Pair<String?, Long>? = null
+    private var shownResume: WatchHistoryEntity? = null
+    private var mineAvatarUrl: String? = null
+    private var mineAudioHistoryJob: Job? = null
+    private data class MineLayout(val compact: Boolean, val tight: Boolean, val dense: Boolean, val margin: Int)
+    private var mineLayout: MineLayout? = null
     /**
      * 列表内容世代：切 Tab / 搜索 / 分类时递增。
      * 防止首页 feed 异步结果污染库（收藏/历史）adapter。
@@ -337,12 +350,13 @@ class MainActivity : WatchDisplayActivity() {
         binding.navRank.setOnClickListener { selectHomeNav(HomeNav.RANK) }
         binding.navCategory.setOnClickListener { selectHomeNav(HomeNav.CATEGORY) }
         binding.navAudio.setOnClickListener { selectHomeNav(HomeNav.AUDIO) }
+        binding.navNovel.setOnClickListener { startActivity(Intent(this, NovelStoreActivity::class.java)) }
         binding.navSearch.setOnClickListener { selectHomeNav(HomeNav.SEARCH) }
         binding.tabHome.setOnClickListener { showHome() }
         binding.tabLibrary.setOnClickListener {
             if (mode != Mode.LIBRARY) showLibrary()
         }
-        binding.tabSettings.setOnClickListener { showMine() }
+        binding.tabSettings.setOnClickListener { if (mode != Mode.MINE) showMine() }
         binding.networkRetry.setOnClickListener {
             when (homeNav) {
                 HomeNav.SEARCH -> runSearch()
@@ -445,10 +459,14 @@ class MainActivity : WatchDisplayActivity() {
         binding.mineQuickHistory.setOnClickListener { openLibraryShortcut(LibrarySegmentPolicy.Segment.HISTORY) }
         binding.mineQuickOffline.setOnClickListener { openLibraryShortcut(LibrarySegmentPolicy.Segment.OFFLINE) }
         val openSettings = View.OnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
+            startActivity(Intent(this, SettingsActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (compactWatchChrome) addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            })
         }
         binding.mineQuickSettings.setOnClickListener(openSettings)
         binding.mineSettingsButton.setOnClickListener(openSettings)
+        binding.mineReaderCard.setOnClickListener { openBookshelf() }
         binding.mineAudiobookCard.setOnClickListener {
             if (container.audiobookPlayer.state.value.hasActiveSession) {
                 startActivity(Intent(this, AudiobookPlayerActivity::class.java))
@@ -478,8 +496,13 @@ class MainActivity : WatchDisplayActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                container.reservationMonitor.badgeState.collect { badge ->
-                    renderMineReservationBadge(badge)
+                container.settings.reservationCardVisible.distinctUntilChanged().collectLatest { visible ->
+                    binding.mineReservationCard.isVisible = visible
+                    if (visible) {
+                        // 预约快照包含整个本地预约列表，随页面生命周期预读，不能在点击时解析。
+                        withContext(Dispatchers.IO) { container.reservationMonitor.refreshBadgeFromStore() }
+                        container.reservationMonitor.badgeState.collect { renderMineReservationBadge(it) }
+                    }
                 }
             }
         }
@@ -500,7 +523,7 @@ class MainActivity : WatchDisplayActivity() {
                     }
                     .collect { state ->
                         renderAudioMiniBar(state)
-                        renderMineAudiobookCard(state)
+                        if (mode == Mode.MINE) renderMineAudiobookCard(state)
                     }
             }
         }
@@ -693,7 +716,9 @@ class MainActivity : WatchDisplayActivity() {
             }
             Mode.MINE -> {
                 refreshHomeLayoutIfNeeded()
-                showMine()
+                // 从设置/播放器返回时保留当前滚动位置，按最新记录刷新续播卡片即可。
+                applyCompactMineLayout()
+                renderMineAccount(container.redfruitAccount.status.value, reloadResume = true)
             }
         }
     }
@@ -801,11 +826,10 @@ class MainActivity : WatchDisplayActivity() {
             width = WatchUi.dp(this@MainActivity, if (compactRound) 32f else 28f)
             height = width
         }
-        binding.homeNavScroll.isFillViewport = true
         // 从整行像素扣除页签周围已有的间距，避免分别取整导致首页和库相差一像素。
         val tabHeight = when {
             compactRound -> toolbarHeight - binding.homeNavRow.paddingBottom -
-                (binding.homeNavScroll.layoutParams as android.widget.LinearLayout.LayoutParams).topMargin
+                (binding.homeNavRow.layoutParams as android.widget.LinearLayout.LayoutParams).topMargin
             round -> WatchUi.dp(this, 29f)
             shortWatch || rectangularWatch -> WatchUi.dp(this, 32f)
             else -> toolbarHeight
@@ -815,6 +839,7 @@ class MainActivity : WatchDisplayActivity() {
             binding.navRank,
             binding.navCategory,
             binding.navAudio,
+            binding.navNovel,
             binding.navSearch,
         )
         navTabs.forEach { tab ->
@@ -826,15 +851,17 @@ class MainActivity : WatchDisplayActivity() {
             tab.minHeight = tabHeight
             tab.minimumHeight = tab.minHeight
             tab.textSize = if (round) 11f else 12f
-            tab.setPadding(0, 0, 0, 0)
+            val space = WatchUi.dp(this, 1.5f)
+            tab.setPadding(space, 0, space, 0)
             tab.maxLines = 1
+            WatchUi.fitButtonLabel(tab)
         }
         val labelWidth = navTabs.maxOf { tab -> kotlin.math.ceil(tab.paint.measureText(tab.text.toString())).toInt() }
         val navWidth = (labelWidth + WatchUi.dp(this, 5f)) * navTabs.size
         WatchUi.applySafePadding(
             binding.mainRoot, topChrome = binding.brandRow, bottomChrome = binding.bottomChrome,
             pillHeight = binding.bottomChrome.layoutParams.height,
-            roundHomeNavigation = WatchUi.HomeNavigation(binding.homeNavScroll, navWidth),
+            roundHomeNavigation = WatchUi.HomeNavigation(binding.homeNavRow, navWidth),
         )
         val listBottom = when {
             compactRound -> WatchUi.dp(this, 4f)
@@ -876,7 +903,7 @@ class MainActivity : WatchDisplayActivity() {
     private fun alignRectangularTabs() = with(binding) {
         val gap = resources.getDimensionPixelSize(R.dimen.watch_toolbar_gap)
         brandRow.setPadding(0, 0, 0, 0)
-        homeNavScroll.updateLayoutParams<android.widget.LinearLayout.LayoutParams> { topMargin = 0 }
+        homeNavRow.updateLayoutParams<android.widget.LinearLayout.LayoutParams> { topMargin = 0 }
         librarySegmentRow.updateLayoutParams<android.widget.LinearLayout.LayoutParams> { topMargin = 0 }
         librarySegmentRow.setPadding(gap, gap / 2, gap, gap - gap / 2)
         categoryScroll.updateLayoutParams<android.widget.LinearLayout.LayoutParams> { topMargin = gap }
@@ -1087,7 +1114,7 @@ class MainActivity : WatchDisplayActivity() {
         lifecycleScope.launch {
             val cached = withContext(Dispatchers.IO) { container.homeFeedCache.readGenres() }
             if (cached.isNotEmpty() && HomeNavPolicy.genreCategories(categories).isEmpty()) {
-                categories = listOf(HomeCategory.recommend()) + HomeCategory.ranks() + cached
+                categories = HomeCategory.homeTabs() + cached
                 categoriesReady = true
                 if (mode == Mode.HOME && homeNav == HomeNav.CATEGORY) {
                     renderSubChips()
@@ -1117,7 +1144,7 @@ class MainActivity : WatchDisplayActivity() {
             val cached = withContext(Dispatchers.IO) { container.homeFeedCache.readGenres() }
             if (token != listGeneration || mode != Mode.HOME) return
             if (cached.isNotEmpty()) {
-                categories = listOf(HomeCategory.recommend()) + HomeCategory.ranks() + cached
+                categories = HomeCategory.homeTabs() + cached
                 categoriesReady = true
                 return
             }
@@ -1190,10 +1217,14 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun applyHomeChrome() {
         binding.networkPanel.isVisible = false
+        if (homeNav != HomeNav.RANK) {
+            binding.categoryScroll.isFillViewport = false
+            binding.categoryRow.gravity = android.view.Gravity.CENTER_VERTICAL
+        }
         val home = mode == Mode.HOME
         binding.mineContent.visibility = View.GONE
         binding.swipeRefresh.visibility = View.VISIBLE
-        binding.homeNavScroll.visibility =
+        binding.homeNavRow.visibility =
             if (HomeNavPolicy.showHomeNavChrome(home)) View.VISIBLE else View.GONE
         restoreBrandChrome()
         binding.brandRow.visibility = if (roundLayout) View.GONE else View.VISIBLE
@@ -1227,9 +1258,9 @@ class MainActivity : WatchDisplayActivity() {
         adapter.swipeActionsEnabled = false
         beginListLoad(clearAdapter = false)
         highlightBottomTabs(mine = true)
-        hideKeyboard()
+        if (binding.searchInput.hasFocus() || binding.librarySearchInput.hasFocus()) hideKeyboard()
         binding.brandTitle.text = getString(R.string.tab_mine)
-        binding.homeNavScroll.visibility = View.GONE
+        binding.homeNavRow.visibility = View.GONE
         binding.searchRow.visibility = View.GONE
         binding.categoryScroll.visibility = View.GONE
         binding.librarySegmentRow.visibility = View.GONE
@@ -1244,11 +1275,8 @@ class MainActivity : WatchDisplayActivity() {
         binding.loading.visibility = View.GONE
         if (!binding.mineContent.isVisible) binding.mineContent.scrollTo(0, 0)
         binding.mineContent.visibility = View.VISIBLE
-        mineLibraryKey = null
         applyCompactMineLayout()
-        renderMineAccount(container.redfruitAccount.status.value)
-        container.reservationMonitor.refreshBadgeFromStore()
-        renderMineReservationBadge(container.reservationMonitor.badgeState.value)
+        renderMineAccount(container.redfruitAccount.status.value, reloadResume = true)
         renderMineAudiobookCard(container.audiobookPlayer.state.value)
     }
 
@@ -1283,6 +1311,8 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun renderMineAudiobookCard(state: com.hongguo.watch.audio.AudiobookPlaybackState) {
+        mineAudioHistoryJob?.cancel()
+        mineAudioHistoryJob = null
         val book = state.book
         val chapter = state.currentChapter
         if (state.hasActiveSession && book != null && chapter != null) {
@@ -1303,11 +1333,11 @@ class MainActivity : WatchDisplayActivity() {
             if (compactRound) R.string.mine_audiobook_compact_summary else R.string.mine_audiobook_summary,
         )
         if (mode == Mode.MINE) {
-            lifecycleScope.launch {
+            mineAudioHistoryJob = lifecycleScope.launch {
                 val latest = withContext(Dispatchers.IO) {
                     container.audiobookHistory.list().firstOrNull()
                 }
-                if (latest != null && !container.audiobookPlayer.state.value.hasActiveSession) {
+                if (latest != null && mode == Mode.MINE && !container.audiobookPlayer.state.value.hasActiveSession) {
                     binding.mineAudiobookSummary.text = "${latest.book.title} · 第${latest.chapterIndex}章"
                 }
             }
@@ -1346,9 +1376,9 @@ class MainActivity : WatchDisplayActivity() {
         )
     }
 
-    private fun renderMineAccount(state: RedfruitAccountState) {
+    private fun renderMineAccount(state: RedfruitAccountState, reloadResume: Boolean = false) {
         val name = state.accountName?.takeIf { it.isNotBlank() }
-        binding.mineAccountName.text = name ?: getString(
+        val title = name ?: getString(
             when {
                 state.restoring -> R.string.mine_account_title
                 compactRound -> R.string.watch_mine_signin
@@ -1371,21 +1401,29 @@ class MainActivity : WatchDisplayActivity() {
             else ->
                 if (compactRound) R.string.mine_account_compact_sign_in else R.string.mine_account_cloud_hint
         }
-        binding.mineAccountHint.setText(accountHint)
+        if (binding.mineAccountName.text != title) binding.mineAccountName.text = title
+        val hint = getString(accountHint)
+        if (binding.mineAccountHint.text != hint) binding.mineAccountHint.text = hint
         binding.mineAccountHint.isVisible = !roundLayout || name != null || state.restoring ||
             resources.configuration.fontScale <= 1.15f
-        binding.mineAccountAvatar.bindAccountAvatar(
-            if (name != null) state.accountAvatarUrl else null,
-            fallback = R.drawable.ic_watch_avatar,
-        )
+        val avatar = state.accountAvatarUrl?.trim()?.takeIf { name != null && it.isNotEmpty() }
+        if (avatar != mineAvatarUrl) {
+            mineAvatarUrl = avatar
+            binding.mineAccountAvatar.bindAccountAvatar(avatar, fallback = R.drawable.ic_watch_avatar)
+        }
         val libraryKey = name to state.librarySyncedRevision
         if (state.restoring) {
+            listJob?.cancel()
             binding.mineResumeCard.visibility = View.GONE
+            shownResume = null
             mineLibraryKey = null
             return
         }
-        if (mineLibraryKey != libraryKey) {
-            if (mineLibraryKey?.first != name) binding.mineResumeCard.visibility = View.GONE
+        if (reloadResume || mineLibraryKey != libraryKey) {
+            if (mineLibraryKey?.first != name) {
+                binding.mineResumeCard.visibility = View.GONE
+                shownResume = null
+            }
             mineLibraryKey = libraryKey
             loadMineResume()
         }
@@ -1394,9 +1432,19 @@ class MainActivity : WatchDisplayActivity() {
     private fun applyCompactMineLayout() = with(binding) {
         fun px(dp: Int) = WatchUi.dp(this@MainActivity, dp.toFloat())
         // 实际可用高度扣除了表壳圆角、顶部和底栏；有续播时设置也应留在首屏。
-        val compact = shortWatch || mineContent.height in 1 until px(220)
-        val tight = roundLayout || mineContent.height in 1 until px(150)
-        val dense = compact || mineContent.height < px(270)
+        val availableHeight = mineContent.height.takeIf { it > 0 } ?: contentViewport.height
+        val compact = shortWatch || availableHeight in 1 until px(220)
+        val tight = roundLayout || availableHeight in 1 until px(150)
+        val dense = compact || availableHeight < px(270)
+        val margin = px(when {
+            roundLayout && availableHeight >= px(156) -> 6
+            compact -> 2
+            dense -> 3
+            else -> 6
+        })
+        val layout = MineLayout(compact, tight, dense, margin)
+        if (mineLayout == layout) return@with
+        mineLayout = layout
         if (roundLayout) {
             mineBody.gravity = android.view.Gravity.CENTER_VERTICAL
             mineBody.setPadding(0, px(8), 0, px(5))
@@ -1410,6 +1458,11 @@ class MainActivity : WatchDisplayActivity() {
         mineAudiobookIcon.updateLayoutParams { width = resIcon; height = resIcon }
         mineAudiobookTitle.textSize = if (tight) 12f else 13f
         mineAudiobookSummary.textSize = if (tight) 10f else 11f
+        mineReaderCard.minimumHeight = mineAudiobookCard.minimumHeight
+        mineReaderCard.setPadding(px(8), px(if (tight) 3 else 6), px(7), px(if (tight) 3 else 6))
+        mineReaderIcon.updateLayoutParams { width = resIcon; height = resIcon }
+        mineReaderTitle.textSize = if (tight) 12f else 13f
+        mineReaderSummary.textSize = if (tight) 10f else 11f
         mineReservationCard.minimumHeight = px(if (tight) 38 else if (compact) 44 else if (dense) 48 else 54)
         mineReservationCard.setPadding(px(8), px(if (tight) 3 else 6), px(7), px(if (tight) 3 else 6))
         mineReservationIcon.updateLayoutParams { width = resIcon; height = resIcon }
@@ -1422,12 +1475,7 @@ class MainActivity : WatchDisplayActivity() {
         mineAccountName.textSize = if (tight) 12f else if (compact) 14f else 15f
         mineAccountHint.textSize = if (tight) 10f else 11f
         mineShortcuts.updateLayoutParams<android.widget.LinearLayout.LayoutParams> {
-            topMargin = px(when {
-                roundLayout && mineContent.height >= px(156) -> 6
-                compact -> 2
-                dense -> 3
-                else -> 6
-            })
+            topMargin = margin
             bottomMargin = topMargin
         }
         for (link in listOf(mineQuickFavorites, mineQuickHistory, mineQuickOffline, mineQuickSettings)) {
@@ -1461,10 +1509,13 @@ class MainActivity : WatchDisplayActivity() {
         listJob?.cancel()
         listJob = lifecycleScope.launch {
             try {
-                val item = repo.recentHistory().firstOrNull {
-                    it.episodeNumber > 0 || it.episodeId.isNotBlank()
+                val item = withContext(Dispatchers.IO) {
+                    repo.recentHistory().firstOrNull { it.episodeNumber > 0 || it.episodeId.isNotBlank() }
                 }
                 if (mode != Mode.MINE) return@launch
+                // 从设置返回仍需检查历史清空和进度变化；记录未变时复用已绘制的封面。
+                if (item == shownResume && (item != null) == binding.mineResumeCard.isVisible) return@launch
+                shownResume = item
                 binding.mineResumeCard.visibility = if (item != null) View.VISIBLE else View.GONE
                 if (item == null) return@launch
                 val series = historyClassicRow(item, item.episodeCount).series
@@ -1493,6 +1544,7 @@ class MainActivity : WatchDisplayActivity() {
                 throw cancelled
             } catch (failure: Exception) {
                 binding.mineResumeCard.visibility = View.GONE
+                shownResume = null
                 mineLibraryKey = null
                 android.util.Log.w("MainActivity", "Failed to load the most recent viewing record", failure)
             }
@@ -1514,6 +1566,7 @@ class MainActivity : WatchDisplayActivity() {
         style(binding.navRank, homeNav == HomeNav.RANK)
         style(binding.navCategory, homeNav == HomeNav.CATEGORY)
         style(binding.navAudio, homeNav == HomeNav.AUDIO)
+        style(binding.navNovel, false)
         style(binding.navSearch, homeNav == HomeNav.SEARCH)
     }
 
@@ -1536,6 +1589,7 @@ class MainActivity : WatchDisplayActivity() {
         feedPage = 0
         feedOffset = 0
         feedSession = ""
+        rankVersion = ""
         feedHasMore = false
         feedRankBase = 0
         feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
@@ -1605,6 +1659,8 @@ class MainActivity : WatchDisplayActivity() {
         val feedPage: Int,
         val feedOffset: Int,
         val feedSession: String,
+        val rankVersion: String,
+        val rankBoard: RankBoard?,
         val feedHasMore: Boolean,
         val feedRankBase: Int,
         val layoutList: Boolean,
@@ -1620,6 +1676,7 @@ class MainActivity : WatchDisplayActivity() {
         categoryId: String = selectedCategoryId,
     ): String? {
         val base = HomeFeedRetainPolicy.memoryKey(nav, categoryId) ?: return null
+        if (nav == HomeNav.RANK) return rankQuery.cacheKey
         return if (nav == HomeNav.CATEGORY) {
             CategoryFilterPolicy.memoryCategoryKey(base, activeCategoryExtraFilters(categoryId))
         } else {
@@ -1634,6 +1691,13 @@ class MainActivity : WatchDisplayActivity() {
         if (feedItems.isEmpty() && adapter.itemCount <= 0) return
         val rows = adapter.snapshotRows()
         if (rows.isEmpty()) return
+        if (homeNav == HomeNav.RANK) {
+            if (feedItems.isEmpty()) return
+            // Hundreds of possible month/filter combinations. Retain only recent watch lists.
+            homeFeedMemory.remove(key)
+            val previous = homeFeedMemory.filterValues { it.nav == HomeNav.RANK }.keys
+            if (previous.size >= 6) homeFeedMemory.remove(previous.first())
+        }
         val lm = binding.seriesList.layoutManager as? LinearLayoutManager
         val pos = (lm?.findFirstVisibleItemPosition() ?: 0).coerceAtLeast(0)
         val child = lm?.findViewByPosition(pos)
@@ -1646,6 +1710,8 @@ class MainActivity : WatchDisplayActivity() {
             feedPage = feedPage,
             feedOffset = feedOffset,
             feedSession = feedSession,
+            rankVersion = rankVersion,
+            rankBoard = if (homeNav == HomeNav.RANK) rankCatalog.board(rankQuery) else null,
             feedHasMore = feedHasMore,
             feedRankBase = feedRankBase,
             layoutList = homeLayoutList,
@@ -1686,6 +1752,8 @@ class MainActivity : WatchDisplayActivity() {
         feedPage = mem.feedPage
         feedOffset = mem.feedOffset
         feedSession = mem.feedSession
+        rankVersion = mem.rankVersion
+        mem.rankBoard?.let { rankCatalog = rankCatalog.restoreBoard(rankQuery, it) }
         feedHasMore = mem.feedHasMore
         feedRankBase = mem.feedRankBase
 
@@ -1711,6 +1779,7 @@ class MainActivity : WatchDisplayActivity() {
             )
         }
         applyListLoading(ListLoadingPolicy.Indicator.NONE)
+        if (homeNav == HomeNav.RANK) renderSubChips()
         return true
     }
 
@@ -1760,13 +1829,14 @@ class MainActivity : WatchDisplayActivity() {
         scrollSelectedChipIntoView()
         resetFeedState()
         val feedToken = feedGeneration
+        val requestedRank = rankQuery
         // 缓存作占位；网络在内存里凑满首屏后整块替换——禁止逐页 append「几个几个出来」。
         setFeedLoadingMore(true)
         try {
             val batch = coroutineScope {
                 val network = async {
                     runCatching {
-                        fetchFeedPage(cat, page = 1, offset = 0, sessionId = "")
+                        fetchFeedPage(cat, page = 1, offset = 0, sessionId = "", selection = requestedRank)
                     }
                 }
                 paintHomeFeedCacheIfNeeded(cat, listToken, feedToken)
@@ -1778,12 +1848,17 @@ class MainActivity : WatchDisplayActivity() {
                 }
                 val first = network.await().getOrElse { throw it }
                 if (!canMutateHomeFeed(listToken, feedToken)) return@coroutineScope null
-                FeedPagingPolicy.accumulateForFirstPaint(first) { previous ->
+                // A single rank response generally fills a watch. Don't wait for a second
+                // large selector payload on the critical path unless the page is tiny.
+                val target = if (cat.isRank) 5 else FeedPagingPolicy.FIRST_SCREEN_TARGET
+                FeedPagingPolicy.accumulateForFirstPaint(first, targetItems = target) { previous ->
                     fetchFeedPage(
                         cat,
                         page = previous.page + 1,
                         offset = previous.nextOffset,
                         sessionId = previous.sessionId,
+                        selection = previous.rankPage?.query ?: requestedRank,
+                        version = previous.rankPage?.version.orEmpty(),
                     )
                 }
             }
@@ -1807,6 +1882,14 @@ class MainActivity : WatchDisplayActivity() {
                 )
             }
             persistHomeFeedCache(cat, batch)
+        } catch (e: RankUnavailable) {
+            if (!canMutateHomeFeed(listToken, feedToken)) return
+            if (adapter.contentItemCount() == 0) {
+                binding.emptyView.text = e.message
+                binding.emptyView.isVisible = true
+            } else {
+                Toast.makeText(this, e.message, Toast.LENGTH_SHORT).show()
+            }
         } finally {
             if (feedToken == feedGeneration) setFeedLoadingMore(false)
         }
@@ -1830,6 +1913,7 @@ class MainActivity : WatchDisplayActivity() {
     ) {
         if (adapter.itemCount > 0) return
         if (homeNav == HomeNav.CATEGORY && activeCategoryExtraFilters(cat.id).isNotEmpty()) return
+        if (cat.isRank && rankQuery != RankQuery()) return
         val cached = withContext(Dispatchers.IO) {
             container.homeFeedCache.read(cat.id)
         } ?: return
@@ -1839,6 +1923,7 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun persistHomeFeedCache(cat: HomeCategory, page: com.hongguo.watch.data.model.CatalogPage) {
         if (page.items.isEmpty()) return
+        if (cat.isRank && page.rankPage?.query != RankQuery()) return
         if (homeNav == HomeNav.CATEGORY && activeCategoryExtraFilters(cat.id).isNotEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             container.homeFeedCache.write(cat.id, page)
@@ -1858,10 +1943,13 @@ class MainActivity : WatchDisplayActivity() {
         page: Int,
         offset: Int,
         sessionId: String,
+        selection: RankQuery = rankQuery,
+        version: String = rankVersion,
     ) = when {
         cat.isRecommend -> repo.recommend(page = page, offset = offset, sessionId = sessionId)
         cat.isRank -> repo.rank(
-            rankKey = cat.rankKey.orEmpty(),
+            query = selection,
+            rankVersion = version,
             page = page,
             offset = offset,
             sessionId = sessionId,
@@ -1894,6 +1982,16 @@ class MainActivity : WatchDisplayActivity() {
         if (homeNav == HomeNav.RECOMMEND && !cat.isRecommend) return
         if (homeNav == HomeNav.RANK && !cat.isRank) return
         if (homeNav == HomeNav.CATEGORY && (cat.isRecommend || cat.isRank)) return
+        if (cat.isRank) page.rankPage?.let { state ->
+            rankVersion = state.version
+            if (!append) {
+                rankQuery = state.query
+                // A guest may receive 29 or 32 combinations. Only show combinations
+                // actually supplied for this session once the catalog has arrived.
+                state.catalog?.let { rankCatalog = it }
+                renderSubChips()
+            }
+        }
         val seen = if (append) feedItems.mapTo(HashSet()) { it.id } else HashSet()
         val fresh = page.items.filter { seen.add(it.id) }
         if (append) {
@@ -1973,13 +2071,22 @@ class MainActivity : WatchDisplayActivity() {
         series: com.hongguo.watch.data.model.Series,
         rank: Int? = null,
     ): HomeRow {
+        val metric = series.rankMetric.takeIf { rank != null && it.isNotBlank() }
         if (homeLayoutList) {
-            return HomeRow.Item(series, rank = rank, roundFeed = roundLayout)
+            val label = metric?.let {
+                when {
+                    series.rankReservation != null -> "$it · 预告"
+                    series.ratingText.isNotBlank() && !it.endsWith("分") -> it + " · " + series.ratingText + "分"
+                    else -> it
+                }
+            }
+            return HomeRow.Item(series, rank = rank, roundFeed = roundLayout, metaLabel = label)
         }
         return HomeRow.Poster(
             series = series,
             totalEpisodes = series.episodeCount.takeIf { it > 0 },
             rank = rank?.takeIf { it > 0 },
+            metaLabel = metric,
         )
     }
 
@@ -2041,9 +2148,11 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun categoryHeading(category: HomeCategory): HomeRow.Header? {
         if (category.isRank) {
+            if (shortWatch || compactWatchChrome) return null
+            val board = rankCatalog.board(rankQuery) ?: return null
             return HomeRow.Header(
-                title = category.label,
-                subtitle = getString(R.string.rank_header_hint),
+                title = board.label,
+                subtitle = board.description,
             )
         }
         val extra = activeCategoryExtraFilters(category.id)
@@ -2165,6 +2274,15 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun selectRank(query: RankQuery) {
+        if (mode != Mode.HOME || homeNav != HomeNav.RANK || query == rankQuery) return
+        captureHomeFeedMemory()
+        rankQuery = query
+        rankVersion = ""
+        renderSubChips()
+        reloadCategory()
+    }
+
     private fun selectCategory(category: HomeCategory) {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
         if (selectedCategoryId == category.id && lastQuery.isBlank()) {
@@ -2173,6 +2291,11 @@ class MainActivity : WatchDisplayActivity() {
         }
         captureHomeFeedMemory()
         selectedCategoryId = category.id
+        reloadCategory()
+    }
+
+    private fun reloadCategory() {
+        binding.networkPanel.isVisible = false
         lastQuery = ""
         binding.searchInput.setText("")
         highlightCategoryChips()
@@ -2204,6 +2327,13 @@ class MainActivity : WatchDisplayActivity() {
         visibleChipCategories = HomeNavPolicy.chipsFor(homeNav, categories)
         binding.categoryRow.removeAllViews()
         categoryFilterChipView = null
+        if (homeNav == HomeNav.RANK) {
+            visibleChipCategories = emptyList()
+            categoryChipViews = emptyList()
+            binding.categoryScroll.isVisible = true
+            rankMenu.bind(binding.categoryScroll, binding.categoryRow, rankCatalog, rankQuery, compactWatchChrome)
+            return
+        }
         if (visibleChipCategories.isEmpty()) {
             categoryChipViews = emptyList()
             binding.categoryScroll.visibility = View.GONE
@@ -2344,9 +2474,14 @@ class MainActivity : WatchDisplayActivity() {
         )
     }
 
+    private fun openBookshelf() {
+        startActivity(Intent(this, BookshelfActivity::class.java))
+    }
+
     private fun renderAudioChips() {
         val chips = listOf(
             AUDIO_CHIP_RECOMMEND to getString(R.string.audio_chip_recommend),
+            AUDIO_CHIP_LOCAL_BOOKS to getString(R.string.reader_title),
             AUDIO_CHIP_RECENT to getString(R.string.audio_chip_recent),
             AUDIO_CHIP_OFFLINE to getString(R.string.audio_chip_offline),
             AUDIO_CHIP_SUSPENSE to getString(R.string.audio_chip_suspense),
@@ -2383,6 +2518,10 @@ class MainActivity : WatchDisplayActivity() {
                 gravity = android.view.Gravity.CENTER
                 includeFontPadding = false
                 setOnClickListener {
+                    if (id == AUDIO_CHIP_LOCAL_BOOKS) {
+                        openBookshelf()
+                        return@setOnClickListener
+                    }
                     if (audioChipId == id) return@setOnClickListener
                     audioChipId = id
                     renderAudioChips()
@@ -2504,8 +2643,8 @@ class MainActivity : WatchDisplayActivity() {
                             rows += HomeRow.AudiobookRow(
                                 book = group.book,
                                 badgeText = getString(R.string.audio_badge_offline),
-                                metaOverride = "已缓存 ${group.chapters.size} 章 · $sizeMb",
-                                onTap = { openAudiobook(it) },
+                                metaOverride = "已缓存 ${group.distinctCount} 章 · $sizeMb",
+                                onTap = { AudiobookDetailActivity.open(this@MainActivity, it, offline = true) },
                                 onLongPress = { target ->
                                     WatchPanel(this@MainActivity, getText(R.string.audiobook_delete_offline_title)).apply {
                                         message(target.title)
@@ -2915,22 +3054,22 @@ class MainActivity : WatchDisplayActivity() {
                     binding.emptyView.setText(R.string.audio_empty_list)
                     return@launch
                 }
-                val rankKey = rankKeyForSearchChip(searchChipId)
+                val searchRank = rankForSearchChip(searchChipId)
                 val hotPage = repo.rank(
-                    rankKey = rankKey,
+                    query = searchRank,
                     page = 1,
                     offset = hotBatchOffset,
                     sessionId = "",
                 )
                 val discoverPage = when (searchChipId) {
                     SEARCH_CHIP_COMIC -> repo.rank(
-                        rankKey = "hot-comic-drama",
+                        query = rankForSearchChip(SEARCH_CHIP_COMIC),
                         page = 1,
                         offset = 0,
                         sessionId = "",
                     )
                     SEARCH_CHIP_AI_COMIC -> repo.rank(
-                        rankKey = "hot-ai-drama",
+                        query = rankForSearchChip(SEARCH_CHIP_AI_COMIC),
                         page = 1,
                         offset = 0,
                         sessionId = "",
@@ -3060,11 +3199,11 @@ class MainActivity : WatchDisplayActivity() {
         visibleChipCategories = emptyList()
     }
 
-    private fun rankKeyForSearchChip(chipId: String): String = when (chipId) {
-        SEARCH_CHIP_COMIC -> "hot-comic-drama"
-        SEARCH_CHIP_AI_COMIC -> "hot-ai-drama"
-        SEARCH_CHIP_SHORT -> "hot-real-drama"
-        else -> "hot-drama"
+    private fun rankForSearchChip(chipId: String): RankQuery = when (chipId) {
+        SEARCH_CHIP_COMIC -> RankQuery("comic_series_rank", "comic_series_hot_play")
+        SEARCH_CHIP_AI_COMIC -> RankQuery("ai_playlet", "ai_playlet_hot_play")
+        SEARCH_CHIP_SHORT -> RankQuery("human", "human_hot_play")
+        else -> RankQuery()
     }
 
     private fun genreCategoryForChip(chipId: String): HomeCategory? {
@@ -3111,7 +3250,7 @@ class MainActivity : WatchDisplayActivity() {
         hideKeyboard()
         binding.mineContent.visibility = View.GONE
         binding.swipeRefresh.visibility = View.VISIBLE
-        binding.homeNavScroll.visibility = View.GONE
+        binding.homeNavRow.visibility = View.GONE
         binding.searchRow.visibility = View.GONE
         binding.categoryScroll.visibility = View.GONE
         binding.brandRow.visibility = View.VISIBLE
@@ -3555,7 +3694,7 @@ class MainActivity : WatchDisplayActivity() {
             offlineDanmakuStatusText != null -> R.color.watch_teal
             tasks.any { it.status.failed } -> R.color.watch_rose
             tasks.any { it.status == DownloadStatus.QUALITY } -> R.color.watch_gold
-            tasks.any { it.status == DownloadStatus.QUEUED } && container.downloads.network.value != DownloadNetwork.READY ->
+            tasks.any { it.status == DownloadStatus.QUEUED } && !container.downloads.network.value.available ->
                 R.color.watch_gold
             else -> R.color.watch_teal
         }
@@ -4591,6 +4730,12 @@ class MainActivity : WatchDisplayActivity() {
                     putExtra(DetailActivity.EXTRA_COVER, series.cover)
                     putExtra(DetailActivity.EXTRA_INTRO, series.description)
                     putExtra(DetailActivity.EXTRA_SOURCE, series.source.name)
+                    series.rankReservation?.let { reservation ->
+                        putExtra(DetailActivity.EXTRA_EXPLICITLY_UPCOMING, true)
+                        putExtra(DetailActivity.EXTRA_SUBSCRIBE_ITEM_ID, reservation.itemId)
+                        reservation.itemType?.let { putExtra(DetailActivity.EXTRA_SUBSCRIBE_ITEM_TYPE, it) }
+                        putExtra(DetailActivity.EXTRA_UPCOMING_HINT, reservation.hint)
+                    }
                     putStringArrayListExtra(
                         DetailActivity.EXTRA_TAGS,
                         ArrayList(series.tags),
@@ -4679,6 +4824,7 @@ class MainActivity : WatchDisplayActivity() {
         private const val SEARCH_CHIP_ROMANCE = "romance"
         private const val SEARCH_CHIP_COSTUME = "costume"
         private const val AUDIO_CHIP_RECOMMEND = "recommend"
+        private const val AUDIO_CHIP_LOCAL_BOOKS = "local_books"
         private const val AUDIO_CHIP_RECENT = "recent"
         private const val AUDIO_CHIP_OFFLINE = "offline"
         private const val AUDIO_CHIP_SUSPENSE = "suspense"

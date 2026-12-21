@@ -32,6 +32,14 @@ internal object WatchDisplayGeometry {
         return cornerSideInset(radius, radius - half)
     }
 
+    /** 手动把页面边距调小时，仅约束底部胶囊两端的圆心。三项放不下时再略微上移。 */
+    fun roundDock(diameter: Int, height: Int, bottom: Int, minWidth: Int, clearance: Int): BarInsets {
+        val radius = (diameter / 2 - height / 2 - clearance).coerceAtLeast(0)
+        val maxSide = (diameter - minWidth.coerceAtMost(diameter * 2 / 3)) / 2
+        val vertical = maxOf(bottom, clearance + cornerSideInset(radius, maxSide - clearance))
+        return BarInsets(vertical, clearance + cornerSideInset(radius, vertical - clearance))
+    }
+
     fun rectangularRadius(shortEdge: Int, reportedRadius: Int): Int =
         if (reportedRadius > 0) minOf(reportedRadius, shortEdge / 2) else (shortEdge * 3 + 9) / 10
 

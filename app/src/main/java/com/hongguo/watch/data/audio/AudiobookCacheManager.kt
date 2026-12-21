@@ -15,6 +15,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.json.JSONArray
@@ -43,7 +46,9 @@ data class CachedAudiobookGroup(
     val book: Audiobook,
     val chapters: List<CachedAudioChapter>,
     val totalBytes: Long,
-)
+) {
+    val distinctCount: Int get() = chapters.distinctBy { it.chapterId }.size
+}
 
 data class AudioDownloadProgress(
     val active: Boolean = false,
@@ -73,7 +78,8 @@ class AudiobookCacheManager(
     @Volatile
     private var rootDir: File = initialRootDir.also { it.mkdirs() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var downloadJob: Job? = null
+    @Volatile private var downloadJob: Job? = null
+    private val generation = java.util.concurrent.atomic.AtomicLong()
 
     private val _progress = MutableStateFlow(AudioDownloadProgress())
     val progress: StateFlow<AudioDownloadProgress> = _progress.asStateFlow()
@@ -82,6 +88,7 @@ class AudiobookCacheManager(
     val revision: StateFlow<Long> = _revision.asStateFlow()
 
     fun switchRootDirectory(newRootDir: File) = synchronized(lock) {
+        if (newRootDir != rootDir) cancelDownload()
         newRootDir.mkdirs()
         rootDir = newRootDir
         _revision.value = _revision.value + 1
@@ -92,31 +99,34 @@ class AudiobookCacheManager(
     fun isDownloading(): Boolean = downloadJob?.isActive == true
 
     fun cancelDownload() {
+        generation.incrementAndGet()
         downloadJob?.cancel()
         downloadJob = null
         _progress.value = AudioDownloadProgress()
     }
 
-    fun findCachedFile(bookId: String, chapterId: String): File? = synchronized(lock) {
-        val entry = readIndexLocked().firstOrNull {
-            it.bookId == bookId && it.chapterId == chapterId
-        } ?: return null
-        val f = File(rootDir, entry.fileName)
-        if (f.isFile && f.length() > 1024L) f else null
+    private fun CachedAudioChapter.usable(): Boolean {
+        val file = File(rootDir, fileName)
+        return file.isFile && file.length().let { it > 1024L && (bytes == 0L || it == bytes) }
     }
 
-    fun cachedChapterIds(bookId: String): Set<String> = synchronized(lock) {
+    fun findCachedFile(bookId: String, chapterId: String, toneId: Long): File? = synchronized(lock) {
+        val entry = readIndexLocked().firstOrNull {
+            it.bookId == bookId && it.chapterId == chapterId && it.toneId == toneId && it.usable()
+        } ?: return null
+        File(rootDir, entry.fileName)
+    }
+
+    fun cachedChapterIds(bookId: String, toneId: Long): Set<String> = synchronized(lock) {
         readIndexLocked()
             .asSequence()
-            .filter { it.bookId == bookId && File(rootDir, it.fileName).let { f -> f.isFile && f.length() > 1024L } }
+            .filter { it.bookId == bookId && it.toneId == toneId && it.usable() }
             .map { it.chapterId }
             .toSet()
     }
 
     fun listGroups(): List<CachedAudiobookGroup> = synchronized(lock) {
-        val valid = readIndexLocked().filter { entry ->
-            File(rootDir, entry.fileName).let { it.isFile && it.length() > 1024L }
-        }
+        val valid = readIndexLocked().filter { it.usable() }
         valid.groupBy { it.bookId }
             .values
             .map { entries ->
@@ -138,6 +148,7 @@ class AudiobookCacheManager(
     }
 
     fun removeBook(bookId: String) = synchronized(lock) {
+        if (progress.value.bookId == bookId) cancelDownload()
         val entries = readIndexLocked()
         val keep = mutableListOf<CachedAudioChapter>()
         for (e in entries) {
@@ -152,11 +163,11 @@ class AudiobookCacheManager(
         _revision.value = _revision.value + 1
     }
 
-    fun removeChapter(bookId: String, chapterId: String) = synchronized(lock) {
+    fun removeChapter(bookId: String, chapterId: String, toneId: Long? = null) = synchronized(lock) {
         val entries = readIndexLocked()
         val keep = mutableListOf<CachedAudioChapter>()
         for (e in entries) {
-            if (e.bookId == bookId && e.chapterId == chapterId) {
+            if (e.bookId == bookId && e.chapterId == chapterId && (toneId == null || e.toneId == toneId)) {
                 runCatching { File(rootDir, e.fileName).delete() }
             } else {
                 keep += e
@@ -180,9 +191,10 @@ class AudiobookCacheManager(
         toneId: Long,
         onComplete: ((done: Int, failed: Int) -> Unit)? = null,
     ): Int {
-        val already = cachedChapterIds(book.id)
-        val pending = chapters.filter { it.id !in already }
+        val already = cachedChapterIds(book.id, toneId)
+        val pending = chapters.filter { it.id !in already }.distinctBy { it.id }
         if (pending.isEmpty()) return 0
+        val token = generation.incrementAndGet()
         downloadJob?.cancel()
         _progress.value = AudioDownloadProgress(
             active = true,
@@ -198,7 +210,13 @@ class AudiobookCacheManager(
             try {
                 for (chapter in pending) {
                     if (!isActive) break
-                    val ok = runCatching { downloadSingleChapter(book, chapter, toneId) }.isSuccess
+                    val ok = try {
+                        downloadSingleChapter(book, chapter, toneId, token)
+                        true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) { false }
+                    if (token != generation.get()) break
                     if (ok) done++ else failed++
                     _progress.value = AudioDownloadProgress(
                         active = true,
@@ -212,9 +230,11 @@ class AudiobookCacheManager(
             } catch (c: CancellationException) {
                 throw c
             } finally {
-                _progress.value = AudioDownloadProgress()
-                _revision.value = _revision.value + 1
-                onComplete?.invoke(done, failed)
+                if (token == generation.get()) {
+                    _progress.value = AudioDownloadProgress()
+                    _revision.update { it + 1 }
+                    onComplete?.invoke(done, failed)
+                }
             }
         }
         return pending.size
@@ -224,12 +244,16 @@ class AudiobookCacheManager(
         book: Audiobook,
         chapter: AudiobookChapter,
         toneId: Long,
+        token: Long,
     ) {
         val stream = fetchStream(book.id, chapter.id, toneId)
-        val bookDir = File(rootDir, safeSegment(book.id)).also { it.mkdirs() }
-        val relPath = "${safeSegment(book.id)}/${safeSegment(chapter.id)}.m4a"
-        val target = File(rootDir, relPath)
-        val part = File(bookDir, "${safeSegment(chapter.id)}.m4a.part")
+        currentCoroutineContext().ensureActive()
+        check(stream.toneId == toneId) { "当前音色暂不可用" }
+        val root = rootDir
+        val bookDir = File(root, safeSegment(book.id)).also { it.mkdirs() }
+        val relPath = "${safeSegment(book.id)}/${safeSegment(chapter.id)}-${stream.toneId}.m4a"
+        val target = File(root, relPath)
+        val part = File.createTempFile("audio-", ".part", bookDir)
         val rv = RemoteVideo(
             httpClient,
             StreamInfo(url = stream.url, key = stream.decryptionKey, quality = "${stream.quality}k"),
@@ -242,10 +266,12 @@ class AudiobookCacheManager(
                 var pos = 0L
                 val buf = ByteArray(64 * 1024)
                 while (pos < total) {
+                    currentCoroutineContext().ensureActive()
                     val toRead = minOf(512 * 1024L, total - pos).toInt()
                     rv.openRead(pos, toRead).use { input ->
                         var copied = 0
                         while (copied < toRead) {
+                            currentCoroutineContext().ensureActive()
                             val n = input.read(buf, 0, minOf(buf.size, toRead - copied))
                             if (n <= 0) break
                             out.write(buf, 0, n)
@@ -257,7 +283,7 @@ class AudiobookCacheManager(
                 }
                 out.flush()
             }
-            CacheStoragePolicy.safeReplaceFile(part, target)
+            currentCoroutineContext().ensureActive()
             val entry = CachedAudioChapter(
                 bookId = book.id,
                 bookTitle = book.title,
@@ -268,14 +294,19 @@ class AudiobookCacheManager(
                 chapterTitle = chapter.title,
                 toneId = stream.toneId,
                 fileName = relPath,
-                bytes = target.length(),
+                bytes = part.length(),
                 durationMs = (stream.durationSec * 1000.0).toLong().coerceAtLeast(0L),
                 savedAtMs = System.currentTimeMillis(),
             )
             synchronized(lock) {
-                val updated = readIndexLocked()
-                    .filterNot { it.bookId == book.id && it.chapterId == chapter.id } + entry
+                if (token != generation.get() || root != rootDir) throw CancellationException()
+                val (replaced, keep) = readIndexLocked().partition {
+                    it.bookId == book.id && it.chapterId == chapter.id && it.toneId == stream.toneId
+                }
+                CacheStoragePolicy.safeReplaceFile(part, target)
+                val updated = keep + entry
                 writeIndexLocked(updated)
+                replaced.filter { it.fileName != relPath }.forEach { File(root, it.fileName).delete() }
             }
             _revision.value = _revision.value + 1
         } catch (e: Exception) {
@@ -298,7 +329,10 @@ class AudiobookCacheManager(
                     val bookId = o.optString("bookId").trim()
                     val chapterId = o.optString("chapterId").trim()
                     val fileName = o.optString("fileName").trim()
-                    if (bookId.isEmpty() || chapterId.isEmpty() || fileName.isEmpty()) continue
+                    if (bookId.isEmpty() || chapterId.isEmpty() || fileName.isEmpty() ||
+                        fileName != safeSegment(bookId) + "/" + File(fileName).name ||
+                        !fileName.endsWith(".m4a", ignoreCase = true)
+                    ) continue
                     add(
                         CachedAudioChapter(
                             bookId = bookId,
@@ -339,8 +373,8 @@ class AudiobookCacheManager(
                     .put("savedAtMs", item.savedAtMs),
             )
         }
-        val payload = JSONObject().put("v", 1).put("items", arr).toString()
-        runCatching {
+        val payload = JSONObject().put("v", 2).put("items", arr).toString()
+        run {
             rootDir.mkdirs()
             val target = File(rootDir, INDEX_FILE)
             val tmp = File(rootDir, "$INDEX_FILE.tmp")
@@ -350,7 +384,7 @@ class AudiobookCacheManager(
     }
 
     private fun safeSegment(raw: String): String =
-        raw.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "item" }
+        raw.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.').ifBlank { "item" }
 
     companion object {
         const val DIR_NAME = "audio_cache"

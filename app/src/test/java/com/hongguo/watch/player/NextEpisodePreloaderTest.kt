@@ -50,6 +50,20 @@ class NextEpisodePreloaderTest {
         while (isLoading) delay(5)
     }
 
+    @Test fun stutterDoesNotDiscardPreloadedAvcOrLowerResolutionVideo() = runBlocking {
+        val loader = NextEpisodePreloader(this, client) { 0L }
+        for (candidate in listOf(stream, stream.copy(quality = "360p", codec = "bytevc1"))) {
+            loader.start(target, true, { true }) { selected.copy(stream = candidate) }
+            loader.waitUntilIdle()
+            loader.invalidateSlowHevc(480)
+            requireNotNull(loader.take(target)).use { assertEquals(candidate, it.selection.stream) }
+        }
+        loader.start(target, true, { true }) { selected.copy(stream = stream.copy(codec = "bytevc1")) }
+        loader.waitUntilIdle()
+        loader.invalidateSlowHevc(480)
+        assertNull(loader.take(target))
+    }
+
     @Test fun wifiPrefetchIsConsumedOnceAndIjkReadsAcrossTheBoundary() = runBlocking {
         val loader = NextEpisodePreloader(this, client) { 0L }
         repeat(3) { loader.start(target, true, { true }) { selected } }

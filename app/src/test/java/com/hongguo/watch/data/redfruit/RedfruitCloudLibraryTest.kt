@@ -18,6 +18,39 @@ import java.io.IOException
 
 class RedfruitCloudLibraryTest {
     @Test
+    fun textProgressStaysSeparateFromVideoAndListening() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(requests, responseBody = """{"code":0,"data":{"data":[
+          {"book_id":"7143038691944959011","item_id":"7173216089122439711","book_type":"0","book_name":"书名",
+            "item_progress_rate":"0.4","read_timestamp_ms":"1780000000123"},
+          {"book_id":"7143038691944959012","item_id":"7173216089122439712","book_type":1,"read_timestamp_ms":1780000000123},
+          {"book_id":"7143038691944959013","item_id":"7173216089122439713","book_type":2,"read_timestamp_ms":1780000000123}
+        ],"video_data":[{"vid":"123456789"}]}}""")
+        val cursor = cloud.readingProgress(credentials).single()
+        assertEquals(400, cursor.offset(1000))
+        assertEquals("0", requests.single().url.queryParameter("book_types"))
+        cloud.uploadReadingProgress(credentials, cursor)
+        val payload = JSONObject(requests.last().bodyText())
+        val row = payload.getJSONArray("books").getJSONObject(0)
+        assertEquals("7173216089122439711", row.getString("item_id"))
+        assertEquals(0, row.getInt("book_type"))
+        assertFalse(row.has("vid_index"))
+        assertEquals(0.4, row.getDouble("item_progress_rate"), 0.000001)
+        assertTrue(row.getBoolean("check_timestamp"))
+    }
+
+    @Test
+    fun loggedInCatalogIsRestrictedToFirstPartyPaths() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val cloud = cloud(requests)
+        cloud.novelCatalog(credentials, "search/tab/v", mapOf("tab_type" to "1"))
+        assertEquals("1", requests.single().url.queryParameter("user_is_login"))
+        assertTrue(requests.single().url.host.endsWith(".fqnovel.com"))
+        assertTrue(runCatching { cloud.novelCatalog(credentials, "https://example.invalid/", emptyMap()) }.isFailure)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
     fun uploadProgressPostsOfficialBodyAndDoesNotRetry() = runBlocking {
         val requests = mutableListOf<okhttp3.Request>()
         val cloud = cloud(requests)
@@ -54,6 +87,50 @@ class RedfruitCloudLibraryTest {
         assertEquals(1_792_500_000_000L, entry.getLong("read_timestamp_ms"))
         assertEquals(43_210.0 / 90_000.0, entry.getString("progress_rate").toDouble(), 0.000001)
         assertTrue(request.header("x-ss-stub").orEmpty().isNotBlank())
+    }
+
+    @Test
+    fun watchRecordWritesHistoryAndResumeSeparatelyWithoutLosingLargeIds() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val row = WatchHistoryEntity(
+            "7712345678901234567", "测试", "", "7712345678901234568", 4,
+            43_210L, 90_000L, 1_792_500_123_456L, "APP", 80,
+        )
+        cloud(requests).uploadWatchRecords(credentials, listOf(row, row.copy(episodeNumber = 2)))
+        assertEquals(
+            listOf("/reading/bookapi/read_progress/upload/v1/", "/reading/bookapi/read_history/update/v1/"),
+            requests.map { it.url.encodedPath },
+        )
+        val updates = JSONObject(requests.last().bodyText()).getJSONArray("update_datas")
+        assertEquals(1, updates.length())
+        val history = updates.getJSONObject(0)
+        assertEquals(row.seriesId.toLong(), history.getLong("book_id"))
+        assertEquals(row.episodeId.toLong(), history.getLong("vid"))
+        assertEquals(row.episodeNumber, history.getInt("vid_index"))
+        assertEquals(2, history.getInt("book_type"))
+        assertEquals(row.updatedAt, history.getLong("read_timestamp_ms"))
+        assertEquals(row.updatedAt, history.getLong("update_timestamp_ms"))
+        assertEquals(row.positionMs, history.getLong("current_play_position"))
+        assertFalse(history.getBoolean("is_delete"))
+        val result = parseHistory(updates).single()
+        assertEquals(row.episodeId, result.episodeId)
+        assertEquals(row.episodeNumber, result.episodeNumber)
+        assertEquals(row.positionMs, result.positionMs)
+        assertEquals(row.episodeCount, result.episodeCount)
+        assertEquals(row.durationMs, result.durationMs)
+    }
+
+    @Test
+    fun watchHistoryRejectsPartialFailureAndNeverWritesInvalidIds() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val row = WatchHistoryEntity("12345", "测试", "", "97531", 1, 9000, 85000, 1_792_500_000_000L, "APP")
+        val api = cloud(requests, responseBody = """{"code":0,"data":{"update_fail_datas":[{"book_id_str":"12345"}]}}""")
+        assertTrue(runCatching { api.uploadWatchRecords(credentials, listOf(row)) }.exceptionOrNull() is RedfruitCloudException)
+        assertEquals(2, requests.size)
+        requests.clear()
+        val invalid = row.copy(episodeId = "999999999999999999999")
+        assertTrue(runCatching { api.uploadWatchRecords(credentials, listOf(invalid)) }.isFailure)
+        assertTrue(requests.isEmpty())
     }
 
     @Test
@@ -94,6 +171,17 @@ class RedfruitCloudLibraryTest {
         assertEquals(1, rows.size)
         assertEquals(130, rows.single().episodeNumber)
         assertEquals(130, rows.single().episodeCount)
+    }
+
+    @Test
+    fun multiEpisodeHistoryDoesNotUseWholeSeriesDuration() {
+        val data = org.json.JSONArray("""[
+            {"book_id":"12345","vid":"54321","vid_index":1,"episode_cnt":173,"duration":12060573,
+             "current_total_time":72562,"current_play_position":17321},
+            {"book_id":"22345","vid":"64321","vid_index":2,"episode_cnt":173,"duration":12060573},
+            {"book_id":"32345","vid":"74321","vid_index":1,"episode_cnt":1,"duration":73562}
+        ]""")
+        assertEquals(listOf(72_562L, 0L, 73_562L), parseHistory(data).map { it.durationMs })
     }
 
     @Test
@@ -696,6 +784,90 @@ class RedfruitCloudLibraryTest {
         assertEquals("8", requests[1].url.queryParameter("tab_type"))
         assertEquals(RedfruitReservationTab.EDITOR_DISCOVER, tabUsed)
         assertEquals("7405556667778889991", page.items.single().seriesId)
+    }
+
+    @Test
+    fun officialReaderKeyAndFullChapterUseAccountSessionAndPassThroughBizCodes() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val responses = ArrayDeque(
+            listOf(
+                200 to """{"code":500003,"message":"degrade"}""",
+                200 to """{"code":101009,"message":"no permission"}""",
+                401 to """{"code":401}""",
+            ),
+        )
+        val interceptor = Interceptor { chain ->
+            requests += chain.request()
+            val (status, body) = responses.removeFirst()
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(status)
+                .message("fixture")
+                .body(body.toResponseBody())
+                .build()
+        }
+        val registered = VendorConstants.device + mapOf(
+            "device_id" to "1905892595378490",
+            "iid" to "1905892595382586",
+        )
+        val cloud = RedfruitCloudLibrary(OkHttpClient.Builder().addInterceptor(interceptor).build()) { registered }
+
+        assertEquals("1905892595378490", cloud.deviceId())
+        val regResp = cloud.registerReaderKey(credentials, JSONObject().put("content", "abc").put("keyver", 1))
+        assertEquals(500003, regResp.getInt("code"))
+        assertEquals("POST", requests[0].method)
+        assertEquals("/reading/crypt/registerkey", requests[0].url.encodedPath)
+        assertTrue(requests[0].header("Cookie").orEmpty().contains("sessionid=fixture"))
+        assertEquals("token-fixture", requests[0].header("X-Tt-Token"))
+        assertTrue(requests[0].header("x-ss-stub").orEmpty().isNotBlank())
+
+        val chapterResp = cloud.novelChapterFull(
+            credentials,
+            mapOf("book_id" to "7143038691944959011", "item_id" to "7210342663218790964", "key_register_ts" to "0"),
+        )
+        assertEquals(101009, chapterResp.getInt("code"))
+        assertEquals("GET", requests[1].method)
+        assertEquals("/reading/reader/full/v", requests[1].url.encodedPath)
+        assertEquals("7143038691944959011", requests[1].url.queryParameter("book_id"))
+        assertEquals("7210342663218790964", requests[1].url.queryParameter("item_id"))
+        assertTrue(requests[1].header("Cookie").orEmpty().contains("sessionid=fixture"))
+        assertEquals("token-fixture", requests[1].header("X-Tt-Token"))
+
+        val rejected = runCatching { cloud.novelChapterFull(credentials, mapOf("book_id" to "1", "item_id" to "2")) }
+            .exceptionOrNull() as? RedfruitCloudException
+        assertTrue(rejected?.authenticationRejected == true)
+    }
+
+    @Test
+    fun passportUserIdParsesNumericUidAndReturnsNullOnExpiredMessage() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val responses = ArrayDeque(
+            listOf(
+                """{"message":"success","data":{"user_id":7705824595416190014,"user_id_str":"7705824595416190014"}}""",
+                """{"message":"error","data":{"error_code":13,"user_id":0}}""",
+            ),
+        )
+        val interceptor = Interceptor { chain ->
+            requests += chain.request()
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("fixture")
+                .body(responses.removeFirst().toResponseBody())
+                .build()
+        }
+        val registered = VendorConstants.device + mapOf(
+            "device_id" to "1905892595378490",
+            "iid" to "1905892595382586",
+        )
+        val cloud = RedfruitCloudLibrary(OkHttpClient.Builder().addInterceptor(interceptor).build()) { registered }
+
+        assertEquals("7705824595416190014", cloud.passportUserId(credentials))
+        assertEquals("/passport/account/info/v2/", requests[0].url.encodedPath)
+        assertTrue(requests[0].header("Cookie").orEmpty().contains("sessionid=fixture"))
+        assertEquals(null, cloud.passportUserId(credentials))
     }
 
     private fun cloud(

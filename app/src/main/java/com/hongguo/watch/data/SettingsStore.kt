@@ -66,38 +66,57 @@ class SettingsStore(private val context: Context) {
     private val downloadWithDanmakuKey = booleanPreferencesKey("download_with_danmaku")
     /** 预约新剧上线手表通知开关（默认开，按需授权）。 */
     private val reservationNotifyEnabledKey = booleanPreferencesKey("reservation_notify_enabled")
+    private val reservationCardVisibleKey = booleanPreferencesKey("reservation_card_visible")
 
-    val wifiOnly: Flow<Boolean> = context.dataStore.data.map { it[wifiOnlyKey] ?: false }
-    internal val nextEpisodePolicy: Flow<NextEpisodePolicy> = context.dataStore.data.map {
-        NextEpisodePolicy(NextEpisodeMode.fromStorage(it[nextEpisodeModeKey]), it[wifiOnlyKey] ?: false)
+    /** 整页只取一次 DataStore 快照。单项订阅使用相同的默认值和校验逻辑。 */
+    internal inner class ScreenValues(private val prefs: Preferences) {
+        val wifiOnly: Boolean get() = prefs[wifiOnlyKey] ?: false
+        val nextEpisodePolicy: NextEpisodePolicy
+            get() = NextEpisodePolicy(NextEpisodeMode.fromStorage(prefs[nextEpisodeModeKey]), wifiOnly)
+        val reservationNotifyEnabled: Boolean get() = prefs[reservationNotifyEnabledKey] ?: true
+        val reservationCardVisible: Boolean get() = prefs[reservationCardVisibleKey] ?: true
+        val libraryLayoutList: Boolean get() = prefs[libraryLayoutListKey] ?: false
+        val screenOffContinue: Boolean
+            get() = prefs[screenOffContinueKey] ?: ScreenOffPlaybackPolicy.DEFAULT_CONTINUE_ENABLED
+        val episodeWheelEnabled: Boolean get() = prefs[episodeWheelEnabledKey] ?: false
+        val maxQuality: Int get() = normalizeQuality(prefs[maxQualityKey] ?: 480)
+        val defaultResizeMode: VideoResizeMode get() = VideoResizeMode.fromStorage(prefs[defaultResizeModeKey])
+        val playerKernel: PlayerKernel get() = PlayerKernel.fromStorage(prefs[playerKernelKey])
+        val decodePath: DecodePath get() = DecodePath.fromStorage(prefs[decodePathKey])
+        val playbackRoute: PlaybackRoutePreference get() = PlaybackRoutePreference.fromStorage(prefs[playbackRouteKey])
+        val playbackProxyUrl: String get() = normalizeProxyUrl(prefs[playbackProxyUrlKey].orEmpty())
+        val playbackProxyToken: String get() = prefs[playbackProxyTokenKey].orEmpty().trim()
+        val metasecExperimental: Boolean get() = prefs[metasecExperimentalKey] ?: false
+        val danmakuEnabled: Boolean get() = prefs[danmakuEnabledKey] ?: true
+        val danmakuArea: DanmakuArea get() = DanmakuArea.fromPreference(prefs[danmakuAreaKey])
+        val danmakuOpacity: Float get() = normalizeDanmakuOpacity(prefs[danmakuOpacityKey] ?: 0.85f)
+        val danmakuTextScale: Float get() = normalizeDanmakuTextScale(prefs[danmakuTextScaleKey] ?: 0.85f)
+        val danmakuSpeed: String get() = normalizeDanmakuSpeed(prefs[danmakuSpeedKey])
+        val danmakuMerge: Boolean get() = prefs[danmakuMergeKey] ?: true
     }
+
+    private val snapshots = context.dataStore.data.map { ScreenValues(it) }
+    internal suspend fun screenValues(): ScreenValues = snapshots.first()
+
+    val wifiOnly: Flow<Boolean> = snapshots.map { it.wifiOnly }
+    internal val nextEpisodePolicy: Flow<NextEpisodePolicy> = snapshots.map { it.nextEpisodePolicy }
     // 只读兼容早期测试包里明确关闭统计的安装。正式版沿用原有前台心跳。
     internal val analyticsEnabled: Flow<Boolean> = context.dataStore.data.map { it[analyticsEnabledKey] ?: true }
     val downloadWithDanmaku: Flow<Boolean> = context.dataStore.data.map {
         it[downloadWithDanmakuKey] ?: true
     }
     /** 预约新剧上线通知：默认开（可随时关闭）。 */
-    val reservationNotifyEnabled: Flow<Boolean> = context.dataStore.data.map {
-        it[reservationNotifyEnabledKey] ?: true
-    }
+    val reservationNotifyEnabled: Flow<Boolean> = snapshots.map { it.reservationNotifyEnabled }
+    /** 只控制「我的」入口，隐藏后仍保留预约记录和上线通知偏好。 */
+    val reservationCardVisible: Flow<Boolean> = snapshots.map { it.reservationCardVisible }
     /** 首页+库共用：true = 列表模式；false = 三列模式（默认）。 */
-    val libraryLayoutList: Flow<Boolean> = context.dataStore.data.map {
-        it[libraryLayoutListKey] ?: false
-    }
+    val libraryLayoutList: Flow<Boolean> = snapshots.map { it.libraryLayoutList }
     /** 熄屏续听：关=熄屏暂停（默认）；开=熄屏继续出声。 */
-    val screenOffContinue: Flow<Boolean> = context.dataStore.data.map {
-        it[screenOffContinueKey] ?: ScreenOffPlaybackPolicy.DEFAULT_CONTINUE_ENABLED
-    }
-    val episodeWheelEnabled: Flow<Boolean> = context.dataStore.data.map {
-        it[episodeWheelEnabledKey] ?: false
-    }
+    val screenOffContinue: Flow<Boolean> = snapshots.map { it.screenOffContinue }
+    val episodeWheelEnabled: Flow<Boolean> = snapshots.map { it.episodeWheelEnabled }
     /** 默认 480；可选 720 / 1080（手动高清，低配表可能发热/卡顿）。 */
-    val maxQuality: Flow<Int> = context.dataStore.data.map {
-        normalizeQuality(it[maxQualityKey] ?: 480)
-    }
-    val defaultResizeMode: Flow<VideoResizeMode> = context.dataStore.data.map {
-        VideoResizeMode.fromStorage(it[defaultResizeModeKey])
-    }
+    val maxQuality: Flow<Int> = snapshots.map { it.maxQuality }
+    val defaultResizeMode: Flow<VideoResizeMode> = snapshots.map { it.defaultResizeMode }
     /** 默认 1.0x；可选 0.75 / 1.0 / 1.25 / 1.5 / 2.0 / 3.0。 */
     val playbackSpeed: Flow<Float> = context.dataStore.data.map {
         normalizeSpeed(it[playbackSpeedKey] ?: 1.0f)
@@ -107,46 +126,22 @@ class SettingsStore(private val context: Context) {
         normalizeRoundAdaptMode(it[roundAdaptModeKey] ?: ROUND_ADAPT_AUTO)
     }
     /** 播放内核：AUTO / MEDIA3 / IJK。 */
-    val playerKernel: Flow<PlayerKernel> = context.dataStore.data.map {
-        PlayerKernel.fromStorage(it[playerKernelKey])
-    }
+    val playerKernel: Flow<PlayerKernel> = snapshots.map { it.playerKernel }
     /** 解码路径：AUTO / HARDWARE / SOFTWARE。 */
-    val decodePath: Flow<DecodePath> = context.dataStore.data.map {
-        DecodePath.fromStorage(it[decodePathKey])
-    }
-    val playbackRoute: Flow<PlaybackRoutePreference> = context.dataStore.data.map {
-        PlaybackRoutePreference.fromStorage(it[playbackRouteKey])
-    }
+    val decodePath: Flow<DecodePath> = snapshots.map { it.decodePath }
+    val playbackRoute: Flow<PlaybackRoutePreference> = snapshots.map { it.playbackRoute }
     /** Empty → proxy disabled. */
-    val playbackProxyUrl: Flow<String> = context.dataStore.data.map {
-        normalizeProxyUrl(it[playbackProxyUrlKey].orEmpty())
-    }
-    val playbackProxyToken: Flow<String> = context.dataStore.data.map {
-        it[playbackProxyTokenKey].orEmpty().trim()
-    }
+    val playbackProxyUrl: Flow<String> = snapshots.map { it.playbackProxyUrl }
+    val playbackProxyToken: Flow<String> = snapshots.map { it.playbackProxyToken }
     /** Experimental MetaSec native signer; default false. */
-    val metasecExperimental: Flow<Boolean> = context.dataStore.data.map {
-        it[metasecExperimentalKey] ?: false
-    }
+    val metasecExperimental: Flow<Boolean> = snapshots.map { it.metasecExperimental }
     /** 显示弹幕；关则不拉不绘。默认开。 */
-    val danmakuEnabled: Flow<Boolean> = context.dataStore.data.map {
-        it[danmakuEnabledKey] ?: true
-    }
-    val danmakuArea: Flow<DanmakuArea> = context.dataStore.data.map {
-        DanmakuArea.fromPreference(it[danmakuAreaKey])
-    }
-    val danmakuOpacity: Flow<Float> = context.dataStore.data.map {
-        normalizeDanmakuOpacity(it[danmakuOpacityKey] ?: 0.85f)
-    }
-    val danmakuTextScale: Flow<Float> = context.dataStore.data.map {
-        normalizeDanmakuTextScale(it[danmakuTextScaleKey] ?: 0.85f)
-    }
-    val danmakuSpeed: Flow<String> = context.dataStore.data.map {
-        normalizeDanmakuSpeed(it[danmakuSpeedKey])
-    }
-    val danmakuMerge: Flow<Boolean> = context.dataStore.data.map {
-        it[danmakuMergeKey] ?: true
-    }
+    val danmakuEnabled: Flow<Boolean> = snapshots.map { it.danmakuEnabled }
+    val danmakuArea: Flow<DanmakuArea> = snapshots.map { it.danmakuArea }
+    val danmakuOpacity: Flow<Float> = snapshots.map { it.danmakuOpacity }
+    val danmakuTextScale: Flow<Float> = snapshots.map { it.danmakuTextScale }
+    val danmakuSpeed: Flow<String> = snapshots.map { it.danmakuSpeed }
+    val danmakuMerge: Flow<Boolean> = snapshots.map { it.danmakuMerge }
 
     suspend fun setWifiOnly(enabled: Boolean) {
         context.dataStore.edit { it[wifiOnlyKey] = enabled }
@@ -268,6 +263,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setReservationNotifyEnabled(enabled: Boolean) {
         context.dataStore.edit { it[reservationNotifyEnabledKey] = enabled }
+    }
+
+    suspend fun setReservationCardVisible(visible: Boolean) {
+        context.dataStore.edit { it[reservationCardVisibleKey] = visible }
     }
 
     suspend fun wifiOnlyNow(): Boolean = wifiOnly.first()

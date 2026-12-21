@@ -291,12 +291,14 @@ object WatchUi {
                     val blocked = if (rectangular && Build.VERSION.SDK_INT >= 29) {
                         insets?.getInsets(WindowInsetsCompat.Type.tappableElement())?.bottom ?: 0
                     } else 0
-                    val safe = barInsets(
-                        reported, bottom, max(system.bottom, blocked),
-                        dockHeight = pillHeight,
-                    )
+                    val customRoundDock = round && roundHomeNavigation != null && !fitRoundBars
+                    val safe = if (customRoundDock) {
+                        WatchDisplayGeometry.roundDock(shortEdge, pillHeight, bottom, dp(context, 132f), clearance)
+                    } else {
+                        barInsets(reported, bottom, max(system.bottom, blocked), dockHeight = pillHeight)
+                    }
                     bottom = safe.vertical
-                    val side = if (rectangular || settings.horizontalPercent < 0) safe.side else 0
+                    val side = if (rectangular || customRoundDock || settings.horizontalPercent < 0) safe.side else 0
                     applyBarSides(bottomChrome, left, right, side, bottomChromeContentPadding)
                 }
                 if (roundClock != null) {

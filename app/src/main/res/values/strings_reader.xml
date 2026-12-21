@@ -1,0 +1,43 @@
+<resources>
+    <string name="reader_title">电子书</string>
+    <string name="reader_summary">在线小说 · 本地书架</string>
+    <string name="reader_store">小说书城</string>
+    <string name="reader_original">原著小说</string>
+    <string name="reader_related">相关作品</string>
+    <string name="reader_original_loading">正在打开…</string>
+    <string name="reader_sync">同步本章进度</string>
+    <string name="reader_sync_send">同步一次</string>
+    <string name="reader_store_short">书城</string>
+    <string name="reader_shelf_short">书架</string>
+    <string name="nav_novel">小说</string>
+    <string name="reader_search">搜索小说</string>
+    <string name="reader_search_go">搜索</string>
+    <string name="reader_store_feed">回推荐</string>
+    <string name="reader_refresh">换一批</string>
+    <string name="reader_load_more">更多结果</string>
+    <string name="reader_typesetting">正在排版…</string>
+    <string name="reader_add">导入</string>
+    <string name="reader_import_title">导入红果书架</string>
+    <string name="reader_empty">TXT · EPUB</string>
+    <string name="reader_try">试读一篇</string>
+    <string name="reader_phone">手机传书</string>
+    <string name="reader_local">本地文件</string>
+    <string name="reader_remove">移出书架</string>
+    <string name="reader_progress">阅读进度</string>
+    <string name="reader_chapters">章节目录</string>
+    <string name="reader_bookmarks">我的书签</string>
+    <string name="reader_appearance">阅读设置</string>
+    <string name="reader_font">字号</string>
+    <string name="reader_line">行距</string>
+    <string name="reader_tint">配色</string>
+    <string name="reader_actions">更多操作</string>
+    <style name="ReaderTool" parent="WatchEmptyAction">
+        <item name="android:minHeight">32dp</item>
+        <item name="android:paddingLeft">3dp</item>
+        <item name="android:paddingRight">3dp</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:clickable">true</item>
+    </style>
+</resources>

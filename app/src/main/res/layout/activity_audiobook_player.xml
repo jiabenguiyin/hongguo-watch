@@ -23,6 +23,12 @@
             style="@style/WatchToolbarTitle"
             android:text="@string/audiobook_player_title" />
 
+        <ImageButton
+            android:id="@+id/volumeButton"
+            style="@style/WatchToolbarBack"
+            android:src="@drawable/ic_audio_volume"
+            android:contentDescription="@string/audiobook_volume" />
+
         <TextView
             android:id="@+id/toolbarClock"
             style="@style/WatchToolbarClock" />

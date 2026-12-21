@@ -1,62 +1,256 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
     android:orientation="vertical">
-    <LinearLayout android:id="@+id/shelfBar" style="@style/WatchPageToolbar">
-        <ImageButton android:id="@+id/backButton" style="@style/WatchToolbarBack"
-            android:contentDescription="@string/settings_back" />
-        <TextView android:id="@+id/shelfTitle" style="@style/WatchToolbarTitle"
-            android:text="@string/reader_shelf_short" />
-        <TextView android:id="@+id/storeButton"
-            android:layout_width="wrap_content" android:layout_height="@dimen/watch_top_h"
-            android:background="@drawable/bg_icon_borderless" android:minWidth="34dp"
-            android:paddingLeft="3dp" android:paddingRight="3dp"
-            android:gravity="center" android:text="@string/reader_store_short"
-            android:textStyle="bold" android:textColor="@color/watch_teal" android:textSize="12sp" />
-        <TextView android:id="@+id/addButton"
-            android:layout_width="wrap_content" android:layout_height="@dimen/watch_top_h"
-            android:background="@drawable/bg_icon_borderless" android:minWidth="34dp"
-            android:paddingLeft="4dp" android:paddingRight="4dp"
-            android:gravity="center" android:text="@string/reader_add"
-            android:textStyle="bold" android:textColor="@color/watch_rose" android:textSize="12sp" />
-        <TextView android:id="@+id/toolbarClock" style="@style/WatchToolbarClock" />
+
+    <LinearLayout
+        android:id="@+id/shelfTopChrome"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/shelfBar"
+            style="@style/WatchPageToolbar">
+
+            <ImageButton
+                android:id="@+id/backButton"
+                style="@style/WatchToolbarBack"
+                android:contentDescription="@string/settings_back" />
+
+            <TextView
+                android:id="@+id/shelfTitle"
+                style="@style/WatchToolbarTitle"
+                android:text="@string/reader_shelf_short" />
+
+            <TextView
+                android:id="@+id/storeButton"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/watch_top_h"
+                android:background="@drawable/bg_icon_borderless"
+                android:gravity="center"
+                android:minWidth="34dp"
+                android:paddingLeft="3dp"
+                android:paddingRight="3dp"
+                android:text="@string/reader_store_short"
+                android:textColor="@color/watch_teal"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/addButton"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/watch_top_h"
+                android:background="@drawable/bg_icon_borderless"
+                android:gravity="center"
+                android:minWidth="34dp"
+                android:paddingLeft="4dp"
+                android:paddingRight="4dp"
+                android:text="@string/reader_add"
+                android:textColor="@color/watch_rose"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/toolbarClock"
+                style="@style/WatchToolbarClock" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/shelfEditBar"
+            style="@style/WatchPageToolbar"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/selectAllButton"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/watch_top_h"
+                android:background="@drawable/bg_icon_borderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="4dp"
+                android:paddingRight="4dp"
+                android:text="@string/library_select_all"
+                android:textColor="@color/watch_teal"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/selectedCount"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/editDoneButton"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/watch_top_h"
+                android:background="@drawable/bg_icon_borderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="4dp"
+                android:paddingRight="4dp"
+                android:text="@string/library_edit_done"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
-    <TextView android:id="@+id/cloudStatus" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:paddingTop="3dp" android:paddingBottom="5dp"
-        android:visibility="gone" android:gravity="center" android:textColor="@color/watch_label"
-        android:textSize="11sp" />
+    <LinearLayout
+        android:id="@+id/shelfSubBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingTop="1dp"
+        android:paddingBottom="5dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/cloudStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:textColor="@color/watch_label"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/manageButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_watch_quiet"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minHeight="24dp"
+            android:paddingHorizontal="9dp"
+            android:paddingVertical="3dp"
+            android:text="@string/reader_manage"
+            android:textColor="@color/watch_rose"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/shelfList" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1"
-        android:clipToPadding="false" android:overScrollMode="never" />
+        android:id="@+id/shelfList"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:overScrollMode="never" />
 
-    <ScrollView android:id="@+id/intro" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true"
-        android:scrollbars="none" android:visibility="gone">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:gravity="center_horizontal|center_vertical">
-            <ImageView android:id="@+id/emptyArt" android:layout_width="36dp" android:layout_height="36dp"
-                android:padding="7dp" android:src="@drawable/ic_reader_book"
+    <ScrollView
+        android:id="@+id/intro"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal|center_vertical"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/emptyArt"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:background="@drawable/bg_watch_rose_circle"
-                android:importantForAccessibility="no" />
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:layout_marginTop="4dp" android:layout_marginBottom="7dp" android:text="@string/reader_empty"
-                android:textColor="@color/watch_label" android:textSize="11sp" />
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
-                <TextView android:id="@+id/fromPhone" style="@style/ReaderTool"
-                    android:text="@string/reader_phone" android:background="@drawable/bg_watch_primary" />
-                <TextView android:id="@+id/fromWatch" style="@style/ReaderTool"
-                    android:layout_marginStart="5dp" android:text="@string/reader_local" />
+                android:importantForAccessibility="no"
+                android:padding="7dp"
+                android:src="@drawable/ic_reader_book" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="7dp"
+                android:text="@string/reader_empty"
+                android:textColor="@color/watch_label"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <TextView
+                    android:id="@+id/fromPhone"
+                    style="@style/ReaderTool"
+                    android:background="@drawable/bg_watch_primary"
+                    android:text="@string/reader_phone" />
+
+                <TextView
+                    android:id="@+id/fromWatch"
+                    style="@style/ReaderTool"
+                    android:layout_marginStart="5dp"
+                    android:text="@string/reader_local" />
             </LinearLayout>
-            <TextView android:id="@+id/tryBook" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:padding="7dp" android:minHeight="30dp" android:gravity="center"
-                android:text="@string/reader_try" android:background="@drawable/bg_icon_borderless"
-                android:textColor="@color/watch_rose" android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tryBook"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_icon_borderless"
+                android:gravity="center"
+                android:minHeight="30dp"
+                android:padding="7dp"
+                android:text="@string/reader_try"
+                android:textColor="@color/watch_rose"
+                android:textSize="12sp" />
         </LinearLayout>
     </ScrollView>
-    <TextView android:id="@+id/shelfStatus" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1" android:gravity="center"
-        android:textSize="13sp" android:textColor="@color/watch_label" android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/shelfStatus"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:textColor="@color/watch_label"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/shelfEditFooter"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingTop="4dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/deleteSelectedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_watch_primary"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="38dp"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
+            android:text="@string/reader_batch_delete"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 </LinearLayout>

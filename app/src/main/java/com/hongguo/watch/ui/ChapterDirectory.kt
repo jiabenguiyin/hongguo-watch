@@ -33,6 +33,7 @@ internal fun Activity.chapterDirectory(
     title: String = getString(R.string.reader_chapters),
     label: (Int) -> String,
     onCancelled: () -> Unit = {},
+    batch: ChapterSelection? = null,
     choose: (Int) -> Unit,
 ) {
     if (size == 0) return
@@ -71,7 +72,30 @@ internal fun Activity.chapterDirectory(
     list.layoutManager = manager
     list.enableRectangularMotion()
 
+    var updateButtons: () -> Unit = {}
+    if (batch != null) {
+        val (toggle, start) = panel.selectionBar(
+            toggle = {
+                batch.toggleGroup(groups.range(group))
+                list.adapter?.notifyItemRangeChanged(0, groups.range(group).count())
+                updateButtons()
+            },
+            submit = {
+                if (batch.count > 0) batch.submit { panel.dismiss() }
+            },
+        )
+        updateButtons = {
+            val range = groups.range(group)
+            toggle.text = if (batch.full(range)) "取消本组" else "全选本组"
+            toggle.isEnabled = !selectingGroup && range.any { batch.available(it) }
+            toggle.alpha = if (toggle.isEnabled) 1f else .4f
+            start.text = "缓存 ${batch.count}"
+            start.isEnabled = batch.count > 0
+            start.alpha = if (start.isEnabled) 1f else .5f
+        }
+    }
     fun refresh() {
+        updateButtons()
         jump.text = if (selectingGroup) "返回目录" else groups.label(group) + " ▾"
         prev.isEnabled = !selectingGroup && group > 0
         next.isEnabled = !selectingGroup && group < groups.count - 1
@@ -105,9 +129,18 @@ internal fun Activity.chapterDirectory(
         override fun onBindViewHolder(holder: Entry, position: Int) {
             val groupsShown = selectingGroup
             val index = if (groupsShown) position else groups.range(group).first + position
-            val activeRow = if (groupsShown) position == group else current == index
+            val activeRow = if (groupsShown) position == group else batch?.selected(index) ?: (current == index)
+            val enabled = groupsShown || batch == null || batch.available(index)
             with(holder.labelView) {
-                text = if (groupsShown) groups.label(position) else label(index)
+                isEnabled = enabled
+                alpha = if (enabled) 1f else .55f
+                text = when {
+                    groupsShown -> groups.label(position)
+                    batch == null -> label(index)
+                    !enabled -> "已存 · ${label(index)}"
+                    activeRow -> "✓  ${label(index)}"
+                    else -> "○  ${label(index)}"
+                }
                 typeface = if (activeRow) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setBackgroundResource(if (activeRow) R.drawable.bg_watch_primary else R.drawable.bg_watch_quiet)
                 setTextColor(ContextCompat.getColor(context, R.color.text_primary))
@@ -116,6 +149,10 @@ internal fun Activity.chapterDirectory(
                         group = index
                         selectingGroup = false
                         refresh()
+                    } else if (batch != null) {
+                        batch.toggle(index)
+                        notifyItemChanged(position)
+                        updateButtons()
                     } else {
                         panel.dismiss()
                         choose(index)
@@ -130,4 +167,81 @@ internal fun Activity.chapterDirectory(
     active.setOnClickListener { group = groups.groupOf(current); selectingGroup = false; refresh() }
     panel.show()
     refresh()
+}
+
+internal fun <T> Activity.swipeableListPanel(
+    title: String,
+    items: MutableList<T>,
+    activeIndex: Int,
+    label: (T) -> String,
+    keyOf: (T) -> Any,
+    deleteLabel: Int,
+    onDelete: (T) -> Unit,
+    onChoose: (T) -> Unit,
+) {
+    if (items.isEmpty()) return
+    val panel = WatchPanel(this, title)
+    val list = RecyclerView(this).apply {
+        overScrollMode = View.OVER_SCROLL_NEVER
+        itemAnimator = null
+    }
+    panel.listBody(list, list)
+    val manager = watchListLayout(panel.surface)
+    list.layoutManager = manager
+    list.enableRectangularMotion()
+    val swipe = SwipeRevealTouchListener(list)
+    list.addOnItemTouchListener(swipe)
+
+    class Holder(val row: SwipeRevealRow) : RecyclerView.ViewHolder(row) {
+        val labelView: TextView = row.findViewById(R.id.rowContent)
+    }
+
+    var currentActive = activeIndex
+    val adapter = object : RecyclerView.Adapter<Holder>() {
+        override fun getItemCount(): Int = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val row = layoutInflater.inflate(R.layout.item_bookmark_row, parent, false) as SwipeRevealRow
+            return Holder(row)
+        }
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val item = items[position]
+            val active = position == currentActive
+            holder.labelView.apply {
+                text = label(item)
+                typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setBackgroundResource(if (active) R.drawable.bg_watch_primary else R.drawable.bg_watch_quiet)
+                setOnClickListener {
+                    if (holder.row.dismissAction()) return@setOnClickListener
+                    panel.dismiss()
+                    onChoose(item)
+                }
+            }
+            holder.row.bindSwipeAction(
+                label = deleteLabel,
+                onDelete = {
+                    val idx = items.indexOf(item)
+                    if (idx >= 0) {
+                        items.removeAt(idx)
+                        if (idx == currentActive) currentActive = -1
+                        else if (idx < currentActive) currentActive--
+                        onDelete(item)
+                        if (items.isEmpty()) {
+                            panel.dismiss()
+                        } else {
+                            notifyDataSetChanged()
+                        }
+                    }
+                },
+                pillText = R.string.library_delete,
+                itemKey = keyOf(item),
+            )
+        }
+    }
+    list.adapter = adapter
+    panel.show()
+    if (activeIndex > 0) {
+        list.post { if (panel.isShowing) manager.scrollToPosition(activeIndex) }
+    }
 }

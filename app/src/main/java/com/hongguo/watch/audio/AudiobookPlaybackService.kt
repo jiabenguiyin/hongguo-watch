@@ -1,6 +1,8 @@
 package com.hongguo.watch.audio
 
 import android.app.Notification
+import android.content.res.Configuration
+import android.graphics.Color
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -199,6 +201,12 @@ class AudiobookPlaybackService : Service() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val state = controller.state.value
+        if (state.hasActiveSession) publishNotification(state, fromStartCommand = false)
+    }
+
     private fun publishNotification(state: AudiobookPlaybackState, fromStartCommand: Boolean) {
         val book = state.book ?: return
         val chapter = state.currentChapter ?: return
@@ -271,6 +279,9 @@ class AudiobookPlaybackService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        // 保留原生 MediaStyle 的前景/背景搭配，避免厂商深色面板沿用浅色封面的深色按钮。
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        fun actionIcon(id: Int) = Icon.createWithResource(this, id).setTint(if (dark) Color.WHITE else Color.BLACK)
         val activePlayback = state.isPlaying || state.isLoading
         builder.setSmallIcon(R.drawable.ic_watch_play)
             .setContentTitle(chapter.title)
@@ -283,34 +294,30 @@ class AudiobookPlaybackService : Service() {
             .setShowWhen(false)
             .setOngoing(activePlayback)
             .setOnlyAlertOnce(true)
-            .setColor(ContextCompat.getColor(this, R.color.accent))
             .addAction(
                 Notification.Action.Builder(
-                    Icon.createWithResource(this, R.drawable.ic_prev),
+                    actionIcon(R.drawable.ic_prev),
                     getString(R.string.audiobook_action_prev),
                     serviceAction(ACTION_PREV, 9),
                 ).build(),
             )
             .addAction(
                 Notification.Action.Builder(
-                    Icon.createWithResource(
-                        this,
-                        if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
-                    ),
+                    actionIcon(if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
                     getString(if (state.isPlaying) R.string.audiobook_action_pause else R.string.audiobook_action_play),
                     serviceAction(ACTION_TOGGLE, 10),
                 ).build(),
             )
             .addAction(
                 Notification.Action.Builder(
-                    Icon.createWithResource(this, R.drawable.ic_next),
+                    actionIcon(R.drawable.ic_next),
                     getString(R.string.audiobook_action_next),
                     serviceAction(ACTION_NEXT, 11),
                 ).build(),
             )
             .addAction(
                 Notification.Action.Builder(
-                    Icon.createWithResource(this, R.drawable.ic_close),
+                    actionIcon(R.drawable.ic_close),
                     getString(R.string.audiobook_action_stop),
                     serviceAction(ACTION_STOP, 12),
                 ).build(),
@@ -319,7 +326,7 @@ class AudiobookPlaybackService : Service() {
             builder.setLargeIcon(cover)
         }
         if (Build.VERSION.SDK_INT >= 26) {
-            builder.setColorized(true)
+            builder.setColorized(false)
         }
         session?.let {
             builder.setStyle(

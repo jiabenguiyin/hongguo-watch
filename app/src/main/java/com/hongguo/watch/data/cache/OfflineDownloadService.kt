@@ -23,13 +23,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /** 仅用户发起的离线任务需要前台优先级。无常驻、无声音、无亮屏或周期唤醒。 */
 internal class OfflineDownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val queue get() = (application as HongguoWatchApp).container.downloads
+    private val container get() = (application as HongguoWatchApp).container
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private val builder by lazy {
         val open = PendingIntent.getActivity(
@@ -64,14 +65,32 @@ internal class OfflineDownloadService : Service() {
         }
         running = true
         scope.launch {
-            // 实时进度只在下载列表可见时刷新，避免逐集发送系统通知或额外请求通知权限。
-            queue.hasWork.combine(queue.network) { pending, network -> pending to network }
-                .distinctUntilChanged().collectLatest { (pending, network) ->
-                    if (pending && network.available) return@collectLatest
-                    // 短暂断网保留任务，长时间无网不常驻。任务恢复会取消这里的延时。
-                    delay(if (pending) 120_000L else 500L)
-                    stopSelf()
+            container.downloadDemand.collectLatest { (pending, available) ->
+                if (available) return@collectLatest
+                // 短暂断网保留任务，长时间无网不常驻。
+                delay(if (pending) 120_000L else 500L)
+                stopSelf()
+            }
+        }
+        scope.launch {
+            val books = container.bookDownloads
+            // 沿用同一条静音通知。合并密集的音频进度回调，避免频繁刷新表盘。
+            combine(books.tasks, books.progress, books.running) { tasks, progress, id ->
+                val task = tasks.firstOrNull { it.id == id && it.status == DownloadStatus.QUEUED }
+                if (task == null) null else {
+                    val p = progress[id] ?: BookProgress(task.done, 0)
+                    val kind = if (task.audio) "听书" else "小说"
+                    "$kind · ${p.done}/${task.chapters.size} 章" to p.percent(task.chapters.size)
                 }
+            }.distinctUntilChanged().conflate().collect { item ->
+                if (item == null) {
+                    builder.setContentText(getString(R.string.download_notification_hint)).setProgress(0, 0, false)
+                } else {
+                    builder.setContentText("${item.first} · ${item.second}%").setProgress(100, item.second, false)
+                }
+                runCatching { manager.notify(NOTIFICATION_ID, builder.build()) }
+                delay(1500L)
+            }
         }
     }
 

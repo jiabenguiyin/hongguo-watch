@@ -10,10 +10,10 @@ import org.junit.Test
 
 class RedfruitSyncPolicyTest {
     @Test
-    fun newerCloudProgressWinsAndLocalOnlyOrNewerRowsUpload() {
+    fun furtherCloudProgressWinsAndLocalOnlyOrFurtherRowsUpload() {
         val local = listOf(
             history("older-cloud", updatedAt = 100),
-            history("newer-local", updatedAt = 300),
+            history("newer-local", updatedAt = 300, positionMs = 18_000),
             history("local-only", updatedAt = 200),
         )
         val remote = listOf(
@@ -140,8 +140,37 @@ class RedfruitSyncPolicyTest {
                 local.copy(episodeNumber = 350, updatedAt = 100),
             ),
         )
-        assertFalse(RedfruitSyncPolicy.confirmsAtLeastAsNew(local, local.copy(updatedAt = 199)))
+        assertTrue(RedfruitSyncPolicy.confirmsAtLeastAsNew(local, local.copy(updatedAt = 199)))
         assertFalse(RedfruitSyncPolicy.confirmsAtLeastAsNew(local, null))
+    }
+
+    @Test
+    fun secondTruncatedCloudTimestampConfirmsAndDoesNotReupload() {
+        val local = history("12345", updatedAt = 1_792_500_123_456L, episodeNumber = 8, positionMs = 42_000L)
+        val serverSeconds = local.copy(updatedAt = 1_792_500_123_000L)
+        val olderSecond = local.copy(updatedAt = 1_792_500_122_000L, positionMs = 38_000L)
+
+        assertTrue(RedfruitSyncPolicy.confirmsAtLeastAsNew(local, serverSeconds))
+        assertFalse(RedfruitSyncPolicy.confirmsAtLeastAsNew(local, olderSecond))
+        assertEquals(
+            emptyList<String>(),
+            RedfruitSyncPolicy.progressToUpload(listOf(local), listOf(serverSeconds)).map { it.seriesId },
+        )
+        assertEquals(
+            listOf("12345"),
+            RedfruitSyncPolicy.progressToUpload(listOf(local), listOf(olderSecond)).map { it.seriesId },
+        )
+    }
+
+    @Test
+    fun uploadableWatchRecordRejectsInvalidEpisodeTimestampOrOverflowIds() {
+        val valid = history("12345", updatedAt = 1_792_500_123_000L, episodeNumber = 1).copy(episodeId = "67890")
+        assertTrue(RedfruitSyncPolicy.isUploadableWatchRecord(valid))
+        assertFalse(RedfruitSyncPolicy.isUploadableWatchRecord(valid.copy(episodeNumber = 0)))
+        assertFalse(RedfruitSyncPolicy.isUploadableWatchRecord(valid.copy(updatedAt = 0L)))
+        assertFalse(RedfruitSyncPolicy.isUploadableWatchRecord(valid.copy(episodeId = "episode-12345")))
+        assertFalse(RedfruitSyncPolicy.isUploadableWatchRecord(valid.copy(episodeId = "999999999999999999999")))
+        assertFalse(RedfruitSyncPolicy.isUploadableWatchRecord(valid.copy(source = "WEB")))
     }
 
     @Test
@@ -190,13 +219,13 @@ class RedfruitSyncPolicyTest {
     }
 
     @Test
-    fun concurrentSameEpisodeUsesLatestTimestampThenPositionAndKeepsOnlyItsDuration() {
+    fun concurrentSameEpisodeUsesPositionBeforeTimestampAndKeepsOnlyItsDuration() {
         val watch = history("same", updatedAt = 10, positionMs = 45_000).copy(durationMs = 72_562)
         val phone = watch.copy(updatedAt = 20, positionMs = 17_321, durationMs = 0)
         fun combine(remote: WatchHistoryEntity) = RedfruitSyncPolicy.mergedHistory(
             listOf(watch), listOf(remote), replaceLocal = true,
         ).single()
-        assertEquals(17_321L, combine(phone).positionMs)
+        assertEquals(45_000L, combine(phone).positionMs)
         assertEquals(72_562L, combine(phone).durationMs)
         assertEquals(45_000L, combine(phone.copy(updatedAt = 10)).positionMs)
         assertEquals(0L, combine(phone.copy(episodeNumber = watch.episodeNumber + 1, episodeId = "other")).durationMs)

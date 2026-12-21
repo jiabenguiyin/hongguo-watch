@@ -11,7 +11,7 @@ class RoundListMotionTest {
     fun rectangularRowsGrowAtTheEdgeAndStayFullSizeInTheReadingArea() {
         for (height in listOf(128, 189, 240, 320, 430, 502)) {
             var last = RoundListMotion.rectangularScale(height, height + 90, height, 1f, 1f)
-            assertEquals(.84f, last, .001f)
+            assertEquals(.76f, last, .001f)
             for (top in height downTo height / 2) {
                 val current = RoundListMotion.rectangularScale(top, top + 90, height, 1f, 1f)
                 assertTrue(current >= last && current - last < .01f)
@@ -19,10 +19,40 @@ class RoundListMotionTest {
             }
             assertEquals(1f, last, 0f)
             assertEquals(1f, RoundListMotion.rectangularScale(-50, 2 * height, height, 1f, 1f), 0f)
-            assertEquals(.9f, RoundListMotion.rectangularScale(-80, 0, height, 1f, 1f), .001f)
+            assertEquals(.85f, RoundListMotion.rectangularScale(-80, 0, height, 1f, 1f), .001f)
             assertEquals(1f, RoundListMotion.rectangularScale(-80, 0, height, 0f, 1f), 0f)
             assertEquals(1f, RoundListMotion.rectangularScale(height, height + 92, height, 1f, 0f), 0f)
         }
+    }
+
+    @Test
+    fun rectangularAlphaAndTranslationFollowScaleAndKeepGridRowsAligned() {
+        assertEquals(1f, RoundListMotion.rectangularAlpha(1f), 0f)
+        assertEquals(0.56f, RoundListMotion.rectangularAlpha(0.76f), 0.001f)
+        assertTrue(RoundListMotion.rectangularAlpha(0.5f) >= 0.54f)
+
+        var prevAlpha = RoundListMotion.rectangularAlpha(0.76f)
+        for (step in 77..100) {
+            val alpha = RoundListMotion.rectangularAlpha(step / 100f)
+            assertTrue(alpha >= prevAlpha && alpha <= 1f)
+            prevAlpha = alpha
+        }
+
+        val height = 440
+        assertEquals(0f, RoundListMotion.rectangularTranslationY(120, 220, height, 1f), 0f)
+        val enteringShift = RoundListMotion.rectangularTranslationY(380, 480, height, 0.80f)
+        val leavingShift = RoundListMotion.rectangularTranslationY(-40, 60, height, 0.88f)
+        assertTrue(enteringShift < 0f)
+        assertTrue(leavingShift > 0f)
+
+        val leftCardScale = RoundListMotion.rectangularScale(360, 460, height, 1f, 1f)
+        val rightCardScale = RoundListMotion.rectangularScale(360, 460, height, 1f, 1f)
+        assertEquals(leftCardScale, rightCardScale, 0f)
+        assertEquals(
+            RoundListMotion.rectangularTranslationY(360, 460, height, leftCardScale),
+            RoundListMotion.rectangularTranslationY(360, 460, height, rightCardScale),
+            0f,
+        )
     }
 
     @Test

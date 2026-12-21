@@ -23,16 +23,24 @@ internal class LocalLibrary(
     private val changes = database.libraryChangeDao()
     private val state = database.librarySyncStateDao()
 
-    suspend fun saveProgress(record: WatchHistoryEntity) = database.withTransaction {
-        history.upsert(record)
+    suspend fun saveProgress(record: WatchHistoryEntity): Boolean = database.withTransaction {
         val pending = redfruitAccount && record.isOfficialRedfruitRow() && record.episodeId.isOfficialRedfruitId()
+        // Check in the same transaction as the upsert, including after a concurrent cloud refresh.
+        if (pending) {
+            val previous = history.find(record.seriesId)
+            if (previous != null && RedfruitSyncPolicy.isUploadableWatchRecord(previous) &&
+                RedfruitSyncPolicy.compareProgress(previous, record) > 0
+            ) return@withTransaction false
+        }
+        history.upsert(record)
         recordChange(if (pending) REDFRUIT_PROGRESS else HISTORY, record.seriesId, deleted = false)
+        true
     }
 
     suspend fun pendingWatchProgress(): List<WatchHistoryEntity> = database.withTransaction {
         val ids = changes.pendingKind(REDFRUIT_PROGRESS).map { it.seriesId }
         ids.chunked(KEY_CHUNK_SIZE).flatMap { history.findAll(it) }
-            .filter { it.isOfficialRedfruitRow() && it.episodeId.isOfficialRedfruitId() }
+            .filter { RedfruitSyncPolicy.isUploadableWatchRecord(it) }
     }
 
     suspend fun forgetPendingWatchProgress() = changes.discardKind(REDFRUIT_PROGRESS)
@@ -100,7 +108,7 @@ internal class LocalLibrary(
      * library view and the Redfruit account view on the same rows.
      *
      * A normal merge unions favorites and chooses progress by episode first,
-     * then timestamp and position. [replaceLocal] is used only for the
+     * then position and finally timestamp. [replaceLocal] is used only for the
      * explicit "use cloud data" choice during the first account login.
      */
     suspend fun mergeOfficialCloud(

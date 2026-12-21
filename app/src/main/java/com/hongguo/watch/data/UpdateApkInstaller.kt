@@ -1,42 +1,42 @@
 package com.hongguo.watch.data
 
+import android.content.ClipData
 import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.hongguo.watch.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 将 GitHub Release APK 下载到应用私有目录，再经 FileProvider 调起系统安装。
- * 安装成功启动后会清理残留；冷启动 / 首页恢复也会再扫一遍。
+ * 启动安装页只代表系统已收到地址，不能据此删除文件。
  */
 object UpdateApkInstaller {
     private const val TAG = "UpdateApk"
     private const val DIR_NAME = "updates"
     private const val AUTHORITY_SUFFIX = ".fileprovider"
-    private const val PREFS = "update_apk_installer"
-    private const val KEY_PENDING_CLEANUP = "pending_cleanup"
-    private const val KEY_LAST_CLEANED_VERSION = "last_cleaned_version_code"
-    private const val KEY_PENDING_DELETED_TOAST = "pending_deleted_toast"
+    const val APK_MIME = "application/vnd.android.package-archive"
 
-    private val cleanupExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "update-apk-cleanup").apply { isDaemon = true }
-    }
-
-    /** 串行化清盘，避免 Application 异步与首页 onResume 竞态丢掉 toast 标记。 */
-    private val cleanupLock = Any()
+    // 文件操作只在 IO 线程执行。清理和写入互斥，避免新任务与上个任务共享半成品。
+    private val fileLock = Any()
+    private val deletedOnStart = AtomicBoolean()
+    private var startupChecked = false
 
     private val http: OkHttpClient = SharedHttpClients.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -63,86 +63,57 @@ object UpdateApkInstaller {
         return dirs
     }
 
-    /**
-     * 删除各 updates 目录内残留安装包（含 `.part`），以及 cache 根下的孤立 apk/part。
-     * 永不抛错；删失败只打日志。
-     */
-    fun clearDownloadedUpdates(context: Context): Int {
-        synchronized(cleanupLock) {
-            var removed = 0
-            for (dir in candidateUpdateDirs(context)) {
-                removed += clearUpdatesDirectory(dir)
-            }
-            removed += clearOrphanUpdateFiles(context.applicationContext.cacheDir)
-            context.applicationContext.externalCacheDir?.let {
-                removed += clearOrphanUpdateFiles(it)
-            }
-            if (removed > 0) {
-                Log.i(TAG, "cleared $removed update artifact(s)")
-                markPendingDeletedToast(context)
-            }
-            markCleaned(context, stillHasArtifacts = hasAnyUpdateArtifacts(context))
-            return removed
-        }
-    }
-
-    /** 任一候选目录里是否还剩 apk/part。 */
-    fun hasAnyUpdateArtifacts(context: Context): Boolean {
-        for (dir in candidateUpdateDirs(context)) {
-            if (!dir.exists() || !dir.isDirectory) continue
-            val children = dir.listFiles() ?: continue
-            if (children.any { it.isFile && isUpdateArtifactName(it.name) }) return true
-        }
-        val cache = context.applicationContext.cacheDir
-        if (orphanUpdateCount(cache) > 0) return true
-        context.applicationContext.externalCacheDir?.let {
-            if (orphanUpdateCount(it) > 0) return true
-        }
-        return false
-    }
-
-    private fun orphanUpdateCount(dir: File?): Int {
-        if (dir == null || !dir.exists() || !dir.isDirectory) return 0
-        val children = dir.listFiles() ?: return 0
-        return children.count { file ->
-            file.isFile && isUpdateArtifactName(file.name) &&
-                (file.name.lowercase().contains("hongguo") ||
-                    file.name.lowercase().startsWith("update"))
-        }
-    }
-
-    /** 纯文件逻辑，便于单测；只删本目录下的 apk / part，不递归。 */
-    fun clearUpdatesDirectory(dir: File): Int {
-        if (!dir.exists() || !dir.isDirectory) return 0
+    /** 系统可能稍后才打开 URI，甚至为此重启提供文件的进程。只回收已装、过期和未写完的包。 */
+    fun cleanupOnAppStart(context: Context): Int = synchronized(fileLock) {
+        if (startupChecked) return@synchronized 0
+        val app = context.applicationContext
+        val now = System.currentTimeMillis()
         var removed = 0
-        val children = dir.listFiles() ?: return 0
-        for (file in children) {
-            if (!file.isFile) continue
-            if (!isUpdateArtifactName(file.name)) continue
-            if (deleteQuietly(file)) {
-                removed++
+        val shouldDelete: (File) -> Boolean = { file ->
+            when {
+                file.name.endsWith(".part", true) || file.name.startsWith("incoming-") -> true
+                UpdateApkPolicy.expired(file.lastModified(), now) -> true
+                else -> isInstalled(app, file)
             }
         }
-        return removed
+        try {
+            for (dir in candidateUpdateDirs(app)) {
+                removed += clearUpdatesDirectory(dir, shouldDelete)
+            }
+            removed += clearOrphanUpdateFiles(app.cacheDir, shouldDelete)
+            app.externalCacheDir?.let { removed += clearOrphanUpdateFiles(it, shouldDelete) }
+            startupChecked = true
+            if (removed > 0) deletedOnStart.set(true)
+        } catch (error: Exception) {
+            Log.w(TAG, "startup cleanup failed: ${error.javaClass.simpleName}")
+        }
+        removed
     }
 
-    /** cache 根目录里误落的更新包（非 updates/ 子目录）。 */
-    fun clearOrphanUpdateFiles(dir: File?): Int {
-        if (dir == null || !dir.exists() || !dir.isDirectory) return 0
-        var removed = 0
-        val children = dir.listFiles() ?: return 0
-        for (file in children) {
-            if (!file.isFile) continue
-            if (!isUpdateArtifactName(file.name)) continue
-            // 只清看起来像本应用更新包的名字，避免误删无关缓存
+    fun consumeDeletedToast(): Boolean = deletedOnStart.getAndSet(false)
+
+    @Suppress("DEPRECATION")
+    private fun isInstalled(context: Context, file: File): Boolean {
+        val info = runCatching { context.packageManager.getPackageArchiveInfo(file.path, 0) }.getOrNull()
+            ?: return false
+        return info.packageName == context.packageName && UpdateApkPolicy.alreadyInstalled(
+            BuildConfig.VERSION_CODE.toLong(), BuildConfig.VERSION_NAME,
+            PackageInfoCompat.getLongVersionCode(info), info.versionName,
+        )
+    }
+
+    internal fun clearUpdatesDirectory(dir: File, shouldDelete: (File) -> Boolean = { true }): Int =
+        dir.listFiles()?.count { file ->
+            file.isFile && isUpdateArtifactName(file.name) && shouldDelete(file) && deleteQuietly(file)
+        } ?: 0
+
+    internal fun clearOrphanUpdateFiles(dir: File?, shouldDelete: (File) -> Boolean = { true }): Int =
+        dir?.listFiles()?.count { file ->
             val lower = file.name.lowercase()
-            if (!lower.contains("hongguo") && !lower.startsWith("update")) continue
-            if (deleteQuietly(file)) {
-                removed++
-            }
-        }
-        return removed
-    }
+            file.isFile && isUpdateArtifactName(lower) &&
+                (lower.contains("hongguo") || lower.startsWith("update")) &&
+                shouldDelete(file) && deleteQuietly(file)
+        } ?: 0
 
     fun isUpdateArtifactName(name: String): Boolean {
         return name.endsWith(".apk", ignoreCase = true) ||
@@ -165,12 +136,14 @@ object UpdateApkInstaller {
         }
     }
 
-    fun resolveLocalFile(context: Context, apkName: String?, versionName: String): File {
+    private fun resolveLocalFile(
+        context: Context, apkName: String?, versionName: String, versionCode: Int?, digest: String?,
+    ): File {
         val safe = sanitizeFileName(
             apkName?.takeIf { it.endsWith(".apk", ignoreCase = true) }
                 ?: "hongguo-watch-$versionName.apk",
         )
-        return File(updatesDir(context), safe)
+        return File(updatesDir(context), UpdateApkPolicy.storageName(safe, versionCode, digest))
     }
 
     fun sanitizeFileName(name: String): String {
@@ -202,27 +175,76 @@ object UpdateApkInstaller {
     /** 计算文件 SHA-256 小写十六进制；失败返回 null。 */
     fun sha256Hex(file: File): String? {
         return try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            FileInputStream(file).use { input ->
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    digest.update(buf, 0, n)
-                }
-            }
-            digest.digest().joinToString("") { b -> "%02x".format(b) }
+            FileInputStream(file).use { sha256Hex(it, file.length()) }
         } catch (_: Exception) {
             null
         }
     }
 
-    /**
-     * 同步下载。返回目标文件；[cancel] 为 true 时中止并删除半成品。
-     * [onProgress] 进度 0–100；未知总长时按已下字节估算上限 99。
-     * [urls] 可含镜像与官方候选；按序尝试，取消时立即停止。
-     * [expectedSize] / [expectedSha256] 来自 Releases 资产元数据：短包或不匹配则丢弃并试下一源。
-     */
+    internal fun sha256Hex(input: InputStream, expectedBytes: Long): String? {
+        if (expectedBytes <= 0) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(32 * 1024)
+        var remaining = expectedBytes
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            remaining -= n
+            if (remaining < 0) return null
+            digest.update(buf, 0, n)
+        }
+        if (remaining != 0L) return null
+        return digest.digest().joinToString("") { b -> "%02x".format(b) }
+    }
+
+    /** 仅供按钮选择文案。真正打开或另存前仍需在 IO 线程校验。 */
+    fun hasCandidate(file: File, expectedSize: Long): Boolean =
+        file.isFile && file.length() > 0L && (expectedSize <= 0L || file.length() == expectedSize)
+
+    internal class InvalidPackage(message: String) : IOException(message)
+
+    /** 根据系统包解析结果确认目标应用、版本及签名。镜像错误页和其它 APK 都不能交给安装器。 */
+    @Suppress("DEPRECATION")
+    internal fun checkArchive(context: Context, file: File, versionName: String, versionCode: Int?) {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val archive = pm.getPackageArchiveInfo(file.path, flags) ?: throw InvalidPackage("系统无法识别安装包")
+        if (archive.packageName != context.packageName) throw InvalidPackage("安装包与当前应用不符")
+        val code = PackageInfoCompat.getLongVersionCode(archive)
+        if (archive.versionName != UpdateChecker.normalizeVersionName(versionName) ||
+            (versionCode != null && code != versionCode.toLong()) || code < BuildConfig.VERSION_CODE
+        ) throw InvalidPackage("安装包版本与发布信息不符")
+        if (archive.applicationInfo?.minSdkVersion?.let { it > Build.VERSION.SDK_INT } == true) {
+            throw InvalidPackage("当前 Android 版本过低")
+        }
+        val local = pm.getPackageInfo(context.packageName, flags)
+        val expected = signers(local)
+        if (expected.isEmpty() || signers(archive) != expected) throw InvalidPackage("安装包签名与当前应用不符")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signers(info: PackageInfo) = if (Build.VERSION.SDK_INT >= 28) {
+        val modern = info.signingInfo?.apkContentsSigners.orEmpty()
+        if (modern.isNotEmpty()) modern.toSet() else info.signatures.orEmpty().toSet()
+    } else {
+        info.signatures.orEmpty().toSet()
+    }
+
+    internal fun verifiedCache(context: Context, result: UpdateChecker.Result): File? = synchronized(fileLock) {
+        val file = localFile(context, result)
+        if (!isAcceptableApk(file, result.apkSize, result.apkSha256)) return@synchronized null
+        checkArchive(context, file, result.versionName, result.versionCode)
+        file
+    }
+
+    internal fun localFile(context: Context, result: UpdateChecker.Result): File =
+        resolveLocalFile(context, result.apkName, result.versionName, result.versionCode, result.apkSha256)
+
+    /** 仅在所有检查完成后把文件发布到安装路径，错误的镜像响应不能破坏已有文件。 */
     fun download(
         context: Context,
         url: String,
@@ -232,58 +254,58 @@ object UpdateApkInstaller {
         urls: List<String> = listOf(url),
         expectedSize: Long = 0L,
         expectedSha256: String? = null,
+        expectedVersionCode: Int? = null,
         headers: Map<String, String> = emptyMap(),
         onProgress: (percent: Int) -> Unit = {},
-    ): File {
-        val target = resolveLocalFile(context, apkName, versionName)
+    ): File = synchronized(fileLock) {
+        if (cancel.get()) throw InterruptedException("cancelled")
+        val target = resolveLocalFile(context, apkName, versionName, expectedVersionCode, expectedSha256)
         if (isAcceptableApk(target, expectedSize, expectedSha256)) {
-            onProgress(100)
-            return target
-        }
-        if (target.exists()) {
-            Log.w(TAG, "discard cached apk length=${target.length()} expected=$expectedSize")
-            target.delete()
+            val valid = runCatching { checkArchive(context, target, versionName, expectedVersionCode) }
+            if (valid.isSuccess) {
+                if (cancel.get()) throw InterruptedException("cancelled")
+                onProgress(100)
+                return@synchronized target
+            }
         }
         val candidates = urls.map { it.trim() }.filter { it.isNotEmpty() }
-            .ifEmpty { listOf(url).map { it.trim() }.filter { it.isNotEmpty() } }
-        if (candidates.isEmpty()) throw IllegalStateException("空下载地址")
-
+            .ifEmpty { listOfNotNull(url.trim().takeIf { it.isNotEmpty() }) }
         var lastError: Exception? = null
         for (candidate in candidates) {
             if (cancel.get()) throw InterruptedException("cancelled")
             try {
-                return downloadOnce(
-                    target = target,
-                    url = candidate,
-                    cancel = cancel,
-                    expectedSize = expectedSize,
-                    expectedSha256 = expectedSha256,
-                    onProgress = onProgress,
-                    headers = headers,
-                )
+                UpdateApkPolicy.stage(target) { temp ->
+                    downloadOnce(temp, candidate, cancel, expectedSize, onProgress, headers)
+                    if (cancel.get()) throw InterruptedException("cancelled")
+                    if (!isAcceptableApk(temp, expectedSize, expectedSha256)) {
+                        throw IOException("下载文件与发布包不一致")
+                    }
+                    checkArchive(context, temp, versionName, expectedVersionCode)
+                    if (cancel.get()) throw InterruptedException("cancelled")
+                }
+                onProgress(100)
+                return@synchronized target
             } catch (cancelled: InterruptedException) {
                 throw cancelled
             } catch (error: Exception) {
+                // 字节已和官方摘要一致时，系统解析/签名错误换镜像也无法解决。
+                if (error is InvalidPackage && !expectedSha256.isNullOrBlank()) throw error
                 lastError = error
-                Log.w(TAG, "download candidate failed: ${error.message}")
+                Log.w(TAG, "download candidate failed: ${error.javaClass.simpleName}")
             }
         }
-        throw lastError ?: IllegalStateException("下载失败")
+        throw lastError ?: IOException("没有可用的下载地址")
     }
 
     private fun downloadOnce(
-        target: File,
+        partial: File,
         url: String,
         cancel: AtomicBoolean,
         expectedSize: Long,
-        expectedSha256: String?,
         onProgress: (percent: Int) -> Unit,
         headers: Map<String, String>,
-    ): File {
-        val partial = File(target.parentFile, "${target.name}.part")
-        if (partial.exists()) partial.delete()
+    ) {
         onProgress(0)
-
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/octet-stream")
@@ -291,78 +313,37 @@ object UpdateApkInstaller {
         headers.forEach { (name, value) ->
             if (name.isNotBlank() && value.isNotBlank()) builder.header(name, value)
         }
-        val request = builder.get().build()
-
-        try {
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("HTTP ${response.code}")
-                }
-                val body = response.body ?: throw IllegalStateException("空响应")
-                val declared = body.contentLength()
-                // 镜像若恒回短包（如 meali ~2KB），Content-Length 会先暴露，直接换源
-                if (expectedSize > 0L && declared > 0L && declared != expectedSize) {
-                    throw IllegalStateException("响应长度不匹配（$declared ≠ $expectedSize）")
-                }
-                val progressTotal = when {
-                    expectedSize > 0L -> expectedSize
-                    declared > 0L -> declared
-                    else -> -1L
-                }
-                body.byteStream().use { input ->
-                    FileOutputStream(partial).use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        var complete = 0L
-                        var lastPercent = -1
-                        while (true) {
-                            if (cancel.get()) {
-                                throw InterruptedException("cancelled")
-                            }
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            output.write(buf, 0, n)
-                            complete += n
-                            if (expectedSize > 0L && complete > expectedSize) {
-                                throw IllegalStateException("下载超出预期大小")
-                            }
-                            val percent = when {
-                                progressTotal > 0L ->
-                                    ((complete * 100L) / progressTotal).toInt().coerceIn(0, 100)
-                                else -> (complete / (256L * 1024L)).toInt().coerceIn(0, 99)
-                            }
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                onProgress(percent)
-                            }
+        http.newCall(builder.get().build()).execute().use { response ->
+            if (response.code != 200) throw IOException("HTTP ${response.code}")
+            val body = response.body ?: throw IOException("空响应")
+            val declared = body.contentLength()
+            if (expectedSize > 0L && declared > 0L && declared != expectedSize) {
+                throw IOException("响应长度与发布包不符")
+            }
+            val total = expectedSize.takeIf { it > 0L } ?: declared
+            var lastPercent = 0
+            var complete = 0L
+            body.byteStream().use { input ->
+                FileOutputStream(partial).use { output ->
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        if (cancel.get()) throw InterruptedException("cancelled")
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        complete += n
+                        if (total > 0L && complete > total) throw IOException("下载超出预期大小")
+                        output.write(buf, 0, n)
+                        val percent = UpdateApkPolicy.progress(complete, total)
+                        if (percent != lastPercent) {
+                            lastPercent = percent
+                            onProgress(percent)
                         }
-                        output.flush()
                     }
+                    if (total > 0 && complete != total) throw IOException("安装包下载不完整")
+                    output.fd.sync()
                 }
             }
-        } catch (error: Exception) {
-            partial.delete()
-            throw error
         }
-
-        if (cancel.get()) {
-            partial.delete()
-            throw InterruptedException("cancelled")
-        }
-        if (target.exists()) target.delete()
-        if (!partial.renameTo(target)) {
-            partial.copyTo(target, overwrite = true)
-            partial.delete()
-        }
-        if (!isAcceptableApk(target, expectedSize, expectedSha256)) {
-            val got = if (target.exists()) target.length() else -1L
-            target.delete()
-            throw IllegalStateException(
-                if (expectedSize > 0L) "安装包校验失败（$got ≠ $expectedSize）"
-                else "文件写入失败",
-            )
-        }
-        onProgress(100)
-        return target
     }
 
     fun canRequestInstall(context: Context): Boolean {
@@ -377,7 +358,7 @@ object UpdateApkInstaller {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
             data = Uri.parse("package:${context.packageName}")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
     }
@@ -386,122 +367,28 @@ object UpdateApkInstaller {
         if (!apkFile.exists() || apkFile.length() <= 0L) {
             throw IllegalStateException("安装包不存在")
         }
-        if (!canRequestInstall(context)) {
-            openUnknownSourcesSettings(context)
-            throw SecurityException("need_install_permission")
-        }
         val uri = FileProvider.getUriForFile(
             context,
             context.packageName + AUTHORITY_SUFFIX,
             apkFile,
         )
+        // 重新尝试也重新计算保留期。安装系统取得的是 URI，稍后才会跨进程打开。
+        apkFile.setLastModified(System.currentTimeMillis())
+        requestInstall(context, uri)
+    }
+
+    internal fun requestInstall(context: Context, uri: Uri) {
+        require(uri.scheme == "content")
+        if (!canRequestInstall(context)) {
+            openUnknownSourcesSettings(context)
+            throw SecurityException("need_install_permission")
+        }
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
+            setDataAndType(uri, APK_MIME)
+            clipData = ClipData.newRawUri("APK", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
-        // 安装器已拿到 URI：立刻记待清理，并尽快删盘（再加冷启动兜底）
-        markPendingCleanup(context)
-        scheduleCleanupAfterInstall(context)
     }
-
-    /** 安装 Intent 已发出：后台立刻清一次（失败不抛）。 */
-    fun scheduleCleanupAfterInstall(context: Context) {
-        val app = context.applicationContext
-        markPendingCleanup(app)
-        cleanupExecutor.execute {
-            try {
-                // 稍等：给安装器一点打开流的时间，再删文件
-                Thread.sleep(1_500L)
-                val n = clearDownloadedUpdates(app)
-                Log.i(TAG, "post-install cleanup removed=$n")
-            } catch (t: Throwable) {
-                Log.w(TAG, "post-install cleanup failed: ${t.message}")
-            }
-        }
-    }
-
-    /**
-     * 冷启动：无条件扫盘（覆盖安装后旧进程可能没来得及删）。
-     * 若实际删了文件，会置 [consumeDeletedToast] 标记供首页提示。
-     */
-    fun cleanupOnAppStart(context: Context): Int {
-        return try {
-            clearDownloadedUpdates(context.applicationContext)
-        } catch (t: Throwable) {
-            Log.w(TAG, "cleanupOnAppStart failed: ${t.message}")
-            0
-        }
-    }
-
-    /**
-     * 是否有「已删除更新包」待提示。消费即清零；无删除时不会置位，避免每次冷启动 toast。
-     */
-    fun consumeDeletedToast(context: Context): Boolean {
-        return try {
-            // 等正在进行的清盘写完标记，避免与 Application 异步竞态
-            synchronized(cleanupLock) {
-                val p = prefs(context.applicationContext)
-                if (!p.getBoolean(KEY_PENDING_DELETED_TOAST, false)) return false
-                p.edit().putBoolean(KEY_PENDING_DELETED_TOAST, false).apply()
-                true
-            }
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    /**
-     * 首页恢复：仅在「待清理」或 versionCode 相对上次清理已变化时扫盘，
-     * 避免每次 onResume 都打盘。
-     */
-    fun cleanupAfterVersionBumpIfNeeded(context: Context): Int {
-        return try {
-            val app = context.applicationContext
-            val prefs = prefs(app)
-            val pending = prefs.getBoolean(KEY_PENDING_CLEANUP, true) // 缺省 true：旧安装无标记时也扫一次
-            val last = prefs.getInt(KEY_LAST_CLEANED_VERSION, -1)
-            val current = BuildConfig.VERSION_CODE
-            if (!pending && last == current) return 0
-            clearDownloadedUpdates(app)
-        } catch (t: Throwable) {
-            Log.w(TAG, "cleanupAfterVersionBumpIfNeeded failed: ${t.message}")
-            0
-        }
-    }
-
-    fun hasPendingCleanup(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_PENDING_CLEANUP, false)
-
-    private fun markPendingCleanup(context: Context) {
-        runCatching {
-            prefs(context).edit().putBoolean(KEY_PENDING_CLEANUP, true).apply()
-        }
-    }
-
-    private fun markPendingDeletedToast(context: Context) {
-        runCatching {
-            prefs(context).edit().putBoolean(KEY_PENDING_DELETED_TOAST, true).apply()
-        }
-    }
-
-    private fun markCleaned(context: Context, stillHasArtifacts: Boolean) {
-        runCatching {
-            val editor = prefs(context).edit()
-            if (stillHasArtifacts) {
-                // 仍有残留：保持待清理，下次冷启动 / onResume 再试
-                editor.putBoolean(KEY_PENDING_CLEANUP, true)
-                Log.w(TAG, "update artifacts still present; pending cleanup kept")
-            } else {
-                editor.putBoolean(KEY_PENDING_CLEANUP, false)
-                    .putInt(KEY_LAST_CLEANED_VERSION, BuildConfig.VERSION_CODE)
-                Log.d(TAG, "update dirs clean @${BuildConfig.VERSION_NAME}")
-            }
-            editor.apply()
-        }
-    }
-
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

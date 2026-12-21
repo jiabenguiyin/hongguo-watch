@@ -32,6 +32,7 @@
     <string name="reservations_long_press_hint">长按已上线条目可移除记录</string>
 
     <string name="mine_reservation_title">新剧预约</string>
+    <string name="mine_reservation_short">预约</string>
     <string name="mine_reservation_summary">浏览待上线新剧 · 上线提醒</string>
     <string name="mine_reservation_summary_pending">已预约 %1$d 部待上线</string>
     <string name="mine_reservation_compact_summary">待上线与广场</string>

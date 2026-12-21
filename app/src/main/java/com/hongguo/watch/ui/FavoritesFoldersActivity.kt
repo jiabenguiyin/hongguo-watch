@@ -43,7 +43,9 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
     private val folderAdapter = FolderCardAdapter(
         onClick = ::openFolder,
         onLongClick = ::showManageSheet,
+        onSwipeDelete = ::confirmDelete,
     )
+    private lateinit var folderSwipe: SwipeRevealTouchListener
     private val itemAdapter = SeriesListAdapter(
         onHeaderAction = { enterItemEditMode() },
         onItemLongClick = { series ->
@@ -83,6 +85,8 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         binding.folderList.enableRectangularMotion()
         if (WatchUi.useRoundLayout(this)) binding.folderList.itemAnimator = null
         binding.folderList.adapter = folderAdapter
+        folderSwipe = SwipeRevealTouchListener(binding.folderList)
+        binding.folderList.addOnItemTouchListener(folderSwipe)
         binding.backButton.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         binding.swipeRefresh.setColorSchemeResources(R.color.accent)
         binding.swipeRefresh.setDistanceToTriggerSync(WatchUi.dp(this, 104f))
@@ -600,6 +604,7 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
     }
 
     private fun openFolder(folder: RedfruitBookshelfFolder) {
+        folderSwipe.closeOpenRow(animate = false)
         exitItemEditMode(reload = false)
         openFolder = folder
         reload(fromSwipe = false)
@@ -871,6 +876,7 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
     private class FolderCardAdapter(
         private val onClick: (RedfruitBookshelfFolder) -> Unit,
         private val onLongClick: (RedfruitBookshelfFolder) -> Boolean,
+        private val onSwipeDelete: (RedfruitBookshelfFolder) -> Unit,
     ) : RecyclerView.Adapter<FolderCardAdapter.Holder>() {
         private val rows = mutableListOf<RedfruitBookshelfFolder>()
 
@@ -889,10 +895,12 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         override fun getItemCount(): Int = rows.size
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
-            holder.bind(rows[position], onClick, onLongClick)
+            holder.bind(rows[position], onClick, onLongClick, onSwipeDelete)
         }
 
         class Holder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+            private val swipeRow = itemView as SwipeRevealRow
+            private val rowContent = itemView.findViewById<View>(R.id.rowContent)
             private val name = itemView.findViewById<TextView>(R.id.folderName)
             private val meta = itemView.findViewById<TextView>(R.id.folderMeta)
             private val covers = listOf(
@@ -906,6 +914,7 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
                 folder: RedfruitBookshelfFolder,
                 onClick: (RedfruitBookshelfFolder) -> Unit,
                 onLongClick: (RedfruitBookshelfFolder) -> Boolean,
+                onSwipeDelete: (RedfruitBookshelfFolder) -> Unit,
             ) {
                 name.text = folder.name
                 val privacy = itemView.context.getString(
@@ -930,8 +939,20 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
                         }
                     }
                 }
-                itemView.setOnClickListener { onClick(folder) }
-                itemView.setOnLongClickListener { onLongClick(folder) }
+                swipeRow.bindSwipeAction(
+                    label = R.string.favorites_folder_delete,
+                    onDelete = { onSwipeDelete(folder) },
+                    pillText = R.string.library_delete,
+                    itemKey = folder.id,
+                )
+                rowContent.setOnClickListener {
+                    if (swipeRow.dismissAction()) return@setOnClickListener
+                    onClick(folder)
+                }
+                rowContent.setOnLongClickListener {
+                    swipeRow.dismissAction()
+                    onLongClick(folder)
+                }
             }
         }
     }

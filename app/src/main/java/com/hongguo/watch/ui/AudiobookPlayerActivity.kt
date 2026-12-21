@@ -2,6 +2,7 @@ package com.hongguo.watch.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.SeekBar
@@ -64,6 +65,8 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
             }
         }
 
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        binding.volumeButton.setOnClickListener { showAudiobookVolume() }
         binding.backButton.setOnClickListener { finish() }
         binding.playPauseButton.setOnClickListener { controller.togglePlayPause() }
         binding.playPauseButton.setOnLongClickListener {

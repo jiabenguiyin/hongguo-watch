@@ -14,7 +14,7 @@
     <string name="download_series_list">本剧下载</string>
     <string name="download_list_all">全部下载任务</string>
     <string name="download_list_options">管理下载</string>
-    <string name="download_list_empty">暂无下载任务\n已完成的剧集在「库 → 离线」</string>
+    <string name="download_list_empty">暂无下载任务\n剧集在「库 → 离线」\n小说在书架，听书在听书离线页</string>
     <string name="download_empty_ready">完成后可在这里播放\n点上方查看下载列表</string>
     <string name="download_list_save_failed">列表保存失败，请清理存储空间</string>
     <string name="download_notification_hint">点此查看进度、暂停或重试</string>
@@ -37,12 +37,14 @@
     <string name="download_pause">暂停下载</string>
     <string name="download_resume">继续下载</string>
     <string name="download_retry">重新下载</string>
+    <string name="book_download_mobile">允许本批使用流量？</string>
+    <string name="book_download_remove">取消本批下载</string>
     <string name="download_remove">取消本集</string>
     <string name="download_pause_all">全部暂停</string>
     <string name="download_resume_all">继续已暂停的任务</string>
     <string name="download_retry_failed">重试失败的任务</string>
     <string name="download_remove_all">取消全部任务</string>
-    <string name="download_remove_prompt">取消列表中的 %1$d 个未完成任务？已下载的视频会保留。</string>
+    <string name="download_remove_prompt">取消列表中的 %1$d 个任务？已完成的缓存会保留。</string>
     <string name="download_remove_confirm">确认取消</string>
     <string name="download_keep">保留</string>
     <string name="download_quality_action">确认画质</string>

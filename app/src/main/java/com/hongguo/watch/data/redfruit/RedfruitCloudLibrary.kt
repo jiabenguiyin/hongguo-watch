@@ -15,6 +15,9 @@ import com.hongguo.watch.upstream.str
 import java.io.IOException
 import java.math.BigInteger
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Authenticator
@@ -142,6 +145,7 @@ internal class RedfruitCloudException(
     message: String,
     val authenticationRejected: Boolean = false,
     internal val httpStatus: Int? = null,
+    internal val issue: SyncIssue? = null,
 ) : IOException(message)
 
 /**
@@ -336,6 +340,7 @@ internal class RedfruitCloudLibrary(
     suspend fun favorites(
         credentials: RedfruitCredentials,
         profile: RedfruitCloudProfile,
+        fetchMissingDetails: Boolean = true,
     ): List<FavoriteEntity> {
         val shelfUserId = profile.shelfUserId ?: throw RedfruitCloudException("红果云端收藏账号未确认")
         val payload = try {
@@ -360,6 +365,7 @@ internal class RedfruitCloudLibrary(
         val rows = payload.requireCloudData()
             .requiredArray("video_shelf_info", "云端收藏", MAX_FAVORITE_ROWS, nullMeansEmpty = true)
         val favorites = parseFavorites(rows)
+        if (!fetchMissingDetails) return favorites
         val missing = favorites.filter { it.seriesTitle.isBlank() }.take(MAX_FAVORITE_DETAILS)
         val details = favoriteDetails(credentials, missing.map { it.seriesId })
         return favorites.map { row ->
@@ -736,6 +742,7 @@ internal class RedfruitCloudLibrary(
     suspend fun uploadWatchRecords(
         credentials: RedfruitCredentials,
         rows: List<WatchHistoryEntity>,
+        remoteBySeries: Map<String, WatchHistoryEntity> = emptyMap(),
     ) {
         for (batch in RedfruitSyncPolicy.latestBySeries(rows).sortedBy { it.updatedAt }
             .chunked(HISTORY_UPDATE_BATCH_SIZE)
@@ -748,13 +755,19 @@ internal class RedfruitCloudLibrary(
                     ?: throw RedfruitCloudException("红果观看历史分集编号无效")
                 require(row.episodeNumber > 0 && row.updatedAt > 0 && row.source == "APP")
                 val position = row.positionMs.coerceAtLeast(0L)
+                // Preserve playback time. A merge of an older but further cursor is a new
+                // update, otherwise a timestamp-ordered server may discard it as stale.
+                val remote = remoteBySeries[row.seriesId]
+                val updateTime = if (remote != null && remote.updatedAt >= row.updatedAt) {
+                    maxOf(row.updatedAt, System.currentTimeMillis())
+                } else row.updatedAt
                 updates.put(
                     JSONObject()
                         .put("book_id", bookId)
                         .put("book_type", 2)
                         .put("is_delete", false)
                         .put("read_timestamp_ms", row.updatedAt)
-                        .put("update_timestamp_ms", row.updatedAt)
+                        .put("update_timestamp_ms", updateTime)
                         .put("vid", vid)
                         .put("vid_index", row.episodeNumber)
                         .put("current_play_position", position)
@@ -762,8 +775,19 @@ internal class RedfruitCloudLibrary(
                         .put("episode_cnt", maxOf(row.episodeCount, row.episodeNumber)),
                 )
             }
-            // Keep independent continuation and history requests in chronological order.
-            for (row in batch) uploadProgress(credentials, row, maxOf(row.episodeCount, row.episodeNumber))
+            // Keep independent continuation and history requests in chronological order;
+            // multi-row merges run progress writes with bounded concurrency to avoid minutes-long stalls.
+            if (batch.size <= 1) {
+                for (row in batch) uploadProgress(credentials, row, maxOf(row.episodeCount, row.episodeNumber))
+            } else {
+                for (window in batch.chunked(UPLOAD_CONCURRENCY)) {
+                    coroutineScope {
+                        window.map { row ->
+                            async { uploadProgress(credentials, row, maxOf(row.episodeCount, row.episodeNumber)) }
+                        }.awaitAll()
+                    }
+                }
+            }
             updateHistory(credentials, updates)
         }
     }
@@ -815,7 +839,7 @@ internal class RedfruitCloudLibrary(
         for (index in 0 until failed.length()) {
             val id = failed.optJSONObject(index)?.validSeriesId("book_id_str", "book_id")
             if (id == null || (0 until updates.length()).any { updates.getJSONObject(it).exactNumber("book_id") == id }) {
-                throw RedfruitCloudException("红果云端未确认全部观看历史变更")
+                throw RedfruitCloudException("红果云端未确认全部观看历史变更", issue = SyncIssue.HISTORY)
             }
         }
     }
@@ -1395,7 +1419,7 @@ internal class RedfruitCloudLibrary(
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                continuation.resumeWith(Result.failure(RedfruitCloudException("红果账号服务连接失败")))
+                continuation.resumeWith(Result.failure(RedfruitCloudException("红果账号服务连接失败", issue = SyncIssue.classify(e))))
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -1470,6 +1494,7 @@ internal class RedfruitCloudLibrary(
         const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
         const val MAX_HISTORY_PAGES = 24
         const val HISTORY_PAGE_STRIDE = 500
+        private const val UPLOAD_CONCURRENCY = 4
         const val HISTORY_UPDATE_BATCH_SIZE = 50
         const val HISTORY_UPDATE_PATH_V1 = "/reading/bookapi/read_history/update/v1/"
         const val HISTORY_UPDATE_PATH_V = "/reading/bookapi/read_history/update/v"

@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="tag_cover_retry_runnable" type="id" />
+    <item name="tag_watch_indicator_surface" type="id" />
+    <item name="tag_watch_indicator_pages" type="id" />
+    <item name="tag_watch_indicator_attached" type="id" />
 </resources>

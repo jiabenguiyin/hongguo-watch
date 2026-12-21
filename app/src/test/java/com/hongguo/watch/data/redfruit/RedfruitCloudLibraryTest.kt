@@ -90,6 +90,19 @@ class RedfruitCloudLibraryTest {
     }
 
     @Test
+    fun olderButFurtherMergePreservesPlaybackTimeAndUsesCurrentUpdateTime() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val row = WatchHistoryEntity("12345", "测试", "", "23456", 3, 8000, 60000, 100, "APP")
+        val phone = row.copy(episodeNumber = 2, updatedAt = 200)
+        val start = System.currentTimeMillis()
+        cloud(requests).uploadWatchRecords(credentials, listOf(row), mapOf(phone.seriesId to phone))
+        val history = JSONObject(requests.last().bodyText()).getJSONArray("update_datas").getJSONObject(0)
+        assertEquals(3, history.getInt("vid_index"))
+        assertEquals(row.updatedAt, history.getLong("read_timestamp_ms"))
+        assertTrue(history.getLong("update_timestamp_ms") >= start)
+    }
+
+    @Test
     fun watchRecordWritesHistoryAndResumeSeparatelyWithoutLosingLargeIds() = runBlocking {
         val requests = mutableListOf<okhttp3.Request>()
         val row = WatchHistoryEntity(

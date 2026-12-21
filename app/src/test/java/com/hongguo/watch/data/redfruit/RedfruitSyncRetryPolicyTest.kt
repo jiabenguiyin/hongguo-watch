@@ -13,6 +13,8 @@ class RedfruitSyncRetryPolicyTest {
     @Test
     fun authRejectedAndCancellationAreNeverAutoRetried() {
         assertFalse(RedfruitSyncRetryPolicy.isRetryableError(CancellationException("cancel")))
+        assertFalse(RedfruitSyncRetryPolicy.isRetryableError(IllegalArgumentException("bad row")))
+        assertFalse(RedfruitSyncRetryPolicy.isRetryableError(IllegalStateException("bad state")))
         assertFalse(
             RedfruitSyncRetryPolicy.isRetryableError(
                 RedfruitCloudException("expired", authenticationRejected = true, httpStatus = 401),

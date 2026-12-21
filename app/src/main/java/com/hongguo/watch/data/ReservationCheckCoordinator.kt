@@ -131,9 +131,12 @@ internal class ReservationCheckCoordinator(
         refreshBadgeFromStore()
     }
 
-    fun recordUnreadSummary(text: String) {
-        store.updateOnlineUnreadText(text, redfruitAccount.currentAccountKey())
+    fun markOnlineSeen(ids: List<String>) {
+        if (!redfruitAccount.hasCloudSession()) return
+        val hadBadge = mutableBadge.value.onlineUnreadText.isNotBlank()
+        store.markOnlineSeen(ids, redfruitAccount.currentAccountKey())
         refreshBadgeFromStore()
+        if (hadBadge) redfruitAccount.verifyReservationRead()
     }
 
     suspend fun syncSchedule() {
@@ -228,12 +231,12 @@ internal class ReservationCheckCoordinator(
                 Log.w(TAG, "cloud online check failed: ${err.message}")
             }
 
-            if (unreadText == null &&
-                (!snap.baselineInitialized || snap.tracked.isNotEmpty() || !cloudComing.isNullOrEmpty() || !cloudOnline.isNullOrEmpty())
+            // Prefer the same dedicated unread summary as the official Mine page.
+            // A failed request must not erase the last known badge.
+            if (unreadText != null || snap.onlineUnreadText.isNotBlank() || !snap.baselineInitialized ||
+                snap.tracked.isNotEmpty() || !cloudComing.isNullOrEmpty() || !cloudOnline.isNullOrEmpty()
             ) {
-                redfruitAccount.reservationUnreadSummary()?.let { summary ->
-                    unreadText = summary
-                }
+                redfruitAccount.reservationUnreadSummary()?.let { summary -> unreadText = summary }
             }
         }
 
@@ -276,11 +279,13 @@ internal class ReservationCheckCoordinator(
             nowMs = now,
         )
 
+        if (redfruitAccount.currentAccountKey() != accountKey) return CheckOutcome()
         store.commitEvaluation(
             currentAccountKey = accountKey,
             result = evaluated,
             checkedAtMs = now,
             onlineUnreadText = unreadText,
+            onlineIds = cloudOnline?.map { it.seriesId },
         )
         refreshBadgeFromStore()
 
@@ -299,7 +304,7 @@ internal class ReservationCheckCoordinator(
         return CheckOutcome(
             alerts = evaluated.alerts,
             postedCount = posted,
-            onlineUnreadText = unreadText ?: snap.onlineUnreadText,
+            onlineUnreadText = mutableBadge.value.onlineUnreadText,
             errorMessage = if (cloudOnline == null && cloudComing == null && localProbeTargets.isEmpty()) firstError else null,
         )
     }

@@ -297,6 +297,14 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
         addAction(footer, label, true, onClick, traceButton = traceButton)
     }
 
+    fun selectionBar(toggle: () -> Unit, submit: () -> Unit): Pair<TextView, TextView> {
+        val row = LinearLayout(context)
+        val group = addAction(row, "", false, toggle, halfWidth = true, close = false)
+        val start = addAction(row, "", true, submit, halfWidth = true, close = false)
+        footer.addView(row, -1, -2)
+        return group to start
+    }
+
     private fun addAction(
         parent: LinearLayout,
         label: CharSequence,
@@ -305,8 +313,8 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
         halfWidth: Boolean = false,
         close: Boolean = true,
         traceButton: PanelTouchTrace.Button? = null,
-    ) {
-        parent.addView(TextView(context).apply {
+    ): TextView {
+        val button = TextView(context).apply {
             text = label
             isFocusable = true
             gravity = Gravity.CENTER
@@ -320,13 +328,15 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
                 if (close) dismiss()
                 onClick()
             }
-        }, LinearLayout.LayoutParams(if (halfWidth) 0 else -1, -2).apply {
+        }
+        parent.addView(button, LinearLayout.LayoutParams(if (halfWidth) 0 else -1, -2).apply {
             topMargin = dp(3)
             if (halfWidth) {
                 weight = 1f
                 if (parent.childCount > 0) marginStart = dp(4)
             }
         })
+        return button
     }
 
     private fun dp(size: Int): Int = WatchUi.dp(context, size.toFloat())

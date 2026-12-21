@@ -25,8 +25,10 @@ import com.hongguo.watch.data.reader.NovelList
 import com.hongguo.watch.databinding.ActivityNovelStoreBinding
 import com.hongguo.watch.databinding.ItemNovelBinding
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class NovelStoreActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityNovelStoreBinding
@@ -188,54 +190,184 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
             .filter(String::isNotBlank).joinToString(" · ")
         if (meta.isNotEmpty()) message(meta, 11f)
         option(if (recent.chapterId.isNotEmpty()) "继续阅读" else "开始阅读", true) { openNovel(novel) }
-        optionsGrid(listOf("目录", if (recent.pinned) "取消置顶" else if (saved) "置顶书籍" else "加入书架")) {
-            if (it == 0) {
-                val wait = WatchPanel(activity, "章节目录").apply { message("正在加载目录…"); show() }
-                val load = lifecycleScope.launch {
-                    try {
-                        val dir = (application as HongguoWatchApp).container.repository.novelDirectory(novel)
-                        if (!wait.isShowing) return@launch
-                        wait.dismiss()
-                        val current = dir.chapters.indexOfFirst { c -> c.id == recent.chapterId }
-                        chapterDirectory(dir.chapters.size, current, label = { i -> dir.chapters[i].title }) { index ->
-                            openNovel(dir.book, dir.chapters[index].id)
+        val shelfLabel = if (recent.pinned) "取消置顶" else if (saved) "置顶书籍" else "加入书架"
+        val gridLabels = buildList {
+            add(getString(R.string.reader_listen_book))
+            add("目录")
+            add(shelfLabel)
+            if (account.isLoggedIn()) add("红果云书架")
+        }
+        optionsGrid(gridLabels) {
+            when (it) {
+                0 -> AudiobookDetailActivity.openFromNovel(
+                    activity,
+                    novel,
+                    startChapterId = recent.chapterId.takeIf { cid -> cid.isNotBlank() },
+                )
+                1 -> {
+                    val wait = WatchPanel(activity, "章节目录").apply { message("正在加载目录…"); show() }
+                    val load = lifecycleScope.launch {
+                        try {
+                            val container = (application as HongguoWatchApp).container
+                            val dir = runCatching { container.repository.novelDirectory(novel) }.getOrNull()
+                                ?: withContext(Dispatchers.IO) { container.novelCache.readDirectory(novel.id) }
+                                ?: throw InvalidBook("目录加载失败，请检查网络")
+                            if (!wait.isShowing) return@launch
+                            val cachedIds = withContext(Dispatchers.IO) {
+                                container.novelCache.cachedChapterIds(novel.id)
+                            }
+                            wait.dismiss()
+                            val current = dir.chapters.indexOfFirst { c -> c.id == recent.chapterId }
+                            chapterDirectory(
+                                dir.chapters.size,
+                                current,
+                                label = { i ->
+                                    val ch = dir.chapters[i]
+                                    if (ch.id in cachedIds) "${ch.title} · 离线" else ch.title
+                                },
+                            ) { index ->
+                                openNovel(dir.book, dir.chapters[index].id)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            wait.dismiss()
+                            Toast.makeText(activity, (e as? InvalidBook)?.message ?: "目录加载失败，请重试", Toast.LENGTH_SHORT).show()
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        wait.dismiss()
-                        Toast.makeText(activity, (e as? InvalidBook)?.message ?: "目录加载失败，请重试", Toast.LENGTH_SHORT).show()
+                    }
+                    wait.setOnCancelListener { load.cancel() }
+                }
+                2 -> {
+                    shelf.save(recent.copy(pinned = !recent.pinned, updated = recent.updated.takeIf { it > 0L }
+                        ?: System.currentTimeMillis()))
+                    Toast.makeText(activity, if (recent.pinned) "已取消置顶" else "已加入书架并置顶", Toast.LENGTH_SHORT).show()
+                    if (activity is BookshelfActivity) activity.refresh()
+                }
+                3 -> {
+                    lifecycleScope.launch {
+                        try {
+                            account.addReadingBook(novel)
+                            shelf.save(recent.copy(pinned = true, updated = recent.updated.takeIf { it > 0L }
+                                ?: System.currentTimeMillis()))
+                            Toast.makeText(activity, "已提交到红果书架", Toast.LENGTH_SHORT).show()
+                            if (activity is BookshelfActivity) activity.refresh()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            Toast.makeText(activity, "云书架未确认，请稍后重试", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
-                wait.setOnCancelListener { load.cancel() }
-            } else {
-                shelf.save(recent.copy(pinned = !recent.pinned, updated = recent.updated.takeIf { it > 0L }
-                    ?: System.currentTimeMillis()))
-                Toast.makeText(activity, if (recent.pinned) "已取消置顶" else "已加入书架并置顶", Toast.LENGTH_SHORT).show()
-                if (activity is BookshelfActivity) activity.refresh()
             }
         }
-        if (account.isLoggedIn()) {
-            option("添加到红果云书架") {
-                lifecycleScope.launch {
-                    try {
-                        account.addReadingBook(novel)
-                        shelf.save(recent.copy(pinned = true, updated = recent.updated.takeIf { it > 0L }
-                            ?: System.currentTimeMillis()))
-                        Toast.makeText(activity, "已提交到红果书架", Toast.LENGTH_SHORT).show()
-                        if (activity is BookshelfActivity) activity.refresh()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        Toast.makeText(activity, "云书架未确认，请稍后重试", Toast.LENGTH_SHORT).show()
-                    }
-                }
+        val cache = (application as HongguoWatchApp).container.novelCache
+        val cachedCount = cache.cachedCount(novel.id)
+        val activeProg = cache.progress.value.takeIf { it.active && it.bookId == novel.id }
+        val cacheLabel = when {
+            activeProg != null -> getString(R.string.reader_offline_cache_stop, activeProg.doneCount, activeProg.totalCount)
+            cachedCount > 0 -> getString(R.string.reader_offline_cache_count, cachedCount)
+            else -> getString(R.string.reader_offline_cache)
+        }
+        option(cacheLabel) {
+            showNovelOfflineCachePanel(
+                novel = novel,
+                startChapterId = recent.chapterId.takeIf { it.isNotBlank() },
+            ) {
+                if (activity is BookshelfActivity) activity.refresh()
             }
         }
         if (recent.chapterName.isNotEmpty()) message("上次读到 " + recent.chapterName, 11f)
         if (novel.summary.isNotBlank()) message(novel.summary.take(1200))
         message(if (account.status.value.autoSyncEnabled) "书城、目录和正文均来自红果官方接口，并随红果账号同步阅读进度。"
             else "书城、目录和正文均来自红果官方接口。登录后可按账号权限阅读并同步进度。", 11f)
+        show()
+    }
+}
+
+internal fun WatchDisplayActivity.showNovelOfflineCachePanel(
+    novel: Novel,
+    startChapterId: String? = null,
+    onUpdated: () -> Unit = {},
+) {
+    val activity = this
+    val container = (application as HongguoWatchApp).container
+    val cache = container.novelCache
+    val account = container.redfruitAccount
+    val cachedCount = cache.cachedCount(novel.id)
+    val active = cache.progress.value.takeIf { it.active && it.bookId == novel.id }
+
+    fun startBatch(batchSize: Int, ids: Set<String>? = null, mobile: Boolean = false) {
+        val app = application as HongguoWatchApp
+        val shelf = NovelShelf(activity, account.readerOwner())
+        val existing = shelf.entry(novel)
+        if (existing.updated == 0L) shelf.save(existing.copy(updated = System.currentTimeMillis()))
+        app.queueBook {
+            val owner = account.readerOwner()
+            val selected = ids ?: run {
+                val dir = container.repository.novelDirectory(novel)
+                val start = dir.chapters.indexOfFirst { it.id == startChapterId }.coerceAtLeast(0)
+                val stored = cache.cachedChapterIds(novel.id)
+                dir.chapters.asSequence().drop(start).filterNot { it.id in stored }
+                    .take(batchSize).map { it.id }.toCollection(linkedSetOf())
+            }
+            com.hongguo.watch.data.cache.BookTask(
+                novel.id, novel.title, owner,
+                selected.mapIndexed { i, id -> com.hongguo.watch.data.model.AudiobookChapter(id, i + 1, "", novel.id) },
+                cover = novel.cover, author = novel.author, mobile = mobile,
+            )
+        }
+    }
+
+    fun select(whole: Boolean) {
+        activity.selectCacheChapters(whole, novel.title, startChapterId, load = {
+            val directory = container.repository.novelDirectory(novel)
+            val stored = cache.cachedChapterIds(novel.id)
+            directory.chapters.map { CacheChapter(it.id, it.title, it.id in stored) }
+        }) { ids, mobile -> startBatch(ids.size, ids, mobile) }
+    }
+
+    WatchPanel(this, getText(R.string.reader_offline_cache)).apply {
+        if (cachedCount > 0) {
+            message("本书已加密缓存 $cachedCount 章，断网可直接在本机阅读。", 11f)
+        }
+        option(getText(R.string.download_list_title)) { DownloadsActivity.open(activity) }
+        if (active != null) {
+            option(
+                "暂停缓存 · ${active.doneCount}/${active.totalCount}",
+                selected = true,
+            ) {
+                val batch = container.bookDownloads.tasks.value.firstOrNull {
+                    it.id == container.bookDownloads.running.value && !it.audio && it.bookId == novel.id
+                }?.id ?: return@option
+                lifecycleScope.launch {
+                    container.bookDownloads.change(setOf(batch), com.hongguo.watch.data.cache.DownloadStatus.PAUSED)
+                    onUpdated()
+                }
+            }
+        } else {
+            option("选章缓存", selected = true) { select(false) }
+            option("整本缓存") { select(true) }
+            option(getText(R.string.reader_offline_cache_next_10)) { startBatch(10) }
+            option(getText(R.string.reader_offline_cache_next_30)) { startBatch(30) }
+            option(getText(R.string.reader_offline_cache_next_50)) { startBatch(50) }
+        }
+        if (cachedCount > 0) {
+            option(getText(R.string.reader_offline_cache_clear)) {
+                confirmWatchAction(
+                    R.string.reader_offline_cache_clear,
+                    "清除《${novel.title}》的 $cachedCount 章本机加密离线缓存？阅读进度与书签会保留。",
+                    R.string.library_delete,
+                ) {
+                    lifecycleScope.launch {
+                        container.bookDownloads.removeBook(novel.id, false)
+                        withContext(Dispatchers.IO) { cache.removeBook(novel.id) }
+                        Toast.makeText(activity, R.string.reader_offline_cache_cleared, Toast.LENGTH_SHORT).show()
+                        onUpdated()
+                    }
+                }
+            }
+        }
+        message(getText(R.string.reader_offline_cache_note), 11f)
         show()
     }
 }

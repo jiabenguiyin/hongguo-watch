@@ -8,8 +8,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.data.cache.OfflineDownloadService
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 abstract class WatchDisplayActivity : AppCompatActivity() {
@@ -19,12 +17,10 @@ abstract class WatchDisplayActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val queue = (application as HongguoWatchApp).container.downloads
+        val container = (application as HongguoWatchApp).container
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                queue.hasWork.combine(queue.network) { active, network ->
-                    active && network.available
-                }.distinctUntilChanged().collect { needed ->
+                container.downloadDemand.collect { (_, needed) ->
                     if (needed) OfflineDownloadService.startWhileVisible(this@WatchDisplayActivity)
                 }
             }

@@ -4,9 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.text.format.Formatter
 import android.util.Log
 import android.view.View
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -17,12 +20,15 @@ import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.LanzouShare
 import com.hongguo.watch.data.LanzouResolver
+import com.hongguo.watch.data.UpdateApkExport
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
 import com.hongguo.watch.data.UpdateMirrorSpeedTest
 import com.hongguo.watch.databinding.DialogUpdateAvailableBinding
 import com.hongguo.watch.databinding.DialogUpdateProgressBinding
+import com.hongguo.watch.databinding.DialogUpdateReadyBinding
+import com.hongguo.watch.player.PlayerDiagLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,12 +46,31 @@ internal class UpdateDialogs(
     private var activeDialog: WatchPanel? = null
     private var downloadJob: Job? = null
     private var downloadCancellation: AtomicBoolean? = null
+    private var checkingExport = false
+    private data class ExportRequest(val file: File, val release: UpdateChecker.Result) {
+        val name get() = UpdateApkInstaller.sanitizeFileName(release.apkName ?: file.name)
+    }
+    private var exportSource: ExportRequest? = null
+    private val savePicker = activity.activityResultRegistry.register(
+        "save-update-apk", ActivityResultContracts.CreateDocument(UpdateApkInstaller.APK_MIME),
+    ) { uri ->
+        val request = exportSource
+        exportSource = null
+        if (request == null) return@register
+        if (uri != null) {
+            exportFile(request, uri)
+        } else if (activeDialog?.isShowing != true && !activity.isFinishing) {
+            // Android 10+ 媒体库回退或旧版取消自选文档后，恢复「下载完成」面板以便直接安装或重试。
+            showDownloadDone(request.file, request.release)
+        }
+    }
 
     init {
         activity.lifecycle.addObserver(this)
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
+        savePicker.unregister()
         downloadCancellation?.set(true)
         downloadJob?.cancel()
         activeDialog?.dismiss()
@@ -90,19 +115,24 @@ internal class UpdateDialogs(
                 openUrl(pageUrl)
             }
         } else {
-            val existing = UpdateApkInstaller.resolveLocalFile(activity, result.apkName, result.versionName)
-            val downloaded = UpdateApkInstaller.isAcceptableApk(
-                existing,
-                expectedSize = result.apkSize,
-                expectedSha256 = result.apkSha256,
-            )
+            // 先用轻量信息选择按钮，SHA-256 和系统包校验只在 IO 线程进行。
+            val existing = UpdateApkInstaller.localFile(activity, result)
+            val downloaded = UpdateApkInstaller.hasCandidate(existing, result.apkSize)
             val action = if (downloaded) R.string.update_install_apk else R.string.update_download_apk
             dialog.actions(activity.getText(action), later) {
                 dialog.dismiss()
-                if (downloaded) installApk(existing) else startDownload(result)
+                if (downloaded) useCached(result, save = false) else startDownload(result)
             }
-            views.updateMirrorButton.visibility = if (downloaded) View.GONE else View.VISIBLE
-            views.updateMirrorButton.setOnClickListener { UpdateMirrorActivity.open(activity, result) }
+            views.updateMirrorButton.visibility = View.VISIBLE
+            if (downloaded) {
+                views.updateMirrorButton.setText(R.string.update_apk_save_short)
+                views.updateMirrorButton.setOnClickListener {
+                    dialog.dismiss()
+                    useCached(result, save = true)
+                }
+            } else {
+                views.updateMirrorButton.setOnClickListener { UpdateMirrorActivity.open(activity, result) }
+            }
             views.updateTertiaryButton.visibility = View.VISIBLE
             views.updateTertiaryButton.setOnClickListener {
                 dialog.dismiss()
@@ -191,6 +221,7 @@ internal class UpdateDialogs(
                             urls = candidates,
                             expectedSize = result.apkSize,
                             expectedSha256 = result.apkSha256,
+                            expectedVersionCode = result.versionCode,
                         ) { percent ->
                             activity.runOnUiThread {
                                 if (!activity.isDestroyed && dialog.isShowing) {
@@ -202,10 +233,11 @@ internal class UpdateDialogs(
                     }
                 }
                 val completed = file
+                PlayerDiagLog.i("UpdateApk verified code=${result.versionCode} bytes=${completed.length()}")
                 activity.lifecycle.withResumed {
                     if (!activity.isFinishing) {
                         dialog.dismiss()
-                        showDownloadDone(completed)
+                        showDownloadDone(completed, result)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -213,7 +245,11 @@ internal class UpdateDialogs(
             } catch (error: Exception) {
                 if (!cancel.get() && error !is InterruptedException) {
                     val lanzou = result.lanzou
-                    if (lanzou != null) {
+                    PlayerDiagLog.w("UpdateApk failed reason=${error.javaClass.simpleName}")
+                    if (error is UpdateApkInstaller.InvalidPackage) {
+                        if (dialog.isShowing) dialog.dismiss()
+                        showInvalid(result, error.message)
+                    } else if (lanzou != null) {
                         if (dialog.isShowing) dialog.dismiss()
                         showDownloadFailed(result, lanzou, error)
                     } else {
@@ -254,6 +290,7 @@ internal class UpdateDialogs(
                     urls = listOf(resolved.url),
                     expectedSize = result.apkSize,
                     expectedSha256 = result.apkSha256,
+                    expectedVersionCode = result.versionCode,
                     headers = resolved.headers,
                 ) { percent ->
                     activity.runOnUiThread {
@@ -268,19 +305,158 @@ internal class UpdateDialogs(
             throw cancelled
         } catch (cancelled: InterruptedException) {
             throw cancelled
+        } catch (invalid: UpdateApkInstaller.InvalidPackage) {
+            throw invalid
         } catch (error: Exception) {
             if (cancel.get()) throw InterruptedException("cancelled")
-            Log.w("UpdateApk", "lanzou auto download failed: ${error.message}")
+            Log.w("UpdateApk", "lanzou auto download failed: ${error.javaClass.simpleName}")
             null
         }
     }
 
-    private fun showDownloadDone(file: File) {
-        val message = file.name + "\n\n" + activity.getString(R.string.update_signing_note)
-        val dialog = WatchPanel(activity, activity.getText(R.string.update_download_done))
-        dialog.message(message)
-        dialog.actions(activity.getText(R.string.update_install_apk), activity.getText(R.string.update_later)) {
+    private fun useCached(result: UpdateChecker.Result, save: Boolean) {
+        val progress = WatchPanel(activity, activity.getText(R.string.update_verifying))
+        show(progress)
+        activity.lifecycleScope.launch {
+            val file = try {
+                withContext(Dispatchers.IO) {
+                    UpdateApkInstaller.verifiedCache(activity.applicationContext, result)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PlayerDiagLog.w("UpdateApk cache_invalid reason=${e.javaClass.simpleName}")
+                if (progress.isShowing) showInvalid(result, (e as? UpdateApkInstaller.InvalidPackage)?.message)
+                return@launch
+            }
+            activity.lifecycle.withResumed {
+                if (!progress.isShowing || activity.isFinishing) return@withResumed
+                progress.dismiss()
+                when {
+                    file == null -> showInvalid(result)
+                    save -> saveApk(file, result)
+                    else -> {
+                        showDownloadDone(file, result)
+                        installApk(file)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showInvalid(result: UpdateChecker.Result, reason: String? = null) {
+        val dialog = WatchPanel(activity, activity.getText(R.string.update_apk_invalid))
+        dialog.message(reason ?: activity.getString(R.string.update_apk_incomplete))
+        dialog.actions(activity.getText(R.string.update_download_apk), activity.getText(R.string.update_later)) {
             dialog.dismiss()
+            startDownload(result)
+        }
+        show(dialog)
+    }
+
+    private fun saveApk(file: File, result: UpdateChecker.Result) {
+        val request = ExportRequest(file, result)
+        if (Build.VERSION.SDK_INT >= 29) exportFile(request, null)
+        else pickDestination(request)
+    }
+
+    private fun pickDestination(request: ExportRequest) {
+        exportSource = request
+        runCatching { savePicker.launch(request.name) }.onFailure {
+            exportSource = null
+            Toast.makeText(activity, R.string.update_apk_save_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun exportFile(request: ExportRequest, uri: Uri?) {
+        val progress = WatchPanel(activity, activity.getText(R.string.update_apk_saving))
+        show(progress)
+        activity.lifecycleScope.launch {
+            val saved = try {
+                withContext(Dispatchers.IO) {
+                    val resolver = activity.contentResolver
+                    when {
+                        uri != null -> {
+                            UpdateApkExport.copy(resolver, request.file, uri)
+                            uri
+                        }
+                        Build.VERSION.SDK_INT >= 29 -> UpdateApkExport.toDownloads(resolver, request.file, request.name)
+                        else -> throw IOException()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PlayerDiagLog.w("UpdateApk save_failed reason=${e.javaClass.simpleName}")
+                activity.lifecycle.withResumed {
+                    if (!progress.isShowing || activity.isFinishing) return@withResumed
+                    progress.dismiss()
+                    if (uri == null) pickDestination(request)
+                    else Toast.makeText(activity, R.string.update_apk_save_failed, Toast.LENGTH_LONG).show()
+                }
+                return@launch
+            }
+            activity.lifecycle.withResumed {
+                if (!progress.isShowing || activity.isFinishing) return@withResumed
+                val done = WatchPanel(activity, activity.getText(R.string.update_apk_saved))
+                val hint = if (uri == null) R.string.update_apk_saved_downloads else R.string.update_apk_saved_document
+                val ready = bindPackageInfo(done, request.file, request.release, hint)
+                if (uri == null) {
+                    // 只直接打开应用刚写入 Downloads 的副本。自选文档交给用户的文件管理器。
+                    done.actions(activity.getText(R.string.update_apk_open_saved), activity.getText(R.string.update_later)) {
+                        openSaved(done, saved, request, ready)
+                    }
+                } else done.confirm(activity.getText(R.string.update_ok)) {}
+                show(done)
+            }
+        }
+    }
+
+    private fun openSaved(dialog: WatchPanel, saved: Uri, request: ExportRequest, ready: DialogUpdateReadyBinding) {
+        if (checkingExport) return
+        checkingExport = true
+        ready.apkHint.setText(R.string.update_verifying)
+        activity.lifecycleScope.launch {
+            try {
+                val valid = withContext(Dispatchers.IO) {
+                    runCatching {
+                        UpdateApkExport.matches(activity.contentResolver, saved, request.file, request.release.apkSha256)
+                    }.getOrDefault(false)
+                }
+                activity.lifecycle.withResumed {
+                    if (!dialog.isShowing || activity.isFinishing) return@withResumed
+                    if (valid) installApk(request.file, saved)
+                    else {
+                        showDownloadDone(request.file, request.release)
+                        Toast.makeText(activity, R.string.update_apk_saved_changed, Toast.LENGTH_LONG).show()
+                    }
+                }
+            } finally {
+                checkingExport = false
+                if (dialog.isShowing) ready.apkHint.setText(R.string.update_apk_saved_downloads)
+            }
+        }
+    }
+
+    private fun bindPackageInfo(
+        dialog: WatchPanel, file: File, result: UpdateChecker.Result, hint: Int,
+    ): DialogUpdateReadyBinding {
+        val ready = DialogUpdateReadyBinding.inflate(activity.layoutInflater)
+        val version = result.versionCode?.let { "${result.versionName} ($it)" } ?: result.versionName
+        ready.apkInfo.text = activity.getString(
+            R.string.update_apk_info, version, Formatter.formatShortFileSize(activity, file.length()),
+        )
+        ready.apkHint.setText(hint)
+        dialog.body(ready.root)
+        return ready
+    }
+
+    private fun showDownloadDone(file: File, result: UpdateChecker.Result) {
+        val dialog = WatchPanel(activity, activity.getText(R.string.update_download_done))
+        bindPackageInfo(dialog, file, result, R.string.update_signing_note)
+        dialog.option(activity.getText(R.string.update_apk_save)) { saveApk(file, result) }
+        dialog.actions(activity.getText(R.string.update_install_apk), activity.getText(R.string.update_later)) {
+            // 保留窗口。授权、取消或系统安装失败后返回，仍可重试或另存。
             installApk(file)
         }
         show(dialog)
@@ -309,10 +485,17 @@ internal class UpdateDialogs(
         show(panel)
     }
 
-    private fun installApk(file: File) {
-        runCatching { UpdateApkInstaller.install(activity, file) }.onFailure { error ->
-            val message = if (error is SecurityException) activity.getString(R.string.update_install_permission)
-            else activity.getString(R.string.update_install_failed, error.message ?: activity.getString(R.string.error_generic))
+    private fun installApk(file: File, saved: Uri? = null) {
+        runCatching {
+            if (saved == null) UpdateApkInstaller.install(activity, file)
+            else UpdateApkInstaller.requestInstall(activity, saved)
+        }.onSuccess {
+            PlayerDiagLog.i("UpdateApk installer_requested exported=${saved != null} bytes=${file.length()}")
+        }.onFailure { error ->
+            PlayerDiagLog.w("UpdateApk installer_not_started reason=${error.javaClass.simpleName}")
+            val message = if (error is SecurityException && error.message == "need_install_permission") {
+                activity.getString(R.string.update_install_permission)
+            } else activity.getString(R.string.update_install_failed, error.message ?: activity.getString(R.string.error_generic))
             Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
         }
     }

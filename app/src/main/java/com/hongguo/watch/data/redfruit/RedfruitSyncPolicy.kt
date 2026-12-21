@@ -73,22 +73,13 @@ internal object RedfruitSyncPolicy {
         )
     }
 
-    /**
-     * Redfruit's cursor is a per-series row. Prefer the furthest episode so a
-     * phone that has reached episode 350 cannot be replaced by a newer
-     * timestamp from a watch that is still on episode 300. Within the same
-     * episode, the latest write wins; position breaks an equal-timestamp tie.
-     */
-    fun compareProgress(
-        first: WatchHistoryEntity,
-        second: WatchHistoryEntity,
-    ): Int {
-        val episode = first.episodeNumber.compareTo(second.episodeNumber)
-        if (episode != 0) return episode
-        val updated = first.updatedAt.compareTo(second.updatedAt)
-        if (updated != 0) return updated
-        return first.positionMs.compareTo(second.positionMs)
-    }
+    // A rewatch or a clock offset must never move a synced cursor backwards.
+    private val byProgress = compareBy<WatchHistoryEntity> { it.episodeNumber }
+        .thenBy { it.positionMs }
+        .thenBy { it.updatedAt }
+
+    fun compareProgress(first: WatchHistoryEntity, second: WatchHistoryEntity): Int =
+        byProgress.compare(first, second)
 
     fun mergedHistory(
         local: List<WatchHistoryEntity>,
@@ -123,11 +114,7 @@ internal object RedfruitSyncPolicy {
             .groupBy { it.seriesId }
             .values
             .mapNotNull { entries ->
-                val best = entries.maxWithOrNull(
-                    compareBy<WatchHistoryEntity> { it.episodeNumber }
-                        .thenBy { it.updatedAt }
-                        .thenBy { it.positionMs },
-                ) ?: return@mapNotNull null
+                val best = entries.maxWithOrNull(byProgress) ?: return@mapNotNull null
                 val maxCount = entries.maxOf { it.episodeCount }
                 if (maxCount > best.episodeCount) best.copy(episodeCount = maxCount) else best
             }
@@ -157,6 +144,13 @@ internal object RedfruitSyncPolicy {
             }
     }
 
+    fun isUploadableWatchRecord(row: WatchHistoryEntity): Boolean {
+        if (row.source != "APP" || row.episodeNumber <= 0 || row.updatedAt <= 0L) return false
+        val seriesNum = row.seriesId.toLongOrNull() ?: return false
+        val episodeNum = row.episodeId.toLongOrNull() ?: return false
+        return seriesNum > 0L && episodeNum > 0L
+    }
+
     fun progressToUpload(
         local: List<WatchHistoryEntity>,
         remote: List<WatchHistoryEntity>,
@@ -164,11 +158,11 @@ internal object RedfruitSyncPolicy {
         pendingIds: Set<String> = emptySet(),
     ): List<WatchHistoryEntity> {
         val remoteBySeries = latestBySeries(remote).associateBy { it.seriesId }
-        return local
+        return latestBySeries(local)
             .filter { row ->
                 val remoteRow = remoteBySeries[row.seriesId]
                 if (remoteRow != null) {
-                    compareProgress(row, remoteRow) > 0
+                    !confirmsAtLeastAsNew(row, remoteRow)
                 } else {
                     includeLocalOnly || row.seriesId in pendingIds
                 }
@@ -193,10 +187,14 @@ internal object RedfruitSyncPolicy {
         remote: WatchHistoryEntity?,
         positionToleranceMs: Long = 2_000L,
     ): Boolean {
-        if (remote == null) return false
-        if (compareProgress(remote, local) >= 0) return true
-        return remote.episodeNumber == local.episodeNumber &&
-            remote.updatedAt == local.updatedAt &&
+        if (remote == null || remote.seriesId != local.seriesId) return false
+        if (remote.episodeNumber != local.episodeNumber) return remote.episodeNumber > local.episodeNumber
+        // The server can keep its own write time. Equal playback cursors need no re-upload.
+        if (remote.positionMs >= local.positionMs) return true
+        val sameSecondTruncated = remote.updatedAt >= 1_000_000_000_000L &&
+            remote.updatedAt % 1_000L == 0L &&
+            (local.updatedAt - remote.updatedAt) in 0L..999L
+        return (remote.updatedAt == local.updatedAt || sameSecondTruncated) &&
             remote.episodeId == local.episodeId &&
             abs(remote.positionMs - local.positionMs) <= positionToleranceMs
     }

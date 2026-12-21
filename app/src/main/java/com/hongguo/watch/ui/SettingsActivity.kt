@@ -1038,7 +1038,8 @@ class SettingsActivity : WatchDisplayActivity() {
     private fun hasActiveOfflineTransfers(): Boolean {
         val hasQueued = container.downloads.tasks.value.any { it.status == DownloadStatus.QUEUED }
         val hasProgress = container.downloads.progress.value.isNotEmpty()
-        return hasQueued || hasProgress ||
+        return hasQueued || hasProgress || container.bookDownloads.tasks.value.any { it.audio } ||
+            container.audiobookCache.isDownloading() ||
             container.videoCache.activeDownloadCount() > 0 ||
             container.offlineDanmaku.activeCount() > 0
     }

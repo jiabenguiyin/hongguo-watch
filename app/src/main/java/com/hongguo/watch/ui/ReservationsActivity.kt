@@ -103,9 +103,12 @@ class ReservationsActivity : WatchDisplayActivity() {
         }
     }
 
+    private lateinit var rowSwipe: SwipeRevealTouchListener
+
     private val adapter = ReservationAdapter(
         onRowClick = ::openItemDetail,
         onRowLongClick = ::onItemLongClicked,
+        onRowSwipeDelete = { item -> onItemLongClicked(item) },
         onActionClick = ::onItemActionClicked,
         onLoadMore = ::loadMore,
     )
@@ -132,8 +135,11 @@ class ReservationsActivity : WatchDisplayActivity() {
         // 三段切换需要 0ms 瞬切，关闭默认淡入淡出动画避免列表切换发黏
         binding.reservationList.itemAnimator = null
         binding.reservationList.adapter = adapter
+        rowSwipe = SwipeRevealTouchListener(binding.reservationList)
+        binding.reservationList.addOnItemTouchListener(rowSwipe)
         binding.reservationList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dy != 0) rowSwipe.closeOpenRow(animate = false)
                 if (dy <= 0 || !hasMore || loadingMore) return
                 if (!recyclerView.canScrollVertically(1)) {
                     loadMore()
@@ -142,9 +148,9 @@ class ReservationsActivity : WatchDisplayActivity() {
         })
 
         binding.backButton.setOnClickListener { finish() }
-        binding.tabDiscover.setOnClickListener { selectTab(Tab.DISCOVER) }
-        binding.tabComing.setOnClickListener { selectTab(Tab.COMING) }
-        binding.tabOnline.setOnClickListener { selectTab(Tab.ONLINE) }
+        binding.tabDiscover.setOnClickListener { rowSwipe.closeOpenRow(animate = false); selectTab(Tab.DISCOVER) }
+        binding.tabComing.setOnClickListener { rowSwipe.closeOpenRow(animate = false); selectTab(Tab.COMING) }
+        binding.tabOnline.setOnClickListener { rowSwipe.closeOpenRow(animate = false); selectTab(Tab.ONLINE) }
         binding.swipeRefresh.setColorSchemeResources(R.color.accent)
         binding.swipeRefresh.setDistanceToTriggerSync(WatchUi.dp(this, 104f))
         binding.swipeRefresh.setOnRefreshListener {
@@ -207,14 +213,11 @@ class ReservationsActivity : WatchDisplayActivity() {
         prefetchBootstrapJob = lifecycleScope.launch {
             container.redfruitAccount.awaitRestored()
             syncAccountCacheBoundary()
-            if (currentTab == Tab.ONLINE && container.redfruitAccount.hasCloudSession()) {
-                container.reservationMonitor.recordUnreadSummary("")
-            }
             val nowCached = tabCacheFor(currentTab)
             if (nowCached != null) {
                 applySnapshot(currentTab, nowCached, restoreScroll = false, resetAll = false)
                 binding.loading.isVisible = false
-                if (isSnapshotStale(nowCached)) {
+                if (isSnapshotStale(nowCached) || needsOnlineRead(currentTab)) {
                     ensureTabFetch(currentTab, force = true, silent = true)
                 }
             } else {
@@ -256,7 +259,7 @@ class ReservationsActivity : WatchDisplayActivity() {
             }
             ensureTabFetch(currentTab, force = true, silent = tabCacheFor(currentTab) != null)
             for (other in Tab.entries) {
-                if (other != currentTab) {
+                if (other != currentTab && other != Tab.ONLINE) {
                     markTabDirty(other)
                     ensureTabFetch(other, force = true, silent = true)
                 }
@@ -264,9 +267,13 @@ class ReservationsActivity : WatchDisplayActivity() {
         }
     }
 
+    // A cached frame or a sibling tab prefetch cannot acknowledge a cloud badge.
+    private fun needsOnlineRead(tab: Tab) = tab == Tab.ONLINE &&
+        container.reservationMonitor.badgeState.value.onlineUnreadText.isNotBlank()
+
     private fun prefetchSiblingTabs(exclude: Tab, force: Boolean = false) {
         for (other in Tab.entries) {
-            if (other == exclude) continue
+            if (other == exclude || other == Tab.ONLINE) continue
             val cached = tabCacheFor(other)
             if (force || cached == null || isSnapshotStale(cached)) {
                 ensureTabFetch(other, force = force, silent = true)
@@ -283,9 +290,6 @@ class ReservationsActivity : WatchDisplayActivity() {
         highlightTabs()
         binding.reservationList.stopScroll()
         binding.swipeRefresh.isRefreshing = false
-        if (tab == Tab.ONLINE && container.redfruitAccount.hasCloudSession()) {
-            container.reservationMonitor.recordUnreadSummary("")
-        }
 
         // 未登录态全本机秒算，不走协程等待
         if (!container.redfruitAccount.status.value.restoring && !container.redfruitAccount.hasCloudSession()) {
@@ -301,7 +305,7 @@ class ReservationsActivity : WatchDisplayActivity() {
         if (cached != null) {
             applySnapshot(tab, cached, restoreScroll = true, resetAll = true)
             binding.loading.isVisible = false
-            if (isSnapshotStale(cached)) {
+            if (isSnapshotStale(cached) || needsOnlineRead(tab)) {
                 ensureTabFetch(tab, force = true, silent = true)
             }
             return
@@ -358,13 +362,15 @@ class ReservationsActivity : WatchDisplayActivity() {
             try {
                 container.redfruitAccount.awaitRestored()
                 syncAccountCacheBoundary(excludeJob = self)
+                val owner = container.redfruitAccount.currentAccountKey()
                 val snapshot = fetchTabSnapshot(tab)
+                if (owner != container.redfruitAccount.currentAccountKey()) return@launch
                 putTabCache(tab, snapshot)
                 if (currentTab == tab) {
-                    if (tab == Tab.ONLINE && !snapshot.guestMode) {
-                        container.reservationMonitor.recordUnreadSummary("")
-                    }
                     applySnapshot(tab, snapshot, restoreScroll = false, resetAll = items.isEmpty())
+                    if (tab == Tab.ONLINE && !snapshot.guestMode) {
+                        container.reservationMonitor.markOnlineSeen(snapshot.items.map { it.seriesId })
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -431,9 +437,6 @@ class ReservationsActivity : WatchDisplayActivity() {
                 ) ?: return buildGuestSnapshot(tab)
                 container.reservationMonitor.absorbCloudComing(page.items)
                 if (page.items.isNotEmpty()) container.reservationMonitor.syncSchedule()
-                if (page.onlineUnreadCountText.isNotBlank()) {
-                    container.reservationMonitor.recordUnreadSummary(page.onlineUnreadCountText)
-                }
                 val cloudItems = page.items.map { it.toUi(forceOnline = false, cloudBacked = true) }
                 val cloudIds = cloudItems.flatMap { listOf(it.seriesId, it.subscribeItemId) }.toSet()
                 val localOnly = container.reservationMonitor.trackedPending()
@@ -975,6 +978,7 @@ class ReservationsActivity : WatchDisplayActivity() {
     private class ReservationAdapter(
         private val onRowClick: (ReservationItemUi) -> Unit,
         private val onRowLongClick: (ReservationItemUi) -> Boolean,
+        private val onRowSwipeDelete: (ReservationItemUi) -> Unit,
         private val onActionClick: (ReservationItemUi) -> Unit,
         private val onLoadMore: () -> Unit,
     ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -1091,9 +1095,38 @@ class ReservationsActivity : WatchDisplayActivity() {
                         btn.setTextColor(ContextCompat.getColor(context, R.color.text_primary))
                     }
                 }
-                btn.setOnClickListener { onActionClick(item) }
-                binding.root.setOnClickListener { onRowClick(item) }
-                binding.root.setOnLongClickListener { onRowLongClick(item) }
+                val swipeAction: (() -> Unit)? = when {
+                    item.busy -> null
+                    item.online -> ({ onRowSwipeDelete(item) })
+                    item.subscribed -> ({ onActionClick(item) })
+                    else -> null
+                }
+                binding.root.bindSwipeAction(
+                    label = if (item.online) {
+                        R.string.reservations_delete_confirm_title
+                    } else {
+                        R.string.reservations_cancel_confirm_title
+                    },
+                    onDelete = swipeAction,
+                    pillText = if (item.online) {
+                        R.string.reservations_delete_confirm_action
+                    } else {
+                        R.string.update_cancel
+                    },
+                    itemKey = item.seriesId,
+                )
+                btn.setOnClickListener {
+                    if (binding.root.dismissAction()) return@setOnClickListener
+                    onActionClick(item)
+                }
+                binding.rowContent.setOnClickListener {
+                    if (binding.root.dismissAction()) return@setOnClickListener
+                    onRowClick(item)
+                }
+                binding.rowContent.setOnLongClickListener {
+                    binding.root.dismissAction()
+                    onRowLongClick(item)
+                }
             }
         }
 

@@ -1,0 +1,48 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingHorizontal="@dimen/watch_pad">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/lower"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/bg_watch_quiet"
+            android:contentDescription="@string/audiobook_volume_down"
+            android:src="@drawable/ic_cast_volume_down" />
+
+        <TextView
+            android:id="@+id/level"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/raiseVolume"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/bg_watch_quiet"
+            android:contentDescription="@string/audiobook_volume_up"
+            android:src="@drawable/ic_cast_volume_up" />
+    </LinearLayout>
+
+    <SeekBar
+        android:id="@+id/volumeBar"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:contentDescription="@string/audiobook_volume"
+        android:progressTint="@color/accent"
+        android:thumbTint="@color/accent" />
+</LinearLayout>

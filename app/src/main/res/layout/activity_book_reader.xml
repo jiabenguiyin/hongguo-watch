@@ -7,11 +7,38 @@
         android:clickable="true"
         android:layout_width="match_parent" android:layout_height="match_parent" />
 
-    <TextView android:id="@+id/chapterTitle"
-        style="@style/WatchTextSingle.Sub"
-        android:layout_marginTop="0dp"
+    <com.hongguo.watch.ui.ReaderScrollView
+        android:id="@+id/scrollPage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="true"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/readerHeader"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:gravity="center" android:textStyle="bold" />
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:clickable="true"
+        android:focusable="true"
+        android:contentDescription="@string/reader_back_header_cd">
+        <ImageView
+            android:id="@+id/readerBackIcon"
+            android:layout_width="13dp"
+            android:layout_height="13dp"
+            android:layout_marginEnd="2dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_nav_back"
+            android:importantForAccessibility="no" />
+        <TextView android:id="@+id/chapterTitle"
+            style="@style/WatchTextSingle.Sub"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="0dp"
+            android:gravity="center" android:textStyle="bold" />
+    </LinearLayout>
 
     <LinearLayout android:id="@+id/readerFoot" android:gravity="center"
         android:layout_gravity="bottom|center_horizontal"
@@ -21,8 +48,36 @@
         <TextView android:id="@+id/toolbarClock" style="@style/WatchToolbarClock"
             android:includeFontPadding="false" />
     </LinearLayout>
-    <TextView android:id="@+id/readerStatus"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_gravity="center" android:gravity="center" android:textSize="12sp"
-        android:textColor="@color/watch_label" android:text="@string/reader_typesetting" />
+
+    <LinearLayout
+        android:id="@+id/readerStatusBox"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="20dp"
+        android:clickable="true"
+        android:focusable="true">
+        <TextView android:id="@+id/readerStatus"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:gravity="center" android:textSize="12sp"
+            android:textColor="@color/watch_label" android:text="@string/reader_typesetting" />
+        <TextView
+            android:id="@+id/readerExitButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:minWidth="88dp"
+            android:minHeight="32dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:gravity="center"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:text="@string/reader_exit"
+            android:clickable="true"
+            android:focusable="true" />
+    </LinearLayout>
 </FrameLayout>

@@ -1,41 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.hongguo.watch.ui.SwipeRevealRow xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="4dp"
-    android:background="@drawable/bg_watch_quiet"
-    android:focusable="true"
-    android:gravity="center_vertical"
-    android:minHeight="46dp"
-    android:orientation="vertical"
-    android:paddingHorizontal="12dp"
-    android:paddingVertical="6dp">
+    android:layout_marginBottom="4dp">
 
-    <TextView
-        android:id="@+id/seriesName"
+    <include layout="@layout/library_swipe_delete_action" />
+
+    <LinearLayout
+        android:id="@+id/rowContent"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="@color/text_primary"
-        android:textSize="12sp"
-        android:textStyle="bold" />
+        android:background="@drawable/bg_watch_quiet"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:minHeight="46dp"
+        android:orientation="vertical"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp">
 
-    <TextView
-        android:id="@+id/downloadStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="1dp"
-        android:textColor="@color/watch_label"
-        android:textSize="@dimen/watch_meta" />
+        <TextView
+            android:id="@+id/seriesName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
-    <ProgressBar
-        android:id="@+id/downloadProgress"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="4dp"
-        android:layout_marginTop="4dp"
-        android:progressBackgroundTint="@color/watch_line"
-        android:progressTint="@color/watch_teal"
-        android:visibility="gone" />
-</LinearLayout>
+        <TextView
+            android:id="@+id/downloadStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:textColor="@color/watch_label"
+            android:textSize="@dimen/watch_meta" />
+
+        <ProgressBar
+            android:id="@+id/downloadProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:layout_marginTop="4dp"
+            android:progressBackgroundTint="@color/watch_line"
+            android:progressTint="@color/watch_teal"
+            android:visibility="gone" />
+    </LinearLayout>
+</com.hongguo.watch.ui.SwipeRevealRow>

@@ -40,7 +40,7 @@ internal class ReservationMonitorStore(context: Context) {
             notifiedIds = notifiedIds,
             releasedHistory = released,
             lastCheckAtMs = lastCheck,
-            onlineUnreadText = unread,
+            onlineUnreadText = ReservationBadgePolicy.visible(unread),
         )
     }
 
@@ -102,7 +102,7 @@ internal class ReservationMonitorStore(context: Context) {
         )
     }
 
-    fun updateOnlineUnreadText(text: String, currentAccountKey: String) = synchronized(lock) {
+    fun markOnlineSeen(ids: List<String>, currentAccountKey: String) = synchronized(lock) {
         val current = snapshot(currentAccountKey)
         saveLocked(
             accountKey = currentAccountKey,
@@ -111,7 +111,8 @@ internal class ReservationMonitorStore(context: Context) {
             notifiedIds = current.notifiedIds,
             releasedHistory = current.releasedHistory,
             lastCheckAtMs = current.lastCheckAtMs,
-            onlineUnreadText = text.trim(),
+            onlineUnreadText = "",
+            seenOnlineIds = ids.distinct().take(100),
         )
     }
 
@@ -120,8 +121,15 @@ internal class ReservationMonitorStore(context: Context) {
         result: ReservationNotificationPolicy.EvaluationResult,
         checkedAtMs: Long,
         onlineUnreadText: String? = null,
+        onlineIds: List<String>? = null,
     ) = synchronized(lock) {
         val current = snapshot(currentAccountKey)
+        val same = prefs.getString(KEY_ACCOUNT, "") == currentAccountKey
+        val seen = if (same) prefs.getString(KEY_SEEN_ONLINE, null)?.let(::parseStringList) else null
+        val badge = ReservationBadgePolicy.resolve(
+            current.onlineUnreadText, onlineUnreadText, seen, onlineIds,
+            stale = same && checkedAtMs <= prefs.getLong(KEY_SEEN_AT, 0L),
+        )
         val mergedReleased = (result.alerts + current.releasedHistory)
             .distinctBy { it.seriesId }
             .take(ReservationNotificationPolicy.MAX_LOCAL_ONLINE_HISTORY)
@@ -132,7 +140,7 @@ internal class ReservationMonitorStore(context: Context) {
             notifiedIds = result.nextNotifiedIds,
             releasedHistory = mergedReleased,
             lastCheckAtMs = checkedAtMs,
-            onlineUnreadText = onlineUnreadText?.trim() ?: current.onlineUnreadText,
+            onlineUnreadText = badge,
         )
     }
 
@@ -144,8 +152,16 @@ internal class ReservationMonitorStore(context: Context) {
         releasedHistory: List<ReleasedReservation>,
         lastCheckAtMs: Long,
         onlineUnreadText: String,
+        seenOnlineIds: List<String>? = null,
     ) {
-        prefs.edit()
+        val edit = prefs.edit()
+        if (seenOnlineIds != null) {
+            edit.putString(KEY_SEEN_ONLINE, encodeStringList(seenOnlineIds))
+                .putLong(KEY_SEEN_AT, System.currentTimeMillis())
+        } else if (prefs.getString(KEY_ACCOUNT, "") != accountKey) {
+            edit.remove(KEY_SEEN_ONLINE).remove(KEY_SEEN_AT)
+        }
+        edit
             .putString(KEY_ACCOUNT, accountKey)
             .putBoolean(KEY_BASELINE_INIT, baselineInitialized)
             .putString(KEY_TRACKED, encodeTracked(tracked))
@@ -267,6 +283,8 @@ internal class ReservationMonitorStore(context: Context) {
         const val KEY_NOTIFIED_IDS = "notified_ids_json"
         const val KEY_RELEASED_HISTORY = "released_history_json"
         const val KEY_LAST_CHECK_MS = "last_check_ms"
+        const val KEY_SEEN_ONLINE = "seen_online_ids"
+        const val KEY_SEEN_AT = "seen_online_at"
         const val KEY_ONLINE_UNREAD_TEXT = "online_unread_text"
     }
 }

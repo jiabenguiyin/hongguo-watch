@@ -115,8 +115,6 @@ class MainActivity : WatchDisplayActivity() {
         get() = roundLayout || WatchUi.hasShortViewport(this)
     private val useLibraryMenu: Boolean
         get() = shortWatch || WatchUi.isCompactWatch(this)
-    /** 进程内首次 onResume：与 Application 冷启动清盘汇合后再决定是否 toast。 */
-    private var startupApkCleanupDone = false
     private var firstResume = true
     private var startupDialog: CompletableDeferred<Unit>? = null
     private val windowFocused = MutableStateFlow(false)
@@ -141,7 +139,6 @@ class MainActivity : WatchDisplayActivity() {
     private var mineLibraryKey: Pair<String?, Long>? = null
     private var shownResume: WatchHistoryEntity? = null
     private var mineAvatarUrl: String? = null
-    private var mineAudioHistoryJob: Job? = null
     private data class MineLayout(val compact: Boolean, val tight: Boolean, val dense: Boolean, val margin: Int)
     private var mineLayout: MineLayout? = null
     /**
@@ -154,7 +151,7 @@ class MainActivity : WatchDisplayActivity() {
     private var listLoading = ListLoadingPolicy.Indicator.NONE
     /** 中心圈延迟显示；缓存/快路径命中前取消，避免半圈闪一下。 */
     private var centerLoadingDelayJob: Job? = null
-    /** 搜索发现品类芯片：AI搜剧 / 全部 / 短剧 / 漫剧 / AI剧 / 听书 / 爱情 / 古装。 */
+    /** 搜索发现品类芯片：AI搜剧 / 全部 / 短剧 / 漫剧 / AI剧 / 听书 / 小说 / 爱情 / 古装。 */
     private var searchChipId: String = SEARCH_CHIP_ALL
     private var aiSearchMode: Boolean = false
     /** 听书子芯片：推荐 / 最近 / 离线 / 悬疑 / 玄幻 / 重生 / 都市 / 相声。 */
@@ -574,6 +571,7 @@ class MainActivity : WatchDisplayActivity() {
                     }
                 }
                 launch { container.downloads.network.collect { refreshOfflineStatus() } }
+                launch { container.bookDownloads.tasks.collect { refreshOfflineStatus() } }
             }
         }
         val app = application as HongguoWatchApp
@@ -666,19 +664,10 @@ class MainActivity : WatchDisplayActivity() {
             timeLock = container.timeLock,
             finishIfCancel = false,
         )
-        // 版本跃迁 / 安装后残留：首页恢复时再扫；仅当实际删掉更新包时 toast
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
-                if (!startupApkCleanupDone) {
-                    // 首次：无条件扫盘（与 Application 异步清盘经同一把锁汇合）
-                    startupApkCleanupDone = true
-                    UpdateApkInstaller.cleanupOnAppStart(this@MainActivity)
-                } else {
-                    UpdateApkInstaller.cleanupAfterVersionBumpIfNeeded(this@MainActivity)
-                }
-            }
-            val shouldToast = UpdateApkInstaller.consumeDeletedToast(this@MainActivity)
-            if (shouldToast) {
+        // 返回首页可能只是取消安装或刚授予权限，不能据此判断安装已完成。
+        if (firstResume) lifecycleScope.launch(Dispatchers.IO) {
+            UpdateApkInstaller.cleanupOnAppStart(applicationContext)
+            if (UpdateApkInstaller.consumeDeletedToast()) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(
                         this@MainActivity,
@@ -1311,37 +1300,19 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     private fun renderMineAudiobookCard(state: com.hongguo.watch.audio.AudiobookPlaybackState) {
-        mineAudioHistoryJob?.cancel()
-        mineAudioHistoryJob = null
         val book = state.book
         val chapter = state.currentChapter
         if (state.hasActiveSession && book != null && chapter != null) {
             val playing = state.isPlaying || state.isLoading
             binding.mineAudiobookBadge.isVisible = true
             binding.mineAudiobookBadge.setText(
-                if (playing) R.string.mine_audiobook_playing_badge else R.string.mine_audiobook_paused_badge,
+                if (playing) R.string.mine_audiobook_playing_short else R.string.mine_audiobook_paused_short,
             )
-            binding.mineAudiobookSummary.text = "${book.title} · ${chapter.title}"
-            binding.mineAudiobookSummary.setTextColor(
-                ContextCompat.getColor(this, if (playing) R.color.watch_rose else R.color.watch_label),
-            )
+            binding.mineAudiobookCard.contentDescription = "${book.title} · ${chapter.title}"
             return
         }
         binding.mineAudiobookBadge.isVisible = false
-        binding.mineAudiobookSummary.setTextColor(ContextCompat.getColor(this, R.color.watch_label))
-        binding.mineAudiobookSummary.setText(
-            if (compactRound) R.string.mine_audiobook_compact_summary else R.string.mine_audiobook_summary,
-        )
-        if (mode == Mode.MINE) {
-            mineAudioHistoryJob = lifecycleScope.launch {
-                val latest = withContext(Dispatchers.IO) {
-                    container.audiobookHistory.list().firstOrNull()
-                }
-                if (latest != null && mode == Mode.MINE && !container.audiobookPlayer.state.value.hasActiveSession) {
-                    binding.mineAudiobookSummary.text = "${latest.book.title} · 第${latest.chapterIndex}章"
-                }
-            }
-        }
+        binding.mineAudiobookCard.contentDescription = getString(R.string.mine_audiobook_title)
     }
 
     private fun openAudiobookHome(chipId: String = AUDIO_CHIP_RECOMMEND) {
@@ -1360,20 +1331,14 @@ class MainActivity : WatchDisplayActivity() {
         val unread = badge.onlineUnreadText.trim()
         binding.mineReservationBadge.isVisible = unread.isNotBlank()
         if (unread.isNotBlank()) {
-            binding.mineReservationBadge.text = unread
+            val digits = Regex("\\d+").find(unread)?.value
+            binding.mineReservationBadge.text = digits?.toIntOrNull()?.coerceAtMost(99)?.toString() ?: "新"
         }
-        binding.mineReservationSummary.text = when {
-            unread.isNotBlank() -> unread
+        binding.mineReservationCard.contentDescription = when {
+            unread.isNotBlank() -> "${getString(R.string.mine_reservation_title)}，$unread"
             badge.pendingCount > 0 -> getString(R.string.mine_reservation_summary_pending, badge.pendingCount)
-            compactRound -> getString(R.string.mine_reservation_compact_summary)
-            else -> getString(R.string.mine_reservation_summary)
+            else -> getString(R.string.mine_reservation_title)
         }
-        binding.mineReservationSummary.setTextColor(
-            ContextCompat.getColor(
-                this,
-                if (unread.isNotBlank()) R.color.watch_rose else R.color.watch_label,
-            ),
-        )
     }
 
     private fun renderMineAccount(state: RedfruitAccountState, reloadResume: Boolean = false) {
@@ -1447,43 +1412,44 @@ class MainActivity : WatchDisplayActivity() {
         mineLayout = layout
         if (roundLayout) {
             mineBody.gravity = android.view.Gravity.CENTER_VERTICAL
-            mineBody.setPadding(0, px(8), 0, px(5))
+            mineBody.setPadding(0, px(2), 0, px(4))
         }
         mineSettingsButton.minimumHeight = px(if (dense) 46 else 54)
         mineSettingsButton.isVisible = !compact
         mineQuickSettings.isVisible = compact
-        mineAudiobookCard.minimumHeight = px(if (tight) 38 else if (compact) 44 else if (dense) 48 else 54)
-        mineAudiobookCard.setPadding(px(8), px(if (tight) 3 else 6), px(7), px(if (tight) 3 else 6))
-        val resIcon = px(if (tight) 24 else if (dense) 28 else 32)
-        mineAudiobookIcon.updateLayoutParams { width = resIcon; height = resIcon }
-        mineAudiobookTitle.textSize = if (tight) 12f else 13f
-        mineAudiobookSummary.textSize = if (tight) 10f else 11f
-        mineReaderCard.minimumHeight = mineAudiobookCard.minimumHeight
-        mineReaderCard.setPadding(px(8), px(if (tight) 3 else 6), px(7), px(if (tight) 3 else 6))
-        mineReaderIcon.updateLayoutParams { width = resIcon; height = resIcon }
-        mineReaderTitle.textSize = if (tight) 12f else 13f
-        mineReaderSummary.textSize = if (tight) 10f else 11f
-        mineReservationCard.minimumHeight = px(if (tight) 38 else if (compact) 44 else if (dense) 48 else 54)
-        mineReservationCard.setPadding(px(8), px(if (tight) 3 else 6), px(7), px(if (tight) 3 else 6))
-        mineReservationIcon.updateLayoutParams { width = resIcon; height = resIcon }
-        mineReservationTitle.textSize = if (tight) 12f else 13f
-        mineReservationSummary.textSize = if (tight) 10f else 11f
-        mineAccountCard.minimumHeight = px(if (tight) 39 else if (compact) 50 else if (dense) 56 else 68)
+        mineAccountCard.minimumHeight = px(if (tight) 38 else if (compact) 48 else if (dense) 54 else 68)
         mineAccountCard.setPadding(px(8), px(if (tight) 2 else 6), px(7), px(if (tight) 2 else 6))
         val avatar = px(if (tight) 26 else if (compact) 34 else 42)
         mineAccountAvatar.updateLayoutParams { width = avatar; height = avatar }
         mineAccountName.textSize = if (tight) 12f else if (compact) 14f else 15f
         mineAccountHint.textSize = if (tight) 10f else 11f
+        val shortcutMargin = if (tight) px(2) else margin
         mineShortcuts.updateLayoutParams<android.widget.LinearLayout.LayoutParams> {
-            topMargin = margin
-            bottomMargin = topMargin
+            topMargin = shortcutMargin
+            bottomMargin = shortcutMargin
         }
-        for (link in listOf(mineQuickFavorites, mineQuickHistory, mineQuickOffline, mineQuickSettings)) {
-            link.minHeight = px(if (tight) 40 else if (dense) 46 else 54)
+        mineResumeCard.updateLayoutParams<android.widget.LinearLayout.LayoutParams> {
+            bottomMargin = if (tight) px(2) else px(6)
+        }
+        mineSecondaryShortcuts.updateLayoutParams<android.widget.LinearLayout.LayoutParams> {
+            topMargin = if (tight) 0 else px(3)
+            bottomMargin = shortcutMargin
+        }
+        val quickLinks = listOf(
+            mineQuickFavorites,
+            mineQuickHistory,
+            mineQuickOffline,
+            mineQuickSettings,
+            mineAudiobookQuick,
+            mineReaderCard,
+            mineReservationQuick,
+        )
+        for (link in quickLinks) {
+            link.minHeight = px(if (tight) 35 else if (dense) 44 else 52)
             link.minimumHeight = link.minHeight
             link.textSize = if (compact) 11f else 12f
             link.compoundDrawablePadding = px(if (compact) 2 else 4)
-            val inset = px(if (tight) 3 else 5)
+            val inset = px(if (tight) 2 else 4)
             link.setPadding(0, inset, 0, inset)
             link.compoundDrawablesRelative[1]?.let { icon ->
                 val size = px(if (tight) 17 else 20)
@@ -2459,6 +2425,7 @@ class MainActivity : WatchDisplayActivity() {
             when {
                 aiSearchMode -> R.string.ai_search_hint
                 searchChipId == SEARCH_CHIP_AUDIO -> R.string.audio_search_hint
+                searchChipId == SEARCH_CHIP_NOVEL -> R.string.novel_search_hint
                 else -> R.string.search_hint
             },
         )
@@ -2608,25 +2575,30 @@ class MainActivity : WatchDisplayActivity() {
                             } else {
                                 ""
                             }
+                            val deleteRecent: (Audiobook) -> Unit = { target ->
+                                WatchPanel(this@MainActivity, getText(R.string.audiobook_delete_history_title)).apply {
+                                    message(target.title)
+                                    actions(getText(R.string.library_delete)) {
+                                        lifecycleScope.launch(Dispatchers.IO) {
+                                            container.audiobookHistory.remove(target.id)
+                                        }
+                                        dismiss()
+                                        loadAudiobookTab()
+                                    }
+                                    show()
+                                }
+                            }
                             rows += HomeRow.AudiobookRow(
                                 book = entry.book,
                                 badgeText = badge,
                                 metaOverride = "第${entry.chapterIndex}章$posStr · ${entry.chapterTitle}",
                                 onTap = { openAudiobook(it) },
                                 onLongPress = { target ->
-                                    WatchPanel(this@MainActivity, getText(R.string.audiobook_delete_history_title)).apply {
-                                        message(target.title)
-                                        actions(getText(R.string.library_delete)) {
-                                            lifecycleScope.launch(Dispatchers.IO) {
-                                                container.audiobookHistory.remove(target.id)
-                                            }
-                                            dismiss()
-                                            loadAudiobookTab()
-                                        }
-                                        show()
-                                    }
+                                    deleteRecent(target)
                                     true
                                 },
+                                swipeDeleteLabel = R.string.audiobook_delete_history_title,
+                                onSwipeDelete = deleteRecent,
                             )
                         }
                         adapter.submit(rows)
@@ -2640,25 +2612,31 @@ class MainActivity : WatchDisplayActivity() {
                         }
                         groups.forEach { group ->
                             val sizeMb = String.format(java.util.Locale.US, "%.1fMB", group.totalBytes / (1024.0 * 1024.0))
+                            val deleteOffline: (Audiobook) -> Unit = { target ->
+                                WatchPanel(this@MainActivity, getText(R.string.audiobook_delete_offline_title)).apply {
+                                    message(target.title)
+                                    actions(getText(R.string.library_delete)) {
+                                        lifecycleScope.launch(Dispatchers.IO) {
+                                            container.bookDownloads.removeBook(target.id, true)
+                                            container.audiobookCache.removeBook(target.id)
+                                        }
+                                        dismiss()
+                                        loadAudiobookTab()
+                                    }
+                                    show()
+                                }
+                            }
                             rows += HomeRow.AudiobookRow(
                                 book = group.book,
                                 badgeText = getString(R.string.audio_badge_offline),
                                 metaOverride = "已缓存 ${group.distinctCount} 章 · $sizeMb",
                                 onTap = { AudiobookDetailActivity.open(this@MainActivity, it, offline = true) },
                                 onLongPress = { target ->
-                                    WatchPanel(this@MainActivity, getText(R.string.audiobook_delete_offline_title)).apply {
-                                        message(target.title)
-                                        actions(getText(R.string.library_delete)) {
-                                            lifecycleScope.launch(Dispatchers.IO) {
-                                                container.audiobookCache.removeBook(target.id)
-                                            }
-                                            dismiss()
-                                            loadAudiobookTab()
-                                        }
-                                        show()
-                                    }
+                                    deleteOffline(target)
                                     true
                                 },
+                                swipeDeleteLabel = R.string.audiobook_delete_offline_title,
+                                onSwipeDelete = deleteOffline,
                             )
                         }
                         adapter.submit(rows)
@@ -2813,26 +2791,6 @@ class MainActivity : WatchDisplayActivity() {
         val token = beginListLoad(clearAdapter = true)
         listJob = lifecycleScope.launch {
             try {
-                if (searchChipId == SEARCH_CHIP_AUDIO) {
-                    useSeriesAdapter(posterGrid = false)
-                    val page = repo.searchAudiobooks(query, page = 1)
-                    if (token != listGeneration || mode != Mode.HOME) return@launch
-                    val rows = mutableListOf<HomeRow>()
-                    if (page.items.isNotEmpty()) {
-                        rows += HomeRow.Header(getString(R.string.app_section))
-                        page.items.forEach { book ->
-                            rows += HomeRow.AudiobookRow(
-                                book = book,
-                                badgeText = if (book.isHumanNarrated) getString(R.string.audio_badge_human) else getString(R.string.audio_badge_ai),
-                                onTap = { openAudiobook(it) },
-                            )
-                        }
-                    }
-                    adapter.submit(rows)
-                    binding.emptyView.visibility = if (page.items.isEmpty()) View.VISIBLE else View.GONE
-                    binding.emptyView.setText(R.string.audio_empty_list)
-                    return@launch
-                }
                 ensureHomeLayoutPreference()
                 if (token != listGeneration || mode != Mode.HOME || homeNav != HomeNav.SEARCH) {
                     return@launch
@@ -2973,6 +2931,22 @@ class MainActivity : WatchDisplayActivity() {
                     binding.emptyView.setText(R.string.audio_empty_list)
                     return@launch
                 }
+                if (searchChipId == SEARCH_CHIP_NOVEL) {
+                    useSeriesAdapter(posterGrid = false)
+                    val page = repo.novelList(query, offset = 0, session = "")
+                    if (token != listGeneration || mode != Mode.HOME) return@launch
+                    val rows = mutableListOf<HomeRow>()
+                    if (page.books.isNotEmpty()) {
+                        rows += HomeRow.Header(getString(R.string.nav_novel))
+                        page.books.forEach { novel ->
+                            rows += HomeRow.NovelRow(novel = novel, onTap = { showNovel(it) })
+                        }
+                    }
+                    adapter.submit(rows)
+                    binding.emptyView.visibility = if (page.books.isEmpty()) View.VISIBLE else View.GONE
+                    binding.emptyView.setText(R.string.novel_empty_list)
+                    return@launch
+                }
                 ensureHomeLayoutPreference()
                 if (token != listGeneration || mode != Mode.HOME) return@launch
                 val page = repo.search(query, page = 1)
@@ -3052,6 +3026,24 @@ class MainActivity : WatchDisplayActivity() {
                     adapter.submit(rows)
                     binding.emptyView.visibility = if (audioPage.items.isEmpty()) View.VISIBLE else View.GONE
                     binding.emptyView.setText(R.string.audio_empty_list)
+                    return@launch
+                }
+                if (searchChipId == SEARCH_CHIP_NOVEL) {
+                    useSeriesAdapter(posterGrid = false)
+                    val novelPage = repo.novelList("", offset = 0, session = "")
+                    if (token != listGeneration || mode != Mode.HOME || homeNav != HomeNav.SEARCH) {
+                        return@launch
+                    }
+                    val rows = mutableListOf<HomeRow>()
+                    if (novelPage.books.isNotEmpty()) {
+                        rows += HomeRow.Header(title = getString(R.string.nav_novel))
+                        novelPage.books.forEach { novel ->
+                            rows += HomeRow.NovelRow(novel = novel, onTap = { showNovel(it) })
+                        }
+                    }
+                    adapter.submit(rows)
+                    binding.emptyView.visibility = if (novelPage.books.isEmpty()) View.VISIBLE else View.GONE
+                    binding.emptyView.setText(R.string.novel_empty_list)
                     return@launch
                 }
                 val searchRank = rankForSearchChip(searchChipId)
@@ -3141,6 +3133,7 @@ class MainActivity : WatchDisplayActivity() {
             SEARCH_CHIP_COMIC to getString(R.string.chip_comic),
             SEARCH_CHIP_AI_COMIC to getString(R.string.chip_ai_comic),
             SEARCH_CHIP_AUDIO to getString(R.string.chip_audio),
+            SEARCH_CHIP_NOVEL to getString(R.string.chip_novel),
             SEARCH_CHIP_ROMANCE to getString(R.string.chip_romance),
             SEARCH_CHIP_COSTUME to getString(R.string.chip_costume),
         )
@@ -3181,11 +3174,16 @@ class MainActivity : WatchDisplayActivity() {
                         return@setOnClickListener
                     }
                     if (!aiSearchMode && searchChipId == id) return@setOnClickListener
+                    val currentInput = binding.searchInput.text?.toString().orEmpty().trim()
                     aiSearchMode = false
                     searchChipId = id
                     hotBatchOffset = 0
                     renderSearchChips()
-                    showSearchDiscovery()
+                    if (currentInput.isNotEmpty()) {
+                        runSearch()
+                    } else {
+                        showSearchDiscovery()
+                    }
                 }
                 val lp = android.widget.LinearLayout.LayoutParams(
                     android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -3687,9 +3685,11 @@ class MainActivity : WatchDisplayActivity() {
             return@with
         }
         val tasks = container.downloads.tasks.value
-        isVisible = offlineDanmakuStatusText != null || tasks.isNotEmpty() ||
+        val books = container.bookDownloads.tasks.value
+        isVisible = offlineDanmakuStatusText != null || tasks.isNotEmpty() || books.isNotEmpty() ||
             (!offlineAdapter.isDrilledIn() && !librarySearchOpen)
-        text = offlineDanmakuStatusText ?: downloadSummary(tasks, container.downloads.network.value)
+        text = offlineDanmakuStatusText ?: if (books.isNotEmpty()) "下载列表 · ${tasks.size + books.size} 项"
+            else downloadSummary(tasks, container.downloads.network.value)
         val color = when {
             offlineDanmakuStatusText != null -> R.color.watch_teal
             tasks.any { it.status.failed } -> R.color.watch_rose
@@ -4821,6 +4821,7 @@ class MainActivity : WatchDisplayActivity() {
         private const val SEARCH_CHIP_COMIC = "comic"
         private const val SEARCH_CHIP_AI_COMIC = "ai_comic"
         private const val SEARCH_CHIP_AUDIO = "audio"
+        private const val SEARCH_CHIP_NOVEL = "novel"
         private const val SEARCH_CHIP_ROMANCE = "romance"
         private const val SEARCH_CHIP_COSTUME = "costume"
         private const val AUDIO_CHIP_RECOMMEND = "recommend"

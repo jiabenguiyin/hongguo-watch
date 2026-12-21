@@ -1,0 +1,8 @@
+<resources>
+    <string name="audiobook_volume">媒体音量</string>
+    <string name="audiobook_volume_down">降低音量</string>
+    <string name="audiobook_volume_up">提高音量</string>
+    <string name="audiobook_volume_percent">%1$d%%</string>
+    <string name="audiobook_volume_fixed">请在系统或耳机上调节音量</string>
+    <string name="audiobook_volume_done">完成</string>
+</resources>

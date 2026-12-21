@@ -54,6 +54,7 @@ class AudiobookDetailActivity : WatchDisplayActivity() {
     private var detailJob: Job? = null
     private var historyEntry: AudiobookHistoryEntry? = null
     private var abstractExpanded: Boolean = false
+    private var autoPlayConsumed: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,8 +92,7 @@ class AudiobookDetailActivity : WatchDisplayActivity() {
         binding.toneButton.setOnClickListener { openTonePicker() }
         binding.downloadButton.setOnClickListener { openDownloadPanel() }
         binding.downloadProgressBanner.setOnClickListener {
-            container.audiobookCache.cancelDownload()
-            Toast.makeText(this, R.string.download_cancel, Toast.LENGTH_SHORT).show()
+            DownloadsActivity.open(this)
         }
         binding.chapterOrderToggle.setOnClickListener {
             descending = !descending
@@ -242,9 +242,21 @@ class AudiobookDetailActivity : WatchDisplayActivity() {
                 detail = loaded
                 bindHeader(loaded.book)
                 updateActionLabels()
-                val resumeIdx = loaded.chapters.indexOfFirst { it.id == (current?.currentChapter?.id ?: hist?.chapterId) }
+                val requestedChapterId = intent.getStringExtra(EXTRA_START_CHAPTER_ID)?.trim().orEmpty()
+                val targetChapterId = requestedChapterId.ifBlank { current?.currentChapter?.id ?: hist?.chapterId.orEmpty() }
+                val resumeIdx = loaded.chapters.indexOfFirst { it.id == targetChapterId }
                 currentSegment = resumeIdx.coerceAtLeast(0) / SEGMENT_SIZE
                 renderChapters()
+                if (!autoPlayConsumed && intent.getBooleanExtra(EXTRA_AUTO_PLAY, false) && loaded.chapters.isNotEmpty()) {
+                    autoPlayConsumed = true
+                    val startIdx = resumeIdx.takeIf { it >= 0 } ?: 0
+                    val resumePos = if (requestedChapterId.isBlank() && hist?.chapterId == loaded.chapters[startIdx].id) {
+                        hist.positionMs
+                    } else {
+                        0L
+                    }
+                    openPlayerAt(startIdx, resumePositionMs = resumePos)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -404,8 +416,12 @@ class AudiobookDetailActivity : WatchDisplayActivity() {
     private fun startPrimaryListen() {
         val d = detail ?: return
         val hist = historyEntry
+        val requestedChapterId = intent.getStringExtra(EXTRA_START_CHAPTER_ID)?.trim().orEmpty()
         val idx = hist?.let { h -> d.chapters.indexOfFirst { it.id == h.chapterId } }
             ?.takeIf { it >= 0 }
+            ?: requestedChapterId.takeIf { it.isNotBlank() }?.let { cid ->
+                d.chapters.indexOfFirst { it.id == cid }.takeIf { it >= 0 }
+            }
             ?: 0
         val pos = if (hist != null && d.chapters.getOrNull(idx)?.id == hist.chapterId) {
             hist.positionMs
@@ -465,17 +481,32 @@ class AudiobookDetailActivity : WatchDisplayActivity() {
             confirmWatchAction(R.string.audiobook_cache_panel_title,
                 "清除本书所有离线章节和音色？收听进度会保留。", R.string.audiobook_cache_clear_book) {
                 lifecycleScope.launch {
+                    container.bookDownloads.removeBook(bookId, true)
                     withContext(Dispatchers.IO) { container.audiobookCache.removeBook(bookId) }
                     finish()
                 }
             }
             return
         }
-        val startIdx = historyEntry?.let { h ->
-            d.chapters.indexOfFirst { it.id == h.chapterId }
-        }?.takeIf { it >= 0 } ?: 0
+        val current = container.audiobookPlayer.state.value.takeIf { it.book?.id == bookId }
+            ?.currentChapter?.id ?: historyEntry?.chapterId
+        val startIdx = d.chapters.indexOfFirst { it.id == current }.coerceAtLeast(0)
 
+        val tone = selectedToneId
+        fun select(whole: Boolean) {
+            val voice = d.tones.firstOrNull { it.toneId == tone }?.title ?: "当前音色"
+            selectCacheChapters(whole, d.book.title, d.chapters.getOrNull(startIdx)?.id, voice, load = {
+                val stored = container.audiobookCache.cachedChapterIds(d.book.id, tone)
+                d.chapters.map {
+                    val label = if (it.title.trimStart().startsWith("第")) it.title else "${it.index}. ${it.title}"
+                    CacheChapter(it.id, label, it.id in stored)
+                }
+            }) { ids, mobile -> queueBatch(d, d.chapters.filter { it.id in ids }, tone, mobile) }
+        }
         WatchPanel(this, getText(R.string.audiobook_cache_panel_title)).apply {
+            option("选章缓存", selected = true) { select(false) }
+            option("整本缓存") { select(true) }
+            option(getText(R.string.download_list_title)) { DownloadsActivity.open(this@AudiobookDetailActivity) }
             option(getText(R.string.audiobook_cache_current)) {
                 queueBatch(d, d.chapters.subList(startIdx, minOf(d.chapters.size, startIdx + 1)))
             }
@@ -488,6 +519,7 @@ class AudiobookDetailActivity : WatchDisplayActivity() {
             if (cachedChapterIds.isNotEmpty()) {
                 option(getText(R.string.audiobook_cache_clear_book)) {
                     lifecycleScope.launch(Dispatchers.IO) {
+                        container.bookDownloads.removeBook(bookId, true)
                         container.audiobookCache.removeBook(bookId)
                     }
                     Toast.makeText(this@AudiobookDetailActivity, R.string.audiobook_cache_cleared, Toast.LENGTH_SHORT).show()
@@ -497,19 +529,21 @@ class AudiobookDetailActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun queueBatch(d: AudiobookDetail, chapters: List<AudiobookChapter>) {
-        val tone = selectedToneId
-        lifecycleScope.launch {
-            val queued = withContext(Dispatchers.IO) {
-                container.audiobookCache.enqueueDownload(d.book, chapters, tone) { _, failed ->
-                    if (failed > 0) lifecycleScope.launch {
-                        Toast.makeText(this@AudiobookDetailActivity, "有 $failed 章未能按所选音色缓存", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            val result = if (queued == 0) getString(R.string.audiobook_cache_already_done)
-                else getString(R.string.audiobook_cache_queued, queued)
-            Toast.makeText(this@AudiobookDetailActivity, result, Toast.LENGTH_SHORT).show()
+    private fun queueBatch(
+        d: AudiobookDetail,
+        chapters: List<AudiobookChapter>,
+        tone: Long = selectedToneId,
+        mobile: Boolean = false,
+    ) {
+        val app = application as HongguoWatchApp
+        val book = d.book
+        val voice = d.tones.firstOrNull { it.toneId == tone }?.title.orEmpty()
+        app.queueBook {
+            val cached = app.container.audiobookCache.cachedChapterIds(book.id, tone)
+            com.hongguo.watch.data.cache.BookTask(
+                book.id, book.title, app.container.redfruitAccount.readerOwner(),
+                chapters.filter { it.id !in cached }, tone, voice, book.cover, book.author, mobile,
+            )
         }
     }
 
@@ -525,8 +559,16 @@ class AudiobookDetailActivity : WatchDisplayActivity() {
         private const val EXTRA_IS_HUMAN = "is_human"
         private const val SEGMENT_SIZE = ChapterGroups.STEP
         private const val EXTRA_OFFLINE = "cached_chapters_only"
+        private const val EXTRA_START_CHAPTER_ID = "start_chapter_id"
+        private const val EXTRA_AUTO_PLAY = "auto_play"
 
-        fun open(context: Context, book: Audiobook, offline: Boolean = false) {
+        fun open(
+            context: Context,
+            book: Audiobook,
+            offline: Boolean = false,
+            startChapterId: String? = null,
+            autoPlay: Boolean = false,
+        ) {
             context.startActivity(
                 Intent(context, AudiobookDetailActivity::class.java).apply {
                     putExtra(EXTRA_BOOK_ID, book.id)
@@ -539,8 +581,28 @@ class AudiobookDetailActivity : WatchDisplayActivity() {
                     putExtra(EXTRA_SCORE, book.score)
                     putExtra(EXTRA_LISTEN_COUNT, book.listenCountText)
                     putExtra(EXTRA_IS_HUMAN, book.isHumanNarrated)
+                    if (!startChapterId.isNullOrBlank()) putExtra(EXTRA_START_CHAPTER_ID, startChapterId)
+                    if (autoPlay) putExtra(EXTRA_AUTO_PLAY, true)
                 },
             )
+        }
+
+        fun openFromNovel(
+            context: Context,
+            novel: com.hongguo.watch.data.reader.Novel,
+            startChapterId: String? = null,
+            autoPlay: Boolean = false,
+        ) {
+            val book = Audiobook(
+                id = novel.id,
+                title = novel.title,
+                cover = novel.cover,
+                author = novel.author,
+                abstractText = novel.summary,
+                chapterCount = novel.count,
+                bookType = 0,
+            )
+            open(context, book, startChapterId = startChapterId, autoPlay = autoPlay)
         }
     }
 }

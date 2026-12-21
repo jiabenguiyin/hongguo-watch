@@ -1,6 +1,14 @@
 package com.hongguo.watch.data
 
 import android.content.Context
+import com.hongguo.watch.data.cache.BookDownloadQueue
+import com.hongguo.watch.data.cache.BookTaskStore
+import com.hongguo.watch.data.cache.BookTask
+import com.hongguo.watch.data.cache.BookProgress
+import com.hongguo.watch.data.cache.DownloadStatus
+import com.hongguo.watch.data.model.Audiobook
+import com.hongguo.watch.data.reader.Novel
+import kotlinx.coroutines.coroutineScope
 import android.media.MediaMetadataRetriever
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.audio.AudiobookPlaybackController
@@ -29,6 +37,14 @@ class AppContainer(context: Context) {
     val settings = SettingsStore(appContext)
     internal val books by lazy {
         com.hongguo.watch.data.reader.BookShelf(File(appContext.noBackupFilesDir, "books"))
+    }
+    /** 在线小说私有加密离线缓存（不可导出，仅本程序断网可读）。 */
+    internal val novelCache by lazy {
+        com.hongguo.watch.data.reader.NovelOfflineCache.create(
+            context = appContext,
+            fetchDirectory = { book -> repository.novelDirectory(book) },
+            fetchChapter = { bookId, itemId -> repository.novelChapter(bookId, itemId) },
+        )
     }
     val timeLock = TimeLockStore(appContext)
     val chaseUpdates = ChaseUpdateStore(appContext)
@@ -94,6 +110,66 @@ class AppContainer(context: Context) {
             repository.audiobookStream(bookId, chapterId, toneId)
         },
     )
+    internal val bookDownloads = BookDownloadQueue(
+        BookTaskStore(File(appContext.noBackupFilesDir, "book-downloads.json")),
+        discard = { if (it.audio) audiobookCache.discardPartial(it.id) },
+        recover = { task ->
+            val saved = cachedIds(task)
+            val done = task.chapters.count { it.id in saved }
+            val partial = task.tone?.let { tone ->
+                audiobookCache.partialProgress(task.id, task.bookId, tone,
+                    task.chapters.mapTo(hashSetOf()) { it.id } - saved)
+            }
+            if (partial == null) BookProgress(done, 0)
+            else BookProgress(done, task.chapters.first { it.id == partial.first }.index, partial.second, partial.third)
+        },
+        execute = ::downloadBook,
+    )
+    internal val downloadDemand = combine(
+        downloads.hasWork, downloads.network, bookDownloads.tasks, bookDownloads.network,
+    ) { video, videoNet, books, bookNet ->
+        val pending = books.filter { it.status == DownloadStatus.QUEUED }
+        (video || pending.isNotEmpty()) to
+            ((video && videoNet.available) || pending.any { it.permits(bookNet) })
+    }.distinctUntilChanged()
+
+    private fun cachedIds(task: BookTask): Set<String> =
+        if (task.tone != null) audiobookCache.cachedChapterIds(task.bookId, task.tone)
+        else novelCache.cachedChapterIds(task.bookId)
+
+    private suspend fun downloadBook(task: BookTask, report: (BookProgress) -> Unit): String? {
+        val ids = task.chapters.mapTo(linkedSetOf()) { it.id }
+        fun ownerCheck(): String? = if (task.owner != redfruitAccount.readerOwner()) "账号已切换" else null
+        val existing = cachedIds(task)
+        val base = ids.count { it in existing }
+        if (base == ids.size) return null
+        report(BookProgress(base, task.chapters.first { it.id !in existing }.index))
+        var reason: String? = null
+        coroutineScope {
+            if (task.tone != null) {
+                audiobookCache.enqueueDownload(
+                    Audiobook(task.bookId, task.title, task.cover, task.author), task.chapters, task.tone,
+                    networkStop = { ownerCheck() }, onStopped = { reason = it }, workerScope = this, batch = task.id,
+                    onBytes = { n, chapter, bytes, total -> report(BookProgress(base + n, chapter, bytes, total)) },
+                )
+            } else {
+                novelCache.enqueueDownload(
+                    Novel(task.bookId, task.title, task.author, task.cover), null, ids.size, ids,
+                    networkStop = { ownerCheck() }, workerScope = this,
+                    onChapter = { n, chapter -> report(BookProgress(base + n, chapter)) },
+                ) { result ->
+                    reason = result.stopReason.ifBlank {
+                        if (result.skippedPreviewCount > 0) "部分章节仅有试读" else ""
+                    }
+                }
+            }
+        }
+        val saved = cachedIds(task)
+        val missing = task.chapters.firstOrNull { it.id !in saved } ?: return null
+        report(BookProgress(ids.count { it in saved }, missing.index))
+        return reason?.takeIf { it.isNotBlank() } ?: "部分章节未能缓存，请重试"
+    }
+
     /** 全局听书后台播放控制器（ExoPlayer + RemoteVideo 解密 + 息屏续听）。 */
     val audiobookPlayer = AudiobookPlaybackController(
         context = appContext,
@@ -109,7 +185,8 @@ class AppContainer(context: Context) {
 
     internal val parallelDownloadsAllowed = combine(
         cacheStorage.smartDownloads, videoOwner, audiobookPlayer.state.map { it.isPlaying }.distinctUntilChanged(),
-    ) { smart, video, listening -> smart && video == null && !listening }
+        bookDownloads.running,
+    ) { smart, video, listening, book -> smart && video == null && !listening && book == null }
 
     internal val reservationMonitor = ReservationCheckCoordinator(
         context = appContext,

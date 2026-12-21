@@ -22,6 +22,7 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.CoverUrls
 import com.hongguo.watch.data.model.Audiobook
 import com.hongguo.watch.data.model.Series
+import com.hongguo.watch.data.reader.Novel
 import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.databinding.ItemAiSearchPromptBinding
 import com.hongguo.watch.databinding.ItemAiSearchResultBinding
@@ -32,6 +33,7 @@ import com.hongguo.watch.databinding.ItemDiscoveryStripBinding
 import com.hongguo.watch.databinding.ItemHotSearchBinding
 import com.hongguo.watch.databinding.ItemLibraryPosterBinding
 import com.hongguo.watch.databinding.ItemLoadingFooterBinding
+import com.hongguo.watch.databinding.ItemNovelBinding
 import com.hongguo.watch.databinding.ItemRoundFeedBinding
 import com.hongguo.watch.databinding.ItemSectionHeaderBinding
 import com.hongguo.watch.databinding.ItemSeriesBinding
@@ -204,6 +206,14 @@ sealed class HomeRow {
         val metaOverride: String = "",
         val onTap: (Audiobook) -> Unit,
         val onLongPress: ((Audiobook) -> Boolean)? = null,
+        val swipeDeleteLabel: Int = R.string.library_delete,
+        val onSwipeDelete: ((Audiobook) -> Unit)? = null,
+    ) : HomeRow()
+
+    /** 小说条目卡（首页搜索「小说」芯片结果与发现）。 */
+    data class NovelRow(
+        val novel: Novel,
+        val onTap: (Novel) -> Unit,
     ) : HomeRow()
 
     /** 触底续页提示；通栏，不参与 snapshot / 滚动复位。 */
@@ -356,6 +366,7 @@ class SeriesListAdapter(
         is HomeRow.AiResult -> 9
         is HomeRow.AiPrompt -> 10
         is HomeRow.AudiobookRow -> 11
+        is HomeRow.NovelRow -> 12
     }
 
     /** GridLayoutManager：海报占 1 列，其它行通栏。 */
@@ -378,6 +389,7 @@ class SeriesListAdapter(
             9 -> AiResultHolder(ItemAiSearchResultBinding.inflate(inflater, parent, false))
             10 -> AiPromptHolder(ItemAiSearchPromptBinding.inflate(inflater, parent, false))
             11 -> AudiobookHolder(ItemAudiobookBinding.inflate(inflater, parent, false))
+            12 -> NovelHolder(ItemNovelBinding.inflate(inflater, parent, false))
             else -> ItemHolder(ItemSeriesBinding.inflate(inflater, parent, false))
         }
     }
@@ -397,6 +409,7 @@ class SeriesListAdapter(
             is HomeRow.AiResult -> (holder as AiResultHolder).bind(row)
             is HomeRow.AiPrompt -> (holder as AiPromptHolder).bind(row)
             is HomeRow.AudiobookRow -> (holder as AudiobookHolder).bind(row)
+            is HomeRow.NovelRow -> (holder as NovelHolder).bind(row)
         }
     }
 
@@ -498,8 +511,41 @@ class SeriesListAdapter(
             }
             binding.audioMeta.text = meta
             binding.audioMeta.isVisible = meta.isNotBlank()
-            binding.root.setOnClickListener { row.onTap(book) }
-            binding.root.setOnLongClickListener { row.onLongPress?.invoke(book) == true }
+            binding.root.bindSwipeAction(
+                label = row.swipeDeleteLabel,
+                onDelete = row.onSwipeDelete?.let { del -> { del(book) } },
+            )
+            binding.root.setOnClickListener {
+                if (binding.root.dismissAction()) return@setOnClickListener
+                row.onTap(book)
+            }
+            binding.root.setOnLongClickListener {
+                binding.root.dismissAction()
+                row.onLongPress?.invoke(book) == true
+            }
+        }
+    }
+
+    private inner class NovelHolder(
+        private val binding: ItemNovelBinding,
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(row: HomeRow.NovelRow) {
+            val novel = row.novel
+            binding.title.text = novel.title
+            binding.author.text = listOf(
+                if (novel.count > 0) "共 ${novel.count} 章" else "",
+                novel.author,
+            ).filter(String::isNotBlank).joinToString(" · ")
+            binding.cover.loadCoverFast(
+                novel.cover,
+                width = 110,
+                height = 148,
+                radiusDp = 5f,
+                placeholderRes = R.drawable.bg_reader_cover,
+                errorRes = R.drawable.bg_reader_cover,
+                bookCover = true,
+            )
+            binding.root.setOnClickListener { row.onTap(novel) }
         }
     }
 

@@ -446,7 +446,7 @@ class ContentRepository internal constructor(
             source = source.name,
             episodeCount = total,
         )
-        library.saveProgress(record)
+        if (!library.saveProgress(record)) return
         // A sign-out or account switch during the Room commit must not forward
         // the previous account's progress into the new session.
         if (library === currentLibrary()) onProgressSaved(record, total, forceCloudSync)

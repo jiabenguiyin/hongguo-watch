@@ -2,24 +2,40 @@
 package com.hongguo.watch.ui
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.Rect
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.TypedValue
+import android.text.TextPaint
+import android.view.Choreographer
+import android.view.WindowManager
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
+import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.lifecycleScope
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
@@ -43,6 +59,7 @@ import kotlin.math.roundToInt
 class BookReaderActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityBookReaderBinding
     private val shelf get() = (application as HongguoWatchApp).container.books
+    private val novelCache get() = (application as HongguoWatchApp).container.novelCache
     private val prefs by lazy { ReadingPrefs(this) }
     private val account get() = (application as HongguoWatchApp).container.redfruitAccount
     private lateinit var online: NovelShelf
@@ -74,6 +91,32 @@ class BookReaderActivity : WatchDisplayActivity() {
     private var latestInsets: WindowInsetsCompat? = null
     private var pageStarts = linkedMapOf<Int, Int>()
     private var pageEnds = linkedMapOf<Int, Int>()
+    private var scrollActive = false
+    private var lastScrollSave = 0L
+    private var lastCrownMove = 0L
+    private var autoOn = false
+    private var autoHoldUntil = 0L
+    private var autoLastFrame = 0L
+    private var autoEndSince = 0L
+    private val autoFrame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!autoOn) return
+            val now = SystemClock.uptimeMillis()
+            val dt = ((frameTimeNanos - autoLastFrame) / 1_000_000_000f).coerceIn(0f, .1f)
+            autoLastFrame = frameTimeNanos
+            if (scrollActive && now >= autoHoldUntil && chapterLoad?.isActive != true) {
+                val px = AUTO_SPEEDS_DP[prefs.autoSpeed] * resources.displayMetrics.density * dt
+                if (binding.scrollPage.scrollByPx(px)) {
+                    if (autoEndSince == 0L) autoEndSince = now
+                    else if (now - autoEndSince >= 1200L) {
+                        autoEndSince = 0L
+                        scrollEdge(1)
+                    }
+                } else autoEndSince = 0L
+            }
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,7 +124,14 @@ class BookReaderActivity : WatchDisplayActivity() {
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchToolbarClock(this, binding.toolbarClock)
+        applyTheme(ReaderThemes.of(prefs.theme))
+        binding.readerHeader.setOnClickListener { exitReader() }
+        binding.readerExitButton.setOnClickListener { exitReader() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = exitReader()
+        })
         configureTouches()
+        configureScrollPage()
         binding.root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reflow() }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             latestInsets = insets
@@ -120,8 +170,8 @@ class BookReaderActivity : WatchDisplayActivity() {
         preparing?.cancel()
         warming?.cancel()
         binding.readerStatus.text = "正在加载章节…"
-        binding.readerStatus.setBackgroundColor(0xe6000000.toInt())
-        binding.readerStatus.isVisible = true
+        applyTheme(ReaderThemes.of(prefs.theme))
+        binding.readerStatusBox.isVisible = true
         chapterLoad = lifecycleScope.launch {
             var targetId = id
             try {
@@ -134,7 +184,18 @@ class BookReaderActivity : WatchDisplayActivity() {
                         throw cancel
                     } catch (_: Exception) { null }
                 }
-                val dir = directory ?: repo.novelDirectory(selected).also { directory = it }
+                val dir = directory ?: run {
+                    val onlineDir = runCatching { repo.novelDirectory(selected) }.getOrNull()
+                    if (onlineDir != null) {
+                        if (novelCache.cachedCount(selected.id) > 0) {
+                            withContext(Dispatchers.IO) { novelCache.saveDirectory(onlineDir) }
+                        }
+                        onlineDir
+                    } else {
+                        withContext(Dispatchers.IO) { novelCache.readDirectory(selected.id) }
+                            ?: throw InvalidBook("无法加载目录，请检查网络或先缓存本章")
+                    }
+                }.also { directory = it }
                 val remote = saved.await()
                 if (id.isBlank()) {
                     targetId = ReadingSync.restore(dir, null, local.chapterId, local.updated, remote)
@@ -143,7 +204,10 @@ class BookReaderActivity : WatchDisplayActivity() {
                 if (index == -1) throw InvalidBook("目录已更新，请重新选择章节")
                 val target = dir.chapters[index]
                 targetId = target.id
-                val result = repo.novelChapter(dir.book.id, targetId)
+                val cachedChapter = withContext(Dispatchers.IO) {
+                    novelCache.readChapter(dir.book.id, targetId)
+                }
+                val result = cachedChapter ?: repo.novelChapter(dir.book.id, targetId)
                 val font = withContext(Dispatchers.IO) {
                     result.typeface?.let(Typeface::createFromFile)
                 }
@@ -177,7 +241,7 @@ class BookReaderActivity : WatchDisplayActivity() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                binding.readerStatus.isVisible = false
+                binding.readerStatusBox.isVisible = false
                 if (isFinishing || isDestroyed) return@launch
                 val reason = when (e) {
                     is InvalidBook -> e.message
@@ -188,8 +252,10 @@ class BookReaderActivity : WatchDisplayActivity() {
                     message(reason ?: "网络或红果章节接口暂不可用，请稍后重试。")
                     option("重新加载", true) { chapter(id, offset, lastPage) }
                     if (directory != null) option("选择其他章节") { directoryPanel(finishOnCancel = current == null) }
-                    option(if (current == null) "返回" else "回到上一页") { if (current == null) finish() }
-                    setOnCancelListener { if (current == null) finish() }
+                    option(if (current == null) getString(R.string.reader_exit) else "回到上一页") {
+                        if (current == null) exitReader()
+                    }
+                    setOnCancelListener { if (current == null) exitReader() }
                     show()
                 }
             }
@@ -234,22 +300,25 @@ class BookReaderActivity : WatchDisplayActivity() {
         val headerHeight = if (prefs.simple) 0 else small * 2 + dp(2)
         val font = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, prefs.font.toFloat(), resources.displayMetrics)
             .coerceIn(edge * .038f, edge * .109f)
-        val palette = PALETTES[prefs.theme]
+        val theme = ReaderThemes.of(prefs.theme)
+        applyTheme(theme)
         val spec = PageSpec(w, h, top + headerHeight, bottom + headerHeight, minSide, radius, font,
-            (font * floatArrayOf(.08f, .26f, .48f)[prefs.spacing]).roundToInt(), palette[1])
+            (font * floatArrayOf(.08f, .26f, .48f)[prefs.spacing]).roundToInt(), theme.bodyText)
         if (spec == typesetter?.spec) return
 
-        binding.root.setBackgroundColor(palette[0])
-        binding.chapterTitle.isVisible = !prefs.simple
+        binding.readerHeader.isVisible = !prefs.simple
         binding.readerFoot.isVisible = !prefs.simple
         listOf(binding.toolbarClock, binding.chapterTitle, binding.percent).forEach {
             it.setTextSize(TypedValue.COMPLEX_UNIT_PX, small.toFloat())
-            it.setTextColor(palette[2])
         }
-        binding.percent.setTextColor(palette[3])
+        val iconSize = (small * 1.15f).roundToInt().coerceAtLeast(dp(11))
+        binding.readerBackIcon.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+            width = iconSize
+            height = iconSize
+        }
         val headerSide = maxOf(minSide, WatchDisplayGeometry.cornerSideInset(radius, top) + dp(4))
-        binding.chapterTitle.setPadding(headerSide, 0, headerSide, 0)
-        binding.chapterTitle.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = top }
+        binding.readerHeader.setPadding(headerSide, top, headerSide, dp(4))
+        binding.readerHeader.minimumHeight = top + headerHeight
         binding.readerFoot.updateLayoutParams<ViewGroup.MarginLayoutParams> { bottomMargin = bottom }
         typesetter = BookTypesetter(shelf, book, spec, webText, webTypeface)
         val offset = current?.start ?: if (novel == null) prefs.position(book) else webStart
@@ -258,6 +327,13 @@ class BookReaderActivity : WatchDisplayActivity() {
         nextPage = null
         pageStarts.clear()
         pageEnds.clear()
+        if (prefs.scroll && novel != null && directory != null && webText != null) {
+            val toEnd = lastPageFirst
+            lastPageFirst = false
+            showScroll(spec, if (toEnd) book.length else offset)
+            return
+        }
+        leaveScroll()
         if (lastPageFirst) {
             lastPageFirst = false
             requestPage(book.length, before = true)
@@ -265,6 +341,10 @@ class BookReaderActivity : WatchDisplayActivity() {
     }
 
     private fun requestPage(offset: Int, before: Boolean = false) {
+        if (scrollActive) {
+            binding.scrollPage.scrollToOffset(if (before) book.length else offset)
+            return
+        }
         val printer = typesetter ?: return
         preparing?.cancel()
         warming?.cancel()
@@ -303,7 +383,7 @@ class BookReaderActivity : WatchDisplayActivity() {
         pageEnds[page.start] = page.end
         if (pageStarts.size > 80) pageStarts.remove(pageStarts.keys.first())
         if (pageEnds.size > 80) pageEnds.remove(pageEnds.keys.first())
-        binding.readerStatus.isVisible = false
+        binding.readerStatusBox.isVisible = false
         binding.page.page = page
         val chapter = book.chapters[book.chapterAt(page.start)]
         val dir = directory
@@ -339,7 +419,7 @@ class BookReaderActivity : WatchDisplayActivity() {
         }
         if (!prefs.hintsSeen) {
             prefs.hintsSeen = true
-            hint("左右翻页，点中间打开菜单")
+            hint("左右翻页 · 点中间开菜单 · 点顶部可退出")
         }
         // One local page ahead. No timers or network, no book-sized layout retained.
         if (nextPage == null && page.end < book.length) {
@@ -356,12 +436,17 @@ class BookReaderActivity : WatchDisplayActivity() {
     private fun turn(direction: Int) {
         val page = current ?: return
         if (preparing?.isActive == true || chapterLoad?.isActive == true) return
+        if (scrollActive) {
+            if (direction == 0) menu()
+            else if (!binding.scrollPage.smoothPage(direction)) scrollEdge(direction)
+            return
+        }
         val onlineChapters = directory?.chapters
         when {
             direction == 0 -> menu()
             direction < 0 && page.start == 0 && chapterIndex > 0 ->
                 chapter(requireNotNull(onlineChapters)[chapterIndex - 1].id, lastPage = true)
-            direction < 0 && page.start == 0 -> hint("已到第一页")
+            direction < 0 && page.start == 0 -> hint("已到第一页 · 点顶部或左边缘右滑可退出")
             direction < 0 -> requestPage(page.start, before = true)
             page.end == book.length && preview -> previewEnd()
             page.end == book.length && onlineChapters != null && chapterIndex < onlineChapters.lastIndex ->
@@ -377,22 +462,30 @@ class BookReaderActivity : WatchDisplayActivity() {
         var downY = 0f
         var single = false
         val slop = ViewConfiguration.get(this).scaledTouchSlop
-        // Wear OS can claim a rightward swipe anywhere on the display. Reserve the
-        // text area for the book, keeping the left bezel available for system back.
+        // Wear OS 和全面屏方表的左边缘返回区放宽到 22dp，戴壳也不卡手；正文区保留给左右翻页。
         val isWatch = WatchUi.isCompactWatch(this) || WatchUi.useRoundLayout(this)
-        val edge = if (isWatch) dp(13) else 0
+        val edge = if (isWatch) dp(22) else 0
         if (isWatch && Build.VERSION.SDK_INT >= 29) {
-            binding.page.addOnLayoutChangeListener { page, _, _, _, _, _, _, _, _ ->
-                page.systemGestureExclusionRects = if (page.width > edge && page.height > 0) {
-                    listOf(Rect(edge, 0, page.width, page.height))
-                } else emptyList()
-            }
+            listOf<android.view.View>(binding.page, binding.scrollPage).forEach { target -> target.addOnLayoutChangeListener { page, _, _, _, _, _, _, _, _ ->
+                if (page.width > edge && page.height > 0) {
+                    // Android 10+ 单边手势排除区限高 200dp，居中覆盖主翻页带避免顶部被系统截断。
+                    val bandHeight = minOf(page.height, dp(196))
+                    val bandTop = (page.height - bandHeight) / 2
+                    page.systemGestureExclusionRects = listOf(
+                        Rect(edge, bandTop, page.width, bandTop + bandHeight),
+                    )
+                } else {
+                    page.systemGestureExclusionRects = emptyList()
+                }
+            } }
         }
         binding.page.setOnClickListener { turn(0) }
         binding.page.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    if (isWatch && event.x >= edge) view.parent?.requestDisallowInterceptTouchEvent(true)
+                    if (isWatch && current != null && event.x >= edge) {
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
                     single = true
                     downX = event.x
                     downY = event.y
@@ -415,6 +508,18 @@ class BookReaderActivity : WatchDisplayActivity() {
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
         val step = WatchPageInput.rotation(ev)
+        if (step != null && hasWindowFocus() && scrollActive && current != null) {
+            val sv = binding.scrollPage
+            val now = SystemClock.uptimeMillis()
+            if (autoOn) autoHoldUntil = now + 1200L
+            if ((step > 0 && sv.atEnd) || (step < 0 && sv.atStart)) {
+                if (now - lastCrownMove > 350L && chapterLoad?.isActive != true) scrollEdge(step)
+            } else {
+                sv.scrollByPx(step * sv.viewport * .2f)
+                lastCrownMove = now
+            }
+            return true
+        }
         if (step != null && hasWindowFocus()) {
             val now = SystemClock.uptimeMillis()
             if (now - lastCrown >= 165) {
@@ -437,29 +542,84 @@ class BookReaderActivity : WatchDisplayActivity() {
 
     private fun menu() {
         val page = current ?: return
+        stopAuto()
         val addBookmark = page.start !in prefs.marks(book)
+        val onlineBook = novel
+        val canSync = onlineBook != null && owner != "guest" && !beyondPreview
+        val sixthLabel = if (onlineBook != null) {
+            getString(R.string.reader_listen_chapter)
+        } else if (prefs.simple) {
+            "显示顶栏"
+        } else {
+            "极简模式"
+        }
+        val fromStore = intent.getBooleanExtra(FROM_STORE, false)
+        val fromDrama = intent.getBooleanExtra(FROM_DRAMA, false)
         WatchPanel(this, "阅读菜单").apply {
-            val exitLabel = if (intent.getBooleanExtra(FROM_DRAMA, false)) "返回漫剧" else "回书架"
-            optionsGrid(listOf("目录", "进度", "阅读设置", "书签列表", if (addBookmark) "加书签" else "删书签", exitLabel)) {
+            optionsGrid(listOf("目录", "进度", "阅读设置", "书签列表", if (addBookmark) "加书签" else "删书签", sixthLabel)) {
                 when (it) {
                     0 -> directoryPanel()
                     1 -> progressPanel()
                     2 -> appearance()
                     3 -> bookmarks()
                     4 -> hint(if (prefs.toggleMark(book, page.start)) "已添加书签" else "已移除书签")
-                    5 -> {
-                        if (intent.getBooleanExtra(FROM_STORE, false)) {
-                            startActivity(android.content.Intent(this@BookReaderActivity, BookshelfActivity::class.java)
-                                .putExtra("fromStore", true))
-                        }
-                        finish()
+                    5 -> if (onlineBook != null) {
+                        flushProgressOnExit()
+                        val targetChapterId = directory?.chapters?.getOrNull(chapterIndex)?.id
+                        AudiobookDetailActivity.openFromNovel(
+                            this@BookReaderActivity,
+                            directory?.book ?: onlineBook,
+                            startChapterId = targetChapterId,
+                            autoPlay = true,
+                        )
+                    } else {
+                        prefs.simple = !prefs.simple
+                        reflow()
                     }
                 }
             }
-            if (novel != null) {
-                if (owner != "guest" && !beyondPreview) option(getText(R.string.reader_sync)) { confirmSync() }
+            if (onlineBook != null && directory != null) {
+                option(if (prefs.scroll) "切换为翻页阅读" else "切换为上下滚动阅读") {
+                    prefs.scroll = !prefs.scroll
+                    typesetter = null
+                    reflow()
+                }
+                option("自动阅读 · " + AUTO_LABELS[prefs.autoSpeed]) { startAuto() }
             }
-            message("左右翻页 · 点中央开菜单", 11f)
+            if (onlineBook != null) {
+                val targetBook = directory?.book ?: onlineBook
+                val targetChapterId = directory?.chapters?.getOrNull(chapterIndex)?.id
+                val cachedCount = novelCache.cachedCount(targetBook.id)
+                val activeProg = novelCache.progress.value.takeIf { it.active && it.bookId == targetBook.id }
+                val cacheLabel = when {
+                    activeProg != null -> getString(R.string.reader_offline_cache_stop, activeProg.doneCount, activeProg.totalCount)
+                    cachedCount > 0 -> getString(R.string.reader_offline_cache_count, cachedCount)
+                    else -> getString(R.string.reader_offline_cache)
+                }
+                option(cacheLabel) {
+                    showNovelOfflineCachePanel(targetBook, startChapterId = targetChapterId)
+                }
+            }
+            if (canSync) {
+                option(getText(R.string.reader_sync)) { confirmSync() }
+            }
+            message(if (scrollActive) "上下滑动阅读 · 顶部或左边缘右滑可退出" else "左右翻页 · 顶部或左边缘右滑可退出", 11f)
+            if (fromStore) {
+                actions(
+                    accept = getText(R.string.reader_exit_store),
+                    decline = getText(R.string.reader_go_shelf),
+                    onDecline = {
+                        dismiss()
+                        exitReader(goShelf = true)
+                    },
+                ) {
+                    dismiss()
+                    exitReader()
+                }
+            } else {
+                val exitLabel = if (fromDrama) getText(R.string.reader_exit_detail) else getText(R.string.reader_exit)
+                confirm(exitLabel) { exitReader() }
+            }
             show()
         }
     }
@@ -509,10 +669,15 @@ class BookReaderActivity : WatchDisplayActivity() {
     }
 
     private fun directoryPanel(finishOnCancel: Boolean = false) {
-        val chapters = directory?.chapters
+        val dir = directory
+        val chapters = dir?.chapters
         if (chapters != null) {
+            val cachedIds = novelCache.cachedChapterIds(dir.book.id)
             chapterDirectory(chapters.size, chapterIndex,
-                label = { index -> chapters[index].title },
+                label = { index ->
+                    val ch = chapters[index]
+                    if (ch.id in cachedIds) "${ch.title} · 离线" else ch.title
+                },
                 onCancelled = { if (finishOnCancel) finish() },
             ) { index -> chapter(chapters[index].id) }
         } else {
@@ -553,37 +718,51 @@ class BookReaderActivity : WatchDisplayActivity() {
     private fun bookmarks() {
         val dir = directory
         if (dir != null) {
-            val all = prefs.novelMarks("web." + online.scope + "." + dir.book.id + ".", dir.chapters)
+            val prefix = "web." + online.scope + "." + dir.book.id + "."
+            val all = prefs.novelMarks(prefix, dir.chapters).toMutableList()
             if (all.isEmpty()) {
                 hint("在阅读菜单点“加书签”即可收藏这一页")
                 return
             }
-            chapterDirectory(all.size, all.indexOf(chapterIndex to (current?.start ?: -1)),
-                getString(R.string.reader_bookmarks), label = { i ->
-                    val (which, start) = all[i]
-                    dir.chapters[which].title + " · 第 " + (start + 1) + " 字"
+            swipeableListPanel(
+                title = getString(R.string.reader_bookmarks),
+                items = all,
+                activeIndex = all.indexOf(chapterIndex to (current?.start ?: -1)),
+                label = { (which, start) -> dir.chapters[which].title + " · 第 " + (start + 1) + " 字" },
+                keyOf = { (which, start) -> "$which:$start" },
+                deleteLabel = R.string.reader_bookmark_delete,
+                onDelete = { (which, start) ->
+                    prefs.removeMark(prefix + dir.chapters[which].id, start)
+                    hint(getString(R.string.reader_bookmark_deleted))
                 },
-            ) { index ->
-                val (which, at) = all[index]
+            ) { (which, at) ->
                 if (which == chapterIndex) requestPage(at) else chapter(dir.chapters[which].id, at)
             }
             return
         }
-        val marks = prefs.marks(book)
+        val marks = prefs.marks(book).toMutableList()
         if (marks.isEmpty()) {
             hint("在阅读菜单点“加书签”即可收藏这一页")
             return
         }
-        chapterDirectory(marks.size, marks.indexOf(current?.start), getString(R.string.reader_bookmarks), label = { index ->
-            val start = marks[index]
-            (start * 100L / book.length).toString() + "% · " + book.chapters[book.chapterAt(start)].name
-        }) { requestPage(marks[it]) }
+        swipeableListPanel(
+            title = getString(R.string.reader_bookmarks),
+            items = marks,
+            activeIndex = marks.indexOf(current?.start),
+            label = { start -> (start * 100L / book.length).toString() + "% · " + book.chapters[book.chapterAt(start)].name },
+            keyOf = { it },
+            deleteLabel = R.string.reader_bookmark_delete,
+            onDelete = { start ->
+                prefs.removeMark(book.id, start)
+                hint(getString(R.string.reader_bookmark_deleted))
+            },
+        ) { requestPage(it) }
     }
 
     private fun appearance() {
         val fonts = listOf(11, 13, 15, 17, 19, 21, 24)
         val spacing = listOf("紧凑", "标准", "宽松")
-        val colors = listOf("夜黑", "暖墨", "米白")
+        val activeTheme = ReaderThemes.of(prefs.theme)
         WatchPanel(this, getText(R.string.reader_appearance)).apply {
             option("字号  " + prefs.font) {
                 showWatchChoice(R.string.reader_font, fonts.map(Int::toString), fonts.indexOf(prefs.font), true) {
@@ -594,8 +773,11 @@ class BookReaderActivity : WatchDisplayActivity() {
             option("行距  " + spacing[prefs.spacing]) {
                 showWatchChoice(R.string.reader_line, spacing, prefs.spacing) { prefs.spacing = it; reflow() }
             }
-            option("配色  " + colors[prefs.theme]) {
-                showWatchChoice(R.string.reader_tint, colors, prefs.theme) { prefs.theme = it; reflow() }
+            option("配色  " + activeTheme.name) { themePicker() }
+            if (novel != null) {
+                option("自动阅读速度  " + AUTO_LABELS[prefs.autoSpeed]) {
+                    showWatchChoice(R.string.reader_auto_speed, AUTO_LABELS, prefs.autoSpeed, true) { prefs.autoSpeed = it }
+                }
             }
             option(if (prefs.simple) "显示标题和时间" else "隐藏标题和时间") {
                 prefs.simple = !prefs.simple
@@ -605,25 +787,280 @@ class BookReaderActivity : WatchDisplayActivity() {
         }
     }
 
-    override fun onStop() {
+    private fun themePicker() {
+        val selectedIndex = ReaderThemes.of(prefs.theme).index
+        WatchPanel(this, getText(R.string.reader_tint)).apply {
+            ReaderThemes.ALL.forEach { theme ->
+                val checked = theme.index == selectedIndex
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isFocusable = true
+                    isClickable = true
+                    isSelected = checked
+                    setBackgroundResource(R.drawable.bg_menu_option)
+                    setPadding(dp(8), dp(7), dp(9), dp(7))
+                    minimumHeight = dp(44)
+                }
+                val swatch = TextView(context).apply {
+                    text = "文"
+                    gravity = Gravity.CENTER
+                    textSize = 13f
+                    typeface = Typeface.DEFAULT_BOLD
+                    includeFontPadding = false
+                    setTextColor(theme.bodyText)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(7).toFloat()
+                        setColor(theme.background)
+                        setStroke(dp(1), theme.swatchStroke)
+                    }
+                }
+                row.addView(swatch, LinearLayout.LayoutParams(dp(28), dp(28)))
+
+                val labels = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                }
+                labels.addView(TextView(context).apply {
+                    text = theme.name
+                    textSize = 13f
+                    typeface = if (checked) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    includeFontPadding = false
+                    setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                })
+                labels.addView(TextView(context).apply {
+                    text = theme.summary
+                    textSize = 10.5f
+                    includeFontPadding = false
+                    setTextColor(ContextCompat.getColor(context, R.color.watch_label))
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+                row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+
+                if (checked) {
+                    row.addView(ImageView(context).apply {
+                        setImageResource(R.drawable.ic_menu_checked)
+                        importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(4) })
+                }
+                row.setOnClickListener {
+                    dismiss()
+                    if (prefs.theme != theme.index) {
+                        prefs.theme = theme.index
+                        applyTheme(theme)
+                        reflow()
+                    }
+                }
+                val holder = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+                }
+                body(holder)
+            }
+            show()
+        }
+    }
+
+    private fun applyTheme(theme: ReaderTheme) {
+        window.setBackgroundDrawable(ColorDrawable(theme.background))
+        binding.root.setBackgroundColor(theme.background)
+        binding.chapterTitle.setTextColor(theme.metaText)
+        binding.toolbarClock.setTextColor(theme.metaText)
+        binding.percent.setTextColor(theme.accentText)
+        ImageViewCompat.setImageTintList(binding.readerBackIcon, ColorStateList.valueOf(theme.metaText))
+        binding.readerHeader.background = RippleDrawable(
+            ColorStateList.valueOf(ColorUtils.setAlphaComponent(theme.metaText, 52)),
+            null,
+            ColorDrawable(Color.WHITE),
+        )
+        binding.readerStatusBox.setBackgroundColor(theme.statusOverlay)
+        binding.readerStatus.setTextColor(theme.statusText)
+        binding.readerExitButton.setTextColor(theme.bodyText)
+        binding.readerExitButton.background = RippleDrawable(
+            ColorStateList.valueOf(ColorUtils.setAlphaComponent(theme.bodyText, 44)),
+            GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(theme.statusButtonBg)
+                setStroke(dp(1), theme.statusButtonStroke)
+            },
+            null,
+        )
+        if (!WatchUi.isCompactWatch(this)) {
+            window.statusBarColor = theme.background
+            window.navigationBarColor = theme.background
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = theme.lightBars
+            isAppearanceLightNavigationBars = theme.lightBars
+        }
+    }
+
+    private fun flushProgressOnExit() {
         toast?.cancel()
+        if (scrollActive) current?.let { recordScrollProgress(it.start, true) }
         if (pendingUpload) latestCursor?.let { account.saveReadingCursor(owner, it, immediately = true) }
         pendingUpload = false
+    }
+
+    private fun exitReader(goShelf: Boolean = false) {
+        if (isFinishing) return
+        chapterLoad?.cancel()
+        preparing?.cancel()
+        warming?.cancel()
+        manualSync?.cancel()
+        flushProgressOnExit()
+        if (goShelf) {
+            startActivity(
+                Intent(this, BookshelfActivity::class.java)
+                    .putExtra("fromStore", intent.getBooleanExtra(FROM_STORE, false))
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        }
+        finish()
+    }
+
+    override fun onStop() {
+        stopAuto()
+        flushProgressOnExit()
         super.onStop()
+    }
+
+    private fun configureScrollPage() {
+        val sv = binding.scrollPage
+        sv.onScrolled = { offset, percent -> onScrollMoved(offset, percent) }
+        sv.onEdge = { scrollEdge(it) }
+        sv.onMenu = { turn(0) }
+        sv.onTouchDown = { autoHoldUntil = Long.MAX_VALUE }
+        sv.onTouchUp = { autoHoldUntil = SystemClock.uptimeMillis() + 1200L }
+    }
+
+    private fun leaveScroll() {
+        if (!scrollActive && !binding.scrollPage.isVisible) return
+        scrollActive = false
+        stopAuto()
+        binding.scrollPage.clear()
+        binding.scrollPage.isVisible = false
+        binding.page.isVisible = true
+    }
+
+    private fun showScroll(spec: PageSpec, offset: Int) {
+        val text = webText ?: return
+        val dir = directory ?: return
+        val theme = ReaderThemes.of(prefs.theme)
+        scrollActive = true
+        binding.page.page = null
+        binding.page.isVisible = false
+        binding.readerStatusBox.isVisible = false
+        val side = spec.inset(spec.top, spec.height - spec.top).coerceAtLeast(dp(4))
+        val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.SUBPIXEL_TEXT_FLAG).apply {
+            textSize = spec.textSize
+            color = spec.color
+            webTypeface?.let { typeface = it }
+        }
+        val last = chapterIndex >= dir.chapters.lastIndex
+        val topHint = if (chapterIndex > 0) "下拉回到上一章" else null
+        val bottomHint = when {
+            preview -> "本章仅返回试读内容"
+            last -> "已读完"
+            else -> "继续上滑进入下一章"
+        }
+        val sv = binding.scrollPage
+        sv.isVisible = true
+        sv.setContent(text, spec.width - 2 * side, paint, spec.gap, spec.top, spec.bottom, side,
+            theme.metaText, topHint, bottomHint)
+        autoHoldUntil = SystemClock.uptimeMillis() + 1800L
+        autoEndSince = 0L
+        sv.scrollToOffset(offset)
+        if (!prefs.scrollHintSeen) {
+            prefs.scrollHintSeen = true
+            hint("上下滑动阅读 · 点中间开菜单 · 菜单里可开自动阅读")
+        } else if (beyondPreview) hint("云端进度在试读范围之外，已保留原进度")
+    }
+
+    private fun onScrollMoved(offset: Int, percent: Int) {
+        val dir = directory ?: return
+        val layout = binding.scrollPage.currentLayout ?: return
+        if (chapterIndex !in dir.chapters.indices) return
+        current = PrintedPage(offset, (offset + 1).coerceAtMost(book.length), layout, 0, 0)
+        binding.chapterTitle.text = dir.chapters[chapterIndex].title
+        val location = "${chapterIndex + 1}/${dir.chapters.size}"
+        binding.percent.text = if (preview) "试读 · $location" else "$location · $percent%"
+        recordScrollProgress(offset, false)
+    }
+
+    private fun recordScrollProgress(offset: Int, force: Boolean) {
+        val dir = directory ?: return
+        if (chapterIndex !in dir.chapters.indices || isDestroyed) return
+        val selected = dir.chapters[chapterIndex]
+        val now = System.currentTimeMillis()
+        val rate = offset.toDouble() / fullLength.coerceAtLeast(1)
+        val cursor = ReadingCursor(dir.book, selected.id, selected.title, rate,
+            (chapterIndex + rate) / dir.chapters.size, now)
+        latestCursor = cursor
+        pendingUpload = !preview && !isFinishing
+        if (!force && now - lastScrollSave < 1500L) return
+        lastScrollSave = now
+        if (!beyondPreview) online.save(NovelShelf.Entry(dir.book, selected.id, selected.title, offset, now,
+            online.entry(dir.book).pinned))
+        if (pendingUpload) account.saveReadingCursor(owner, cursor, immediately = false)
+    }
+
+    private fun scrollEdge(direction: Int) {
+        if (chapterLoad?.isActive == true) return
+        val dir = directory ?: return
+        when {
+            direction < 0 && chapterIndex > 0 ->
+                chapter(dir.chapters[chapterIndex - 1].id, lastPage = true)
+            direction < 0 -> hint("已到第一章开头")
+            preview -> {
+                stopAuto()
+                previewEnd()
+            }
+            chapterIndex < dir.chapters.lastIndex -> chapter(dir.chapters[chapterIndex + 1].id)
+            else -> {
+                stopAuto()
+                hint("已读完本书")
+            }
+        }
+    }
+
+    private fun startAuto() {
+        if (novel == null || directory == null) return
+        if (!prefs.scroll) {
+            prefs.scroll = true
+            typesetter = null
+            reflow()
+        }
+        if (!scrollActive) return
+        autoOn = true
+        autoEndSince = 0L
+        autoHoldUntil = SystemClock.uptimeMillis() + 1200L
+        autoLastFrame = System.nanoTime()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Choreographer.getInstance().removeFrameCallback(autoFrame)
+        Choreographer.getInstance().postFrameCallback(autoFrame)
+        hint("自动阅读 · " + AUTO_LABELS[prefs.autoSpeed] + " · 点屏幕中间暂停并打开菜单")
+    }
+
+    private fun stopAuto() {
+        if (!autoOn) return
+        autoOn = false
+        Choreographer.getInstance().removeFrameCallback(autoFrame)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    override fun onDestroy() {
+        stopAuto()
+        super.onDestroy()
     }
 
     private fun dp(value: Int) = WatchUi.dp(this, value.toFloat())
 
     companion object {
         internal const val ID = "book"
+        private val AUTO_SPEEDS_DP = floatArrayOf(6f, 10f, 15f, 22f, 32f)
+        private val AUTO_LABELS = listOf("很慢", "慢", "中速", "快", "很快")
         internal const val ONLINE = "online"
         internal const val CHAPTER = "chapter"
         internal const val FROM_STORE = "from_store"
         internal const val FROM_DRAMA = "from_drama"
-        private val PALETTES = listOf(
-            intArrayOf(Color.BLACK, 0xffe5e5eb.toInt(), 0xffa9a9b7.toInt(), 0xffff748a.toInt()),
-            intArrayOf(0xff18140f.toInt(), 0xffe5d5bc.toInt(), 0xffb8a78e.toInt(), 0xffffba7d.toInt()),
-            intArrayOf(0xffeee5d2.toInt(), 0xff34291f.toInt(), 0xff685a4e.toInt(), 0xff9b323d.toInt()),
-        )
     }
 }

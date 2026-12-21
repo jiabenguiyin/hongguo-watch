@@ -19,6 +19,17 @@ internal class ReadingPrefs(context: Context) {
     var simple: Boolean
         get() = prefs.getBoolean("simple", false)
         set(value) { prefs.edit().putBoolean("simple", value).apply() }
+    /** 在线小说上下滚动阅读（不分页）。 */
+    var scroll: Boolean
+        get() = prefs.getBoolean("scroll_mode", false)
+        set(value) { prefs.edit().putBoolean("scroll_mode", value).apply() }
+    /** 自动阅读速度档位 0..4。 */
+    var autoSpeed: Int
+        get() = prefs.getInt("auto_speed", 2).coerceIn(0, 4)
+        set(value) { prefs.edit().putInt("auto_speed", value.coerceIn(0, 4)).apply() }
+    var scrollHintSeen: Boolean
+        get() = prefs.getBoolean("scroll_hint_seen", false)
+        set(value) { prefs.edit().putBoolean("scroll_hint_seen", value).apply() }
     var hintsSeen: Boolean
         get() = prefs.getBoolean("hints_seen", false)
         set(value) { prefs.edit().putBoolean("hints_seen", value).apply() }
@@ -55,6 +66,14 @@ internal class ReadingPrefs(context: Context) {
         if (!added) marks.remove(offset.toString())
         prefs.edit().putStringSet(key, marks).apply()
         return added
+    }
+
+    fun removeMark(bookKey: String, offset: Int) {
+        val key = bookKey + "_marks"
+        val marks = offsets(bookKey).mapTo(mutableSetOf()) { it.toString() }
+        if (marks.remove(offset.toString())) {
+            prefs.edit().putStringSet(key, marks).apply()
+        }
     }
     fun clear(id: String) {
         prefs.edit().remove(id).remove(id + "_pct").remove(id + "_at").remove(id + "_label").remove(id + "_marks").apply()

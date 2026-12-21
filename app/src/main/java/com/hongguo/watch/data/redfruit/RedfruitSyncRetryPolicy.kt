@@ -2,6 +2,54 @@
 package com.hongguo.watch.data.redfruit
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+
+internal enum class SyncIssue {
+    TIMEOUT, DNS, CONNECTION, RATE_LIMIT, SESSION, HISTORY, FAVORITES, BOTH, STORAGE, SERVICE;
+
+    val reconnectable get() = this == TIMEOUT || this == DNS || this == CONNECTION
+
+    companion object {
+        fun classify(error: Throwable): SyncIssue = when (error) {
+            is TimeoutCancellationException, is InterruptedIOException -> TIMEOUT
+            is UnknownHostException -> DNS
+            is RedfruitCloudException -> when {
+                error.authenticationRejected || error.httpStatus == 401 -> SESSION
+                error.httpStatus == 429 -> RATE_LIMIT
+                error.httpStatus == 408 || error.httpStatus == 504 -> TIMEOUT
+                else -> error.issue ?: SERVICE
+            }
+            is IOException -> CONNECTION
+            else -> SERVICE
+        }
+
+        fun unconfirmed(history: Boolean, favorites: Boolean): SyncIssue = when {
+            history && favorites -> BOTH
+            history -> HISTORY
+            favorites -> FAVORITES
+            else -> SERVICE
+        }
+    }
+}
+
+/** 注册监听会立即回报现有默认网络，只有断开重连或切换网络才触发恢复。 */
+internal class SyncNetworkTransitions<T : Any>(private var last: T?) {
+    fun lost(network: T) { if (last == network) last = null }
+    fun available(network: T): Boolean {
+        if (last == network) return false
+        last = network
+        return true
+    }
+}
+
+internal suspend fun <T : Any> boundedLibraryRead(timeoutMs: Long = 24_000L, block: suspend () -> T): T =
+    withTimeoutOrNull(timeoutMs) { block() } ?: throw SocketTimeoutException("cloud read timeout")
+
 
 /**
  * 红果云端自动同步的容错与自愈策略（纯函数，无 Android 依赖，便于单测）。
@@ -10,7 +58,7 @@ import kotlinx.coroutines.CancellationException
  * - 幂等读（history / favorites）：遇到非鉴权瞬时错误快速补读 1 次；
  * - 写后回读确认（uploadProgress / setFavorite / deleteHistory）：若首次回读未追平，
  *   只做只读补查（绝不重复写），等待副本收敛；
- * - 同步失败后自动按退避节拍重试，且回前台或网络恢复时自动自愈，无需用户手动点同步。
+ * - 拉取失败有界退避，写入失败保留本机待确认记录。
  */
 internal object RedfruitSyncRetryPolicy {
     val BACKOFF_DELAYS_MS: List<Long> = listOf(4_000L, 12_000L, 30_000L)
@@ -21,10 +69,18 @@ internal object RedfruitSyncRetryPolicy {
 
     fun isRetryableError(error: Throwable): Boolean {
         if (error is CancellationException) return false
-        if (error is RedfruitCloudException && error.authenticationRejected) return false
-        if (error is RedfruitCloudException && error.httpStatus == 401) return false
-        return true
+        if (error is IllegalArgumentException || error is IllegalStateException) return false
+        if (error is RedfruitCloudException) {
+            if (error.authenticationRejected) return false
+            val code = error.httpStatus
+            return SyncIssue.classify(error).reconnectable || code == 429 || (code != null && code in 500..599)
+        }
+        return error is IOException
     }
+
+    // 写入可能已经生效。自动恢复只在真实网络变化时进行，不因返回账号页重放。
+    fun recoverWrite(auto: Boolean, failed: Boolean, issue: SyncIssue?, networkChanged: Boolean): Boolean =
+        auto && (!failed || (networkChanged && issue?.reconnectable == true))
 
     fun isFastReadRetryable(error: Throwable): Boolean {
         if (!isRetryableError(error)) return false

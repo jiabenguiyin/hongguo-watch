@@ -23,6 +23,7 @@ import com.hongguo.watch.data.redfruit.RedfruitAccountState
 import com.hongguo.watch.data.redfruit.RedfruitInitialMergeChoice
 import com.hongguo.watch.data.redfruit.RedfruitLoginMode
 import com.hongguo.watch.data.redfruit.RedfruitWriteSyncStatus
+import com.hongguo.watch.data.redfruit.SyncIssue
 import com.hongguo.watch.databinding.ActivityAccountSyncBinding
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -96,7 +97,9 @@ class AccountSyncActivity : WatchDisplayActivity() {
         binding.cloudHistoryTab.setOnClickListener { showCloud(CloudMode.HISTORY) }
         binding.cloudFavoritesTab.setOnClickListener { showCloud(CloudMode.FAVORITES) }
         binding.syncButton.setOnClickListener {
-            if (account.status.value.autoSyncEnabled) {
+            if (account.status.value.needsInitialMergeChoice) {
+                showInitialMergePrompt(account.status.value)
+            } else if (account.status.value.autoSyncEnabled) {
                 account.syncLocalNow()
             } else {
                 account.refresh()
@@ -263,6 +266,19 @@ class AccountSyncActivity : WatchDisplayActivity() {
         else if (signedIn) renderDashboard(state)
     }
 
+    private fun issueText(issue: SyncIssue): String = getString(when (issue) {
+        SyncIssue.TIMEOUT -> R.string.sync_problem_timeout
+        SyncIssue.CONNECTION -> R.string.account_sync_network_error
+        SyncIssue.DNS -> R.string.sync_problem_dns
+        SyncIssue.SESSION -> R.string.sync_problem_session
+        SyncIssue.RATE_LIMIT -> R.string.sync_problem_limit
+        SyncIssue.HISTORY -> R.string.sync_problem_history
+        SyncIssue.FAVORITES -> R.string.sync_problem_favorites
+        SyncIssue.BOTH -> R.string.sync_problem_both
+        SyncIssue.SERVICE -> R.string.sync_problem_service
+        SyncIssue.STORAGE -> R.string.account_sync_storage_error
+    })
+
     private fun renderDashboard(state: RedfruitAccountState) {
         binding.accountAvatar.bindAccountAvatar(state.accountAvatarUrl)
         binding.accountName.text = state.accountName.orEmpty().ifBlank { getString(R.string.account_sync_title) }
@@ -271,6 +287,9 @@ class AccountSyncActivity : WatchDisplayActivity() {
         binding.cloudOverviewStatus.text = when {
             state.historyLoading || state.favoritesLoading -> getString(R.string.redfruit_cloud_refreshing)
             syncBusy -> getString(R.string.redfruit_sync_running)
+            state.writeSyncStatus == RedfruitWriteSyncStatus.FAILED && state.writeIssue != null ->
+                issueText(state.writeIssue)
+            failed && state.readIssue != null -> issueText(state.readIssue)
             state.historyFailed && state.favoritesFailed -> getString(R.string.redfruit_cloud_failed)
             failed -> getString(R.string.redfruit_cloud_partial)
             state.writeSyncStatus == RedfruitWriteSyncStatus.FAILED -> getString(R.string.redfruit_sync_failed)
@@ -295,6 +314,8 @@ class AccountSyncActivity : WatchDisplayActivity() {
         binding.syncLocalButton.alpha = if (state.busy || syncBusy) 0.55f else 1f
         // 自动同步开启时，常规核对状态已收进顶部头卡；仅在关闭自动同步或失败时单独提示
         val secondaryWriteStatus = when {
+            state.writeSyncStatus == RedfruitWriteSyncStatus.FAILED && state.outstandingCount > 0 ->
+                getString(R.string.sync_problem_pending_count, state.outstandingCount)
             !state.autoSyncEnabled -> getString(R.string.redfruit_sync_disabled)
             state.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS && state.uploadedHistoryCount > 0 ->
                 getString(R.string.redfruit_sync_phone_hint)
@@ -305,7 +326,11 @@ class AccountSyncActivity : WatchDisplayActivity() {
             binding.writeSyncStatus.text = secondaryWriteStatus
         }
         binding.syncButton.setText(
-            if (state.autoSyncEnabled) R.string.account_sync_sync_now else R.string.redfruit_cloud_refresh,
+            when {
+                syncBusy -> R.string.sync_in_progress
+                state.autoSyncEnabled -> R.string.account_sync_sync_now
+                else -> R.string.redfruit_cloud_refresh
+            },
         )
         binding.syncButton.setBackgroundResource(
             if (state.autoSyncEnabled) R.drawable.bg_watch_primary else R.drawable.bg_watch_quiet,
@@ -329,9 +354,6 @@ class AccountSyncActivity : WatchDisplayActivity() {
         if (!state.needsInitialMergeChoice) {
             initialMergePromptShown = false
         } else {
-            if (state.writeSyncStatus == RedfruitWriteSyncStatus.FAILED && !state.busy) {
-                initialMergePromptShown = false
-            }
             if (
                 !state.accountName.isNullOrBlank() &&
                 !state.busy &&

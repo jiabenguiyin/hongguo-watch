@@ -1,12 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ImageButton xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/swipeDeleteAction"
     android:layout_width="@dimen/library_swipe_action_width"
     android:layout_height="match_parent"
-    android:layout_gravity="right"
+    android:layout_gravity="end|center_vertical"
     android:background="@drawable/bg_swipe_delete"
+    android:clickable="true"
     android:contentDescription="@string/library_delete"
-    android:padding="11dp"
-    android:scaleType="centerInside"
-    android:src="@drawable/ic_delete_outline"
-    android:visibility="gone" />
+    android:focusable="true"
+    android:gravity="center"
+    android:orientation="horizontal"
+    android:paddingHorizontal="10dp"
+    android:visibility="gone">
+
+    <ImageView
+        android:id="@+id/swipeDeleteIcon"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:importantForAccessibility="no"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_delete_outline"
+        app:tint="@color/text_primary" />
+
+    <TextView
+        android:id="@+id/swipeDeleteLabel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="5dp"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/library_delete"
+        android:textColor="@color/text_primary"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+</LinearLayout>

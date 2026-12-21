@@ -27,6 +27,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -47,6 +51,26 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         }
     }
 
+    internal fun queueBook(create: suspend () -> com.hongguo.watch.data.cache.BookTask) {
+        appScope.launch {
+            val text = try {
+                container.redfruitAccount.awaitRestored()
+                val task = withContext(Dispatchers.IO) { create() }
+                val count = container.bookDownloads.enqueue(task)
+                when {
+                    count < 0 -> "任务保存失败，请检查存储空间"
+                    count == 0 -> "章节已缓存或已在下载列表"
+                    else -> "已加入下载列表 · $count 章"
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                "无法加入下载列表，请检查目录和网络"
+            }
+            android.widget.Toast.makeText(this@HongguoWatchApp, text, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // 冷启动门闩：仅本进程首次 Splash 展示开屏；热启动不闪。
@@ -57,10 +81,15 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         container = AppContainer(this)
         ActiveHeartbeatTracker(this, appScope, container.settings.analyticsEnabled).start()
         MetaSecPlayback.bindApp(this)
-        container.downloads.start(
-            appScope, downloadConnectivity(this, container.settings.wifiOnly), container.parallelDownloadsAllowed,
+        val connectivity = downloadConnectivity(this, container.settings.wifiOnly).shareIn(
+            CoroutineScope(appScope.coroutineContext + Dispatchers.IO),
+            SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1,
         )
-        // 覆盖安装后冷启动：扫 files/external/cache 下残留更新包（含 .part）
+        container.downloads.start(appScope, connectivity, container.parallelDownloadsAllowed)
+        container.bookDownloads.start(appScope, connectivity, container.redfruitAccount.status.map {
+            if (it.restoring) null else container.redfruitAccount.readerOwner()
+        }.distinctUntilChanged())
+        // 每进程只检查一次，保留系统安装器可能仍需读取的更新包。
         appScope.launch(Dispatchers.IO) {
             runCatching { UpdateApkInstaller.cleanupOnAppStart(this@HongguoWatchApp) }
                 .onFailure { Log.w("UpdateApk", "cold-start cleanup: ${it.message}") }

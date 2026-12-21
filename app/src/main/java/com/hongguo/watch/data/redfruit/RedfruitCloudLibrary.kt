@@ -259,10 +259,18 @@ internal class RedfruitCloudLibrary(
         return ReadingSync.progress(root)
     }
 
+    fun novelRecords(credentials: RedfruitCredentials) = NovelCloudRecords { path, params, body ->
+        request(credentials, path, params, body)
+    }
+
     suspend fun readingShelf(credentials: RedfruitCredentials): List<Novel> {
         val root = request(credentials, "/reading/bookapi/bookshelf/list/v1/", mapOf("server_time" to "0"))
         val ids = ReadingSync.textIds(root)
-        if (ids.isEmpty()) return emptyList()
+        val resolved = novelDetails(credentials, ids)
+        return ids.map { id -> resolved[id] ?: Novel(id, "云端书籍 · " + id.takeLast(6)) }
+    }
+
+    suspend fun novelDetails(credentials: RedfruitCredentials, ids: List<String>): Map<String, Novel> {
         val resolved = linkedMapOf<String, Novel>()
         // Load the most recent covers only. Older items can still open their own catalog by ID.
         for (batch in ids.take(60).chunked(20)) {
@@ -275,7 +283,7 @@ internal class RedfruitCloudLibrary(
                 if (book.id in batch) resolved[book.id] = book
             }
         }
-        return ids.mapIndexed { i, id -> resolved[id] ?: Novel(id, "云端书籍 " + (i + 1)) }
+        return resolved
     }
 
     suspend fun uploadReadingProgress(credentials: RedfruitCredentials, cursor: ReadingCursor) {

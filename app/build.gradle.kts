@@ -14,8 +14,8 @@ android {
         applicationId = "com.hongguo.watch"
         minSdk = 24
         targetSdk = 34
-        versionCode = 86
-        versionName = "0.8.0"
+        versionCode = 87
+        versionName = "0.8.1"
         resourceConfigurations += listOf("zh", "en")
         // 两个赞赏渠道只在「关于」主动打开。保留原先渠道构建的关闭选项。
         val showSupport = providers.gradleProperty("hongguoAfdianEnabled").orElse("true").get().toBooleanStrict()

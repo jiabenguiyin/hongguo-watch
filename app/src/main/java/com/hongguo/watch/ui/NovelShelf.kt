@@ -48,8 +48,16 @@ internal class NovelShelf(context: Context, owner: String) {
             .putLong(key + "_at", entry.updated).apply()
     }
 
+    fun hideRecent(book: Novel) {
+        prefs.edit().putLong("$scope.hiddenRecent." + book.id, entry(book).updated).apply()
+    }
+
+    fun inRecent(entry: Entry): Boolean = entry.chapterId.isNotEmpty() &&
+        entry.updated > prefs.getLong("$scope.hiddenRecent." + entry.book.id, 0)
+
     fun remove(book: Novel) {
         val edit = prefs.edit()
+        edit.remove("$scope.hiddenRecent." + book.id)
         removeKeys(edit, book.id)
         edit.putStringSet(index, prefs.getStringSet(index, null).orEmpty() - book.id).apply()
     }

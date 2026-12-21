@@ -40,7 +40,7 @@
     <string name="reader_listen_chapter">听本章</string>
     <string name="reader_manage">批量管理</string>
     <string name="reader_selected_count">已选 %1$d 本</string>
-    <string name="reader_batch_delete">删除所选 (%1$d)</string>
+    <string name="reader_batch_delete">处理所选 (%1$d)</string>
     <string name="reader_batch_delete_confirm">将移除所选 %1$d 本书的本机副本、进度和书签。手机原文件与红果云端记录会保留。</string>
     <string name="reader_removed_count">已移除 %1$d 本</string>
     <string name="reader_cloud_only_hint">纯云端同步书籍不可本机删除</string>
@@ -67,4 +67,11 @@
         <item name="android:clickable">true</item>
     </style>
     <string name="reader_auto_speed">自动阅读速度</string>
+    <string name="novel_remove_shelf">移出云书架</string>
+    <string name="novel_remove_history">删除阅读历史</string>
+    <string name="novel_remove_all">全部移除</string>
+    <string name="novel_remove_confirm">确认全部移除？</string>
+    <string name="novel_remove_short">移出</string>
+    <string name="novel_delete_short">删除</string>
+    <string name="novel_next">下一步</string>
 </resources>

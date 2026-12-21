@@ -247,8 +247,6 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
                     lifecycleScope.launch {
                         try {
                             account.addReadingBook(novel)
-                            shelf.save(recent.copy(pinned = true, updated = recent.updated.takeIf { it > 0L }
-                                ?: System.currentTimeMillis()))
                             Toast.makeText(activity, "已提交到红果书架", Toast.LENGTH_SHORT).show()
                             if (activity is BookshelfActivity) activity.refresh()
                         } catch (cancelled: CancellationException) {

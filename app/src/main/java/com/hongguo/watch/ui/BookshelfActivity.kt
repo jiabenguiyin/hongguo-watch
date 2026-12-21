@@ -23,6 +23,8 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.reader.ImportResult
 import com.hongguo.watch.data.reader.InvalidBook
 import com.hongguo.watch.data.reader.ShelfSummary
+import com.hongguo.watch.data.redfruit.NovelHistory
+import com.hongguo.watch.data.redfruit.NovelRecordKind
 import com.hongguo.watch.databinding.ActivityBookshelfBinding
 import com.hongguo.watch.databinding.ItemShelfBookBinding
 import kotlinx.coroutines.CancellationException
@@ -31,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -47,6 +50,11 @@ class BookshelfActivity : WatchDisplayActivity() {
     private var work: Job? = null
     private var syncing: Job? = null
     private var editMode = false
+    private var recent = false
+    private var allRows = emptyList<ShelfBook>()
+    private var shownOwner = ""
+    private var shelfReady = false
+    private var historyReady = false
     private val selectedKeys = linkedSetOf<String>()
 
     private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -69,7 +77,8 @@ class BookshelfActivity : WatchDisplayActivity() {
         binding.shelfList.addOnItemTouchListener(rowSwipe)
 
         binding.backButton.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
-        binding.cloudStatus.setOnClickListener { if (syncing?.isActive != true && !editMode) refresh() }
+        binding.cloudStatus.setOnClickListener { selectSection(false) }
+        binding.recentTab.setOnClickListener { selectSection(true) }
         binding.manageButton.setOnClickListener { enterEditMode() }
         binding.selectAllButton.setOnClickListener { toggleSelectAll() }
         binding.editDoneButton.setOnClickListener { exitEditMode() }
@@ -229,9 +238,24 @@ class BookshelfActivity : WatchDisplayActivity() {
         val local: ShelfSummary? = null,
         val remote: NovelShelf.Entry? = null,
         val cloud: Boolean = false,
+        val record: NovelHistory? = null,
+        val localRecent: Boolean = false,
         val removable: Boolean = true,
         val cachedChapters: Int = 0,
-    )
+    ) {
+        val selectable get() = removable || cloud || record != null
+    }
+
+    private fun selectSection(toRecent: Boolean) {
+        if (editMode || work?.isActive == true) return
+        rowSwipe.closeOpenRow(animate = false)
+        if (recent == toRecent) {
+            if (syncing?.isActive != true) refresh()
+            return
+        }
+        recent = toRecent
+        showItems(allRows)
+    }
 
     internal fun refresh() {
         syncing?.cancel()
@@ -239,6 +263,14 @@ class BookshelfActivity : WatchDisplayActivity() {
         work = lifecycleScope.launch {
             account.awaitRestored()
             val owner = account.readerOwner()
+            if (shownOwner != owner) {
+                recent = false
+                selectedKeys.clear()
+                editMode = false
+            }
+            shownOwner = owner
+            shelfReady = false
+            historyReady = false
             val personal = online
             val items = withContext(Dispatchers.IO) {
                 (books.list().map { ShelfBook("local:" + it.id, prefs.lastRead(it.id), local = it, removable = true) } +
@@ -247,6 +279,7 @@ class BookshelfActivity : WatchDisplayActivity() {
                             key = "net:" + it.book.id,
                             updated = it.updated,
                             remote = it,
+                            localRecent = personal.inRecent(it),
                             removable = true,
                             cachedChapters = novelCache.cachedCount(it.book.id),
                         )
@@ -254,24 +287,49 @@ class BookshelfActivity : WatchDisplayActivity() {
                     .sortedWith(compareByDescending<ShelfBook> { it.remote?.pinned == true }.thenByDescending { it.updated })
             }
             if (account.readerOwner() != owner) return@launch
-            showItems(items)
             binding.cloudStatus.isVisible = owner != "guest"
+            binding.recentTab.isVisible = owner != "guest"
+            showItems(items)
             updateSubBarVisibility()
             if (owner != "guest") syncCloud(owner, items)
         }
     }
 
-    private fun showItems(items: List<ShelfBook>, preserveScroll: Boolean = false) {
+    private fun showItems(rows: List<ShelfBook>, preserveScroll: Boolean = false) {
+        allRows = rows
+        val signedIn = shownOwner != "guest"
+        val items = when {
+            !signedIn -> rows
+            recent -> rows.filter { it.record != null || it.localRecent }
+                .sortedByDescending { maxOf(it.record?.readMs ?: 0, if (it.localRecent) it.updated else 0) }
+            else -> rows.filter { it.local != null || it.cloud || it.remote?.pinned == true ||
+                it.cachedChapters > 0 || !shelfReady && it.removable }
+        }
+        if (signedIn) {
+            fun style(tab: android.widget.TextView, active: Boolean, label: String, ready: Boolean) {
+                tab.text = label + if (ready) "" else if (syncing?.isActive == true) "…" else " ↻"
+                tab.setBackgroundResource(if (active) R.drawable.bg_watch_primary else R.drawable.bg_watch_quiet)
+                tab.setTextColor(androidx.core.content.ContextCompat.getColor(this, R.color.text_primary))
+            }
+            style(binding.cloudStatus, !recent, "书架", shelfReady)
+            style(binding.recentTab, recent, "最近", historyReady)
+            binding.cloudStatus.contentDescription = "书架，点按刷新"
+            binding.recentTab.contentDescription = "最近阅读，点按刷新"
+        }
         val anchor = if (preserveScroll) {
             (binding.shelfList.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)
                 ?.findFirstVisibleItemPosition() ?: 0
         } else 0
         binding.shelfStatus.isVisible = false
         binding.addButton.isEnabled = true
-        binding.intro.isVisible = items.isEmpty()
+        binding.intro.isVisible = items.isEmpty() && !recent
+        if (recent && items.isEmpty()) {
+            binding.shelfStatus.isVisible = true
+            binding.shelfStatus.text = if (historyReady) "暂无阅读历史" else "正在读取最近阅读…"
+        }
         binding.shelfList.isVisible = items.isNotEmpty()
         adapter.rows = items
-        val validRemovable = items.filter { it.removable }.mapTo(HashSet()) { it.key }
+        val validRemovable = items.filter { it.selectable }.mapTo(HashSet()) { it.key }
         selectedKeys.retainAll(validRemovable)
         if (editMode && validRemovable.isEmpty()) {
             exitEditMode(notify = false)
@@ -287,7 +345,7 @@ class BookshelfActivity : WatchDisplayActivity() {
     }
 
     private fun updateSubBarVisibility() {
-        val hasRemovable = adapter.rows.any { it.removable }
+        val hasRemovable = adapter.rows.any { it.selectable }
         val showCloud = binding.cloudStatus.isVisible && !editMode
         val showManage = hasRemovable && !editMode && binding.shelfList.isVisible
         binding.manageButton.isVisible = showManage
@@ -298,7 +356,7 @@ class BookshelfActivity : WatchDisplayActivity() {
     }
 
     private fun enterEditMode(preselectKey: String? = null) {
-        val removable = adapter.rows.filter { it.removable }
+        val removable = adapter.rows.filter { it.selectable }
         if (removable.isEmpty()) {
             Toast.makeText(this, R.string.reader_cloud_only_hint, Toast.LENGTH_SHORT).show()
             return
@@ -326,7 +384,7 @@ class BookshelfActivity : WatchDisplayActivity() {
         binding.shelfEditBar.isVisible = editMode
         binding.shelfEditFooter.isVisible = editMode
         if (editMode) {
-            val removableKeys = adapter.rows.filter { it.removable }.map { it.key }
+            val removableKeys = adapter.rows.filter { it.selectable }.map { it.key }
             val count = selectedKeys.size
             val allSelected = removableKeys.isNotEmpty() && selectedKeys.containsAll(removableKeys)
             binding.selectAllButton.setText(
@@ -343,7 +401,7 @@ class BookshelfActivity : WatchDisplayActivity() {
 
     private fun toggleSelectAll() {
         if (!editMode) return
-        val removableKeys = adapter.rows.filter { it.removable }.map { it.key }
+        val removableKeys = adapter.rows.filter { it.selectable }.map { it.key }
         if (removableKeys.isNotEmpty() && selectedKeys.containsAll(removableKeys)) {
             selectedKeys.clear()
         } else {
@@ -356,7 +414,7 @@ class BookshelfActivity : WatchDisplayActivity() {
 
     private fun toggleSelection(entry: ShelfBook) {
         if (!editMode) return
-        if (!entry.removable) {
+        if (!entry.selectable) {
             Toast.makeText(this, R.string.reader_cloud_only_hint, Toast.LENGTH_SHORT).show()
             return
         }
@@ -367,14 +425,121 @@ class BookshelfActivity : WatchDisplayActivity() {
         adapter.notifyDataSetChanged()
     }
 
+    private enum class Removal { SHELF, HISTORY, ALL }
+
+    private fun WatchPanel.removalOptions(items: List<ShelfBook>) {
+        val local = items.filter { it.removable }
+        val shelf = items.filter { it.cloud }
+        val history = items.filter { it.record != null }
+        val onlineBooks = items.filter { it.remote != null && (it.cloud || it.record != null) }
+        fun label(name: String, size: Int) = if (items.size == 1) name else "$name · $size 本"
+        if (local.isNotEmpty()) option(label("清除本机记录", local.size)) {
+            if (local.size == 1 && !editMode) confirmRemoveSingle(local.single()) else confirmLocalRemoval(local)
+        }
+        if (shelf.isNotEmpty()) option(label("移出云书架", shelf.size)) {
+            confirmCloudRemoval(shelf, Removal.SHELF)
+        }
+        if (history.isNotEmpty()) option(label("删除阅读历史", history.size)) {
+            confirmCloudRemoval(history, Removal.HISTORY)
+        }
+        if (onlineBooks.isNotEmpty() && shelfReady && historyReady) {
+            option(label("全部移除", onlineBooks.size)) { confirmCloudRemoval(onlineBooks, Removal.ALL) }
+        }
+    }
+
+    private fun confirmCloudRemoval(targets: List<ShelfBook>, mode: Removal) {
+        val owner = shownOwner
+        val title = when (mode) {
+            Removal.SHELF -> R.string.novel_remove_shelf
+            Removal.HISTORY -> R.string.novel_remove_history
+            Removal.ALL -> R.string.novel_remove_all
+        }
+        val names = targets.take(3).joinToString("、") { "《${it.remote!!.book.title}》" } +
+            if (targets.size > 3) "等 ${targets.size} 本" else ""
+        val scope = when (mode) {
+            Removal.SHELF -> "从红果云书架移出，手机也会同步。保留最近阅读、本机置顶和离线缓存。"
+            Removal.HISTORY -> "删除红果阅读历史，并从本机最近阅读隐藏。保留书架、续读位置、书签及缓存。"
+            Removal.ALL -> "移出红果云书架并删除阅读历史，清除这些小说的本机记录、书签和离线缓存。不会删除导入文件。"
+        }
+        val action = when (mode) {
+            Removal.SHELF -> R.string.novel_remove_short
+            Removal.HISTORY -> R.string.novel_delete_short
+            Removal.ALL -> R.string.novel_next
+        }
+        confirmWatchAction(title, names + "\n" + scope, action) {
+            if (mode == Removal.ALL) {
+                confirmWatchAction(R.string.novel_remove_confirm, "将处理 ${targets.size} 本在线小说。本机数据清理后不可恢复。", title) {
+                    removeCloud(owner, targets, mode)
+                }
+            } else removeCloud(owner, targets, mode)
+        }
+    }
+
+    private fun removeCloud(owner: String, targets: List<ShelfBook>, mode: Removal) {
+        if (work?.isActive == true || owner == "guest" || owner != account.readerOwner()) return
+        val records = targets.mapNotNull { it.record }.associateBy { it.book.id }
+        val shelf = targets.filter { it.cloud }.mapTo(hashSetOf()) { it.remote!!.book.id }
+        val personal = online
+        exitEditMode(notify = false)
+        busy("正在核对 ${targets.size} 本书…")
+        work = lifecycleScope.launch {
+            var done = 0
+            try {
+                val historyDone = if (mode == Removal.SHELF) emptySet() else
+                    account.removeNovelRecords(owner, NovelRecordKind.HISTORY, records.keys, records)
+                val shelfTargets = if (mode == Removal.ALL) shelf.filterTo(hashSetOf()) {
+                    it !in records || it in historyDone
+                } else shelf
+                val shelfDone = if (mode == Removal.HISTORY) emptySet() else
+                    account.removeNovelRecords(owner, NovelRecordKind.SHELF, shelfTargets, emptyMap())
+                for (target in targets) {
+                    if (account.readerOwner() != owner) break
+                    val book = target.remote!!.book
+                    if (mode != Removal.SHELF && book.id in records && book.id !in historyDone) continue
+                    if (mode != Removal.HISTORY && book.id in shelf && book.id !in shelfDone) continue
+                    if (mode == Removal.HISTORY) personal.hideRecent(book)
+                    if (mode == Removal.ALL) {
+                        withContext(Dispatchers.IO) {
+                            (application as HongguoWatchApp).container.bookDownloads.removeBook(book.id, false, owner)
+                            novelCache.removeBook(book.id)
+                            personal.remove(book)
+                        }
+                    }
+                    done++
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // No automatic replay: a previous batch may already be committed.
+            } finally {
+                if (isActive) {
+                    val result = if (done == targets.size) "已处理 $done 本" else
+                        "完成 $done/${targets.size} 本，部分操作未确认，请刷新核对"
+                    Toast.makeText(this@BookshelfActivity, result, Toast.LENGTH_LONG).show()
+                    refresh()
+                }
+            }
+        }
+    }
+
     private fun confirmBatchDelete() {
-        val targets = adapter.rows.filter { it.removable && it.key in selectedKeys }
+        val targets = adapter.rows.filter { it.selectable && it.key in selectedKeys }
+        if (targets.none { it.cloud || it.record != null }) return confirmLocalRemoval(targets)
+        WatchPanel(this, "已选 ${targets.size} 本").apply {
+            removalOptions(targets)
+            show()
+        }
+    }
+
+    private fun confirmLocalRemoval(targets: List<ShelfBook>) {
         if (targets.isEmpty()) return
+        val owner = shownOwner
         confirmWatchAction(
             R.string.reader_remove,
             getString(R.string.reader_batch_delete_confirm, targets.size),
             R.string.reader_remove,
         ) {
+            if (owner != account.readerOwner()) return@confirmWatchAction
             val snapshot = targets.toList()
             exitEditMode(notify = false)
             busy("正在移除…")
@@ -390,7 +555,7 @@ class BookshelfActivity : WatchDisplayActivity() {
                             }
                         } else if (item.remote != null) {
                             personal.remove(item.remote.book)
-                            (application as HongguoWatchApp).container.bookDownloads.removeBook(item.remote.book.id, false)
+                            (application as HongguoWatchApp).container.bookDownloads.removeBook(item.remote.book.id, false, owner)
                             novelCache.removeBook(item.remote.book.id)
                             count++
                         }
@@ -425,15 +590,18 @@ class BookshelfActivity : WatchDisplayActivity() {
             }
         } else if (entry.remote != null && entry.removable) {
             val remote = entry.remote
+            val owner = shownOwner
             confirmWatchAction(
                 R.string.reader_remove,
                 "将清除《" + remote.book.title + "》的本机进度、书签及离线缓存，红果云端记录会保留。",
                 R.string.reader_remove,
             ) {
+                if (owner != account.readerOwner()) return@confirmWatchAction
+                val targetShelf = online
                 lifecycleScope.launch {
                     withContext(Dispatchers.IO) {
-                        online.remove(remote.book)
-                        (application as HongguoWatchApp).container.bookDownloads.removeBook(remote.book.id, false)
+                        targetShelf.remove(remote.book)
+                        (application as HongguoWatchApp).container.bookDownloads.removeBook(remote.book.id, false, owner)
                         novelCache.removeBook(remote.book.id)
                     }
                     refresh()
@@ -443,24 +611,31 @@ class BookshelfActivity : WatchDisplayActivity() {
     }
 
     private fun syncCloud(owner: String, items: List<ShelfBook>) {
-        binding.cloudStatus.text = "正在读取红果书架…"
+        binding.cloudStatus.text = "书架…"
+        binding.recentTab.text = "最近…"
         syncing = lifecycleScope.launch {
             val history = async { optionalCloud { account.readingProgress() } }
             val shelf = async { optionalCloud { account.readingShelf() } }
+            val recentBooks = async { optionalCloud { account.novelHistory(owner) } }
             val cursors = history.await()
             val titles = shelf.await()
-            if (owner != account.readerOwner()) return@launch
+            val historyRows = recentBooks.await()
+            if (owner != shownOwner || owner != account.readerOwner()) return@launch
+            shelfReady = titles != null
+            historyReady = historyRows != null
+            val shelfIds = titles.orEmpty().mapTo(hashSetOf()) { it.id }
+            val records = historyRows.orEmpty().associateBy { it.book.id }
             val newest = cursors.orEmpty().associateBy { it.book.id }
             val combined = items.mapNotNull { it.remote?.let { r -> r.book.id to it } }.toMap().toMutableMap()
             val personal = online
-            for (book in (titles.orEmpty() + cursors.orEmpty().map { it.book }).distinctBy { it.id }) {
+            for (book in (titles.orEmpty() + historyRows.orEmpty().map { it.book }).distinctBy { it.id }) {
                 val local = combined[book.id]?.remote
                 val cursor = newest[book.id]
-                val hasLocalRecord = personal.entry(book).updated != 0L
+                val hasLocalRecord = local != null
                 val cachedCount = withContext(Dispatchers.IO) { novelCache.cachedCount(book.id) }
                 val r = if (local != null && local.updated >= (cursor?.timestamp ?: 0L)) local
                 else NovelShelf.Entry(
-                    local?.book ?: cursor?.book ?: book,
+                    local?.book ?: cursor?.book?.takeUnless { it.title == "在线小说" } ?: book,
                     cursor?.itemId.orEmpty(),
                     cursor?.chapterTitle.orEmpty(),
                     0,
@@ -471,19 +646,21 @@ class BookshelfActivity : WatchDisplayActivity() {
                     key = "net:" + r.book.id,
                     updated = r.updated,
                     remote = r,
-                    cloud = true,
+                    cloud = book.id in shelfIds,
+                    record = records[book.id],
+                    localRecent = local?.let(personal::inRecent) == true,
                     removable = hasLocalRecord || cachedCount > 0,
                     cachedChapters = cachedCount,
                 )
             }
+            if (owner != account.readerOwner()) return@launch
             val sorted = (items.filter { it.local != null } + combined.values)
                 .sortedWith(compareByDescending<ShelfBook> { it.remote?.pinned == true }.thenByDescending { it.updated })
             showItems(sorted, preserveScroll = true)
-            binding.cloudStatus.text = when {
-                cursors == null && titles == null -> "红果书架未加载 · 点此重试"
-                cursors == null -> "云书架 ${titles?.size} 本 · 进度重试"
-                titles == null -> "进度 ${cursors.size} 本 · 书架重试"
-                else -> "云书架 ${titles.size} 本 · 进度 ${cursors.size} 本"
+            if (!shelfReady) binding.cloudStatus.text = "书架 ↻"
+            if (!historyReady) {
+                binding.recentTab.text = "最近 ↻"
+                if (recent && adapter.rows.isEmpty()) binding.shelfStatus.text = "阅读历史未加载，点「最近」重试"
             }
             updateSubBarVisibility()
         }
@@ -509,7 +686,7 @@ class BookshelfActivity : WatchDisplayActivity() {
             )
             option("继续阅读", true) { open(book.id) }
             option(getText(R.string.reader_remove)) { confirmRemoveSingle(entry) }
-            if (adapter.rows.count { it.removable } > 1) {
+            if (adapter.rows.count { it.selectable } > 1) {
                 option(getText(R.string.reader_manage)) { enterEditMode(preselectKey = entry.key) }
             }
             show()
@@ -551,13 +728,9 @@ class BookshelfActivity : WatchDisplayActivity() {
                 )
                 refresh()
             }
-            if (entry.removable) {
-                option("清除本机记录") { confirmRemoveSingle(entry) }
-            }
-            if (adapter.rows.count { it.removable } > 1) {
-                option(getText(R.string.reader_manage)) {
-                    enterEditMode(preselectKey = entry.key.takeIf { entry.removable })
-                }
+            removalOptions(listOf(entry))
+            if (adapter.rows.count { it.selectable } > 1) {
+                option(getText(R.string.reader_manage)) { enterEditMode(preselectKey = entry.key) }
             }
             show()
         }
@@ -573,13 +746,21 @@ class BookshelfActivity : WatchDisplayActivity() {
         override fun onBindViewHolder(holder: Row, position: Int) = with(holder.views) {
             val entry = rows[position]
             val selected = editMode && entry.key in selectedKeys
-            selectionCheck.isVisible = editMode && entry.removable
+            selectionCheck.isVisible = editMode && entry.selectable
             selectionCheck.isSelected = selected
+            selectionCheck.setImageResource(if (selected) R.drawable.ic_check_white else 0)
             actions.isVisible = !editMode
-            rowContent.alpha = if (editMode && !entry.removable) 0.45f else 1f
+            rowContent.alpha = if (editMode && !entry.selectable) 0.45f else 1f
             root.bindSwipeAction(
                 label = R.string.reader_remove,
-                onDelete = if (!editMode && entry.removable) ({ confirmRemoveSingle(entry) }) else null,
+                onDelete = if (!editMode && entry.selectable) ({
+                    if (entry.cloud || entry.record != null) {
+                        WatchPanel(this@BookshelfActivity, entry.remote?.book?.title.orEmpty()).apply {
+                            removalOptions(listOf(entry))
+                            show()
+                        }
+                    } else confirmRemoveSingle(entry)
+                }) else null,
                 pillText = R.string.library_delete,
                 itemKey = entry.key,
             )
@@ -591,6 +772,7 @@ class BookshelfActivity : WatchDisplayActivity() {
                     item.pinned -> "置顶"
                     hasOffline -> "离线"
                     entry.cloud -> "云端"
+                    entry.record != null -> "最近"
                     else -> "在线"
                 }
                 format.background = GradientDrawable().apply {
@@ -603,7 +785,9 @@ class BookshelfActivity : WatchDisplayActivity() {
                         },
                     )
                 }
-                val baseSummary = item.chapterName.ifBlank { "在线阅读 · 尚未阅读" }
+                val baseSummary = item.chapterName.ifBlank {
+                    if (entry.record != null) "最近阅读" else "在线阅读 · 尚未阅读"
+                }
                 summary.text = if (hasOffline) "已存${entry.cachedChapters}章 · $baseSummary" else baseSummary
                 progress.isVisible = false
                 actions.setOnClickListener {
@@ -619,7 +803,7 @@ class BookshelfActivity : WatchDisplayActivity() {
                 }
                 rowContent.setOnLongClickListener {
                     root.dismissAction()
-                    if (!editMode && entry.removable) {
+                    if (!editMode && entry.selectable) {
                         enterEditMode(preselectKey = entry.key)
                     } else {
                         options(entry, item)

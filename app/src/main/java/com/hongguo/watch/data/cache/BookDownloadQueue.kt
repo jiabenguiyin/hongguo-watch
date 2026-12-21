@@ -186,8 +186,8 @@ internal class BookDownloadQueue(
         all.map { if (it.id == id) it.copy(mobile = true) else it }
     }
 
-    suspend fun removeBook(book: String, audio: Boolean) = edit { all ->
-        all.filterNot { it.bookId == book && it.audio == audio }
+    suspend fun removeBook(book: String, audio: Boolean, owner: String? = null) = edit { all ->
+        all.filterNot { it.bookId == book && it.audio == audio && (owner == null || it.owner == owner) }
     }
 
     fun start(scope: CoroutineScope, connectivity: Flow<DownloadNetwork>, owners: Flow<String?>) =

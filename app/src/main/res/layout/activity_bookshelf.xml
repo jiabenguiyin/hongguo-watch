@@ -118,7 +118,25 @@
 
         <TextView
             android:id="@+id/cloudStatus"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:minHeight="28dp"
+            android:background="@drawable/bg_watch_quiet"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:textColor="@color/watch_label"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/recentTab"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:minHeight="28dp"
+            android:background="@drawable/bg_watch_quiet"
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:gravity="center"

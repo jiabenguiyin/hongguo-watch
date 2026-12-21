@@ -261,6 +261,38 @@ internal class RedfruitAccountManager(
         return rows.takeIf { session === credentials }.orEmpty()
     }
 
+    suspend fun novelHistory(owner: String): List<NovelHistory> {
+        val credentials = session ?: throw IOException("请先登录红果账号")
+        if (readerOwner() != owner || owner == "guest") throw IOException("请重新加载书架")
+        val rows = withContext(Dispatchers.IO) {
+            val records = cloud.novelRecords(credentials).history()
+            val missing = records.filter { it.book.title == "在线小说" }.map { it.book.id }
+            val titles = cloud.novelDetails(credentials, missing)
+            records.map { record ->
+                val book = record.book
+                if (book.title != "在线小说") record else
+                    record.copy(book = titles[book.id] ?: book.copy(title = "最近阅读 · " + book.id.takeLast(6)))
+            }
+        }
+        if (session !== credentials) throw CancellationException("账号已切换")
+        return rows
+    }
+
+    suspend fun removeNovelRecords(
+        owner: String, kind: NovelRecordKind, ids: Set<String>, expected: Map<String, NovelHistory>,
+    ): Set<String> {
+        val credentials = session ?: throw IOException("请先登录红果账号")
+        require(owner != "guest" && owner == readerOwner())
+        return novelWrites.withLock {
+            if (session !== credentials || owner != readerOwner()) throw IOException("账号已切换")
+            val confirmed = withContext(Dispatchers.IO) {
+                cloud.novelRecords(credentials).remove(kind, ids, expected)
+            }
+            if (session !== credentials || owner != readerOwner()) throw IOException("账号已切换")
+            confirmed
+        }
+    }
+
     suspend fun addReadingBook(book: Novel) {
         val credentials = session ?: throw IOException("请先登录红果账号")
         withContext(Dispatchers.IO) { cloud.addReadingBook(credentials, book) }

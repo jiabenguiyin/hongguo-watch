@@ -57,6 +57,7 @@ object BookapiDirectoryDetailParser {
         return primary.copy(
             series = primary.series.copy(episodeCount = episodes.size),
             episodes = episodes,
+            originalNovel = primary.originalNovel ?: directory.originalNovel,
         )
     }
 
@@ -68,6 +69,7 @@ object BookapiDirectoryDetailParser {
         val collectCount: Long,
         val ratingText: String = "",
         val heatText: String = "",
+        val originalNovel: com.hongguo.watch.data.reader.Novel? = null,
     )
 
     fun parseMeta(root: JSONObject, seriesId: String): Meta? {
@@ -100,6 +102,7 @@ object BookapiDirectoryDetailParser {
             collectCount = collectCount,
             ratingText = DetailSecondaryMeta.ratingText(row),
             heatText = DetailSecondaryMeta.heatText(row),
+            originalNovel = com.hongguo.watch.data.reader.OriginalNovel.resolve(seriesId, listOf(row)),
         )
     }
 
@@ -174,6 +177,7 @@ object BookapiDirectoryDetailParser {
                 heatText = meta?.heatText.orEmpty(),
             ),
             episodes = withTitle,
+            originalNovel = meta?.originalNovel,
         )
     }
 

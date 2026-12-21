@@ -7,6 +7,26 @@ import org.junit.Test
 
 class WatchDisplayGeometryTest {
     @Test
+    fun roundDockProtectsBothPillEndsWithManualMarginsAndStillFitsThreeTabs() {
+        for (edge in listOf(240, 320, 384, 410, 454, 480)) {
+            for (widthDp in listOf(192, 248, 260, 308)) {
+                val height = 33 * edge / widthDp
+                val gap = 2 * edge / widthDp
+                val minWidth = 132 * edge / widthDp
+                for (bottom in listOf(0, edge / 50, edge / 12, edge / 5)) {
+                    val dock = WatchDisplayGeometry.roundDock(edge, height, bottom, minWidth, gap)
+                    val distance = (edge - height) / 2.0
+                    val dx = distance - dock.side
+                    val dy = distance - dock.vertical
+                    assertTrue(kotlin.math.hypot(dx, dy) + height / 2.0 <= edge / 2.0 - gap + 1)
+                    assertTrue(dock.vertical >= bottom)
+                    assertTrue(edge - 2 * dock.side >= minOf(minWidth, edge * 2 / 3) - 2)
+                }
+            }
+        }
+    }
+
+    @Test
     fun fixedBarsRecognizeRectangularWatchesWithoutChangingRoundScreensOrPhones() {
         for ((width, height) in listOf(320 to 320, 372 to 430, 378 to 496, 410 to 502, 454 to 454)) {
             assertTrue(WatchDisplayGeometry.hasWatchDimensions(width, height))

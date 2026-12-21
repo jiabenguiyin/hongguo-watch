@@ -7,6 +7,12 @@ import android.os.SystemClock
 import com.hongguo.watch.data.db.AppDatabase
 import com.hongguo.watch.data.LocalLibrary
 import com.hongguo.watch.data.SharedHttpClients
+import com.hongguo.watch.data.CoverUrls
+import com.hongguo.watch.data.reader.Novel
+import com.hongguo.watch.data.reader.NovelCatalog
+import com.hongguo.watch.data.reader.OfficialNovelReader
+import com.hongguo.watch.data.reader.OfficialNovelTransport
+import com.hongguo.watch.data.reader.ReadingCursor
 import com.hongguo.watch.data.db.FavoriteEntity
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.sync.EncryptedSessionFile
@@ -90,8 +96,11 @@ internal class RedfruitAccountManager(
     private val sessionWriteMutex = Mutex()
     private var session: RedfruitCredentials? = null
     private var profile: RedfruitCloudProfile? = null
+    private var passportUserId: String = ""
+    private var passportUserIdAttemptedOwner: String? = null
     private var request: Job? = null
     private var writeSyncJob: Job? = null
+    private var deferredWrite: Job? = null
     private var autoRetryJob: Job? = null
     private var networkRecoveryJob: Job? = null
     private var networkRecoveryCallback: ConnectivityManager.NetworkCallback? = null
@@ -103,6 +112,11 @@ internal class RedfruitAccountManager(
     private var accountLibrary: LocalLibrary? = null
     private val accountLibraries = linkedMapOf<String, LocalLibrary>()
     private val pendingProgress = linkedMapOf<String, PendingProgress>()
+    private var onlineCatalog: Pair<String, NovelCatalog>? = null
+    private var onlineReader: Pair<String, OfficialNovelReader>? = null
+    private var novelUpload: Job? = null
+    private var lastUploadedPage: ReadingCursor? = null
+    private val novelWrites = Mutex()
     private val pendingFavorites = linkedMapOf<String, Boolean>()
     private val pendingHistoryDeletes = linkedMapOf<String, Long>()
     private val dismissedHistory = linkedMapOf<String, DismissedHistoryMark>()
@@ -112,6 +126,185 @@ internal class RedfruitAccountManager(
     private data class PendingProgress(val record: WatchHistoryEntity, val episodeCount: Int)
 
     fun isLoggedIn(): Boolean = session != null && accountLibrary != null
+
+    /** Scope reading history and bookmarks to the active account, independent of the video merge prompt. */
+    fun readerOwner(): String = if (isLoggedIn()) profile?.id?.takeIf { it.isNotBlank() } ?: "guest" else "guest"
+
+    suspend fun novelCatalog(): NovelCatalog? {
+        awaitRestored()
+        val owner = readerOwner()
+        if (owner == "guest") return null
+        onlineCatalog?.takeIf { it.first == owner }?.let { return it.second }
+        val catalog = NovelCatalog({ path, args ->
+            val credentials = withContext(Dispatchers.Main.immediate) {
+                session?.takeIf { readerOwner() == owner } ?: throw CancellationException("账号已切换")
+            }
+            val root = cloud.novelCatalog(credentials, path, args)
+            withContext(Dispatchers.Main.immediate) {
+                if (session !== credentials || readerOwner() != owner) throw CancellationException("账号已切换")
+            }
+            root
+        }, { CoverUrls.normalize(it) })
+        onlineCatalog = owner to catalog
+        return catalog
+    }
+
+    suspend fun novelReader(): OfficialNovelReader? {
+        awaitRestored()
+        val owner = readerOwner()
+        if (owner == "guest") return null
+        onlineReader?.takeIf { it.first == owner }?.let { return it.second }
+        val reader = OfficialNovelReader(object : OfficialNovelTransport {
+            private suspend fun requireSession(): Pair<RedfruitCredentials, RedfruitCloudProfile> =
+                withContext(Dispatchers.Main.immediate) {
+                    val credentials = session
+                    val currentProfile = profile
+                    if (credentials == null || currentProfile == null || readerOwner() != owner) {
+                        throw CancellationException("账号已切换")
+                    }
+                    credentials to currentProfile
+                }
+
+            override suspend fun deviceId(): String = cloud.deviceId()
+
+            override suspend fun userId(): String {
+                val (credentials, currentProfile, cachedUid, alreadyAttempted) =
+                    withContext(Dispatchers.Main.immediate) {
+                        val currentSession = session
+                        val activeProfile = profile
+                        if (currentSession == null || activeProfile == null || readerOwner() != owner) {
+                            throw CancellationException("账号已切换")
+                        }
+                        Quad(
+                            currentSession,
+                            activeProfile,
+                            passportUserId.ifBlank { currentSession.passportUserId },
+                            passportUserIdAttemptedOwner == owner,
+                        )
+                    }
+                if (cachedUid.isNumericId()) return cachedUid
+                if (!alreadyAttempted) {
+                    var receivedReply = false
+                    val fetched = try {
+                        val uid = cloud.passportUserId(credentials)?.takeIf { it.isNumericId() }
+                        receivedReply = true
+                        uid
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (receivedReply) {
+                        withContext(Dispatchers.Main.immediate) {
+                            if (session === credentials && readerOwner() == owner) {
+                                passportUserIdAttemptedOwner = owner
+                                if (fetched != null) {
+                                    passportUserId = fetched
+                                    persistCurrentSessionSafely()
+                                }
+                            }
+                        }
+                    }
+                    if (fetched != null) return fetched
+                }
+                // /reading/user/info/v1/ 返回的 user_id 是编码字符串 encode_user_id，
+                // 非纯数字时退回 "0"（对齐官方 sv7/i.java NumberUtils.parse(userId, 0L)）。
+                return currentProfile.shelfUserId?.takeIf { it.isNumericId() }
+                    ?: currentProfile.id.takeIf { it.isNumericId() }
+                    ?: "0"
+            }
+
+            override suspend fun registerKey(body: JSONObject): JSONObject {
+                val (credentials, _) = requireSession()
+                val root = cloud.registerReaderKey(credentials, body)
+                withContext(Dispatchers.Main.immediate) {
+                    if (session !== credentials || readerOwner() != owner) {
+                        throw CancellationException("账号已切换")
+                    }
+                }
+                return root
+            }
+
+            override suspend fun fetchFullChapter(params: Map<String, String>): JSONObject {
+                val (credentials, _) = requireSession()
+                val root = cloud.novelChapterFull(credentials, params)
+                withContext(Dispatchers.Main.immediate) {
+                    if (session !== credentials || readerOwner() != owner) {
+                        throw CancellationException("账号已切换")
+                    }
+                }
+                return root
+            }
+        })
+        onlineReader = owner to reader
+        return reader
+    }
+
+    suspend fun readingProgress(): List<ReadingCursor> {
+        val credentials = session ?: return emptyList()
+        val rows = withContext(Dispatchers.IO) { cloud.readingProgress(credentials) }
+        return rows.takeIf { session === credentials }.orEmpty()
+    }
+
+    suspend fun readingShelf(): List<Novel> {
+        val credentials = session ?: return emptyList()
+        val rows = withContext(Dispatchers.IO) { cloud.readingShelf(credentials) }
+        return rows.takeIf { session === credentials }.orEmpty()
+    }
+
+    suspend fun addReadingBook(book: Novel) {
+        val credentials = session ?: throw IOException("请先登录红果账号")
+        withContext(Dispatchers.IO) { cloud.addReadingBook(credentials, book) }
+        if (session !== credentials) throw CancellationException("账号已切换")
+    }
+
+    /** Explicit user action for one book, without enabling automatic video or favorite sync. */
+    suspend fun syncReadingNow(owner: String, cursor: ReadingCursor): Boolean {
+        val credentials = session ?: throw IOException("请先登录红果账号")
+        require(owner != "guest" && owner == readerOwner())
+        novelUpload?.cancel()
+        novelUpload = null
+        return novelWrites.withLock {
+            if (session !== credentials || readerOwner() != owner) throw CancellationException("账号已切换")
+            withContext(Dispatchers.IO) { cloud.uploadReadingProgress(credentials, cursor) }
+            if (session === credentials) lastUploadedPage = cursor
+            // A successful POST alone is not evidence that the account cursor actually changed.
+            repeat(2) { attempt ->
+                delay(if (attempt == 0) 650L else 1300L)
+                if (session !== credentials || readerOwner() != owner) throw CancellationException("账号已切换")
+                val actual = readingProgress().firstOrNull { it.book.id == cursor.book.id }
+                if (actual?.itemId == cursor.itemId && kotlin.math.abs(actual.itemRate - cursor.itemRate) <= 0.0002 &&
+                    actual.timestamp >= cursor.timestamp - 2000L
+                ) return@withLock true
+            }
+            false
+        }
+    }
+
+    /** Coalesce page turns. Leaving the reader flushes the last cursor. */
+    fun saveReadingCursor(owner: String, cursor: ReadingCursor, immediately: Boolean) {
+        val credentials = session ?: return
+        if (!autoSyncEnabled || owner == "guest" || owner != readerOwner()) return
+        novelUpload?.cancel()
+        novelUpload = scope.launch {
+            if (!immediately) delay(15_000)
+            novelUpload = null
+            novelWrites.withLock {
+                if (session !== credentials || !autoSyncEnabled || readerOwner() != owner) return@withLock
+                if (lastUploadedPage?.let { it.book.id == cursor.book.id && it.itemId == cursor.itemId &&
+                        it.itemRate == cursor.itemRate && it.timestamp >= cursor.timestamp } == true) return@withLock
+                try {
+                    withContext(Dispatchers.IO) { cloud.uploadReadingProgress(credentials, cursor) }
+                    if (session === credentials) lastUploadedPage = cursor
+                    if (com.hongguo.watch.BuildConfig.DEBUG) android.util.Log.d("ReadingSync", "progress accepted")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (com.hongguo.watch.BuildConfig.DEBUG) android.util.Log.d("ReadingSync", "progress deferred")
+                }
+            }
+        }
+    }
 
     /** 当前账号稳定键（用于预约通知基线隔离）；游客态返回 `"guest"`。 */
     fun currentAccountKey(): String =
@@ -394,6 +587,7 @@ internal class RedfruitAccountManager(
                     appContext,
                     File(appContext.noBackupFilesDir, "redfruit-library-$key.db").absolutePath,
                 ),
+                redfruitAccount = true,
             )
         }
     }
@@ -410,6 +604,8 @@ internal class RedfruitAccountManager(
             }
             session = restored?.credentials
             profile = restored?.profile
+            passportUserId = restored?.credentials?.passportUserId.orEmpty().takeIf { it.isNumericId() }.orEmpty()
+            passportUserIdAttemptedOwner = null
             initialMergeCounts = restored?.initialMergeCounts
             val legacyGuest = if (restored != null) guestLibrary().snapshot() else null
             if (restored != null) {
@@ -435,6 +631,12 @@ internal class RedfruitAccountManager(
             } == true
             pendingFavorites.putAll(restored?.pendingFavoriteChanges.orEmpty())
             pendingHistoryDeletes.putAll(restored?.pendingHistoryDeletes.orEmpty())
+            // Restore the account's durable outbox before the first cloud refresh
+            // can replace this watch's history. The database keeps the latest cursor.
+            accountLibrary?.pendingWatchProgress()?.forEach { row ->
+                pendingHistoryDeletes.remove(row.seriesId)
+                pendingProgress[row.seriesId] = PendingProgress(row, row.episodeCount)
+            }
             dismissedHistory.putAll(restored?.dismissedHistory.orEmpty())
             historyClearedAtMs = restored?.historyClearedAtMs ?: 0L
             mutableStatus.update {
@@ -654,6 +856,7 @@ internal class RedfruitAccountManager(
                 val remoteFavorites = status.value.favorites
                     ?: cloud.favorites(credentials, resolveShelfOwner(credentials, owner))
                 pendingHistoryDeletes.clear()
+                pendingProgress.clear()
                 dismissedHistory.clear()
                 historyClearedAtMs = 0L
                 activeLibrary().mergeOfficialCloud(
@@ -691,6 +894,10 @@ internal class RedfruitAccountManager(
     fun setAutoSyncEnabled(enabled: Boolean) {
         if (session == null || autoSyncEnabled == enabled || status.value.writeSyncStatus == RedfruitWriteSyncStatus.RUNNING) return
         autoSyncEnabled = enabled
+        if (!enabled) {
+            deferredWrite?.cancel()
+            deferredWrite = null
+        }
         mutableStatus.update {
             it.copy(
                 autoSyncEnabled = enabled,
@@ -722,6 +929,8 @@ internal class RedfruitAccountManager(
         val credentials = session ?: return
         val owner = profile ?: return
         if (writeSyncJob?.isActive == true) return
+        deferredWrite?.cancel()
+        deferredWrite = null
         if (userInitiated) cancelAutoRetry(resetAttempts = true)
         mutableStatus.update {
             it.copy(
@@ -739,6 +948,7 @@ internal class RedfruitAccountManager(
                     owner = owner,
                     prefetchedHistory = prefetchedHistory,
                     prefetchedFavorites = prefetchedFavorites,
+                    includeWatchOnly = userInitiated,
                 )
                 if (autoSyncEnabled) processPendingChanges(credentials, owner)
                 if (initialMergeInFlight) completeInitialMergeChoice()
@@ -801,21 +1011,20 @@ internal class RedfruitAccountManager(
     }
 
     fun recordProgress(record: WatchHistoryEntity, episodeCount: Int, force: Boolean) {
-        if (session == null || record.source != "APP" || !record.seriesId.isNumericId()) return
+        val credentials = session ?: return
+        if (record.source != "APP" || !record.seriesId.isNumericId()) return
         scope.launch {
-            if (session == null) return@launch
+            if (session !== credentials) return@launch
             val clearedDismiss = dismissedHistory.remove(record.seriesId) != null
             val clearedDelete = pendingHistoryDeletes.remove(record.seriesId) != null
-            if (clearedDismiss || clearedDelete) {
-                persistCurrentSessionSafely()
-            }
-            if (!autoSyncEnabled || !record.episodeId.isNumericId()) return@launch
+            if (clearedDismiss || clearedDelete) persistCurrentSessionSafely()
+            if (session !== credentials || !record.episodeId.isNumericId()) return@launch
             val pending = PendingProgress(record, episodeCount.coerceAtLeast(0))
             val previous = pendingProgress[record.seriesId]
             if (previous == null || previous.record.updatedAt <= record.updatedAt) {
                 pendingProgress[record.seriesId] = pending
             }
-            schedulePendingChanges(if (force) 0 else PROGRESS_UPLOAD_DELAY)
+            if (autoSyncEnabled) schedulePendingChanges(if (force) 0 else PROGRESS_UPLOAD_DELAY)
         }
     }
 
@@ -925,7 +1134,11 @@ internal class RedfruitAccountManager(
         }
         profile = account
         session = credentials
+        passportUserId = credentials.passportUserId.takeIf { it.isNumericId() }.orEmpty()
+        passportUserIdAttemptedOwner = null
         accountLibrary = targetLibrary
+        onlineCatalog = null
+        onlineReader = null
         guest.removeOfficialRedfruitRows()
         initialMergeCounts = mergeCounts
         mutableStatus.update {
@@ -1005,7 +1218,7 @@ internal class RedfruitAccountManager(
                     remoteHistory = visibleHistory,
                     remoteFavorites = current.favorites.orEmpty().filter { pendingFavorites[it.seriesId] != false },
                     replaceLocalHistory = !needsInitialChoice,
-                    preserveHistoryIds = pendingProgress.keys,
+                    preserveHistoryIds = pendingProgress.keys.toSet(),
                     replaceLocalFavorites = !needsInitialChoice,
                     preserveFavoriteIds = pendingFavorites.filterValues { it }.keys,
                 )
@@ -1067,6 +1280,7 @@ internal class RedfruitAccountManager(
         owner: RedfruitCloudProfile,
         prefetchedHistory: List<WatchHistoryEntity>? = null,
         prefetchedFavorites: List<FavoriteEntity>? = null,
+        includeWatchOnly: Boolean = false,
     ): Pair<Int, Int> {
         val local = activeLibrary().snapshot()
         val localHistory = local.history
@@ -1078,7 +1292,7 @@ internal class RedfruitAccountManager(
         val progressToUpload = RedfruitSyncPolicy.progressToUpload(
             local = localHistory,
             remote = remoteHistory,
-            includeLocalOnly = uploadLocalOnly,
+            includeLocalOnly = uploadLocalOnly || includeWatchOnly,
             pendingIds = pendingProgress.keys,
         )
         val shelfOwner = resolveShelfOwner(credentials, owner)
@@ -1091,12 +1305,12 @@ internal class RedfruitAccountManager(
             pendingAddIds = pendingFavorites.filterValues { it }.keys,
         )
 
-        for (row in progressToUpload) {
-            val total = maxOf(
-                localFavorites.firstOrNull { it.seriesId == row.seriesId }?.episodeCount ?: 0,
-                row.episodeNumber,
-            )
-            cloud.uploadProgress(credentials, row, total)
+        val totals = localFavorites.associate { it.seriesId to it.episodeCount }
+        val watchRows = progressToUpload.filterNot { it.seriesId in pendingHistoryDeletes }.map { row ->
+            row.copy(episodeCount = maxOf(row.episodeCount, totals[row.seriesId] ?: 0, row.episodeNumber))
+        }
+        if (watchRows.isNotEmpty()) withContext(Dispatchers.IO) {
+            cloud.uploadWatchRecords(credentials, watchRows)
         }
         for (favorite in favoritesToAdd) {
             cloud.setFavorite(credentials, favorite.seriesId, add = true)
@@ -1139,12 +1353,16 @@ internal class RedfruitAccountManager(
                 favoritesLoading = false,
             )
         }
+        val confirmedById = confirmedHistory.associateBy { it.seriesId }
+        pendingProgress.entries.removeAll { (id, pending) ->
+            RedfruitSyncPolicy.confirmsAtLeastAsNew(pending.record, confirmedById[id])
+        }
         val visibleHistory = filterVisibleCloudHistory(confirmedHistory)
         activeLibrary().mergeOfficialCloud(
             remoteHistory = visibleHistory,
             remoteFavorites = confirmedFavorites.filter { pendingFavorites[it.seriesId] != false },
             replaceLocalHistory = true,
-            preserveHistoryIds = pendingProgress.keys,
+            preserveHistoryIds = pendingProgress.keys + unconfirmedHistory.map { it.seriesId },
             replaceLocalFavorites = true,
             preserveFavoriteIds = pendingFavorites.filterValues { it }.keys,
         )
@@ -1181,12 +1399,15 @@ internal class RedfruitAccountManager(
             }
             val remoteFavoriteIds = remoteFavoriteRows.mapTo(mutableSetOf()) { it.seriesId }
 
-            for (pending in progressBatch) {
+            val changed = progressBatch.mapNotNull { pending ->
                 val row = pending.record
                 val remote = remoteProgressBySeries[row.seriesId]
-                if (remote == null || RedfruitSyncPolicy.compareProgress(row, remote) > 0) {
-                    cloud.uploadProgress(credentials, row, pending.episodeCount)
-                }
+                if (pendingProgress[row.seriesId] != pending ||
+                    RedfruitSyncPolicy.confirmsAtLeastAsNew(row, remote)
+                ) null else row.copy(episodeCount = maxOf(pending.episodeCount, row.episodeCount))
+            }
+            if (changed.isNotEmpty()) withContext(Dispatchers.IO) {
+                cloud.uploadWatchRecords(credentials, changed)
             }
             if (deleteBatch.isNotEmpty()) {
                 cloud.deleteHistory(credentials, deleteBatch)
@@ -1271,7 +1492,7 @@ internal class RedfruitAccountManager(
                 remoteHistory = visibleProgress,
                 remoteFavorites = confirmedFavoriteRows,
                 replaceLocalHistory = historyChanged,
-                preserveHistoryIds = pendingProgress.keys,
+                preserveHistoryIds = pendingProgress.keys.toSet(),
                 replaceLocalFavorites = favoriteBatch.isNotEmpty(),
                 preserveFavoriteIds = pendingFavorites.filterValues { it }.keys,
             )
@@ -1306,12 +1527,26 @@ internal class RedfruitAccountManager(
         if (!autoSyncEnabled || session == null || writeSyncJob?.isActive == true) return
         val credentials = session ?: return
         val owner = profile ?: return
+        // A forced save on pause/exit or "sync now" must not wait behind the
+        // normal coalescing delay, or cancel an HTTP write already in flight.
+        if (waitMs > 0) {
+            if (deferredWrite?.isActive == true && waitMs >= PROGRESS_UPLOAD_DELAY) return
+            deferredWrite?.cancel()
+            deferredWrite = scope.launch {
+                delay(waitMs)
+                deferredWrite = null
+                if (session === credentials && hasPendingWrites()) schedulePendingChanges(0)
+            }
+            return
+        }
+        deferredWrite?.cancel()
+        deferredWrite = null
+        if (!hasPendingWrites()) return
         cancelAutoRetry(resetAttempts = false)
         writeSyncJob = scope.launch {
             var shouldRetry = false
             var retryHttpStatus: Int? = null
             try {
-                if (waitMs > 0) delay(waitMs)
                 mutableStatus.update {
                     it.copy(
                         writeSyncStatus = RedfruitWriteSyncStatus.RUNNING,
@@ -1384,8 +1619,8 @@ internal class RedfruitAccountManager(
     }
 
     /** 幂等读（history / favorites）：对休眠断链等瞬时错误快速补读 1 次；绝不重试 401/429。 */
-    private suspend fun <T> readWithTransientRetry(block: suspend () -> T): T {
-        return try {
+    private suspend fun <T> readWithTransientRetry(block: suspend () -> T): T = withContext(Dispatchers.IO) {
+        try {
             block()
         } catch (error: Throwable) {
             if (!RedfruitSyncRetryPolicy.isFastReadRetryable(error)) throw error
@@ -1558,11 +1793,12 @@ internal class RedfruitAccountManager(
         owner: RedfruitCloudProfile,
         mergeCounts: Pair<Int, Int>?,
     ) {
+        val credentialsToStore = credentials.withPassportUserId(passportUserId)
         withContext(Dispatchers.IO) {
             try {
                 sessionFile.write(
                     StoredRedfruitSession(
-                        credentials,
+                        credentialsToStore,
                         owner,
                         autoSyncEnabled,
                         pendingFavorites.toMap(),
@@ -1584,11 +1820,12 @@ internal class RedfruitAccountManager(
     private suspend fun persistCurrentSession() = sessionWriteMutex.withLock {
         val credentials = session ?: return@withLock
         val owner = profile ?: return@withLock
+        val credentialsToStore = credentials.withPassportUserId(passportUserId)
         withContext(Dispatchers.IO) {
             try {
                 sessionFile.write(
                     StoredRedfruitSession(
-                        credentials,
+                        credentialsToStore,
                         owner,
                         autoSyncEnabled,
                         pendingFavorites.toMap(),
@@ -1619,12 +1856,20 @@ internal class RedfruitAccountManager(
     }
 
     private suspend fun clearSession() {
+        onlineCatalog = null
+        onlineReader = null
+        lastUploadedPage = null
+        novelUpload?.cancel()
+        novelUpload = null
         cancelAutoRetry(resetAttempts = true)
         unregisterNetworkRecoveryCallback()
         networkRecoveryJob?.cancel()
         networkRecoveryJob = null
+        deferredWrite?.cancel()
+        deferredWrite = null
         writeSyncJob?.cancel()
         writeSyncJob = null
+        accountLibrary?.forgetPendingWatchProgress()
         withContext(Dispatchers.IO) {
             try {
                 sessionFile.clear()
@@ -1634,6 +1879,8 @@ internal class RedfruitAccountManager(
         }
         session = null
         profile = null
+        passportUserId = ""
+        passportUserIdAttemptedOwner = null
         accountLibrary = null
         autoSyncEnabled = false
         lastCloudRefreshAt = 0L
@@ -1710,6 +1957,8 @@ internal class RedfruitAccountManager(
         const val MAX_DISMISSED_HISTORY = 500
     }
 
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
     private class LocalStorageError : IOException()
 }
 
@@ -1733,6 +1982,11 @@ internal data class StoredRedfruitSession(
     fun toJson(): JSONObject = JSONObject()
         .put("cookie", credentials.cookie)
         .put("token", credentials.token)
+        .apply {
+            if (credentials.passportUserId.isNumericId()) {
+                put("passportUserId", credentials.passportUserId)
+            }
+        }
         .put("accountId", profile.id)
         .put("accountName", profile.name)
         .put("shelfUserId", profile.shelfUserId)
@@ -1810,7 +2064,11 @@ internal data class StoredRedfruitSession(
                 }
             }
             return StoredRedfruitSession(
-                credentials = RedfruitCredentials(json.getString("cookie"), json.optString("token")),
+                credentials = RedfruitCredentials(
+                    cookie = json.getString("cookie"),
+                    token = json.optString("token"),
+                    passportUserId = json.optString("passportUserId").trim().takeIf { it.isNumericId() }.orEmpty(),
+                ),
                 profile = RedfruitCloudProfile(
                     id = json.getString("accountId"),
                     name = json.getString("accountName"),
@@ -1836,6 +2094,11 @@ internal data class StoredRedfruitSession(
 private fun LocalLibrary.Snapshot.officialRedfruitCounts(): Pair<Int, Int> =
     history.count { it.source == "APP" && it.seriesId.isNumericId() } to
         favorites.count { it.source == "APP" && it.seriesId.isNumericId() }
+
+private fun RedfruitCredentials.withPassportUserId(resolved: String): RedfruitCredentials {
+    val uid = resolved.takeIf { it.isNumericId() } ?: passportUserId.takeIf { it.isNumericId() }.orEmpty()
+    return if (uid == passportUserId) this else copy(passportUserId = uid)
+}
 
 private fun String.isNumericId(): Boolean =
     length in 1..30 && all { it in '0'..'9' } && any { it != '0' }

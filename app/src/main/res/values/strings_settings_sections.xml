@@ -19,6 +19,7 @@
     <string name="settings_display_custom">已自定义</string>
     <string name="settings_screen_off_hint">屏幕关闭后继续播放声音，开启会增加耗电。</string>
     <string name="settings_episode_wheel">指纹滑动切集</string>
+    <string name="settings_crown_episode">表冠切集</string>
     <string name="next_preload_title">预加载下一集</string>
     <string name="next_preload_off">关闭</string>
     <string name="next_preload_initial">Wi-Fi 优先</string>

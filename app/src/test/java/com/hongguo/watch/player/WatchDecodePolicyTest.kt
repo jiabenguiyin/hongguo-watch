@@ -1,10 +1,27 @@
 package com.hongguo.watch.player
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WatchDecodePolicyTest {
+    @Test
+    fun smallModernWatchCanUsePlatformDecoderAndOldDevicesKeepCompatibility() {
+        fun choose(
+            sdk: Int = 30, fragile: Boolean = false, available: Boolean = true,
+            kernel: PlayerKernel = PlayerKernel.AUTO, decode: DecodePath = DecodePath.AUTO,
+        ) = WatchDecodePolicy.playbackPlan(sdk, true, fragile, 128, available, kernel, decode)
+
+        assertEquals(WatchDecodePolicy.Plan(PlayerKernel.MEDIA3, false), choose())
+        assertEquals(WatchDecodePolicy.Plan(PlayerKernel.IJK, true), choose(sdk = 27))
+        assertEquals(WatchDecodePolicy.Plan(PlayerKernel.IJK, true), choose(fragile = true))
+        assertEquals(WatchDecodePolicy.Plan(PlayerKernel.MEDIA3, true), choose(fragile = true, available = false))
+        assertEquals(WatchDecodePolicy.Plan(PlayerKernel.IJK, true), choose(kernel = PlayerKernel.IJK))
+        assertEquals(WatchDecodePolicy.Plan(PlayerKernel.MEDIA3, true), choose(decode = DecodePath.SOFTWARE))
+        assertEquals(WatchDecodePolicy.Plan(PlayerKernel.MEDIA3, false), choose(27, decode = DecodePath.HARDWARE))
+    }
+
     @Test
     fun watchLikeByModelOrSize() {
         assertTrue(

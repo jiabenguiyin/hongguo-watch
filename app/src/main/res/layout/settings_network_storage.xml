@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+    <TextView
+        android:id="@+id/sectionNetwork"
+        style="@style/Widget.HongguoWatch.SettingsHeading"
+        android:text="@string/settings_section_network" />
+
+    <LinearLayout style="@style/WatchSettingsPanel">
+
+        <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.blue"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_settings_wifi" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/wifiOnlySwitch"
+                style="@style/WatchSettingsSwitch"
+                android:enabled="false"
+                android:text="@string/wifi_only" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/playbackProxyButton"
+            style="@style/Widget.HongguoWatch.SettingsAction"
+            android:enabled="false">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.blue"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_settings_proxy" />
+
+            <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                <TextView
+                    style="@style/WatchSettingsTitle"
+                    android:text="@string/settings_playback_proxy" />
+
+                <TextView
+                    android:id="@+id/playbackProxyStatus"
+                    style="@style/WatchSettingsValue" />
+            </com.hongguo.watch.ui.WatchSettingLabels>
+
+            <TextView
+                style="@style/Widget.HongguoWatch.SettingsArrow" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/sectionStorage"
+        style="@style/Widget.HongguoWatch.SettingsHeading"
+        android:text="@string/settings_section_storage" />
+
+    <LinearLayout style="@style/WatchSettingsPanel">
+
+        <LinearLayout
+            android:id="@+id/manageOfflineButton"
+            style="@style/Widget.HongguoWatch.SettingsAction"
+            android:orientation="vertical"
+            android:paddingVertical="@dimen/watch_pad_tight">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    style="@style/WatchSettingsIcon.teal"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_settings_offline" />
+
+                <TextView
+                    style="@style/Widget.HongguoWatch.SettingsRowTitle"
+                    android:text="@string/offline_manage" />
+
+                <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/videoCacheUsage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="34dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/watch_meta" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/downloadModeButton"
+            style="@style/Widget.HongguoWatch.SettingsAction">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.teal"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_speed" />
+
+            <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+                <TextView
+                    style="@style/WatchSettingsTitle"
+                    android:text="@string/download_mode_title" />
+                <TextView
+                    android:id="@+id/downloadModeStatus"
+                    style="@style/WatchSettingsValue" />
+            </com.hongguo.watch.ui.WatchSettingLabels>
+
+            <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/videoBudgetButton"
+            style="@style/Widget.HongguoWatch.SettingsAction">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.teal"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_cache_budget" />
+
+            <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+                <TextView
+                    style="@style/WatchSettingsTitle"
+                    android:text="@string/video_budget_title" />
+                <TextView
+                    android:id="@+id/videoBudgetStatus"
+                    style="@style/WatchSettingsValue" />
+            </com.hongguo.watch.ui.WatchSettingLabels>
+
+            <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cacheLocationButton"
+            style="@style/Widget.HongguoWatch.SettingsAction">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.teal"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_settings_storage" />
+
+            <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                <TextView
+                    style="@style/WatchSettingsTitle"
+                    android:text="@string/settings_cache_location" />
+
+                <TextView
+                    android:id="@+id/cacheLocationStatus"
+                    style="@style/WatchSettingsValue" />
+            </com.hongguo.watch.ui.WatchSettingLabels>
+
+            <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/clearCacheButton"
+            style="@style/Widget.HongguoWatch.SettingsTextAction"
+            android:text="@string/settings_clear_temporary_cache" />
+
+        <TextView
+            android:id="@+id/clearHistoryButton"
+            style="@style/Widget.HongguoWatch.SettingsTextAction"
+            android:text="@string/settings_clear_watch_history" />
+    </LinearLayout>
+</merge>

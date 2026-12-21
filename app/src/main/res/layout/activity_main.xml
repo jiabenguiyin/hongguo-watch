@@ -338,22 +338,15 @@
         </LinearLayout>
     </HorizontalScrollView>
 
-    <HorizontalScrollView
-        android:id="@+id/homeNavScroll"
+    <!-- Measure all six tabs against the real safe width, including enlarged system fonts. -->
+    <LinearLayout
+        android:id="@+id/homeNavRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:clipToPadding="false"
-        android:overScrollMode="never"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:id="@+id/homeNavRow"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingBottom="2dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="2dp">
 
             <TextView
                 android:id="@+id/navRecommend"
@@ -416,6 +409,21 @@
                 android:textSize="12sp" />
 
             <TextView
+                android:id="@+id/navNovel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_top_tab_idle"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minHeight="@dimen/watch_chip_min_h"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:text="@string/nav_novel"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <TextView
                 android:id="@+id/navSearch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -429,8 +437,7 @@
                 android:text="@string/nav_search"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
-        </LinearLayout>
-    </HorizontalScrollView>
+    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/searchRow"
@@ -656,7 +663,7 @@
             android:indeterminateTint="@color/accent"
             android:visibility="gone" />
 
-        <ScrollView
+        <com.hongguo.watch.ui.MineScrollView
             android:id="@+id/mineContent"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -857,9 +864,42 @@
                 </LinearLayout>
 
                 <LinearLayout
-                    android:id="@+id/mineReservationCard"
+                    android:id="@+id/mineReaderCard"
                     style="@style/WatchProfileAction"
                     android:layout_marginBottom="6dp">
+                    <ImageView
+                        android:id="@+id/mineReaderIcon"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:background="@drawable/bg_watch_blue_circle"
+                        android:importantForAccessibility="no"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_reader_book"
+                        app:tint="@color/watch_blue" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+                        <TextView
+                            android:id="@+id/mineReaderTitle"
+                            style="@style/WatchTextSingle"
+                            android:text="@string/reader_title"
+                            android:textStyle="bold" />
+                        <TextView
+                            android:id="@+id/mineReaderSummary"
+                            style="@style/WatchTextSingle.Sub"
+                            android:text="@string/reader_summary" />
+                    </LinearLayout>
+                    <ImageView style="@style/WatchChevron" android:contentDescription="@null" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/mineReservationCard"
+                    style="@style/WatchProfileAction"
+                    android:layout_marginBottom="6dp"
+                    android:visibility="gone">
 
                     <ImageView
                         android:id="@+id/mineReservationIcon"
@@ -938,7 +978,7 @@
                     <ImageView style="@style/WatchChevron" android:contentDescription="@null" />
                 </LinearLayout>
             </LinearLayout>
-        </ScrollView>
+        </com.hongguo.watch.ui.MineScrollView>
     </FrameLayout>
 
     <!-- 全局听书迷你控制条：只要后台在播/暂停，在首页/库/我的任何页面都能一键回到播放器或直接暂停 -->

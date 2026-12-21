@@ -1,11 +1,11 @@
 package com.hongguo.watch.player
 
 /**
- * 播放内核：Media3（默认非手表）与 IJK/FFmpeg 软解（手表 / 低配 A/B）。
+ * 播放内核：系统 Media3 与 IJK/FFmpeg 兼容软解。
  * UI 文案用「系统播放器 / 兼容软解」，不点名第三方客户端。
  */
 enum class PlayerKernel {
-    /** 手表 / 脆弱 SoC → IJK；其它 → Media3 */
+    /** 由 WatchDecodePolicy 根据系统和机型选择。 */
     AUTO,
     MEDIA3,
     IJK,
@@ -18,7 +18,7 @@ enum class PlayerKernel {
 }
 
 enum class DecodePath {
-    /** 跟随设备：手表 / 脆弱 SoC 默认软解 */
+    /** 跟随播放内核和设备兼容性。 */
     AUTO,
     HARDWARE,
     SOFTWARE,

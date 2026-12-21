@@ -5,10 +5,18 @@ import com.hongguo.watch.data.db.FavoriteEntity
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.AiSearchState
 import com.hongguo.watch.data.model.Audiobook
+import com.hongguo.watch.data.reader.Novel
+import com.hongguo.watch.data.reader.NovelCatalog
+import com.hongguo.watch.data.reader.OfficialNovelReader
+import com.hongguo.watch.data.reader.OfficialNovelTransport
+import com.hongguo.watch.data.reader.OfficialReaderAuthException
+import com.hongguo.watch.data.reader.PublishedChapter
+import com.hongguo.watch.data.redfruit.RedfruitCloudException
 import com.hongguo.watch.data.model.AudiobookDetail
 import com.hongguo.watch.data.model.AudiobookPage
 import com.hongguo.watch.data.model.AudiobookStream
 import com.hongguo.watch.data.model.CatalogPage
+import com.hongguo.watch.data.model.RankQuery
 import com.hongguo.watch.data.model.HomeCategory
 import com.hongguo.watch.data.model.RelatedWork
 import com.hongguo.watch.data.model.SearchPage
@@ -33,6 +41,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 class ContentRepository internal constructor(
     private val appSource: AppSourceClient,
@@ -42,9 +52,47 @@ class ContentRepository internal constructor(
     private val onFavoriteChanged: (FavoriteEntity, Boolean) -> Unit = { _, _ -> },
     private val onHistoryDeleted: (String, WatchHistoryEntity?) -> Unit = { _, _ -> },
     private val onHistoryCleared: (List<WatchHistoryEntity>) -> Unit = {},
+    private val accountCatalog: suspend () -> NovelCatalog? = { null },
+    private val accountReader: suspend () -> OfficialNovelReader? = { null },
 ) {
     suspend fun search(query: String, page: Int = 1): SearchPage = withContext(Dispatchers.IO) {
         appSource.search(query, page)
+    }
+
+    private val publicCatalog = NovelCatalog({ path, args ->
+        cancellableRequest { appSource.novelCatalogRequest(path, args) }
+    }, { CoverUrls.normalize(it) })
+
+    private val publicReader = OfficialNovelReader(object : OfficialNovelTransport {
+        override suspend fun deviceId(): String = cancellableRequest { appSource.officialNovelDeviceId() }
+        override suspend fun userId(): String = "0"
+        override suspend fun registerKey(body: JSONObject): JSONObject =
+            cancellableRequest { appSource.officialNovelRegisterKey(body) }
+        override suspend fun fetchFullChapter(params: Map<String, String>): JSONObject =
+            cancellableRequest { appSource.officialNovelChapterFull(params) }
+    })
+
+    // The registered guest and the signed-in account never share a directory cache.
+    internal suspend fun novelList(keyword: String, offset: Int = 0, session: String = ""): com.hongguo.watch.data.reader.NovelList {
+        val catalog = accountCatalog() ?: publicCatalog
+        return withContext(Dispatchers.IO) { catalog.list(keyword, offset, session) }
+    }
+
+    internal suspend fun novelDirectory(book: Novel, refresh: Boolean = false): com.hongguo.watch.data.reader.NovelDirectory {
+        val catalog = accountCatalog() ?: publicCatalog
+        return withContext(Dispatchers.IO) { catalog.directory(book, refresh) }
+    }
+
+    internal suspend fun novelChapter(bookId: String, itemId: String): PublishedChapter {
+        val signedIn = accountReader() ?: return withContext(Dispatchers.IO) {
+            publicReader.read(bookId, itemId)
+        }
+        return withContext(Dispatchers.IO) {
+            readWithOfficialFallback(
+                primary = { signedIn.read(bookId, itemId) },
+                fallback = { publicReader.read(bookId, itemId) },
+            )
+        }
     }
 
     suspend fun audiobookFeed(
@@ -113,14 +161,19 @@ class ContentRepository internal constructor(
         appSource.fetchRecommend(page = page, offset = offset, sessionId = sessionId)
     }
 
-    /** App 热播榜（bookmall cell/change）；传 offset/sessionId 续页。 */
+    /** App 榜单。续页沿用首屏确认的榜期、会话、榜单版本。 */
     suspend fun rank(
-        rankKey: String,
+        query: RankQuery,
         page: Int = 1,
         offset: Int = 0,
         sessionId: String = "",
+        rankVersion: String = "",
     ): CatalogPage = withContext(Dispatchers.IO) {
-        appSource.fetchRank(rankKey = rankKey, page = page, offset = offset, sessionId = sessionId)
+        // Bound the whole request, including fallbacks. Cancelling the coroutine
+        // interrupts its own HTTP call, never another tab's request.
+        withTimeoutOrNull(15_000L) {
+            cancellableRequest { appSource.fetchRank(query, page, offset, sessionId, rankVersion) }
+        } ?: throw java.io.IOException("榜单加载超时，请稍后重试")
     }
 
     /**
@@ -143,7 +196,7 @@ class ContentRepository internal constructor(
 
     /** 组装默认分类条：推荐 + App 热播榜 + 落地页题材/类型（题材失败仍保留榜）。 */
     suspend fun homeCategories(): List<HomeCategory> = withContext(Dispatchers.IO) {
-        val base = listOf(HomeCategory.recommend()) + HomeCategory.ranks()
+        val base = HomeCategory.homeTabs()
         val panel = runCatching {
             appSource.fetchCategory(filters = emptyMap(), withSelector = true)
         }.getOrNull()
@@ -394,7 +447,9 @@ class ContentRepository internal constructor(
             episodeCount = total,
         )
         library.saveProgress(record)
-        onProgressSaved(record, total, forceCloudSync)
+        // A sign-out or account switch during the Room commit must not forward
+        // the previous account's progress into the new session.
+        if (library === currentLibrary()) onProgressSaved(record, total, forceCloudSync)
     }
 
     /**
@@ -542,5 +597,44 @@ class ContentRepository internal constructor(
         /** 取 series 声明集数与分集列表长度的较大值；禁止用历史进度集号冒充。 */
         fun episodeTotal(seriesEpisodeCount: Int, episodeListSize: Int): Int =
             seriesEpisodeCount.coerceAtLeast(episodeListSize).coerceAtLeast(0)
+
+        /**
+         * 登录后优先用账号态官方阅读接口；若账号会话校验/权限异常或仅返回试读，
+         * 自动降级到匿名官方设备阅读接口（不走网页抓取，也不清空账号书架/进度）。
+         */
+        internal suspend fun readWithOfficialFallback(
+            primary: suspend () -> PublishedChapter,
+            fallback: suspend () -> PublishedChapter,
+        ): PublishedChapter {
+            val chapter = try {
+                primary()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (error !is OfficialReaderAuthException && error !is RedfruitCloudException) {
+                    throw error
+                }
+                return try {
+                    fallback()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    throw error
+                }
+            }
+            if (!chapter.preview) return chapter
+            val candidate = try {
+                fallback()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                return chapter
+            }
+            return if (!candidate.preview || candidate.paragraphs.length > chapter.paragraphs.length) {
+                candidate
+            } else {
+                chapter
+            }
+        }
     }
 }

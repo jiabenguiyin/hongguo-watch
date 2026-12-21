@@ -190,7 +190,11 @@ internal class RedfruitPhoneLogin(
             throw RedfruitPhoneException(RedfruitPhoneFailure.REJECTED)
         }
         return RedfruitPhoneResult.Approved(
-            RedfruitCredentials(session.joinToString("; ") { "${it.name}=${it.value}" }, current.token),
+            RedfruitCredentials(
+                cookie = session.joinToString("; ") { "${it.name}=${it.value}" },
+                token = current.token,
+                passportUserId = resolvedId,
+            ),
         )
     }
 

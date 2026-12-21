@@ -50,6 +50,7 @@ class VideoCacheManager internal constructor(
     private val onSeriesRemoved: ((seriesId: String) -> Unit)? = null,
     private val onAllCleared: (() -> Unit)? = null,
     private val freeSpaceProvider: (() -> Long)? = null,
+    private val storeMore: () -> Boolean = { false },
 ) {
     constructor(
         context: Context,
@@ -77,6 +78,11 @@ class VideoCacheManager internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val indexMutex = Mutex()
     private val downloadSemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
+    // 按临时文件区分同集取消后的重试。改名到写入索引之间临时路径已不存在，仍须计入已写字节。
+    private data class Reservation(val total: Long, val complete: Boolean = false) {
+        fun written(file: File) = if (complete) total else file.length()
+    }
+    private val reservations = mutableMapOf<File, Reservation>()
     private val jobs = ConcurrentHashMap<String, Deferred<Unit>>()
 
     @Volatile
@@ -104,9 +110,14 @@ class VideoCacheManager internal constructor(
      * 动态预算：每次调用按当前空闲/总量与已用缓存重算（下载前、清空后、空间摘要均走此路径）。
      * @see VideoCacheBudget
      */
-    fun budgetBytes(): Long {
+    fun budgetBytes(more: Boolean = storeMore()): Long {
         budgetProvider?.let { return it().coerceAtLeast(0L) }
-        return computeDynamicBudget()
+        val occupied = synchronized(reservations) {
+            usedBytes() + reservations.entries.sumOf { (file, slot) ->
+                if (file.parentFile == activeRootDir) slot.written(file) else 0L
+            }
+        }
+        return VideoCacheBudget.compute(freeSpaceBytes(), totalSpaceBytes(), occupied, more)
     }
 
     fun usedBytes(): Long = VideoCacheLru.totalReadyBytes(snapshot())
@@ -117,12 +128,7 @@ class VideoCacheManager internal constructor(
 
     fun totalSpaceBytes(): Long = runCatching { totalBytes(activeRootDir) }.getOrDefault(0L)
 
-    private fun computeDynamicBudget(): Long {
-        val free = freeSpaceBytes()
-        val total = totalSpaceBytes()
-        val used = usedBytes()
-        return VideoCacheBudget.compute(free, total, used)
-    }
+    internal fun storageExhausted() = freeSpaceBytes() <= STORAGE_HEADROOM_BYTES || budgetBytes() <= 0L
 
     fun formatUsedLabel(): String = formatBytes(usedBytes())
 
@@ -323,6 +329,7 @@ class VideoCacheManager internal constructor(
             }
             val size = part.length()
             if (size <= 0L) throw IOException("缓存文件为空")
+            synchronized(reservations) { reservations[part] = Reservation(size, complete = true) }
             val entry = VideoCacheEntry(
                 seriesId = request.seriesId,
                 episodeId = request.episodeId,
@@ -343,7 +350,10 @@ class VideoCacheManager internal constructor(
                 currentCoroutineContext().ensureActive()
                 CacheStoragePolicy.safeReplaceFile(part, target)
                 val previous = memoryIndex
-                memoryIndex = previous.filterNot { it.id == id } + entry
+                synchronized(reservations) {
+                    reservations.remove(part)
+                    memoryIndex = previous.filterNot { it.id == id } + entry
+                }
                 try {
                     persistIndexUnlocked()
                 } catch (error: IOException) {
@@ -357,6 +367,7 @@ class VideoCacheManager internal constructor(
             if (isNoSpace(err)) throw IOException(ERR_LOW_STORAGE, err)
             throw err
         } finally {
+            synchronized(reservations) { reservations.remove(part) }
             part.delete()
         }
     }
@@ -381,7 +392,7 @@ class VideoCacheManager internal constructor(
                 remote.prepare()
                 val total = remote.total
                 if (total <= 0L) throw IOException("视频长度为 0")
-                if (!canFit(total)) throw IOException(ERR_LOW_STORAGE)
+                reserve(part, total)
                 FileOutputStream(part).use { out ->
                     var offset = 0L
                     while (offset < total) {
@@ -422,7 +433,7 @@ class VideoCacheManager internal constructor(
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
                 val body = response.body ?: throw IOException("空响应")
                 val declared = body.contentLength()
-                if (declared > 0 && !canFit(declared)) throw IOException(ERR_LOW_STORAGE)
+                var reserved = if (declared > 0) reserve(part, declared) else 0L
                 FileOutputStream(part).use { out ->
                     body.byteStream().use { input ->
                         val buf = ByteArray(CHUNK_BYTES)
@@ -431,6 +442,10 @@ class VideoCacheManager internal constructor(
                             ensureActive()
                             val n = input.read(buf)
                             if (n <= 0) break
+                            if (written + n > reserved) {
+                                if (declared >= 0) throw IOException("视频长度不符")
+                                reserved = reserve(part, written + n, written + CHUNK_BYTES)
+                            }
                             out.write(buf, 0, n)
                             written += n
                             onProgress(written, declared)
@@ -470,10 +485,17 @@ class VideoCacheManager internal constructor(
         }
     }
 
-    private fun canFit(neededBytes: Long): Boolean {
-        if (neededBytes <= 0L) return true
-        val free = freeSpaceBytes()
-        return free >= neededBytes + STORAGE_HEADROOM_BYTES
+    /** 已写部分已经由系统从 free 扣除。未知长度只按块预留，不对每次网络读取做磁盘检查。 */
+    private fun reserve(part: File, required: Long, desired: Long = required): Long = synchronized(reservations) {
+        if (part.parentFile != activeRootDir) throw IOException("缓存路径已切换")
+        val outstanding = reservations.entries.sumOf { (other, slot) ->
+            if (other == part || other.parentFile != activeRootDir) 0L
+            else (slot.total - slot.written(other)).coerceAtLeast(0L)
+        }
+        val room = freeSpaceBytes() - STORAGE_HEADROOM_BYTES - outstanding
+        val ceiling = minOf(budgetBytes(), part.length() + room)
+        if (required > ceiling) throw IOException(ERR_LOW_STORAGE)
+        minOf(ceiling, desired).also { reservations[part] = Reservation(it) }
     }
 
     private fun loadIndexUnlocked(): MutableList<VideoCacheEntry> {

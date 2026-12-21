@@ -1,11 +1,7 @@
 package com.hongguo.watch.audio
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -41,8 +37,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 enum class AudiobookSleepMode(val minutes: Int) {
@@ -88,7 +84,6 @@ class AudiobookPlaybackController(
     private val cacheManager: AudiobookCacheManager,
 ) {
     private val appContext = context.applicationContext
-    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val httpClient = SharedHttpClients.newBuilder()
@@ -104,22 +99,12 @@ class AudiobookPlaybackController(
     private var sleepTimerJob: Job? = null
     private var progressUiObservers = 0
     private var wakeLock: PowerManager.WakeLock? = null
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var hasAudioFocus = false
+    private var offlineOnly = false
     private var loadGeneration = 0
     private var lastHistorySavedAtMs = 0L
 
     private val _state = MutableStateFlow(AudiobookPlaybackState())
     val state: StateFlow<AudiobookPlaybackState> = _state.asStateFlow()
-
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        when (change) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            -> pause()
-            else -> Unit
-        }
-    }
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -181,10 +166,13 @@ class AudiobookPlaybackController(
         tones: List<AudiobookTone>,
         toneId: Long,
         startPositionMs: Long = 0L,
+        savedHistory: AudiobookHistoryEntry? = null,
+        cacheOnly: Boolean = false,
     ) {
         if (chapters.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, chapters.lastIndex)
-        val savedHistory = historyStore.get(book.id)
+        persistProgressNow()
+        offlineOnly = cacheOnly
         val initialSpeed = savedHistory?.speed?.coerceIn(0.75f, 2.0f) ?: _state.value.speed
         val effectivePos = if (startPositionMs > 0L) {
             startPositionMs
@@ -210,7 +198,10 @@ class AudiobookPlaybackController(
     fun togglePlayPause() {
         val current = _state.value
         if (!current.hasActiveSession) return
-        if (current.isLoading) return
+        if (current.isLoading) {
+            pause()
+            return
+        }
         val p = player
         if (p == null || current.errorMessage.isNotBlank()) {
             loadAndPlayChapter(
@@ -220,7 +211,7 @@ class AudiobookPlaybackController(
             )
             return
         }
-        if (p.isPlaying) {
+        if (p.playWhenReady) {
             pause()
         } else {
             play()
@@ -252,11 +243,15 @@ class AudiobookPlaybackController(
     }
 
     fun play() {
-        val p = player ?: return
-        if (!_state.value.hasActiveSession) return
-        requestAudioFocus()
+        val state = _state.value
+        if (!state.hasActiveSession) return
+        val p = player
+        if (p == null || p.mediaItemCount == 0 || state.errorMessage.isNotBlank()) {
+            loadAndPlayChapter(state.currentIndex, state.positionMs, state.currentToneId)
+            return
+        }
+        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0L)
         p.playbackParameters = PlaybackParameters(_state.value.speed)
-        p.playWhenReady = true
         p.play()
         refreshTicker()
         scheduleSleepTimerIfNeeded()
@@ -264,10 +259,14 @@ class AudiobookPlaybackController(
     }
 
     fun pause() {
+        if (_state.value.isLoading && (player?.mediaItemCount ?: 0) == 0) {
+            loadGeneration++
+            loadJob?.cancel()
+        }
         stopTicker()
         cancelSleepTimer()
         player?.pause()
-        updateState { copy(isPlaying = false) }
+        updateState { copy(isPlaying = false, isLoading = false) }
         persistProgressNow()
         syncPowerAndService()
     }
@@ -319,8 +318,7 @@ class AudiobookPlaybackController(
         val s = _state.value
         if (!s.hasActiveSession || s.currentToneId == toneId) return
         val resumePos = player?.currentPosition?.coerceAtLeast(0L) ?: s.positionMs
-        updateState { copy(currentToneId = toneId) }
-        loadAndPlayChapter(index = s.currentIndex, seekMs = resumePos, toneId = toneId, bypassCache = true)
+        loadAndPlayChapter(index = s.currentIndex, seekMs = resumePos, toneId = toneId)
     }
 
     fun setSleepMode(mode: AudiobookSleepMode) {
@@ -342,7 +340,7 @@ class AudiobookPlaybackController(
         cancelSleepTimer()
         releasePlayerAndRemote()
         releaseWakeLock()
-        abandonAudioFocus()
+        offlineOnly = false
         _state.value = AudiobookPlaybackState()
         AudiobookPlaybackService.stop(appContext)
     }
@@ -378,7 +376,6 @@ class AudiobookPlaybackController(
         index: Int,
         seekMs: Long,
         toneId: Long,
-        bypassCache: Boolean = false,
     ) {
         val s = _state.value
         val book = s.book ?: return
@@ -387,7 +384,14 @@ class AudiobookPlaybackController(
         loadJob?.cancel()
         stopTicker()
         closeRemote()
-        player?.stop()
+        // Do not let the previous chapter's final listener callbacks update the new book.
+        player?.let { p ->
+            p.removeListener(playerListener)
+            p.pause()
+            p.stop()
+            p.clearMediaItems()
+            p.addListener(playerListener)
+        }
         updateState {
             copy(
                 currentIndex = index,
@@ -404,16 +408,11 @@ class AudiobookPlaybackController(
 
         loadJob = scope.launch {
             try {
-                val cachedFile: File? = if (!bypassCache) {
-                    cacheManager.findCachedFile(book.id, chapter.id)
-                } else {
-                    null
-                }
+                val cachedFile = withContext(Dispatchers.IO) { cacheManager.findCachedFile(book.id, chapter.id, toneId) }
                 if (token != loadGeneration) return@launch
 
                 if (cachedFile != null) {
                     val exo = ensurePlayer()
-                    requestAudioFocus()
                     val source = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(appContext))
                         .createMediaSource(MediaItem.fromUri(Uri.fromFile(cachedFile)))
                     exo.setMediaSource(source)
@@ -429,6 +428,7 @@ class AudiobookPlaybackController(
                     return@launch
                 }
 
+                if (offlineOnly) error("本章没有当前音色的缓存，请切换音色")
                 val stream = repository.audiobookStream(book.id, chapter.id, toneId)
                 if (token != loadGeneration) return@launch
 
@@ -442,6 +442,9 @@ class AudiobookPlaybackController(
                 )
                 try {
                     remote.prepareForPlayback()
+                } catch (e: CancellationException) {
+                    remote.close()
+                    throw e
                 } catch (e: Exception) {
                     remote.close()
                     if (stream.backupUrl.isNotBlank()) {
@@ -453,7 +456,12 @@ class AudiobookPlaybackController(
                                 quality = "${stream.quality}k",
                             ),
                         )
-                        backup.prepareForPlayback()
+                        try {
+                            backup.prepareForPlayback()
+                        } catch (e: Exception) {
+                            backup.close()
+                            throw e
+                        }
                         if (token != loadGeneration) {
                             backup.close()
                             return@launch
@@ -494,7 +502,6 @@ class AudiobookPlaybackController(
         closeRemote()
         activeRemote = remote
         val exo = ensurePlayer()
-        requestAudioFocus()
         val source = ProgressiveMediaSource.Factory { VideoDataSource(remote) }
             .createMediaSource(MediaItem.fromUri(Uri.parse(remote.info.url)))
         exo.setMediaSource(source)
@@ -523,7 +530,8 @@ class AudiobookPlaybackController(
             .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
             .build()
         return ExoPlayer.Builder(appContext)
-            .setAudioAttributes(attrs, false)
+            // Media3 owns focus and transient interruption suppression together with playWhenReady.
+            .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
             .also {
@@ -607,8 +615,9 @@ class AudiobookPlaybackController(
         val s = _state.value
         val book = s.book ?: return
         val chapter = s.currentChapter ?: return
-        val pos = player?.currentPosition?.coerceAtLeast(0L) ?: s.positionMs
-        val dur = player?.duration?.takeIf { it > 0 && it != C.TIME_UNSET } ?: s.durationMs
+        val active = player?.takeIf { it.mediaItemCount > 0 } ?: return
+        val pos = active.currentPosition.coerceAtLeast(0L)
+        val dur = active.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: s.durationMs
         lastHistorySavedAtMs = System.currentTimeMillis()
         val entry = AudiobookHistoryEntry(
             book = book,
@@ -622,9 +631,8 @@ class AudiobookPlaybackController(
             speed = s.speed,
             updatedAtMs = lastHistorySavedAtMs,
         )
-        scope.launch(Dispatchers.IO) {
-            historyStore.save(entry)
-        }
+        val write = historyStore.stage(entry)
+        scope.launch(Dispatchers.IO) { write() }
     }
 
     private fun syncPowerAndService() {
@@ -677,41 +685,7 @@ class AudiobookPlaybackController(
         wakeLock = null
     }
 
-    private fun requestAudioFocus() {
-        if (hasAudioFocus) return
-        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
-                .setOnAudioFocusChangeListener(focusListener)
-                .build()
-                .also { audioFocusRequest = it }
-            audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.requestAudioFocus(
-                focusListener,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN,
-            ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        }
-        hasAudioFocus = granted
-    }
-
-    private fun abandonAudioFocus() {
-        if (!hasAudioFocus) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.abandonAudioFocus(focusListener)
-        }
-        hasAudioFocus = false
-    }
+    // Focus is handled by the ExoPlayer instance and released with it.
 
     private inline fun updateState(transform: AudiobookPlaybackState.() -> AudiobookPlaybackState) {
         _state.value = _state.value.transform()

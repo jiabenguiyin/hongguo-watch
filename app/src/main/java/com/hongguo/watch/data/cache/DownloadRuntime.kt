@@ -102,6 +102,6 @@ internal fun downloadConnectivity(context: Context, wifiOnly: Flow<Boolean>): Fl
         }
         awaitClose { if (registered) runCatching { manager.unregisterNetworkCallback(listener) } }
     }.combine(wifiOnly) { network, required ->
-        if (network == DownloadNetwork.WAIT_WIFI && !required) DownloadNetwork.READY else network
+        if (network == DownloadNetwork.WAIT_WIFI && !required) DownloadNetwork.MOBILE else network
     }
 }

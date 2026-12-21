@@ -1,0 +1,33 @@
+package com.hongguo.watch.ui
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class WatchPageInputTest {
+    @Test fun singleDeliveryAndAxisFallback() {
+        assertEquals(-1, WatchPageInput.step(1f, -1f))
+        assertEquals(1, WatchPageInput.step(0f, -1f))
+        assertEquals(-1, WatchPageInput.step(Float.NaN, 1f))
+        assertNull(WatchPageInput.step(0f, Float.POSITIVE_INFINITY))
+        assertNull(WatchPageInput.step(0f, 0f))
+    }
+    @Test fun protectCenterAndRejectSmallDrags() {
+        fun action(x:Float,dx:Float=0f,dy:Float=0f) = WatchPageInput.action(400,460,x,dx,dy,10)
+        assertEquals(0,action(128f))
+        assertEquals(0,action(272f))
+        assertEquals(1,action(300f))
+        assertEquals(-1,action(115f))
+        assertEquals(1,action(115f,-60f))
+        assertEquals(-1,action(300f,0f,90f))
+        assertNull(action(300f,24f))
+        assertNull(action(0f,Float.NaN))
+    }
+    @Test fun coversEveryChapterWithoutOverlap() {
+        for (n in listOf(1,49,50,51,60,61,1000,1001,12000)) {
+            val groups=ChapterGroups(n)
+            assertEquals((0 until n).toList(),(0 until groups.count).flatMap { groups.range(it) })
+            assertTrue(n-1 in groups.range(groups.groupOf(n-1)))
+        }
+        assertEquals("51",ChapterGroups(51).label(1))
+    }
+}

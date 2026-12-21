@@ -3,6 +3,7 @@ package com.hongguo.watch.player
 
 import androidx.core.graphics.Insets
 import com.hongguo.watch.ui.WatchDisplayGeometry
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,12 +55,40 @@ class PlayerChromeInsetsTest {
                 assertTrue(rows.top < previous)
                 assertTrue(rows.bottom < previous)
                 assertTrue(rows.headerSide >= WatchDisplayGeometry.cornerSideInset(size / 2, rows.top + (12 * density).toInt()))
-                assertTrue(rows.buttonSide >= WatchDisplayGeometry.cornerSideInset(size / 2, rows.bottom))
-                assertTrue(size - 2 * rows.buttonSide >= (132 * density).toInt())
+                val button = requireNotNull(rows.roundButtonSize)
+                // 选集、下集居中，检查两侧实际可见的 24dp × 16dp 内容。
+                val outerX = (size - 2 * rows.buttonSide + button) / 4f + 12 * density
+                val outerY = size / 2f - rows.bottom - button / 2f + 8 * density
+                assertTrue(outerX * outerX + outerY * outerY <= size * size / 4f)
+                val sideTarget = (size - 2 * rows.buttonSide - button - 2 * (4 * density).roundToInt()) / 2
+                assertTrue(sideTarget >= (38 * density).toInt())
                 assertTrue(rows.seekSide < rows.buttonSide)
-                assertTrue(rows.seekSide < previous)
+                // 包括两端时间后，轨道仍能划过至少 100dp。
+                assertTrue(size - 2 * rows.seekSide >= (168 * density).toInt())
+                // 16:9 居中播放时，连同 10dp 拖动圆点也应落在下黑边。
+                val track = rows.bottom + button + (34 * density).roundToInt() / 2f - rows.seekShift
+                assertTrue(track + 5 * density <= size * 7f / 32 + 1)
+                assertTrue(track - 5 * density > rows.bottom + button)
             }
         }
+    }
+
+    @Test
+    fun enlargedTextOnSmallRoundScreenLeavesRoomForTheWholeControlRow() {
+        // 320px / 320dpi 手动 100%，文字 135%，上下左右均为 0。
+        val rows = PlayerChromeInsets.watchRows(
+            320, 2f, 27f, true, PlayerChromeInsets.compute(0, 1f, Insets.NONE), false, false,
+        )
+        val clockHeight = requireNotNull(rows.roundClockSize) * 1.4f
+        val button = requireNotNull(rows.roundButtonSize)
+        val header = rows.top + clockHeight + 2 * (2 + 36 + 3)
+        val footer = 2 * (8 + 34) + button + rows.bottom
+        assertTrue(header + footer <= 320)
+        assertTrue(rows.bottom > 0)
+        // 播放键两侧各有 4dp 间距；选集可在一行放下两个字。
+        val sideTarget = (320 - rows.buttonSide * 2 - button - 16) / 2
+        assertTrue(sideTarget >= 40)
+        assertTrue(rows.bottom + button + 34 - rows.seekShift < 320 * 7 / 32)
     }
 
     @Test

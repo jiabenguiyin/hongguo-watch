@@ -173,6 +173,36 @@ class RedfruitSyncPolicyTest {
     }
 
     @Test
+    fun simultaneousDevicesKeepBothTitlesAndTheFurtherEpisodeEvenOnFullRefresh() {
+        val watch = history("same", updatedAt = 1_000, episodeNumber = 350)
+        val phone = history("same", updatedAt = 2_000, episodeNumber = 300)
+        val remote = listOf(phone, history("phone", updatedAt = 3_000))
+        val local = listOf(watch, history("watch", updatedAt = 3_500))
+        val merged = RedfruitSyncPolicy.mergedHistory(local, remote, true, setOf("watch"))
+        assertEquals(setOf("same", "phone", "watch"), merged.map { it.seriesId }.toSet())
+        assertEquals(350, merged.single { it.seriesId == "same" }.episodeNumber)
+        assertEquals(listOf("same", "watch"), RedfruitSyncPolicy.progressToUpload(
+            merged, remote, includeLocalOnly = false, pendingIds = setOf("watch"),
+        ).map { it.seriesId })
+        val only = RedfruitSyncPolicy.mergedHistory(local, remote, replaceLocal = true, cloudOnly = true)
+        assertEquals(300, only.single { it.seriesId == "same" }.episodeNumber)
+        assertFalse(only.any { it.seriesId == "watch" })
+    }
+
+    @Test
+    fun concurrentSameEpisodeUsesLatestTimestampThenPositionAndKeepsOnlyItsDuration() {
+        val watch = history("same", updatedAt = 10, positionMs = 45_000).copy(durationMs = 72_562)
+        val phone = watch.copy(updatedAt = 20, positionMs = 17_321, durationMs = 0)
+        fun combine(remote: WatchHistoryEntity) = RedfruitSyncPolicy.mergedHistory(
+            listOf(watch), listOf(remote), replaceLocal = true,
+        ).single()
+        assertEquals(17_321L, combine(phone).positionMs)
+        assertEquals(72_562L, combine(phone).durationMs)
+        assertEquals(45_000L, combine(phone.copy(updatedAt = 10)).positionMs)
+        assertEquals(0L, combine(phone.copy(episodeNumber = watch.episodeNumber + 1, episodeId = "other")).durationMs)
+    }
+
+    @Test
     fun routineSyncDoesNotReuploadCloudDeletedHistoryOrFavorites() {
         val localHistory = listOf(
             history("deleted-on-phone", updatedAt = 500, episodeNumber = 12),

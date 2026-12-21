@@ -21,6 +21,9 @@ data class LibraryChangeEntity(
 ) {
     companion object {
         const val HISTORY = "history"
+        // Only the per-account Redfruit library uses this marker. Legacy history
+        // keys are not proof of a pending write (the phone may have deleted it).
+        const val REDFRUIT_PROGRESS = "redfruit_progress"
         const val FAVORITE = "favorite"
         const val HISTORY_CLEAR = "history_clear"
     }
@@ -40,6 +43,9 @@ interface LibraryChangeDao {
 
     @Query("SELECT * FROM library_changes ORDER BY sequence ASC")
     suspend fun allInOrder(): List<LibraryChangeEntity>
+
+    @Query("SELECT * FROM library_changes WHERE kind = :kind AND deleted = 0 ORDER BY sequence ASC")
+    suspend fun pendingKind(kind: String): List<LibraryChangeEntity>
 
     @Query("SELECT * FROM library_changes ORDER BY sequence ASC LIMIT :limit")
     suspend fun next(limit: Int): List<LibraryChangeEntity>

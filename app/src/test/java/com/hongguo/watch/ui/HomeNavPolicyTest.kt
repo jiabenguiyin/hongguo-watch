@@ -8,9 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeNavPolicyTest {
-    private val all = listOf(
-        HomeCategory.recommend(),
-    ) + HomeCategory.ranks() + listOf(
+    private val all = HomeCategory.homeTabs() + listOf(
         HomeCategory(id = "genre:都市", label = "都市", filters = mapOf("theme" to "都市")),
         HomeCategory(id = "genre:古装", label = "古装", filters = mapOf("theme" to "古装")),
     )
@@ -31,14 +29,14 @@ class HomeNavPolicyTest {
 
     @Test
     fun chipsSplitRanksAndGenres() {
-        assertEquals(4, HomeNavPolicy.rankCategories(all).size)
+        assertEquals(listOf(HomeCategory.ID_RANK), HomeNavPolicy.rankCategories(all).map { it.id })
         assertEquals(2, HomeNavPolicy.genreCategories(all).size)
         assertEquals(0, HomeNavPolicy.chipsFor(HomeNav.RECOMMEND, all).size)
     }
 
     @Test
     fun resolveSelectedCategoryKeepsRankWhenStillValid() {
-        val id = "rank:hot-comic-drama"
+        val id = HomeCategory.ID_RANK
         assertEquals(
             id,
             HomeNavPolicy.resolveSelectedCategoryId(HomeNav.RANK, id, all),
@@ -52,7 +50,7 @@ class HomeNavPolicyTest {
             HomeNavPolicy.resolveSelectedCategoryId(HomeNav.CATEGORY, id, all),
         )
         // 题材尚未加载时，不把 recommend / rank 泄漏给分类页
-        val withoutGenres = listOf(HomeCategory.recommend()) + HomeCategory.ranks()
+        val withoutGenres = HomeCategory.homeTabs()
         assertEquals(
             "",
             HomeNavPolicy.resolveSelectedCategoryId(HomeNav.CATEGORY, HomeCategory.ID_RECOMMEND, withoutGenres),

@@ -1,6 +1,11 @@
 package com.hongguo.watch.data.redfruit
 
-internal data class RedfruitCredentials(val cookie: String, val token: String = "") {
+internal data class RedfruitCredentials(
+    val cookie: String,
+    val token: String = "",
+    /** 纯数字 64 位 Passport `user_id`（`/reading/crypt/registerkey` 校验用，非 `encode_user_id`）。 */
+    val passportUserId: String = "",
+) {
     override fun toString(): String = "RedfruitCredentials(redacted)"
 }
 

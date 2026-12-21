@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.hongguo.watch.data.reader
+
+import com.hongguo.watch.data.requireAppSuccess
+import com.hongguo.watch.upstream.AudiobookParser
+import com.hongguo.watch.upstream.RequestScope
+import com.hongguo.watch.upstream.objects
+import org.json.JSONObject
+
+data class Novel(
+    val id: String,
+    val title: String,
+    val author: String = "",
+    val cover: String = "",
+    val summary: String = "",
+    val count: Int = 0,
+) {
+    fun json() = JSONObject().put("id", id).put("title", title).put("author", author)
+        .put("cover", cover).put("summary", summary.take(1200)).put("count", count).toString()
+    companion object {
+        val ID = Regex("[1-9][0-9]{5,29}")
+        fun restore(raw: String): Novel? = runCatching {
+            val o = JSONObject(raw)
+            Novel(o.getString("id"), o.getString("title"), o.optString("author"), o.optString("cover"),
+                o.optString("summary"), o.optInt("count")).takeIf { ID.matches(it.id) && it.title.isNotBlank() }
+        }.getOrNull()
+    }
+}
+
+internal data class NovelChapter(val id: String, val title: String, val wordCount: Int = 0)
+internal data class NovelDirectory(val book: Novel, val chapters: List<NovelChapter>)
+internal data class NovelList(val books: List<Novel>, val next: Int, val session: String, val more: Boolean)
+
+/** Hongguo returns comic, video, audiobook and text cards together. Only index text editions. */
+internal class NovelCatalog(
+    private val get: suspend (String, Map<String, String>) -> JSONObject,
+    private val cover: (String) -> String,
+) {
+    private data class Recent(val value: NovelDirectory, val nanos: Long)
+    @Volatile private var recent: Recent? = null
+
+    suspend fun list(keyword: String, offset: Int, session: String): NovelList {
+        require(offset in 0..100_000)
+        val search = keyword.isNotBlank()
+        val root = if (search) {
+            // Current Hongguo returns Common (1), ShortPlay (11), Voice (2). The Book (3)
+            // enum exists but isn't offered for this product. Use Common and reject non-text cards.
+            get("search/tab/v", mapOf("query" to keyword.trim().take(80), "count" to "12",
+                "offset" to offset.toString(), "tab_type" to "1", "bookshelf_search_plan" to "4",
+                "use_correct" to "true", "user_is_login" to "0"))
+        } else {
+            get("bookmall/tab/v1/", buildMap {
+                put("tab_type", "2")
+                put("bottom_tab_type", "0")
+                put("landing_bottom_tab_type", "0")
+                put("offset", offset.toString())
+                put("client_req_type", if (offset == 0) "1" else "2")
+                if (session.isNotBlank()) put("session_id", session)
+            })
+        }
+        root.requireAppSuccess("小说暂时无法加载")
+        val data = root.optJSONObject("data") ?: root
+        val tabs = data.optJSONArray(if (search) "search_tabs" else "tab_item")?.objects().orEmpty()
+        val tab = if (search) tabs.firstOrNull { it.optInt("tab_type", -1) == 3 && it.has("data") }
+            ?: tabs.firstOrNull { it.optInt("tab_type", -1) == 1 }
+        else tabs.firstOrNull { it.optInt("tab_type", -1) == 2 }
+        val cells = tab?.optJSONArray(if (search) "data" else "cell_data")?.objects().orEmpty()
+        val seen = HashSet<String>()
+        val result = cells.flatMap { cell -> cell.optJSONArray("book_data")?.objects().orEmpty() }
+            .mapNotNull(::parse).filter { seen.add(it.id) }
+        val next = tab?.optInt("next_offset")?.takeIf { it > offset }
+            ?: offset + (if (search) cells.size else result.size).coerceAtLeast(1)
+        val more = result.isNotEmpty() && (tab?.optBoolean("has_more", !search) == true) && next <= 100_000
+        return NovelList(result, next, tab?.optString("session_id").orEmpty(), more)
+    }
+
+    private fun parse(row: JSONObject): Novel? {
+        if (row.optInt("genre", -1) !in listOf(0, 6) || row.optInt("book_type", 0) != 0) return null
+        val info = AudiobookParser.parseBook(row, cover) ?: return null
+        return Novel(info.id, info.title, info.author, info.cover, info.abstractText, info.chapterCount)
+    }
+
+    suspend fun directory(novel: Novel, refresh: Boolean = false): NovelDirectory {
+        require(Novel.ID.matches(novel.id))
+        recent?.let {
+            if (!refresh && it.value.book.id == novel.id && System.nanoTime() - it.nanos in 0L..600_000_000_000L) {
+                return it.value
+            }
+        }
+        val root = get("directory/all_items/v", mapOf("book_id" to novel.id, "need_version" to "true", "book_type" to "0"))
+        root.requireAppSuccess("目录暂时无法加载")
+        val data = root.optJSONObject("data") ?: throw InvalidBook("这本书暂时没有文字目录")
+        val info = data.optJSONObject("book_info")
+        if (info != null && (info.optString("book_id", novel.id) != novel.id ||
+                info.optInt("genre", 0) !in listOf(0, 6) || info.optInt("book_type", 0) != 0)) {
+            throw InvalidBook("这本书暂时没有可用的文字版")
+        }
+        val seen = HashSet<String>()
+        val chapters = data.optJSONArray("item_data_list")?.objects().orEmpty().mapNotNull { row ->
+            val id = row.optString("item_id")
+            if (!Novel.ID.matches(id) || !seen.add(id)) return@mapNotNull null
+            NovelChapter(id, row.optString("title").trim().ifBlank { "第 " + seen.size + " 章" },
+                row.optInt("chapter_word_number", 0).coerceAtLeast(0))
+        }
+        if (chapters.isEmpty()) throw InvalidBook("这本书暂时没有文字目录")
+        val book = novel.copy(
+            title = info?.optString("book_name")?.trim()?.takeIf { it.isNotEmpty() } ?: novel.title,
+            author = info?.optString("author")?.trim()?.takeIf { it.isNotEmpty() } ?: novel.author,
+            cover = novel.cover.ifBlank { cover(info?.optString("thumb_url").orEmpty()) },
+            summary = info?.optString("abstract")?.takeIf { it.isNotBlank() } ?: novel.summary,
+            count = chapters.size,
+        )
+        val result = NovelDirectory(book, chapters)
+        RequestScope.ensureActive()
+        recent = Recent(result, System.nanoTime())
+        return result
+    }
+}

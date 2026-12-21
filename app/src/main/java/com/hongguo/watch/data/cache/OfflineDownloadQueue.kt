@@ -5,7 +5,10 @@ import com.hongguo.watch.data.model.StreamInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -13,9 +16,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,10 +29,14 @@ import org.json.JSONException
 import java.io.IOException
 import java.util.UUID
 
-internal enum class DownloadNetwork { READY, OFFLINE, WAIT_WIFI }
+internal enum class DownloadNetwork {
+    READY, MOBILE, OFFLINE, WAIT_WIFI;
+
+    val available get() = this == READY || this == MOBILE
+}
 internal enum class DownloadStep { RESOLVING, WRITING, RETRY }
 internal data class DownloadProgress(
-    val id: String,
+    val batch: String,
     val step: DownloadStep,
     val bytes: Long = 0,
     val total: Long = -1,
@@ -38,7 +47,7 @@ internal class NeedsDownloadApproval(val height: Int) : Exception()
 
 /**
  * 任务属于应用，不持有 Activity。先保存整批选集，轮到该集再取流；进程重启后只重做未完成的集。
- * 手表一次处理一集，避免同时解密多份视频或让后面的播放地址在排队时过期。
+ * 有空位才取流，列表变化只影响对应分集，避免重启另一条正在写入的下载。
  */
 internal class OfflineDownloadQueue(
     private val store: DownloadQueueStore,
@@ -50,7 +59,7 @@ internal class OfflineDownloadQueue(
     private val lock = Mutex()
     private var restored = false
     private val mutableTasks = MutableStateFlow<List<DownloadTask>>(emptyList())
-    private val mutableProgress = MutableStateFlow<DownloadProgress?>(null)
+    private val mutableProgress = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
     private val mutableNetwork = MutableStateFlow(DownloadNetwork.OFFLINE)
     private val mutableSaveFailed = MutableStateFlow(false)
     val tasks = mutableTasks.asStateFlow()
@@ -59,21 +68,57 @@ internal class OfflineDownloadQueue(
     val saveFailed = mutableSaveFailed.asStateFlow()
     val hasWork = tasks.map { list -> list.any { it.status == DownloadStatus.QUEUED } }.distinctUntilChanged()
 
-    /** 只有存在可执行任务时才注册网络回调。断网/切到流量时立即取消正在执行的网络请求。 */
-    fun start(scope: CoroutineScope, connectivity: Flow<DownloadNetwork>) = scope.launch(Dispatchers.IO) {
+    /** 只有存在可执行任务时才注册网络回调。断网或不符合仅 Wi-Fi 要求时取消所有正在执行的请求。 */
+    fun start(
+        scope: CoroutineScope,
+        connectivity: Flow<DownloadNetwork>,
+        parallelAllowed: Flow<Boolean> = flowOf(true),
+    ) = scope.launch(Dispatchers.IO) {
         edit { it }
         hasWork.collectLatest { active ->
-            if (!active) return@collectLatest
-            connectivity.distinctUntilChanged().collectLatest { state ->
-                mutableNetwork.value = state
-                if (state == DownloadNetwork.READY) {
-                    tasks.map { list ->
-                        val running = progress.value?.id
-                        list.firstOrNull { it.id == running && it.status == DownloadStatus.QUEUED }
-                            ?: list.firstOrNull { it.status == DownloadStatus.QUEUED }
-                    }.distinctUntilChangedBy { it?.let { task -> task.batch to task.id } }
-                        .collectLatest { task -> if (task != null) execute(task) }
+            if (active) dispatch(connectivity, parallelAllowed)
+        }
+    }
+
+    private data class Worker(val task: DownloadTask, val job: Job)
+
+    private suspend fun dispatch(connectivity: Flow<DownloadNetwork>, parallelAllowed: Flow<Boolean>) = coroutineScope {
+        val running = mutableMapOf<String, Worker>()
+        val seriesOrder = linkedSetOf<String>()
+        // 确认画质、快速暂停再继续可能被 StateFlow 合并成一次更新，退出时也必须补位。
+        val completed = MutableStateFlow(0L)
+        combine(tasks, connectivity.distinctUntilChanged(), parallelAllowed.distinctUntilChanged(), completed) {
+            _, state, parallel, _ -> state to parallel
+        }.collect { (state, parallel) ->
+            val queued = tasks.value.filter { it.status == DownloadStatus.QUEUED }
+            val stopped = running.filter { (id, worker) ->
+                !state.available || worker.job.isCompleted || queued.none { it.id == id && it.batch == worker.task.batch }
+            }
+            stopped.values.forEach { it.job.cancel() }
+            stopped.forEach { (id, worker) ->
+                worker.job.join()
+                running.remove(id)
+            }
+            mutableNetwork.value = state
+            if (!state.available) return@collect
+            // 降并发时让当前任务自然完成，不丢弃已经传输的部分。
+            val limit = if (state == DownloadNetwork.READY && parallel) 2 else 1
+            if (running.size >= limit) return@collect
+            // 多剧/多季共用两个位置。每次尽量给另一部剧，只有一部时仍可同时下两集。
+            val waiting = queued.filterNot { it.id in running }.groupBy { it.request.seriesId }
+            seriesOrder.retainAll(waiting.keys)
+            seriesOrder.addAll(waiting.keys)
+            while (running.size < limit) {
+                val nextSeries = if (limit == 1) null else seriesOrder.firstOrNull { series ->
+                    running.values.none { it.task.request.seriesId == series }
                 }
+                val task = nextSeries?.let { waiting.getValue(it).first() }
+                    ?: queued.firstOrNull { it.id !in running } ?: break
+                seriesOrder.remove(task.request.seriesId)
+                seriesOrder.add(task.request.seriesId)
+                val job = launch { execute(task) }
+                running[task.id] = Worker(task, job)
+                job.invokeOnCompletion { completed.update { it + 1 } }
             }
         }
     }
@@ -191,6 +236,10 @@ internal class OfflineDownloadQueue(
 
     private suspend fun execute(task: DownloadTask) {
         val request = task.request
+        fun report(step: DownloadStep, bytes: Long = 0, total: Long = -1, retry: Int = 0) {
+            val update = DownloadProgress(task.batch, step, bytes, total, retry)
+            mutableProgress.update { it + (task.id to update) }
+        }
         try {
             for (attempt in 0..retryDelays.size) {
                 currentCoroutineContext().ensureActive()
@@ -199,26 +248,29 @@ internal class OfflineDownloadQueue(
                 } ?: return
                 var writing = false
                 try {
-                    if (cache.freeSpaceBytes() < VideoCacheManager.STORAGE_HEADROOM_BYTES) {
+                    if (cache.storageExhausted()) {
                         return stopForLowStorage()
                     }
-                    mutableProgress.value = DownloadProgress(task.id, DownloadStep.RESOLVING)
+                    report(DownloadStep.RESOLVING)
                     val stream = resolve(current) ?: return finish(task)
                     currentCoroutineContext().ensureActive()
                     writing = true
-                    mutableProgress.value = DownloadProgress(task.id, DownloadStep.WRITING)
+                    report(DownloadStep.WRITING)
                     var last = 0L
                     val transfer = cache.enqueue(request, stream) { bytes, total ->
                         val now = System.nanoTime()
                         if (last == 0L || now - last >= 500_000_000L || bytes == total) {
                             last = now
-                            mutableProgress.value = DownloadProgress(task.id, DownloadStep.WRITING, bytes, total)
+                            report(DownloadStep.WRITING, bytes, total)
                         }
                     }
                     try {
                         transfer?.await()
                     } finally {
-                        transfer?.cancel()
+                        // cache 有独立作用域，等旧请求和临时文件都退出后才允许重试同一集。
+                        if (transfer != null && !transfer.isCompleted) {
+                            withContext(NonCancellable) { transfer.cancelAndJoin() }
+                        }
                     }
                     if (task.withDanmaku) runCatching { danmaku(request) }
                     return finish(task)
@@ -230,18 +282,18 @@ internal class OfflineDownloadQueue(
                     return finish(task, DownloadStatus.TRANSFER_FAILED)
                 } catch (failure: Exception) {
                     if (VideoCacheManager.isNoSpace(failure)) {
-                        if (cache.freeSpaceBytes() < VideoCacheManager.STORAGE_HEADROOM_BYTES) return stopForLowStorage()
+                        if (cache.storageExhausted()) return stopForLowStorage()
                         return finish(task, DownloadStatus.NO_SPACE)
                     }
                     if (attempt == retryDelays.size) {
                         return finish(task, if (writing) DownloadStatus.TRANSFER_FAILED else DownloadStatus.SOURCE_FAILED)
                     }
-                    mutableProgress.value = DownloadProgress(task.id, DownloadStep.RETRY, retry = attempt + 1)
+                    report(DownloadStep.RETRY, retry = attempt + 1)
                     delay(retryDelays[attempt])
                 }
             }
         } finally {
-            mutableProgress.value = null
+            mutableProgress.update { it - task.id }
         }
     }
 }

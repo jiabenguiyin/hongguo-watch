@@ -9,6 +9,33 @@ class VideoCacheBudgetTest {
     private val gb = 1024L * mb
 
     @Test
+    fun noDownwardJumpAtTwoGiBAndBothModesKeepSystemSpace() {
+        var lastAuto = 0L
+        var lastMore = 0L
+        for (available in (0..8192).map { it * mb } + 128 * gb) {
+            val auto = VideoCacheBudget.compute(available, 128 * gb, 0)
+            val more = VideoCacheBudget.compute(available, 128 * gb, 0, storeMore = true)
+            assertTrue(auto >= lastAuto && more >= lastMore && more >= auto)
+            assertTrue(more <= (available - gb).coerceAtLeast(0))
+            if (available >= 4 * gb) assertTrue(more <= available - 2 * gb)
+            lastAuto = auto
+            lastMore = more
+        }
+        assertTrue(VideoCacheBudget.compute(2 * gb, 16 * gb, 0) >= 409 * mb)
+        assertEquals(0L, VideoCacheBudget.compute(gb - 1, 8 * gb, 0, storeMore = true))
+        assertEquals(1536 * mb, VideoCacheBudget.compute(4 * gb, 16 * gb, 0, storeMore = true))
+        assertEquals(16 * gb, lastMore)
+    }
+
+    @Test
+    fun downloadingAndPromotingPartFilesDoNotShrinkTheLimit() {
+        for (more in listOf(false, true)) {
+            val initial = VideoCacheBudget.compute(2 * gb, 8 * gb, 0L, more)
+            assertEquals(initial, VideoCacheBudget.compute(2 * gb - 128 * mb, 8 * gb, 128 * mb, more))
+        }
+    }
+
+    @Test
     fun largerThanOldFixed512OnTypicalWatchFree() {
         // 16GB 表，约 4GB 空闲，无已缓存 → 预算应明显高于旧固定 512MB
         val budget = VideoCacheBudget.compute(

@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+    <TextView
+        android:id="@+id/sectionCompatibility"
+        style="@style/Widget.HongguoWatch.SettingsHeading"
+        android:text="@string/settings_section_compatibility" />
+
+    <LinearLayout style="@style/WatchSettingsPanel">
+
+        <LinearLayout
+            android:id="@+id/kernelButton"
+            style="@style/Widget.HongguoWatch.SettingsAction"
+            android:enabled="false">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.gold"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_settings_kernel" />
+
+            <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                <TextView
+                    style="@style/WatchSettingsTitle"
+                    android:text="@string/player_kernel_label" />
+
+                <TextView
+                    android:id="@+id/kernelStatus"
+                    style="@style/WatchSettingsValue" />
+            </com.hongguo.watch.ui.WatchSettingLabels>
+
+            <TextView
+                style="@style/Widget.HongguoWatch.SettingsArrow" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/decodeButton"
+            style="@style/Widget.HongguoWatch.SettingsAction"
+            android:enabled="false">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.gold"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_settings_decode" />
+
+            <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                <TextView
+                    style="@style/WatchSettingsTitle"
+                    android:text="@string/decode_path_label" />
+
+                <TextView
+                    android:id="@+id/decodeStatus"
+                    style="@style/WatchSettingsValue" />
+            </com.hongguo.watch.ui.WatchSettingLabels>
+
+            <TextView
+                style="@style/Widget.HongguoWatch.SettingsArrow" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/metasecExperimentalRow"
+            style="@style/Widget.HongguoWatch.SettingsRow"
+            android:visibility="gone">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.gold"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_settings_lab" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/metasecExperimentalSwitch"
+                style="@style/WatchSettingsSwitch"
+                android:enabled="false"
+                android:text="@string/settings_metasec_experimental" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/sectionHelp"
+        style="@style/Widget.HongguoWatch.SettingsHeading"
+        android:text="@string/settings_section_help" />
+
+    <LinearLayout style="@style/WatchSettingsPanel">
+
+        <LinearLayout
+            android:id="@+id/checkUpdateButton"
+            style="@style/Widget.HongguoWatch.SettingsAction">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.blue"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_settings_update" />
+
+            <TextView
+                android:id="@+id/checkUpdateLabel"
+                style="@style/Widget.HongguoWatch.SettingsRowTitle"
+                android:text="@string/check_update" />
+
+            <TextView
+                style="@style/Widget.HongguoWatch.SettingsArrow" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/updateMirrorButton"
+                style="@style/Widget.HongguoWatch.SettingsAction">
+
+                <ImageView
+                    style="@style/WatchSettingsIcon.blue"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_settings_mirror" />
+
+                <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                    <TextView
+                        style="@style/WatchSettingsTitle"
+                        android:text="@string/update_mirror_label" />
+
+                    <TextView
+                        android:id="@+id/updateMirrorStatus"
+                        style="@style/WatchSettingsValue" />
+                </com.hongguo.watch.ui.WatchSettingLabels>
+
+                <TextView
+                    style="@style/Widget.HongguoWatch.SettingsArrow" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/Widget.HongguoWatch.SettingsHint"
+                android:text="@string/update_mirror_hint" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/uploadDiagButton"
+            style="@style/Widget.HongguoWatch.SettingsAction">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.blue"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_settings_diag" />
+
+            <TextView
+                android:id="@+id/uploadDiagLabel"
+                style="@style/Widget.HongguoWatch.SettingsRowTitle"
+                android:text="@string/upload_diagnostics" />
+
+            <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/aboutButton"
+            style="@style/Widget.HongguoWatch.SettingsAction">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.blue"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_settings_about" />
+
+            <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                <TextView
+                    style="@style/WatchSettingsTitle"
+                    android:text="@string/about_title" />
+
+                <TextView
+                    android:id="@+id/versionLabel"
+                    style="@style/WatchSettingsValue" />
+            </com.hongguo.watch.ui.WatchSettingLabels>
+
+            <TextView
+                style="@style/Widget.HongguoWatch.SettingsArrow" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/qqGroupLabel"
+            style="@style/Widget.HongguoWatch.SettingsTextAction"
+            android:text="@string/qq_group" />
+    </LinearLayout>
+</merge>

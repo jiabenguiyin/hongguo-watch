@@ -67,7 +67,7 @@ internal class OfflineDownloadService : Service() {
             // 实时进度只在下载列表可见时刷新，避免逐集发送系统通知或额外请求通知权限。
             queue.hasWork.combine(queue.network) { pending, network -> pending to network }
                 .distinctUntilChanged().collectLatest { (pending, network) ->
-                    if (pending && network == DownloadNetwork.READY) return@collectLatest
+                    if (pending && network.available) return@collectLatest
                     // 短暂断网保留任务，长时间无网不常驻。任务恢复会取消这里的延时。
                     delay(if (pending) 120_000L else 500L)
                     stopSelf()

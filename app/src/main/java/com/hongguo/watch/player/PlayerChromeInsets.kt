@@ -73,6 +73,9 @@ object PlayerChromeInsets {
     /** 播放区和弹幕仍用原始边距；这里只计算可见控制栏各行的位置。 */
     internal data class WatchRows(
         val top: Int, val bottom: Int, val headerSide: Int, val buttonSide: Int, val seekSide: Int,
+        val seekShift: Int,
+        val roundButtonSize: Int? = null,
+        val roundClockSize: Float? = null,
     )
 
     internal fun watchRows(
@@ -94,23 +97,25 @@ object PlayerChromeInsets {
         if (round) {
             val radius = diameter / 2
             // 状态栏只有来源图标、时钟和电量，按文字宽度而非整行按钮的宽度避开上弧。
-            val statusWidth = dp(52) + (clockTextPx * 6).roundToInt()
+            val clockSize = minOf(clockTextPx, diameter * .05f)
+            val statusWidth = dp(52) + (clockSize * 6).roundToInt()
             val top = maxOf(
                 pad.system.top, WatchDisplayGeometry.roundRowInset(diameter, statusWidth),
                 if (automaticEnds) (diameter * .065f).roundToInt() else pad.top,
             )
-            val bottom = maxOf(
-                pad.system.bottom, WatchDisplayGeometry.roundRowInset(diameter, dp(140)),
-                if (automaticEnds) (diameter * .085f).roundToInt() else pad.bottom,
-            )
-            // 返回、更多在状态行下方。进度条在三个操作按钮上方，可以利用更长的弦。
+            // 16:9 画面上下各有 7/32 直径的黑边。按钮和轨道一起下移，手调边距和系统遮挡优先。
+            val buttonSize = minOf(dp(42), (diameter * .14f).roundToInt())
+            val bottom = maxOf(pad.system.bottom, (diameter * .02f).roundToInt(), if (automaticEnds) 0 else pad.bottom)
             val header = max(side, clear(radius, top + dp(12)))
-            val buttons = max(side, clear(radius, bottom))
+            // 两侧是居中的无底框文字和图标，用按钮中部的弦排布，外侧透明角可以延伸到表圈。
+            val buttons = max(side, clear(radius, bottom + buttonSize / 2 - dp(2)))
             val seek = max(
                 if (automaticSides) (diameter * .09f).roundToInt() else side,
-                clear(radius, bottom + dp(42)),
+                clear(radius, bottom + buttonSize),
             )
-            return WatchRows(top, bottom, header, buttons, seek)
+            // 34dp 的拖动区域保持不变，手动放大界面时也给拇指圆点留出空间。
+            val shift = (dp(17) - (diameter * .035f).roundToInt()).coerceIn(dp(8), dp(10))
+            return WatchRows(top, bottom, header, buttons, seek, shift, buttonSize, clockSize)
         }
         val top = max(pad.system.top, if (automaticEnds) (diameter * .04f).roundToInt() else pad.top)
         val bottom = max(pad.system.bottom, if (automaticEnds) (diameter * .04f).roundToInt() else pad.bottom)
@@ -119,7 +124,7 @@ object PlayerChromeInsets {
         val header = max(side, clear(upper, top + dp(12)))
         // 两端圆钮高 36dp，居中于 52dp 播放键所在行。
         val buttons = max(side, clear((lower - dp(18)).coerceAtLeast(0), bottom + dp(8)))
-        return WatchRows(top, bottom, header, buttons, side)
+        return WatchRows(top, bottom, header, buttons, side, seekShift = dp(5))
     }
 
     fun topFactor(roundLayout: Boolean, cornerSafe: Boolean): Float = when {

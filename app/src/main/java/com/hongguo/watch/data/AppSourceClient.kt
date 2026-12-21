@@ -11,6 +11,7 @@ import com.hongguo.watch.data.model.AudiobookDetail
 import com.hongguo.watch.data.model.AudiobookPage
 import com.hongguo.watch.data.model.AudiobookStream
 import com.hongguo.watch.data.model.CatalogPage
+import com.hongguo.watch.data.model.RankQuery
 import com.hongguo.watch.data.model.HomeCategory
 import com.hongguo.watch.data.model.RelatedWork
 import com.hongguo.watch.data.model.SearchPage
@@ -125,6 +126,72 @@ class AppSourceClient(
             },
             episodeComments = episodeComments,
         )
+    }
+
+    internal fun officialNovelDeviceId(): String {
+        ensureDevice()
+        val id = prefs.getString(KEY_DEVICE_ID, "").orEmpty()
+        if (!DEVICE_ID.matches(id)) throw IllegalStateException("设备尚未注册")
+        return id
+    }
+
+    internal fun officialNovelRegisterKey(body: JSONObject): JSONObject {
+        val identity = identityQuery()
+        val cookies = registerCookies()
+        val bytes = body.toString().toByteArray(Charsets.UTF_8)
+        var lastError: Exception? = null
+        for (host in FEED_HOSTS.take(2)) {
+            RequestScope.ensureActive()
+            try {
+                val signed = signer.sign(
+                    "https://$host/reading/crypt/registerkey",
+                    identity,
+                    body = bytes,
+                    identity = identity,
+                )
+                return JSONObject(execute(signed, cookies))
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        throw IllegalStateException("章节密钥服务暂时不可用", lastError)
+    }
+
+    internal fun officialNovelChapterFull(args: Map<String, String>): JSONObject {
+        val identity = identityQuery()
+        val params = identity + args
+        val cookies = registerCookies()
+        var lastError: Exception? = null
+        for (host in FEED_HOSTS.take(2)) {
+            RequestScope.ensureActive()
+            try {
+                val signed = signer.sign(
+                    "https://$host/reading/reader/full/v",
+                    params,
+                    identity = identity,
+                )
+                return JSONObject(execute(signed, cookies))
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        throw IllegalStateException("章节内容暂时不可用", lastError)
+    }
+
+    internal fun novelCatalogRequest(path: String, args: Map<String, String>): JSONObject {
+        val params = identityQuery() + args
+        val cookies = registerCookies()
+        var lastError: Exception? = null
+        for (host in FEED_HOSTS.take(2)) {
+            RequestScope.ensureActive()
+            try {
+                val signed = signer.sign("https://$host/reading/bookapi/$path", params)
+                return JSONObject(execute(signed, cookies))
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        throw IllegalStateException("小说书城暂时不可用", lastError)
     }
 
     fun search(query: String, page: Int = 1): SearchPage {
@@ -630,74 +697,31 @@ class AppSourceClient(
         throw IllegalStateException(last?.message ?: "推荐暂时无法加载", last)
     }
 
-    /**
-     * App 热播榜。对照 jackotom/hongguo-drama `hongguo-app-catalog.js`：
-     * `GET .../reading/bookapi/bookmall/cell/change/v`，
-     * 支持 offset / session_id 续页。
-     */
     fun fetchRank(
-        rankKey: String,
+        query: RankQuery,
         page: Int = 1,
         offset: Int = 0,
         sessionId: String = "",
+        rankVersion: String = "",
     ): CatalogPage {
         require(page in 1..50)
-        require(offset in 0..1_000_000)
-        val selectors = RANK_SELECTORS[rankKey]
-            ?: throw IllegalArgumentException("未知榜单：$rankKey")
-        ensureDevice()
-        val values = feedIdentity().toMutableMap()
-        values.putAll(
-            linkedMapOf(
-                "tab_type" to if (offset == 0) "26" else "18",
-                "client_req_type" to "2",
-                "client_template" to "2",
-                "background_selected_items" to "",
-                "category_id" to "0",
-                "limit" to "20",
-                "cell_sub_id" to "0",
-                "gender" to "2",
-                "cell_id" to RANK_CELL_ID,
-                "selected_items" to selectors.first,
-                "sub_selected_items" to selectors.second,
-                "panel_selected_items" to "",
-                "offset" to offset.toString(),
-                "session_id" to sessionId,
-                "filter_ids" to "",
-                "unlimited_selector_change_type" to "0",
-            ),
-        )
+        val values = identityQuery() + RankFeed.arguments(query, offset, sessionId, rankVersion)
         var last: Exception? = null
         for (host in FEED_HOSTS) {
-            for (path in RANK_PATHS) {
+            for (path in listOf(RankFeed.PATH, RankFeed.ALTERNATE_PATH)) {
+                RequestScope.ensureActive()
                 try {
                     val signed = signer.sign("https://$host$path", values)
                     val root = JSONObject(execute(signed))
                     root.requireAppSuccess("榜单暂不可用")
-                    val data = root.optJSONObject("data")
-                        ?: throw IllegalStateException("榜单数据缺失")
-                    val items = parseRankCellView(data, selectors)
-                    if (items.isEmpty()) throw IllegalStateException("榜单未返回可播放剧集")
-                    val view = data.optJSONObject("cell_view")
-                    val nextOffset = when {
-                        data.has("next_offset") -> data.optInt("next_offset", offset + items.size)
-                        view != null && view.has("next_offset") ->
-                            view.optInt("next_offset", offset + items.size)
-                        else -> offset + items.size
-                    }
-                    val nextSession = data.str("session_id")
-                        .ifBlank { view?.str("session_id").orEmpty() }
-                        .ifBlank { sessionId }
-                    val moreFlag = data.optBoolean("has_more", view?.optBoolean("has_more", false) ?: false)
-                    val hasMore = page < 50 && items.isNotEmpty() &&
-                        (moreFlag || nextOffset > offset)
-                    return CatalogPage(
-                        items = items,
-                        page = page,
-                        hasMore = hasMore,
-                        nextOffset = nextOffset.coerceAtLeast(offset + 1),
-                        sessionId = nextSession,
-                    )
+                    val data = checkNotNull(root.optJSONObject("data")) { "榜单数据缺失" }
+                    return RankFeed.parse(data, query, page, offset, sessionId, rankVersion)
+                } catch (e: java.util.concurrent.CancellationException) {
+                    throw e
+                } catch (e: RankUnavailable) {
+                    // A mismatched selector is a valid response. Don't hammer every mirror.
+                    if (path == RankFeed.ALTERNATE_PATH) throw e
+                    last = e
                 } catch (e: Exception) {
                     last = e
                 }
@@ -866,7 +890,7 @@ class AppSourceClient(
             description = s.description.ifBlank { meta.description },
             collectCount = if (s.collectCount > 0L) s.collectCount else meta.collectCount,
         )
-        return if (updated == s) detail else detail.copy(series = updated)
+        return detail.copy(series = updated, originalNovel = detail.originalNovel ?: meta.originalNovel)
     }
 
     /**
@@ -1003,11 +1027,16 @@ class AppSourceClient(
                     )
                     throw IllegalStateException("分集列表为空")
                 }
-                return if (knownSeries == null) {
+                val detail = if (knownSeries == null) {
                     BookapiDirectoryDetailParser.toSeriesDetail(id, meta, episodes)
                 } else {
                     SeriesDetail(knownSeries, episodes)
                 }
+                val directory = root.optJSONObject("data")
+                val sourceBook = com.hongguo.watch.data.reader.OriginalNovel.resolve(
+                    id, listOfNotNull(directory, directory?.optJSONObject("book_info")),
+                )
+                return if (detail.originalNovel == null) detail.copy(originalNovel = sourceBook) else detail
             } catch (e: Exception) {
                 if (e.message?.startsWith("目录接口暂不可用") != true &&
                     e.message != "分集列表为空"
@@ -1790,101 +1819,7 @@ class AppSourceClient(
         return count
     }
 
-    /**
-     * 热播榜响应：`data.cell_view.cell_data[].video_data`。
-     * 若带 selector，核对外层/子层选中项与请求一致；演员榜（仅 ugc_user_data）拒绝。
-     */
-    private fun parseRankCellView(
-        data: JSONObject,
-        selectors: Pair<String, String>,
-    ): List<Series> {
-        val view = data.optJSONObject("cell_view")
-            ?: throw IllegalStateException("榜单结构异常")
-        val selected = view.optJSONObject("cell_selector")
-            ?.optJSONObject("outer_row")
-            ?.optJSONArray("items")
-            ?.objects()
-            ?.firstOrNull { it.optBoolean("is_selected", false) }
-        if (selected != null) {
-            val outer = selected.str("selector_item_id")
-            val child = selected.optJSONObject("sub_cell_selector")
-                ?.optJSONObject("outer_row")
-                ?.optJSONArray("items")
-                ?.objects()
-                ?.firstOrNull { it.optBoolean("is_selected", false) }
-                ?.str("selector_item_id")
-            if (outer != selectors.first || child != selectors.second) {
-                throw IllegalStateException("榜单返回与请求不一致")
-            }
-        }
-        val cells = view.optJSONArray("cell_data")?.objects().orEmpty()
-        val rows = cells.flatMap { cell ->
-            when (val video = cell.opt("video_data")) {
-                is JSONArray -> video.objects()
-                is JSONObject -> listOf(video)
-                else -> emptyList()
-            }
-        }
-        if (rows.isEmpty() && cells.any { it.optJSONArray("ugc_user_data")?.length() ?: 0 > 0 }) {
-            throw IllegalStateException("返回了演员榜，未作为短剧展示")
-        }
-        val allowed = RANK_CONTENT_TYPES[selectors.first]
-        return rows.mapNotNull { row ->
-            if (allowed != null) {
-                val type = row.optInt("content_type", -1)
-                if (type !in allowed) return@mapNotNull null
-            }
-            seriesFromRankRow(row)
-        }.distinctBy { it.id }
-    }
 
-    /** 榜单行：题材标签 + 热度文案（收藏/点赞）进 tags，供列表 meta。 */
-    private fun seriesFromRankRow(row: JSONObject): Series? {
-        val base = seriesFromFeedRow(row) ?: return null
-        val genres = row.optJSONArray("sub_title_list")?.objects().orEmpty().mapNotNull { item ->
-            val type = item.optInt("data_type", -1)
-            if (type != 3 && type != 32) return@mapNotNull null
-            item.str("content").takeIf { it.isNotBlank() && it.length <= 12 }
-        }.distinct().take(2)
-        val secondary = row.optJSONArray("secondary_info_list")?.objects().orEmpty()
-            .map { it.str("content") }
-            .filter { it.isNotBlank() }
-        val collectTag = secondary.firstOrNull {
-            it.contains("收藏") && it.length <= 16
-        }
-        val heat = secondary.firstOrNull { content ->
-            !content.contains("收藏") && (
-                content.contains("点赞") ||
-                    content.contains("热") ||
-                    content.contains("评分") ||
-                    content.contains("播放")
-                )
-        }?.takeIf { it.length <= 16 }
-            ?: formatPlayCount(row.optLong("play_cnt", 0L))
-        val tags = buildList {
-            if (!collectTag.isNullOrBlank()) add(collectTag)
-            if (!heat.isNullOrBlank()) add(heat)
-            addAll(genres)
-        }.distinct().take(3)
-        val collectCount = CollectCountParser.parse(row)
-            .takeIf { it > 0L }
-            ?: collectTag?.let { ChaseUpdatePolicy.parseCollectCountLabel(it) }?.takeIf { it > 0L }
-            ?: 0L
-        return base.copy(
-            tags = tags.ifEmpty { base.tags },
-            description = base.description.ifBlank { row.str("sub_title") },
-            collectCount = collectCount.takeIf { it > 0L } ?: base.collectCount,
-        )
-    }
-
-    private fun formatPlayCount(count: Long): String? {
-        if (count <= 0L) return null
-        return when {
-            count >= 100_000_000L -> String.format("%.1f亿播放", count / 100_000_000.0)
-            count >= 10_000L -> String.format("%.1f万播放", count / 10_000.0)
-            else -> "${count}播放"
-        }
-    }
 
     private fun parseLandpageVideos(data: JSONObject): List<Series> {
         val rows = data.optJSONArray("video_data")?.objects().orEmpty()
@@ -1989,25 +1924,7 @@ class AppSourceClient(
             "api5-normal-lf.fqnovel.com",
             "api5-normal-sinfonlineb.fqnovel.com",
         )
-        /** drama 现行 `/v`；TV 推荐续刷用 `/v1/`，作备选。 */
-        private val RANK_PATHS = listOf(
-            "/reading/bookapi/bookmall/cell/change/v",
-            "/reading/bookapi/bookmall/cell/change/v1/",
-        )
-        private const val RANK_CELL_ID = "7470092475068071998"
-        private val RANK_SELECTORS = mapOf(
-            "hot-drama" to ("all" to "ranklist_hot_play_sc"),
-            "hot-real-drama" to ("human" to "human_hot_play"),
-            "hot-comic-drama" to ("comic_series_rank" to "comic_series_hot_play"),
-            "hot-ai-drama" to ("ai_playlet" to "ai_playlet_hot_play"),
-        )
-        /** 与 drama `cards()` 一致：综合=真人+漫剧，其余按类型过滤。 */
-        private val RANK_CONTENT_TYPES = mapOf(
-            "all" to setOf(1, 1004),
-            "human" to setOf(1),
-            "comic_series_rank" to setOf(1004),
-            "ai_playlet" to setOf(1004),
-        )
+
         private val SELECTOR_ID = Regex("^[a-zA-Z0-9_-]{1,80}$")
 
         private fun defaultClient(): OkHttpClient {

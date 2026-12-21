@@ -155,6 +155,7 @@ class HomeFeedCache(dir: File) {
         .put("tags", JSONArray(series.tags))
         .put("source", series.source.name)
         .put("collectCount", series.collectCount)
+        .put("rankMetric", series.rankMetric)
 
     private fun seriesFromJson(json: JSONObject): Series? {
         val id = json.optString("id").trim()
@@ -181,6 +182,7 @@ class HomeFeedCache(dir: File) {
             tags = tags,
             source = source,
             collectCount = json.optLong("collectCount", 0L).coerceAtLeast(0L),
+            rankMetric = json.optString("rankMetric"),
         )
     }
 

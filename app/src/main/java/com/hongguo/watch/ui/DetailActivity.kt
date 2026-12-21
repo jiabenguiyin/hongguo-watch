@@ -108,6 +108,8 @@ class DetailActivity : WatchDisplayActivity() {
 
     private lateinit var reviewAdapter: EpisodeCommentAdapter
     private var reviewsJob: Job? = null
+    private var relatedJob: Job? = null
+    private var originalJob: Job? = null
     private var reviewsNextCursor: String = ""
     private var reviewsHasMore: Boolean = false
     private var reviewsLoading: Boolean = false
@@ -376,6 +378,11 @@ class DetailActivity : WatchDisplayActivity() {
     }
 
     private fun loadDetail() {
+        relatedJob?.cancel()
+        originalJob?.cancel()
+        binding.originalNovelCard.isVisible = false
+        binding.relatedLabel.isVisible = false
+        binding.relatedList.isVisible = false
         binding.loading.visibility = View.VISIBLE
         binding.errorView.isVisible = false
         binding.errorView.setText(R.string.watch_retry_details)
@@ -449,7 +456,8 @@ class DetailActivity : WatchDisplayActivity() {
                         episodeCount = total,
                     )
                 }
-                loadRelated()
+                bindOriginalNovel(detail.originalNovel)
+                relatedJob = lifecycleScope.launch { loadRelated() }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -1259,11 +1267,45 @@ class DetailActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun bindOriginalNovel(book: com.hongguo.watch.data.reader.Novel?) {
+        binding.originalNovelCard.isVisible = book != null
+        binding.relatedLabel.setText(if (book == null) R.string.related_section else R.string.reader_related)
+        if (book == null) return
+        binding.relatedLabel.isVisible = true
+        binding.originalNovelTitle.text = book.title
+        binding.originalNovelLabel.setText(R.string.reader_original)
+        binding.originalNovelCover.loadCoverFast(book.cover, 124, 164, 5f,
+            R.drawable.bg_reader_cover, R.drawable.bg_reader_cover, bookCover = true)
+        binding.originalNovelCard.setOnClickListener {
+            if (originalJob?.isActive == true) return@setOnClickListener
+            originalJob = lifecycleScope.launch {
+                binding.originalNovelLabel.setText(R.string.reader_original_loading)
+                try {
+                    val dir = repo.novelDirectory(book)
+                    binding.originalNovelTitle.text = dir.book.title
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) showNovel(dir.book)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    Toast.makeText(this@DetailActivity, "红果原著目录暂不可用，请稍后重试", Toast.LENGTH_SHORT).show()
+                } finally {
+                    binding.originalNovelLabel.setText(R.string.reader_original)
+                }
+            }
+        }
+    }
+
     private suspend fun loadRelated() {
-        val rows = runCatching { repo.related(seriesId, seriesTitle) }.getOrDefault(emptyList())
+        val rows = try {
+            repo.related(seriesId, seriesTitle)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
         relatedById = rows.associateBy { it.series.id }
         if (rows.isEmpty()) {
-            binding.relatedLabel.visibility = View.GONE
+            binding.relatedLabel.isVisible = binding.originalNovelCard.isVisible
             binding.relatedList.visibility = View.GONE
             return
         }

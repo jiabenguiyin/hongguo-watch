@@ -9,7 +9,7 @@ class StoredRedfruitSessionTest {
     @Test
     fun retainsDistinctBusinessAndShelfIdsAfterRestore() {
         val session = StoredRedfruitSession(
-            credentials = RedfruitCredentials("sessionid=example", "example-token"),
+            credentials = RedfruitCredentials("sessionid=example", "example-token", "7705824595416190014"),
             profile = RedfruitCloudProfile(
                 "business-123",
                 "示例用户",

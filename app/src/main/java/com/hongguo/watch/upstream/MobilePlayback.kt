@@ -424,7 +424,7 @@ internal object MobilePlayback {
                                 ladder,
                                 allowAboveCap = false,
                             )
-                            // On a cold IJK software start, give AVC one more chance.
+                            // On a bounded watch startup, give AVC one more chance.
                             // Keep the first usable ladder even if that request times out.
                             if (probeOnce && !probeAttempted) {
                                 avcProbeDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(AVC_PROBE_MS)

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>手机传书 · 红果终端</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0b0e;color:#fafaff;font:16px/1.6 system-ui,sans-serif}
+main{max-width:480px;margin:0 auto;padding:8vh 24px 40px}header{display:flex;align-items:center;gap:10px;font-weight:600}
+i{background:#ff3b5c;color:white;width:30px;height:30px;display:grid;place-items:center;border-radius:9px;font:14px sans-serif}
+h1{margin:42px 0 6px;font-size:31px;letter-spacing:.03em}p,small{color:#b3b3bf;margin:0 0 24px}
+label{display:block;white-space:normal;overflow-wrap:anywhere;background:#19191e;border:1px dashed #575767;padding:28px 16px;text-align:center;border-radius:18px;cursor:pointer}
+label strong{display:block;font-size:16px}label:focus-within{outline:2px solid #ff637b}small{display:block;margin:8px 0;font-size:13px}
+input{position:absolute;width:1px;height:1px;opacity:0}button{padding:13px;color:white;background:#ed3152;font-size:16px;font-weight:600;width:100%;margin:18px 0;border:none;border-radius:40px;cursor:pointer}
+button:disabled{opacity:.52}#state{color:#ffc1ca;min-height:2em}footer{border-top:1px solid #2a2a30;padding-top:14px;margin-top:24px}
+</style></head>
+<body><main><header><i>▶</i>红果终端</header><h1>把书放到手表上</h1>
+<p>请让手表停留在传书页面，并保持两台设备连接同一 Wi-Fi。</p>
+<label><strong id="name">选择一本电子书</strong><small>TXT 或未加密的文字版 EPUB · 最大 24 MB</small>
+<input id="book" type="file" accept=".epub,.txt,text/plain,application/epub+zip"></label>
+<button disabled id="send">发送到手表</button>
+<p id="state" role="status" aria-live="polite"></p>
+<footer><small>文件通过局域网直接传到手表。仅在可信的 Wi-Fi 下使用。每次扫码可导入一本书。</small></footer></main>
+<script>
+const file=document.getElementById('book'),send=document.getElementById('send'),state=document.getElementById('state');
+file.onchange=()=>{
+ const b=file.files[0];send.disabled=true;
+ document.getElementById('name').textContent=b?b.name:'选择一本电子书';
+ if(!b){state.textContent='';return}
+ if(!/\.(txt|epub)$/i.test(b.name)||b.size<1||b.size>24*1024*1024){state.textContent='请选择 24 MB 内的 TXT 或 EPUB';return}
+ state.textContent='';send.disabled=false
+};
+send.onclick=async()=>{
+ const b=file.files[0];if(!b)return;
+ send.disabled=file.disabled=true;state.textContent='正在传送，请稍候…';
+ try{
+ const response=await fetch(location.pathname,{method:'POST',headers:{'X-Book':encodeURIComponent(b.name),'Content-Type':'application/octet-stream'},body:b});
+ state.textContent=(await response.text())||'传书通道已关闭，请重新扫码';
+ if(response.ok)send.textContent='已完成';
+ }catch(e){state.textContent='连接已断开，请在手表上查看书架或重新扫码。'}
+}
+</script></body></html>

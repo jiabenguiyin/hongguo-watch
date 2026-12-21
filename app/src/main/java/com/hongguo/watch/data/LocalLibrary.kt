@@ -7,13 +7,17 @@ import com.hongguo.watch.data.db.LibraryChangeEntity
 import com.hongguo.watch.data.db.LibraryChangeEntity.Companion.FAVORITE
 import com.hongguo.watch.data.db.LibraryChangeEntity.Companion.HISTORY
 import com.hongguo.watch.data.db.LibraryChangeEntity.Companion.HISTORY_CLEAR
+import com.hongguo.watch.data.db.LibraryChangeEntity.Companion.REDFRUIT_PROGRESS
 import com.hongguo.watch.data.db.LibrarySyncState
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.redfruit.RedfruitSyncPolicy
 import kotlinx.coroutines.flow.Flow
 
 /** Keeps the visible library and the unsent local changes in the same Room transaction. */
-internal class LocalLibrary(private val database: AppDatabase) {
+internal class LocalLibrary(
+    private val database: AppDatabase,
+    private val redfruitAccount: Boolean = false,
+) {
     val history = database.watchHistoryDao()
     val favorites = database.favoriteDao()
     private val changes = database.libraryChangeDao()
@@ -21,12 +25,22 @@ internal class LocalLibrary(private val database: AppDatabase) {
 
     suspend fun saveProgress(record: WatchHistoryEntity) = database.withTransaction {
         history.upsert(record)
-        recordChange(HISTORY, record.seriesId, deleted = false)
+        val pending = redfruitAccount && record.isOfficialRedfruitRow() && record.episodeId.isOfficialRedfruitId()
+        recordChange(if (pending) REDFRUIT_PROGRESS else HISTORY, record.seriesId, deleted = false)
     }
+
+    suspend fun pendingWatchProgress(): List<WatchHistoryEntity> = database.withTransaction {
+        val ids = changes.pendingKind(REDFRUIT_PROGRESS).map { it.seriesId }
+        ids.chunked(KEY_CHUNK_SIZE).flatMap { history.findAll(it) }
+            .filter { it.isOfficialRedfruitRow() && it.episodeId.isOfficialRedfruitId() }
+    }
+
+    suspend fun forgetPendingWatchProgress() = changes.discardKind(REDFRUIT_PROGRESS)
 
     suspend fun clearHistory() = database.withTransaction {
         history.clear()
         changes.discardKind(HISTORY)
+        if (redfruitAccount) forgetPendingWatchProgress()
         recordChange(HISTORY_CLEAR, "", deleted = true)
     }
 
@@ -35,6 +49,7 @@ internal class LocalLibrary(private val database: AppDatabase) {
         if (id.isEmpty()) return@withTransaction
         history.deleteAll(listOf(id))
         changes.discardSeries(HISTORY, listOf(id))
+        if (redfruitAccount) changes.discardSeries(REDFRUIT_PROGRESS, listOf(id))
         recordChange(HISTORY, id, deleted = true)
     }
 
@@ -104,17 +119,34 @@ internal class LocalLibrary(private val database: AppDatabase) {
         val officialRemoteHistory = remoteHistory.filter { it.isOfficialRedfruitRow() }
         val officialRemoteFavorites = remoteFavorites.filter { it.isOfficialRedfruitRow() }
 
+        // Check the durable journal inside the merge transaction. A playback save may
+        // have committed while the server response was in flight, before its UI callback.
+        val keepHistoryIds = if (redfruitAccount && replaceLocalHistory && !replaceLocal) {
+            val pending = changes.pendingKind(REDFRUIT_PROGRESS)
+            val localById = officialLocalHistory.associateBy { it.seriesId }
+            val remoteById = officialRemoteHistory.associateBy { it.seriesId }
+            val (confirmed, unsent) = pending.partition { change ->
+                val local = localById[change.seriesId]
+                local == null || RedfruitSyncPolicy.confirmsAtLeastAsNew(local, remoteById[change.seriesId])
+            }
+            confirmed.map { it.sequence }.chunked(KEY_CHUNK_SIZE).forEach { changes.acknowledge(it) }
+            preserveHistoryIds + unsent.map { it.seriesId }
+        } else {
+            if (redfruitAccount && replaceLocal) forgetPendingWatchProgress()
+            preserveHistoryIds
+        }
         val mergedHistory = RedfruitSyncPolicy.mergedHistory(
             local = officialLocalHistory,
             remote = officialRemoteHistory,
             replaceLocal = replaceLocalHistory,
-            preserveLocalIds = preserveHistoryIds,
+            preserveLocalIds = keepHistoryIds,
+            cloudOnly = replaceLocal,
         )
         val remoteHistoryIds = officialRemoteHistory.mapTo(mutableSetOf()) { it.seriesId }
         if (replaceLocalHistory) {
             val remove = officialLocalHistory
                 .map { it.seriesId }
-                .filter { it !in remoteHistoryIds && it !in preserveHistoryIds }
+                .filter { it !in remoteHistoryIds && it !in keepHistoryIds }
             if (remove.isNotEmpty()) {
                 remove.chunked(KEY_CHUNK_SIZE).forEach { history.deleteAll(it) }
             }

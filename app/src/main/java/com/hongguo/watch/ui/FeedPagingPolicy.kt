@@ -31,6 +31,8 @@ object FeedPagingPolicy {
             sessionId = next.sessionId.ifBlank { previous.sessionId },
             hasMore = next.hasMore,
             page = next.page.coerceAtLeast(previous.page),
+            rankPage = next.rankPage?.copy(catalog = previous.rankPage?.catalog ?: next.rankPage.catalog)
+                ?: previous.rankPage,
         )
 
     /**

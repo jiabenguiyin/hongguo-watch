@@ -109,7 +109,13 @@ internal class RedfruitQrLogin(client: OkHttpClient) {
             val cookie = current.sessionCookie()
             if (cookie.length > MAX_COOKIE_HEADER) throw IOException("Redfruit session is too large")
             requireCurrent(current)
-            return RedfruitQrResult.Approved(RedfruitCredentials(cookie = cookie, token = current.accountToken))
+            return RedfruitQrResult.Approved(
+                RedfruitCredentials(
+                    cookie = cookie,
+                    token = current.accountToken,
+                    passportUserId = id,
+                ),
+            )
         } finally {
             attempt.compareAndSet(current, null)
         }

@@ -95,20 +95,26 @@ internal object RedfruitSyncPolicy {
         remote: List<WatchHistoryEntity>,
         replaceLocal: Boolean = false,
         preserveLocalIds: Set<String> = emptySet(),
+        cloudOnly: Boolean = false,
     ): List<WatchHistoryEntity> {
         val localBySeries = local.associateBy { it.seriesId }
-        val candidates = if (replaceLocal) {
-            remote + local.filter { it.seriesId in preserveLocalIds }
-        } else {
-            local + remote
+        val candidates = when {
+            cloudOnly -> remote
+            replaceLocal -> {
+                // A remote deletion and a phone rewatch are different: only the
+                // former may remove an already acknowledged local record.
+                val shared = remote.mapTo(hashSetOf()) { it.seriesId }
+                remote + local.filter { it.seriesId in preserveLocalIds || it.seriesId in shared }
+            }
+            else -> local + remote
         }
         return latestBySeries(candidates).map { row ->
-            val fallbackCover = localBySeries[row.seriesId]?.cover.orEmpty()
-            if (row.cover.isBlank() && fallbackCover.isNotBlank()) {
-                row.copy(cover = fallbackCover)
-            } else {
-                row
-            }
+            val previous = localBySeries[row.seriesId] ?: return@map row
+            val sameEpisode = row.episodeNumber == previous.episodeNumber &&
+                row.episodeId.isNotBlank() && row.episodeId == previous.episodeId
+            val duration = if (sameEpisode && row.durationMs <= 0L) previous.durationMs else row.durationMs
+            if (row.cover.isNotBlank() && duration == row.durationMs) row
+            else row.copy(cover = row.cover.ifBlank { previous.cover }, durationMs = duration)
         }
     }
 

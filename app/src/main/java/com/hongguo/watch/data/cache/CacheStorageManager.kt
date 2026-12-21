@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.Environment
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -56,6 +58,17 @@ sealed interface SwitchCacheLocationResult {
 class CacheStorageManager(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val smart = MutableStateFlow(prefs.getBoolean(KEY_SMART_DOWNLOAD, true))
+    val smartDownloads = smart.asStateFlow()
+
+    fun setSmartDownloads(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SMART_DOWNLOAD, enabled).apply()
+        smart.value = enabled
+    }
+
+    var storeMore: Boolean
+        get() = prefs.getBoolean(KEY_STORE_MORE, false)
+        set(value) { prefs.edit().putBoolean(KEY_STORE_MORE, value).apply() }
 
     fun internalBaseDir(): File = appContext.filesDir
 
@@ -362,6 +375,8 @@ class CacheStorageManager(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "cache_storage_prefs"
+        private const val KEY_SMART_DOWNLOAD = "smart_video_download"
+        private const val KEY_STORE_MORE = "store_more_videos"
         private const val KEY_CUSTOM_BASE_PATH = "custom_base_path"
         private const val LEGACY_SD_FOLDER_NAME = "HongguoWatch"
         private val LEGACY_MOUNT_HINTS = listOf(

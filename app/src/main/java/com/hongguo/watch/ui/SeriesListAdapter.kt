@@ -54,6 +54,7 @@ internal fun ImageView.loadCoverFast(
     radiusDp: Float,
     placeholderRes: Int = R.drawable.bg_cover_placeholder,
     errorRes: Int = R.drawable.bg_cover_failed,
+    bookCover: Boolean = false,
 ) {
     val radiusPx = resources.displayMetrics.density * radiusDp
     clipToOutline = true
@@ -72,7 +73,11 @@ internal fun ImageView.loadCoverFast(
     setTag(R.id.tag_cover_retry_runnable, null)
 
     // 勿 ifBlank { raw }：HEIC 无法改写时 normalize 已返回空，回退 raw 会再黑死。
-    val displayUrl = CoverUrls.normalize(url.orEmpty()).ifBlank { null }
+    val displayUrl = CoverUrls.normalize(url.orEmpty()).ifBlank {
+        // The official novel sometimes only supplies a HEIC image. Keep its original URL intact
+        // on devices that can decode it, and retain a book-specific fallback elsewhere.
+        url?.takeIf { bookCover && android.os.Build.VERSION.SDK_INT >= 28 && it.startsWith("https://") }
+    }
     if (displayUrl == null) {
         dispose()
         setImageResource(errorRes)
@@ -95,7 +100,7 @@ internal fun ImageView.loadCoverFast(
                     contentDescription = null
                 },
                 onError = { _, _ ->
-                    if (attempt >= COVER_RETRY_MAX) {
+                    if (attempt >= COVER_RETRY_MAX || bookCover) {
                         contentDescription = context.getString(R.string.cover_load_failed_hint)
                         return@listener
                     }
@@ -799,6 +804,9 @@ class SeriesListAdapter(
         fun bind(row: HomeRow.Poster) {
             if (rectangular) fitPoster()
             val series = row.series
+            // Keep rank metrics aligned even when one title fits on a single line.
+            val titleLines = if (rectangular && row.rank != null) 2 else 1
+            if (binding.posterTitle.minLines != titleLines) binding.posterTitle.minLines = titleLines
             binding.posterTitle.text = series.title
             val total = row.totalEpisodes?.takeIf { it > 0 } ?: series.episodeCount
             val meta = row.metaLabel?.takeIf { it.isNotBlank() }
@@ -890,7 +898,7 @@ class SeriesListAdapter(
             val context = root.context
             cover.loadCoverFast(series.cover, width = 120, height = 160, radiusDp = 12f)
             title.text = series.title
-            meta.text = if (series.episodeCount > 0) {
+            meta.text = row.metaLabel ?: if (series.episodeCount > 0) {
                 context.getString(R.string.episodes_count, series.episodeCount)
             } else seriesMetaLine(context, series)
             meta.isVisible = meta.text.isNotBlank()

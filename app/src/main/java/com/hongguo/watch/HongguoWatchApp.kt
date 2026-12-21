@@ -57,7 +57,9 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         container = AppContainer(this)
         ActiveHeartbeatTracker(this, appScope, container.settings.analyticsEnabled).start()
         MetaSecPlayback.bindApp(this)
-        container.downloads.start(appScope, downloadConnectivity(this, container.settings.wifiOnly))
+        container.downloads.start(
+            appScope, downloadConnectivity(this, container.settings.wifiOnly), container.parallelDownloadsAllowed,
+        )
         // 覆盖安装后冷启动：扫 files/external/cache 下残留更新包（含 .part）
         appScope.launch(Dispatchers.IO) {
             runCatching { UpdateApkInstaller.cleanupOnAppStart(this@HongguoWatchApp) }

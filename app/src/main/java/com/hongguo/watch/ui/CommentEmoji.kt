@@ -195,22 +195,23 @@ object CommentEmoji {
         scratchRect: RectF? = null,
     ) {
         if (runs.isEmpty()) return
-        bitmapPaint.alpha = textPaint.alpha
         var cursor = x
-        val fm = textPaint.fontMetrics
-        val rect = scratchRect ?: RectF()
-        for (run in runs) {
-            when (run) {
+        // Most comments have one text run. A final run needs neither a cursor
+        // advance nor font metrics, and the draw loop must not allocate per line.
+        for (index in runs.indices) {
+            when (val run = runs[index]) {
                 is CanvasRun.Text -> {
                     if (run.value.isNotEmpty()) {
                         strokePaint?.let { canvas.drawText(run.value, cursor, baselineY, it) }
                         canvas.drawText(run.value, cursor, baselineY, textPaint)
-                        cursor += textPaint.measureText(run.value)
+                        if (index < runs.lastIndex) cursor += textPaint.measureText(run.value)
                     }
                 }
                 is CanvasRun.Sticker -> {
+                    if (bitmapPaint.alpha != textPaint.alpha) bitmapPaint.alpha = textPaint.alpha
+                    val rect = scratchRect ?: RectF()
                     val size = run.sizePx.toFloat()
-                    val bottom = baselineY + fm.descent
+                    val bottom = baselineY + textPaint.descent()
                     val top = bottom - size
                     rect.set(cursor, top, cursor + size, bottom)
                     canvas.drawBitmap(

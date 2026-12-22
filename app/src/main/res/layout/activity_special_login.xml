@@ -1,0 +1,94 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/toolbar"
+        style="@style/WatchPageToolbar">
+        <ImageButton
+            android:id="@+id/backButton"
+            style="@style/WatchToolbarBack"
+            android:contentDescription="@string/settings_back" />
+        <TextView
+            android:id="@+id/pageTitle"
+            style="@style/WatchToolbarTitle"
+            android:text="@string/special_login" />
+        <TextView
+            android:id="@+id/toolbarClock"
+            style="@style/WatchToolbarClock" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/scroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusableInTouchMode="true"
+            android:orientation="vertical"
+            android:padding="@dimen/watch_pad">
+
+            <TextView
+                android:id="@+id/instructions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/transfer_import_hint"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/watch_meta" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/encryptSwitch"
+                style="@style/Widget.HongguoWatch.SettingsSwitch"
+                android:layout_width="match_parent"
+                android:layout_marginTop="@dimen/watch_pad"
+                android:checked="true"
+                android:saveEnabled="false"
+                android:text="@string/transfer_encrypt"
+                android:visibility="gone" />
+
+            <EditText
+                android:id="@+id/password"
+                style="@style/Widget.HongguoWatch.RedfruitInput"
+                android:gravity="center"
+                android:hint="@string/transfer_password_optional"
+                android:inputType="textPassword" />
+
+            <EditText
+                android:id="@+id/jsonText"
+                style="@style/Widget.HongguoWatch.RedfruitInput"
+                android:gravity="top|start"
+                android:hint="@string/transfer_json"
+                android:inputType="textMultiLine|textNoSuggestions"
+                android:maxLines="3"
+                android:minLines="2"
+                android:scrollbars="vertical"
+                android:singleLine="false"
+                android:textSize="@dimen/watch_meta" />
+
+            <Button
+                android:id="@+id/primary"
+                style="@style/Widget.HongguoWatch.AccountSyncButton"
+                android:text="@string/transfer_login" />
+            <Button
+                android:id="@+id/paste"
+                style="@style/Widget.HongguoWatch.AccountSyncButton"
+                android:text="@string/transfer_paste" />
+            <Button
+                android:id="@+id/fileButton"
+                style="@style/Widget.HongguoWatch.AccountSyncButton"
+                android:text="@string/transfer_open" />
+            <Button
+                android:id="@+id/downloadButton"
+                style="@style/Widget.HongguoWatch.AccountSyncButton"
+                android:text="@string/transfer_download"
+                android:visibility="gone" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

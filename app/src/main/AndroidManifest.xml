@@ -214,6 +214,12 @@
             android:screenOrientation="portrait" />
 
         <activity
+            android:name=".ui.SpecialLoginActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".ui.AccountSyncActivity"
             android:exported="false"
             android:screenOrientation="portrait" />

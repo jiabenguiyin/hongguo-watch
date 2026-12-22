@@ -119,6 +119,14 @@
                     android:text="@string/redfruit_phone_login"
                     android:textStyle="normal"
                     app:icon="@drawable/ic_watch_phone" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/specialLoginButton"
+                    style="@style/WatchAction"
+                    android:layout_marginTop="7dp"
+                    android:background="@drawable/bg_watch_quiet"
+                    android:text="@string/special_login"
+                    android:textStyle="normal" />
             </LinearLayout>
 
             <TextView
@@ -419,6 +427,14 @@
                     android:paddingVertical="8dp"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body" />
+
+                <TextView
+                    android:id="@+id/exportLoginButton"
+                    style="@style/Widget.HongguoWatch.AccountAction"
+                    android:layout_width="match_parent"
+                    android:layout_marginTop="@dimen/watch_pad"
+                    android:layout_weight="0"
+                    android:text="@string/export_login" />
 
                 <TextView
                     android:id="@+id/signOutButton"

@@ -1140,13 +1140,45 @@ internal class RedfruitAccountManager(
         }
     }
 
-    private suspend fun finishLogin(credentials: RedfruitCredentials) {
+    suspend fun exportLogin(password: String?): String {
+        val owner = checkNotNull(profile)
+        val active = checkNotNull(session)
+        val credentials = active.withPassportUserId(passportUserId)
+        val result = withContext(Dispatchers.Default) {
+            RedfruitCredentialTransfer.export(credentials, owner.id, password)
+        }
+        check(session === active && profile?.id == owner.id)
+        return result
+    }
+
+    private fun canImportLogin() = status.value.run {
+        !restoring && !busy && mode == RedfruitLoginMode.CHOICE && session == null
+    }
+
+    class VerifiedLogin(val name: String, val confirm: () -> Boolean)
+
+    suspend fun verifyLogin(json: String, password: String): VerifiedLogin {
+        check(canImportLogin())
+        val version = generation
+        val transfer = withContext(Dispatchers.Default) { RedfruitCredentialTransfer.decode(json, password) }
+        val account = cloud.profile(transfer.credentials)
+        require(account.id == transfer.owner)
+        return VerifiedLogin(account.name) {
+            if (generation != version || !canImportLogin()) false
+            else {
+                perform { finishLogin(transfer.credentials, account) }
+                true
+            }
+        }
+    }
+
+    private suspend fun finishLogin(credentials: RedfruitCredentials, verified: RedfruitCloudProfile? = null) {
         val guest = guestLibrary()
         val localBeforeLogin = guest.snapshot()
         val mergeCounts = localBeforeLogin.officialRedfruitCounts()
             .takeIf { it.first > 0 || it.second > 0 }
         val account = try {
-            cloud.profile(credentials)
+            verified ?: cloud.profile(credentials)
         } catch (error: IOException) {
             showError(RedfruitAccountError.CLOUD_SESSION)
             return

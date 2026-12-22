@@ -33,6 +33,10 @@ internal object WatchPresentation {
     fun posterColumns(round: Boolean, widthDp: Int): Int =
         if (round || widthDp < 190) 2 else 3
 
+    /** 小说相关推荐页：列表模式=行；海报模式沿用圆屏/窄屏 2 列、矩形屏 3 列。 */
+    fun novelColumns(listMode: Boolean, round: Boolean, widthDp: Int): Int =
+        if (listMode) 1 else posterColumns(round, widthDp)
+
     /** 小方屏网格优先给两行片名和集数留位置，封面使用原有 centerCrop，不拉伸。 */
     fun posterHeight(width: Int, viewport: Int, caption: Int): Int =
         (viewport - caption).coerceIn(width, (width * 4f / 3f).roundToInt())

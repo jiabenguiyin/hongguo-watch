@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout android:id="@+id/relatedBar" style="@style/WatchPageToolbar">
+        <ImageButton android:id="@+id/backButton" style="@style/WatchToolbarBack"
+            android:contentDescription="@string/settings_back" />
+        <TextView android:id="@+id/relatedTitle" style="@style/WatchToolbarTitle"
+            android:text="@string/novel_related_title" />
+        <TextView android:id="@+id/toolbarClock" style="@style/WatchToolbarClock" />
+    </LinearLayout>
+
+    <TextView android:id="@+id/relatedHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="5dp"
+        android:paddingEnd="5dp"
+        android:paddingBottom="4dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/watch_label"
+        android:textSize="10.5sp"
+        android:visibility="gone" />
+
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/relatedList"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:visibility="gone" />
+
+    <TextView android:id="@+id/relatedStatus"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:text="@string/novel_related_loading"
+        android:textColor="@color/watch_label"
+        android:textSize="12sp" />
+</LinearLayout>

@@ -12,56 +12,57 @@ import org.junit.Assert.assertNotEquals
 class RedfruitCredentialTransferTest {
     private val transfer = RedfruitCredentialTransfer
     private val fake = RedfruitCredentials("test=value; example=demo", "example-token", "123456789")
-    private val json = transfer.export(fake, "1234", null)
+    private val password = "test-only!123"
 
-    @Test fun plainJsonRoundTrip() {
-        val data = JSONObject(json)
-        assertEquals(fake.cookie, data.getString("cookie"))
-        assertEquals(fake.token, data.getString("token"))
-        assertEquals(5, data.length())
-        val result = transfer.decode("\uFEFF  " + data.toString(2) + "\n")
-        assertEquals(fake, result.credentials)
-        assertEquals("1234", result.owner)
+    @Test fun rejectsPlainTextEvenWithPassword() {
+        val old = JSONObject()
+            .put("format", "hongguo-watch-login-plain-v1").put("owner", "1234")
+            .put("cookie", fake.cookie).put("token", fake.token)
+            .put("passportUserId", fake.passportUserId).toString()
+        assertFalse(transfer.isEncrypted(old))
+        assertThrows(IllegalArgumentException::class.java) { transfer.decode(old, password) }
     }
 
     @Test fun optionalFieldsCanBeEmpty() {
         val minimal = RedfruitCredentials("example=demo")
-        assertEquals(minimal, transfer.decode(transfer.export(minimal, "1", null)).credentials)
+        val encrypted = transfer.export(minimal, "1", password)
+        val result = transfer.decode("\uFEFF  " + JSONObject(encrypted).toString(2) + "\n", password)
+        assertEquals(minimal, result.credentials)
+        assertEquals("1", result.owner)
     }
 
     @Test fun rejectsBatchUnknownFormatAndOversizedInput() {
+        val json = transfer.export(fake, "1234", password)
         for (invalid in listOf(
-            "[$json]", "[$json,$json]", json + json, json.replace("-v1", "-v2"),
+            "[$json]", "[$json,$json]", json + json, json.replace("-v2", "-v1"),
             json.dropLast(1) + "," + json.drop(1), "{}", " ".repeat(65537) + json,
-            json.replace("\"token\"", "\"cookie\""), json.replace("\"1234\"", "1234"),
-            json.replace("\"example-token\"", "[]"), json.replace("\"cookie\"", "\"other\""),
         )) {
-            assertThrows(IllegalArgumentException::class.java) { transfer.decode(invalid) }
+            assertThrows(IllegalArgumentException::class.java) { transfer.decode(invalid, password) }
         }
     }
 
     @Test fun rejectsUnsafeHeaders() {
         for (value in listOf("", "a=b\r\nother: test", "a=b\u0000")) {
-            val exported = transfer.export(fake.copy(cookie = value), "1", null)
-            assertThrows(IllegalArgumentException::class.java) { transfer.decode(exported) }
+            val exported = transfer.export(fake.copy(cookie = value), "1", password)
+            assertThrows(IllegalArgumentException::class.java) { transfer.decode(exported, password) }
         }
     }
 
     @Test fun handlesEscapedStrings() {
         val escaped = fake.copy(cookie = "sample=\"test/value\"; b=a\\b")
-        assertEquals(escaped, transfer.decode(transfer.export(escaped, "1", null)).credentials)
+        assertEquals(escaped, transfer.decode(transfer.export(escaped, "1", password), password).credentials)
     }
 
     @Test fun encryptedRoundTripAndWrongPassword() {
         val password = "0aB!#2".repeat(15)
         val encrypted = transfer.export(fake, "1234", password)
         assertTrue(transfer.isEncrypted(encrypted))
-        assertFalse(transfer.isEncrypted(json))
+        assertEquals("1234", transfer.decode(encrypted, password).owner)
         for (secret in listOf(fake.cookie, fake.token, password)) assertFalse(encrypted.contains(secret))
         assertEquals(fake, transfer.decode(encrypted, password).credentials)
         assertNotEquals(encrypted, transfer.export(fake, "1234", password))
         assertThrows(GeneralSecurityException::class.java) { transfer.decode(encrypted, "wrong") }
-        assertThrows(IllegalArgumentException::class.java) { transfer.decode(encrypted) }
+        assertThrows(IllegalArgumentException::class.java) { transfer.decode(encrypted, "") }
     }
 
     @Test fun acceptsShortPasswordAndRejectsTampering() {

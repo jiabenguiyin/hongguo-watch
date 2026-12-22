@@ -1140,7 +1140,7 @@ internal class RedfruitAccountManager(
         }
     }
 
-    suspend fun exportLogin(password: String?): String {
+    suspend fun exportLogin(password: String): String {
         val owner = checkNotNull(profile)
         val active = checkNotNull(session)
         val credentials = active.withPassportUserId(passportUserId)

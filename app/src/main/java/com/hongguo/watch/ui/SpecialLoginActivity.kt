@@ -34,7 +34,7 @@ class SpecialLoginActivity : WatchDisplayActivity() {
     private val account get() = (application as HongguoWatchApp).container.redfruitAccount
     private val exporting by lazy { intent.getBooleanExtra(EXTRA_EXPORT, false) }
     private var exported: String? = null
-    private var pendingSave: String? = null
+    private var awaitingSave = false
     private var busy = false
 
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -47,13 +47,19 @@ class SpecialLoginActivity : WatchDisplayActivity() {
     }
 
     private val saveFile = registerForActivityResult(ActivityResultContracts.CreateDocument(MIME)) { uri ->
-        val json = pendingSave
-        pendingSave = null
-        if (uri == null && binding.downloadButton.isVisible) message(R.string.transfer_not_saved)
-        if (uri != null && exporting) {
-            if (json == null) message(R.string.transfer_file_error)
-            else runTask(R.string.transfer_file_error) {
+        // 系统可在选择器打开时回收进程。只用当前实例发起保存时的密文，不从 Bundle 恢复。
+        val json = exported.takeIf { awaitingSave }
+        awaitingSave = false
+        when {
+            uri == null -> message(R.string.transfer_cancelled)
+            json == null -> {
+                binding.instructions.setText(R.string.transfer_recreated)
+                binding.scroll.scrollTo(0, 0)
+                message(R.string.transfer_recreated)
+            }
+            else -> runTask(R.string.transfer_file_error) {
                 withContext(Dispatchers.IO) {
+                    require(uri.scheme == "content")
                     checkNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(json.toByteArray()) }
                 }
                 message(R.string.transfer_saved)
@@ -75,45 +81,29 @@ class SpecialLoginActivity : WatchDisplayActivity() {
         binding.fileButton.setOnClickListener {
             try {
                 if (exporting) {
-                    pendingSave = exported ?: return@setOnClickListener
+                    if (exported == null) return@setOnClickListener
+                    awaitingSave = true
                     saveFile.launch(fileName())
                 } else openFile.launch(arrayOf(MIME, "text/plain", "application/octet-stream"))
             } catch (_: RuntimeException) {
-                pendingSave = null
+                awaitingSave = false
                 message(if (binding.downloadButton.isVisible) R.string.transfer_not_saved else R.string.transfer_no_picker)
             }
         }
 
         if (exporting) {
             binding.pageTitle.setText(R.string.export_login)
-            binding.instructions.setText(R.string.transfer_export_hint)
             binding.paste.isVisible = false
-            binding.encryptSwitch.isVisible = true
             binding.password.setHint(R.string.transfer_password)
-            binding.encryptSwitch.setOnCheckedChangeListener { _, checked ->
-                binding.password.isVisible = checked
-                binding.password.text.clear()
-                binding.instructions.setText(if (checked) R.string.transfer_export_hint else R.string.transfer_warning)
-                setBusy(false)
-            }
             binding.jsonText.isVisible = false
-            binding.jsonText.keyListener = null
-            binding.jsonText.setTextIsSelectable(true)
             binding.primary.setOnClickListener {
-                when {
-                    exported != null -> copyExport()
-                    !binding.encryptSwitch.isChecked -> confirmWatchAction(
-                        R.string.transfer_plain, getString(R.string.transfer_warning), R.string.transfer_plain_confirm,
-                    ) { generateExport(null) }
-                    else -> checkedPassword()?.let(::generateExport)
-                }
+                if (exported != null) copyExport() else checkedPassword()?.let(::generateExport)
             }
             binding.fileButton.setText(R.string.transfer_save)
-            binding.fileButton.isVisible = false
             binding.downloadButton.setOnClickListener { confirmDownload() }
-            setBusy(false)
+            binding.clearButton.setOnClickListener { clearExport() }
+            renderExport()
         } else {
-            binding.password.isVisible = false
             binding.primary.setOnClickListener { submit(binding.jsonText.text.toString()) }
             binding.paste.setOnClickListener {
                 try {
@@ -132,20 +122,42 @@ class SpecialLoginActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun generateExport(password: String?) {
+    private fun generateExport(password: String) {
         runTask(R.string.transfer_failed) {
-            val result = account.exportLogin(password)
-            exported = result
-            binding.password.text.clear()
-            binding.password.isVisible = false
-            binding.encryptSwitch.isVisible = false
-            binding.instructions.setText(if (password == null) R.string.transfer_warning else R.string.transfer_encrypted)
-            binding.jsonText.setText(result)
-            binding.jsonText.isVisible = true
-            binding.fileButton.isVisible = true
-            binding.downloadButton.isVisible = Build.VERSION.SDK_INT >= 29
-            binding.scroll.scrollTo(0, 0)
+            exported = account.exportLogin(password)
+            renderExport()
         }
+    }
+
+    private fun renderExport() {
+        val ready = exported != null
+        binding.password.text.clear()
+        binding.password.isVisible = !ready
+        binding.instructions.setText(if (ready) R.string.transfer_encrypted else R.string.transfer_export_hint)
+        binding.fileButton.isVisible = ready
+        binding.downloadButton.isVisible = ready && Build.VERSION.SDK_INT >= 29
+        binding.clearButton.isVisible = ready
+        binding.scroll.scrollTo(0, 0)
+        setBusy(busy)
+    }
+
+    private fun clearExport() {
+        val json = exported ?: return
+        exported = null
+        awaitingSave = false
+        renderExport()
+        try {
+            val clipboard = getSystemService(ClipboardManager::class.java)
+            val clip = clipboard?.primaryClip
+            if (clip != null && clip.itemCount == 1 && clip.getItemAt(0).text?.toString() == json) {
+                if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip()
+                else clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
+        } catch (_: RuntimeException) {
+            message(R.string.transfer_clear_clip_error)
+            return
+        }
+        message(R.string.transfer_cleared)
     }
 
     private fun fileName() = "Hongguo-Login-${System.currentTimeMillis()}.json"
@@ -216,9 +228,8 @@ class SpecialLoginActivity : WatchDisplayActivity() {
     }
 
     private suspend fun verify(json: String) {
-        val encrypted = RedfruitCredentialTransfer.isEncrypted(json)
-        binding.password.isVisible = encrypted
-        val password = if (encrypted) checkedPassword() ?: return else ""
+        if (!RedfruitCredentialTransfer.isEncrypted(json)) return message(R.string.transfer_encrypted_only)
+        val password = checkedPassword() ?: return
         val verified = try {
             account.verifyLogin(json, password)
         } catch (e: CancellationException) {
@@ -258,13 +269,12 @@ class SpecialLoginActivity : WatchDisplayActivity() {
         busy = value
         binding.primary.setText(when {
             value -> R.string.transfer_wait
-            exporting && exported == null && binding.encryptSwitch.isChecked -> R.string.transfer_generate
-            exporting && exported == null -> R.string.transfer_plain
+            exporting && exported == null -> R.string.transfer_generate
             exporting -> R.string.transfer_copy
             else -> R.string.transfer_login
         })
         for (view in listOf(binding.primary, binding.fileButton, binding.paste, binding.password,
-            binding.encryptSwitch, binding.downloadButton, binding.jsonText)) {
+            binding.clearButton, binding.downloadButton, binding.jsonText)) {
             view.isEnabled = !value
         }
     }

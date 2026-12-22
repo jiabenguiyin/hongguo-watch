@@ -66,9 +66,7 @@ internal object RedfruitCredentialTransfer {
     fun validPassword(password: String): Boolean =
         password.isNotEmpty() && password.all { it in '!'..'~' }
 
-    // 仅在用户明确确认明文导出后传 null，空密码不会降级成明文。
-    fun export(credentials: RedfruitCredentials, owner: String, password: String?): String {
-        if (password == null) return encodePlain(credentials, owner)
+    fun export(credentials: RedfruitCredentials, owner: String, password: String): String {
         require(validPassword(password))
         val salt = ByteArray(16).also(random::nextBytes)
         val nonce = ByteArray(12).also(random::nextBytes)
@@ -84,9 +82,8 @@ internal object RedfruitCredentialTransfer {
         return json
     }
 
-    fun decode(json: String, password: String = ""): Import {
+    fun decode(json: String, password: String): Import {
         require(json.length <= MAX_SIZE)
-        if (!isEncrypted(json)) return decodePlain(json)
         require(validPassword(password))
 
         val encoded = requireNotNull(envelope.matchEntire(json.removePrefix("\uFEFF"))).groupValues[1]

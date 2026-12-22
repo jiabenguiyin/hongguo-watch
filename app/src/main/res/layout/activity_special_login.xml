@@ -43,25 +43,17 @@
                 android:textColor="@color/text_secondary"
                 android:textSize="@dimen/watch_meta" />
 
-            <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/encryptSwitch"
-                style="@style/Widget.HongguoWatch.SettingsSwitch"
-                android:layout_width="match_parent"
-                android:layout_marginTop="@dimen/watch_pad"
-                android:checked="true"
-                android:saveEnabled="false"
-                android:text="@string/transfer_encrypt"
-                android:visibility="gone" />
-
             <EditText
                 android:id="@+id/password"
+                android:saveEnabled="false"
                 style="@style/Widget.HongguoWatch.RedfruitInput"
                 android:gravity="center"
-                android:hint="@string/transfer_password_optional"
+                android:hint="@string/transfer_password_import"
                 android:inputType="textPassword" />
 
             <EditText
                 android:id="@+id/jsonText"
+                android:saveEnabled="false"
                 style="@style/Widget.HongguoWatch.RedfruitInput"
                 android:gravity="top|start"
                 android:hint="@string/transfer_json"
@@ -88,6 +80,11 @@
                 android:id="@+id/downloadButton"
                 style="@style/Widget.HongguoWatch.AccountSyncButton"
                 android:text="@string/transfer_download"
+                android:visibility="gone" />
+            <Button
+                android:id="@+id/clearButton"
+                style="@style/Widget.HongguoWatch.AccountSyncButton"
+                android:text="@string/transfer_clear"
                 android:visibility="gone" />
         </LinearLayout>
     </ScrollView>

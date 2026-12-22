@@ -313,6 +313,7 @@ class AccountSyncActivity : WatchDisplayActivity() {
                 state.uploadedHistoryCount,
                 state.uploadedFavoriteCount,
             )
+            state.historyRead?.partial == true -> getString(R.string.history_partial_overview)
             state.autoSyncEnabled && state.history != null && state.favorites != null -> getString(R.string.redfruit_sync_success)
             state.history != null && state.favorites != null -> getString(R.string.redfruit_cloud_ready)
             else -> getString(R.string.redfruit_cloud_pending)
@@ -453,6 +454,7 @@ class AccountSyncActivity : WatchDisplayActivity() {
             failed && hasRows -> getString(R.string.redfruit_cloud_stale, rows.orEmpty().size)
             failed -> getString(R.string.redfruit_cloud_failed)
             rows == null -> getString(R.string.redfruit_cloud_pending)
+            history && state.historyRead?.partial == true -> getString(R.string.history_partial_detail, rows.size)
             rows.isEmpty() -> getString(
                 if (history) R.string.redfruit_cloud_history_empty else R.string.redfruit_cloud_favorites_empty,
             )

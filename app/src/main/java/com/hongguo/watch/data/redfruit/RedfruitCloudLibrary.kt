@@ -141,6 +141,16 @@ internal data class RedfruitBookshelfFolderItem(
     val bookType: Int,
 )
 
+internal data class HistoryRead(
+    val rows: List<WatchHistoryEntity>,
+    val reported: Int,
+    val received: Int,
+    val pages: Int,
+    val gaps: Boolean,
+) {
+    val partial get() = gaps || reported > received
+}
+
 internal class RedfruitCloudException(
     message: String,
     val authenticationRejected: Boolean = false,
@@ -302,11 +312,17 @@ internal class RedfruitCloudLibrary(
         }
     }
 
-    suspend fun history(credentials: RedfruitCredentials): List<WatchHistoryEntity> {
+    suspend fun history(credentials: RedfruitCredentials): List<WatchHistoryEntity> =
+        historyRead(credentials).rows
+
+    suspend fun historyRead(credentials: RedfruitCredentials): HistoryRead {
+        var reported = 0
+        var received = 0
+        var gaps = false
         val rowsBySeries = linkedMapOf<String, WatchHistoryEntity>()
         val seenPages = mutableSetOf<List<String>>()
         var offset = 0
-        repeat(MAX_HISTORY_PAGES) {
+        repeat(MAX_HISTORY_PAGES) { pageIndex ->
             val data = requestVariants(
                 credentials,
                 listOf(
@@ -334,11 +350,16 @@ internal class RedfruitCloudLibrary(
                     rowsBySeries[row.seriesId] = row
                 }
             }
-            if (!data.booleanValue("has_more")) {
-                return rowsBySeries.values.sortedByDescending { it.updatedAt }
-            }
-            if (page.length() == 0) throw RedfruitCloudException("云端观看历史分页未完整返回")
             val suggestedOffset = data.exactNumber("next_offset")?.toIntOrNull()
+            val count = page.length()
+            received += count
+            reported = maxOf(reported, data.optInt("total", 0))
+            if (suggestedOffset != null && suggestedOffset.toLong() > offset.toLong() + count) gaps = true
+            if (!data.booleanValue("has_more")) {
+                return HistoryRead(rowsBySeries.values.sortedByDescending { it.updatedAt },
+                    reported, received, pageIndex + 1, gaps)
+            }
+            if (count == 0) throw RedfruitCloudException("云端观看历史分页未完整返回")
             // Older history responses omit the next offset even when reporting more pages.
             offset = suggestedOffset?.takeIf { it > offset } ?: (offset + page.length())
         }

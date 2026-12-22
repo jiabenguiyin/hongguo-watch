@@ -145,6 +145,7 @@ internal class LocalLibrary(
         remoteFavorites: List<FavoriteEntity>,
         replaceLocal: Boolean = false,
         replaceLocalHistory: Boolean = replaceLocal,
+        keepMissingHistory: Boolean = false,
         preserveHistoryIds: Set<String> = emptySet(),
         replaceLocalFavorites: Boolean = replaceLocal,
         preserveFavoriteIds: Set<String> = emptySet(),
@@ -158,6 +159,7 @@ internal class LocalLibrary(
 
         // Check the durable journal inside the merge transaction. A playback save may
         // have committed while the server response was in flight, before its UI callback.
+        val protectedIds = if (keepMissingHistory) preserveHistoryIds + officialLocalHistory.map { it.seriesId } else preserveHistoryIds
         val keepHistoryIds = if (redfruitAccount && replaceLocalHistory && !replaceLocal) {
             val pending = changes.pendingKind(REDFRUIT_PROGRESS)
             val localById = officialLocalHistory.associateBy { it.seriesId }
@@ -167,10 +169,10 @@ internal class LocalLibrary(
                 local == null || RedfruitSyncPolicy.confirmsAtLeastAsNew(local, remoteById[change.seriesId])
             }
             confirmed.map { it.sequence }.chunked(KEY_CHUNK_SIZE).forEach { changes.acknowledge(it) }
-            preserveHistoryIds + unsent.map { it.seriesId }
+            protectedIds + unsent.map { it.seriesId }
         } else {
-            if (redfruitAccount && replaceLocal) forgetPendingWatchProgress()
-            preserveHistoryIds
+            if (redfruitAccount && replaceLocal && !keepMissingHistory) forgetPendingWatchProgress()
+            protectedIds
         }
         val mergedHistory = RedfruitSyncPolicy.mergedHistory(
             local = officialLocalHistory,

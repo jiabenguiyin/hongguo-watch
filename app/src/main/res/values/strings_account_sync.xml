@@ -103,4 +103,6 @@
     <string name="sync_in_progress">同步中…</string>
     <string name="sync_review_changed">进度有变化，已跳过并更新列表，请重新核对</string>
     <string name="sync_review_behind">已保留本机进度，%1$d 条云端记录仍落后，请稍后再查</string>
+    <string name="history_partial_overview">云端仅返回部分历史</string>
+    <string name="history_partial_detail">已读取 %1$d 条，未返回的本机记录已保留</string>
 </resources>

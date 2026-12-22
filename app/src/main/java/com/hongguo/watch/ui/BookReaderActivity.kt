@@ -617,10 +617,13 @@ class BookReaderActivity : WatchDisplayActivity() {
                     cachedCount > 0 -> getString(R.string.reader_offline_cache_count, cachedCount)
                     else -> getString(R.string.reader_offline_cache)
                 }
-                option(cacheLabel) {
-                    showNovelOfflineCachePanel(targetBook, startChapterId = targetChapterId)
-                }
-            }
+        option(cacheLabel) {
+            showNovelOfflineCachePanel(targetBook, startChapterId = targetChapterId)
+        }
+        option(getString(R.string.novel_related_title)) {
+            showRelatedBooks(targetBook)
+        }
+    }
             if (canSync) {
                 option(getText(R.string.reader_sync)) { confirmSync() }
             }

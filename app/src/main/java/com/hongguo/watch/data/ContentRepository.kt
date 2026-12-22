@@ -83,6 +83,11 @@ class ContentRepository internal constructor(
         return withContext(Dispatchers.IO) { catalog.directory(book, refresh) }
     }
 
+    internal suspend fun novelRelated(book: Novel): com.hongguo.watch.data.reader.NovelRelated {
+        val catalog = accountCatalog() ?: publicCatalog
+        return withContext(Dispatchers.IO) { catalog.related(book) }
+    }
+
     internal suspend fun novelChapter(bookId: String, itemId: String): PublishedChapter {
         val signedIn = accountReader() ?: return withContext(Dispatchers.IO) {
             publicReader.read(bookId, itemId)

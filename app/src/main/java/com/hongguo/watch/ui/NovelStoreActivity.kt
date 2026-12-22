@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
+import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -274,12 +275,52 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
                 if (activity is BookshelfActivity) activity.refresh()
             }
         }
+        option(getString(R.string.novel_related_title)) { showRelatedBooks(novel) }
         if (recent.chapterName.isNotEmpty()) message("上次读到 " + recent.chapterName, 11f)
         if (novel.summary.isNotBlank()) message(novel.summary.take(1200))
         message(if (account.status.value.autoSyncEnabled) "书城、目录和正文均来自红果官方接口，并随红果账号同步阅读进度。"
             else "书城、目录和正文均来自红果官方接口。登录后可按账号权限阅读并同步进度。", 11f)
         show()
     }
+}
+
+/** 轻量相关推荐：网络只在用户点开时请求；最多 5 本，不加载大图。 */
+internal fun WatchDisplayActivity.showRelatedBooks(novel: Novel) {
+    val activity = this
+    val wait = WatchPanel(activity, getString(R.string.novel_related_title)).apply {
+        message(getString(R.string.novel_related_loading), 11f)
+        show()
+    }
+    val load = lifecycleScope.launch {
+        try {
+            val related = withContext(Dispatchers.IO) {
+                (application as HongguoWatchApp).container.repository.novelRelated(novel)
+            }
+            if (!wait.isShowing) return@launch
+            wait.dismiss()
+            val panel = WatchPanel(activity, related.title.ifBlank { getString(R.string.novel_related_title) })
+            if (related.books.isEmpty()) {
+                panel.message(getString(R.string.novel_related_empty), 11f)
+            } else {
+                panel.message(getString(R.string.novel_related_hint, novel.title), 11f)
+                related.books.forEach { book ->
+                    val meta = listOf(book.author, if (book.count > 0) "共 ${book.count} 章" else "")
+                        .filter(String::isNotBlank).joinToString(" · ")
+                    panel.option(if (meta.isBlank()) book.title else "${book.title} · $meta") {
+                        showNovel(book)
+                    }
+                }
+            }
+            panel.show()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (wait.isShowing) wait.dismiss()
+            Log.w("NovelRelated", "related failed: ${error.message}", error)
+            Toast.makeText(activity, error.message ?: "相关推荐暂时不可用", Toast.LENGTH_SHORT).show()
+        }
+    }
+    wait.setOnCancelListener { load.cancel() }
 }
 
 internal fun WatchDisplayActivity.showNovelOfflineCachePanel(

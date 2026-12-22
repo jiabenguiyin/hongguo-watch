@@ -31,7 +31,13 @@ data class Novel(
 internal data class NovelChapter(val id: String, val title: String, val wordCount: Int = 0)
 internal data class NovelDirectory(val book: Novel, val chapters: List<NovelChapter>)
 internal data class NovelList(val books: List<Novel>, val next: Int, val session: String, val more: Boolean)
-internal data class NovelRelated(val title: String, val books: List<Novel>)
+internal enum class NovelRelatedSource { OFFICIAL, AUTHOR, STORE }
+
+internal data class NovelRelated(
+    val title: String,
+    val books: List<Novel>,
+    val source: NovelRelatedSource = NovelRelatedSource.OFFICIAL,
+)
 
 /** Hongguo returns comic, video, audiobook and text cards together. Only index text editions. */
 internal class NovelCatalog(
@@ -144,13 +150,23 @@ internal class NovelCatalog(
                     .sortedBy { if (it.author.contains(author, ignoreCase = true)) 0 else 1 }
                     .take(5)
                 if (books.isNotEmpty()) {
-                    return NovelRelated("相关推荐", books)
+                    return NovelRelated("相关推荐", books, NovelRelatedSource.AUTHOR)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 lastError = error
             }
+        }
+        // 游客兜底：官方相关推荐可能不返回书单，同作者也搜不到时，用公开书城推荐池补上。
+        try {
+            val feed = list("", 0, "")
+            val books = feed.books.filter { it.id != novel.id }.distinctBy { it.id }.take(5)
+            if (books.isNotEmpty()) return NovelRelated("相关推荐", books, NovelRelatedSource.STORE)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            lastError = error
         }
         official?.let { return it }
         throw lastError ?: IllegalStateException("相关推荐暂时不可用")

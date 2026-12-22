@@ -96,6 +96,7 @@
     <string name="novel_related_loading">正在读取相关推荐…</string>
     <string name="novel_related_empty">暂时没有可用的相关推荐。</string>
     <string name="novel_related_page_hint">根据《%1$s》推荐 · 共 %2$d 本</string>
+    <string name="novel_related_more_hint">更多好书 · 共 %1$d 本</string>
     <string name="novel_related_failed">加载失败，点此重试</string>
     <string name="reader_duration_under_minute">不足 1 分钟</string>
     <string name="reader_duration_minutes">%1$d 分钟</string>

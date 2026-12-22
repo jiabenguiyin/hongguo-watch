@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.reader.Novel
+import com.hongguo.watch.data.reader.NovelRelatedSource
 import com.hongguo.watch.databinding.ActivityNovelRelatedBinding
 import com.hongguo.watch.databinding.ItemNovelBinding
 import com.hongguo.watch.databinding.ItemNovelPosterBinding
@@ -116,11 +117,15 @@ class NovelRelatedActivity : WatchDisplayActivity() {
                     binding.relatedStatus.text = getString(R.string.novel_related_empty)
                 } else {
                     binding.relatedStatus.isVisible = false
-                    binding.relatedHint.text = getString(
-                        R.string.novel_related_page_hint,
-                        novel.title,
-                        related.books.size,
-                    )
+                    binding.relatedHint.text = if (related.source == NovelRelatedSource.STORE) {
+                        getString(R.string.novel_related_more_hint, related.books.size)
+                    } else {
+                        getString(
+                            R.string.novel_related_page_hint,
+                            novel.title,
+                            related.books.size,
+                        )
+                    }
                     binding.relatedHint.isVisible = true
                     binding.relatedList.isVisible = true
                     adapter.rows = related.books

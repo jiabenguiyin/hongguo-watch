@@ -1,0 +1,325 @@
+{
+  "classHints": [
+    "DiggRequest",
+    "GetVideoBizParam",
+    "GetVideoModelRequest",
+    "UgcApi_novelCommentDigg"
+  ],
+  "endpoints": [
+    "novel/commentapi/comment/do_action/v1",
+    "novel/commentapi/comment/list",
+    "novel/player/multi_video_detail/preload/v1",
+    "novel/player/multi_video_model/preload/v1",
+    "novel/player/multi_video_model/v1",
+    "novel/player/video_detail/v1",
+    "novel/player/video_model/v1",
+    "passport/account/info/v2",
+    "passport/byteacctimg",
+    "passport/mobile/send_code/v1",
+    "passport/mobile/sms_login",
+    "passport/upsms/verify",
+    "passport/web/check_qrconnect",
+    "passport/web/get_qrcode",
+    "reading/ai_answer_card_stream/v",
+    "reading/bookapi/audio/detail",
+    "reading/bookapi/audio/playurl",
+    "reading/bookapi/audio/toneinfo",
+    "reading/bookapi/bookmall/cell/change/v",
+    "reading/bookapi/bookmall/cell/change/v1",
+    "reading/bookapi/bookmall/tab/v1",
+    "reading/bookapi/bookshelf/add/v1",
+    "reading/bookapi/bookshelf/chase_book/v",
+    "reading/bookapi/bookshelf/chase_book/v1",
+    "reading/bookapi/bookshelf/delete/v1",
+    "reading/bookapi/bookshelf/list/v1",
+    "reading/bookapi/bookshelf/video/info/v",
+    "reading/bookapi/bookshelf/video/info/v1",
+    "reading/bookapi/bookshelf/video/list/v",
+    "reading/bookapi/bookshelf/video/list/v1",
+    "reading/bookapi/bookshelf/video/update/v1",
+    "reading/bookapi/chase_book/list/v",
+    "reading/bookapi/chase_book/list/v1",
+    "reading/bookapi/detail/related_book/v1",
+    "reading/bookapi/directory/all_items/v",
+    "reading/bookapi/multi-detail/v",
+    "reading/bookapi/multi-detail/v1",
+    "reading/bookapi/plan/v:version",
+    "reading/bookapi/read_history/list/v",
+    "reading/bookapi/read_history/list/v1",
+    "reading/bookapi/read_history/update/v",
+    "reading/bookapi/read_history/update/v1",
+    "reading/bookapi/read_progress/list/v1",
+    "reading/bookapi/read_progress/upload/v1",
+    "reading/bookapi/search/tab/v",
+    "reading/bookapi/search/uncover_subscribe/v1",
+    "reading/bookapi/video_tab/multi_video_model/v1",
+    "reading/bookapi/video_tab/video_model/v1",
+    "reading/crypt/registerkey",
+    "reading/distribution/bookshelf_folder/detail/v1",
+    "reading/distribution/bookshelf_folder/item/update/v1",
+    "reading/distribution/bookshelf_folder/list/v1",
+    "reading/distribution/bookshelf_folder/update/v1",
+    "reading/distribution/category/landpage/v",
+    "reading/reader/audio/playinfo",
+    "reading/reader/full/v",
+    "reading/ugc/action/user/get/v",
+    "reading/ugc/action/user/get/v1",
+    "reading/ugc/novel_comment/book/v1",
+    "reading/ugc/novel_comment/digg/v",
+    "reading/ugc/novel_comment/digg/v1",
+    "reading/ugc/novel_comment/item/v1",
+    "reading/user/basic_info/get/v1",
+    "reading/user/info",
+    "reading/user/info/v1",
+    "reading/user/subscribe/delete/v1",
+    "reading/user/subscribe/list/v",
+    "reading/user/subscribe/list/v1",
+    "service/2/device_register"
+  ],
+  "hostGroups": {
+    "comment": [
+      "api5-normal-sinfonlineb.fqnovel.com"
+    ],
+    "feed": [
+      "api5-normal-sinfonlinea.fqnovel.com",
+      "api5-normal-hl.fqnovel.com",
+      "api5-normal-lf.fqnovel.com",
+      "api5-normal-sinfonlineb.fqnovel.com"
+    ],
+    "playback_model": [
+      "api5-normal-sinfonlinea.fqnovel.com",
+      "api5-normal-sinfonlineb.fqnovel.com",
+      "api5-normal-hl.fqnovel.com",
+      "api5-normal-lf.fqnovel.com"
+    ],
+    "playback_video_model": [
+      "api5-normal-sinfonlinea.fqnovel.com",
+      "api5-normal-sinfonlinec.fqnovel.com"
+    ],
+    "preload": [
+      "api5-normal-sinfonlineb.fqnovel.com"
+    ],
+    "register": [
+      "log5-applog-lf.fqnovel.com"
+    ],
+    "related": [
+      "api5-normal-sinfonlinec.fqnovel.com",
+      "api5-normal-hl.fqnovel.com",
+      "api5-normal-lf.fqnovel.com",
+      "api5-normal-sinfonlineb.fqnovel.com"
+    ],
+    "search": [
+      "api5-normal-sinfonlinea.fqnovel.com"
+    ],
+    "video_tab": [
+      "api5-normal-sinfonlineb.fqnovel.com"
+    ]
+  },
+  "hosts": [
+    "api5-normal-hl.fqnovel.com",
+    "api5-normal-lf.fqnovel.com",
+    "api5-normal-lq.fqnovel.com",
+    "api5-normal-sinfonlinea.fqnovel.com",
+    "api5-normal-sinfonlineb.fqnovel.com",
+    "api5-normal-sinfonlinec.fqnovel.com",
+    "is.snssdk.com",
+    "log5-applog-lf.fqnovel.com",
+    "novel.snssdk.com",
+    "reading.snssdk.com",
+    "vas-lf-x.snssdk.com"
+  ],
+  "kind": "official-apk-watch-baseline",
+  "lastUpdate": null,
+  "notes": [
+    "7.4.9.32 的官方 APK 未随仓库归档；本基线由当前客户端代码常量与已有静态研究记录整理，sha256 留空，不代表官方 APK 的完整字符串清单。",
+    "hosts/endpoints/responseFields 是巡检关注清单；新增或消失只表示相对基线的字符串差异，需人工研判后更新客户端基线，不能据此宣称协议可用或失效。",
+    "profiles 是当前客户端内置的版本 profile 常量；profileWatch 是静态 diff 使用的观察集合。更新基线会刷新 profileWatch，profiles 只在显式 --set-profile 时修改。",
+    "本文件不含账号、设备标识、密钥、签名私钥或私有配置；请勿向基线写入抓包凭据。"
+  ],
+  "officialVersionName": "7.4.9.32",
+  "package": "com.phoenix.read",
+  "pathRoots": [
+    "novel",
+    "passport",
+    "reading",
+    "service"
+  ],
+  "profileWatch": {
+    "codes": [
+      "72232",
+      "73532",
+      "74332",
+      "74532",
+      "74932"
+    ],
+    "pairs": [
+      {
+        "versionCode": "72232",
+        "versionName": "7.2.2.32"
+      },
+      {
+        "versionCode": "73532",
+        "versionName": "7.3.5.32"
+      },
+      {
+        "versionCode": "74332",
+        "versionName": "7.4.3.32"
+      },
+      {
+        "versionCode": "74532",
+        "versionName": "7.4.5.32"
+      },
+      {
+        "versionCode": "74932",
+        "versionName": "7.4.9.32"
+      }
+    ],
+    "versionNames": [
+      "7.2.2.32",
+      "7.3.5.32",
+      "7.4.3.32",
+      "7.4.5.32",
+      "7.4.9.32"
+    ]
+  },
+  "profiles": {
+    "comments": {
+      "versionCode": "74332",
+      "versionName": "7.4.3.32"
+    },
+    "common": {
+      "versionCode": "74532",
+      "versionName": "7.4.5.32"
+    },
+    "feed": {
+      "versionCode": "73532",
+      "versionName": "7.3.5.32"
+    },
+    "playback": {
+      "versionCode": "74932",
+      "versionName": "7.4.9.32"
+    },
+    "search": {
+      "versionCode": "72232",
+      "versionName": "7.2.2.32"
+    }
+  },
+  "responseFieldCandidates": [],
+  "responseFields": [
+    "backup_url",
+    "book_data",
+    "book_list",
+    "book_name",
+    "chapter_number",
+    "codec_type",
+    "comment",
+    "comment_id",
+    "common_list_info",
+    "cover_url",
+    "cursor",
+    "data_list",
+    "definition",
+    "digg_count",
+    "episode_cnt",
+    "final_score_v2",
+    "followed_cnt",
+    "has_more",
+    "main_url",
+    "play_url",
+    "read_count",
+    "score",
+    "series_id",
+    "series_id_str",
+    "series_intro",
+    "series_title",
+    "user_name",
+    "vid",
+    "vid_index",
+    "video_data",
+    "video_detail",
+    "video_duration",
+    "video_id",
+    "video_list",
+    "video_meta",
+    "video_model",
+    "video_model_data"
+  ],
+  "schemaVersion": 1,
+  "sha256": null,
+  "sha256Scope": "unavailable",
+  "signature": {
+    "artifacts": [
+      "libmetasec_ml.so"
+    ],
+    "headers": [
+      "x-argus",
+      "x-gorgon",
+      "x-helios",
+      "x-khronos",
+      "x-ladon",
+      "x-medusa"
+    ],
+    "tokens": [
+      "Argus",
+      "Gorgon",
+      "Helios",
+      "Khronos",
+      "Ladon",
+      "Medusa",
+      "MetaSec",
+      "Signer",
+      "Simon"
+    ]
+  },
+  "sources": [
+    {
+      "note": "远程接口清单、host 组与 profile 内置默认值",
+      "ref": "docs/upstream-routes.md"
+    },
+    {
+      "note": "当前 host 池、路径与 profile 示例种子",
+      "ref": "docs/upstream-server-seed.json"
+    },
+    {
+      "note": "默认 register/preload/video_tab/model host 池",
+      "ref": "app/src/main/java/com/hongguo/watch/upstream/UpstreamEndpoints.kt"
+    },
+    {
+      "note": "内容接口路径与 profile 使用（common/search/feed/comments）",
+      "ref": "app/src/main/java/com/hongguo/watch/data/AppSourceClient.kt"
+    },
+    {
+      "note": "播放 profile 74932 与播放路由",
+      "ref": "app/src/main/java/com/hongguo/watch/upstream/MobilePlayback.kt"
+    },
+    {
+      "note": "签名头 x-gorgon/x-argus/x-ladon/x-medusa/x-helios/x-khronos",
+      "ref": "app/src/main/java/com/hongguo/watch/upstream/Signer.kt"
+    },
+    {
+      "note": "官方 7.4.9.32 JADX 复核：video_model/video_detail/multi_video_model、GetVideoModelRequest、GetVideoBizParam",
+      "ref": "third_party/hongguoTV-NOTICE.md"
+    },
+    {
+      "note": "V5 Medusa/Helios/Khronos 签名栈说明",
+      "ref": "third_party/SIGNING_V5.md"
+    },
+    {
+      "note": "官方 7.4.9.32 提取的 libmetasec_ml.so（arm64-v8a）",
+      "ref": "third_party/METASEC-EXPERIMENTAL-NOTICE.md"
+    },
+    {
+      "note": "7.4.9.32 DEX 的 UgcApi_novelCommentDigg / DiggRequest 等线索",
+      "ref": "app/src/main/java/com/hongguo/watch/data/redfruit/RedfruitCloudLibrary.kt"
+    },
+    {
+      "note": "video_data / video_list / series_id_str 等响应字段",
+      "ref": "app/src/main/java/com/hongguo/watch/data/VideoDetailParser.kt"
+    },
+    {
+      "note": "video_model / video_list / video_meta / play_url 等播放响应字段",
+      "ref": "app/src/main/java/com/hongguo/watch/upstream/PlaybackModels.kt"
+    }
+  ],
+  "versionCode": 74932
+}

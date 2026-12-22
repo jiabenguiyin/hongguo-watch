@@ -1124,9 +1124,9 @@ class AppSourceClient(
      * **不要**单独用它做自动续季：会混入跨工作室同题材推荐。
      */
 fun fetchRelated(seriesId: String, force: Boolean = false): List<RelatedWork> {
-    if (!UpstreamRoutes.isEnabled("video.related")) return emptyList()
     val id = seriesId.trim()
-        require(SERIES_ID.matches(id)) { "无效剧集 ID" }
+    if (!UpstreamRoutes.isEnabled("video.related")) return emptyList()
+    require(SERIES_ID.matches(id)) { "无效剧集 ID" }
         if (!force) relatedCache[id]?.let { return it }
         ensureDevice()
         val values = planQuery(id, from = "detail_page_more_related")
@@ -1263,7 +1263,10 @@ fun readEpisodeComments(
     episodeId: String,
     cursor: String = "",
 ): EpisodeCommentPage {
+    val previous = Process.getThreadPriority(Process.myTid())
+    Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
     if (!UpstreamRoutes.isEnabled("video.comments")) {
+        Process.setThreadPriority(previous)
         return EpisodeCommentPage(
             seriesId = seriesId.trim(),
             episodeId = episodeId.trim(),
@@ -1273,9 +1276,7 @@ fun readEpisodeComments(
             hasMore = false,
         )
     }
-    val previous = Process.getThreadPriority(Process.myTid())
-        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-        return try {
+    return try {
             episodeComments.read(
                 seriesId = seriesId.trim(),
                 episodeId = episodeId.trim(),
@@ -1299,7 +1300,10 @@ fun readSeriesReviews(
     cursor: String = "",
     fallbackEpisodeId: String = "",
 ): SeriesReviewPage {
+    val previous = Process.getThreadPriority(Process.myTid())
+    Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
     if (!UpstreamRoutes.isEnabled("video.comments")) {
+        Process.setThreadPriority(previous)
         return SeriesReviewPage(
             seriesId = seriesId.trim(),
             total = 0,
@@ -1308,9 +1312,7 @@ fun readSeriesReviews(
             hasMore = false,
         )
     }
-    val previous = Process.getThreadPriority(Process.myTid())
-        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-        return try {
+    return try {
             seriesReviews.read(
                 seriesId = seriesId.trim(),
                 cursor = cursor,

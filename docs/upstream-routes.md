@@ -9,7 +9,7 @@
 - 清单地址：`https://jiabenguiyin.github.io/hongguo-watch/upstream-routes.json`
   - 源文件是仓库里的 [`website/upstream-routes.json`](../website/upstream-routes.json)，由现有 Pages 工作流和网站一起发布。
   - 自定义构建可用环境变量 `HG_UPSTREAM_CONFIG_URL` 指向自有 HTTPS 地址；设为空字符串则关闭远程清单，只用内置默认值。
-- 客户端冷启动时异步 `GET` 一次，不阻塞首屏，也不轮询；成功结果缓存 6 小时。
+- 客户端冷启动时异步 `GET` 一次，回到首页时也会检查；未超过 6 小时 TTL 不发请求，不轮询；成功结果缓存 6 小时。
 - 只做匿名、只读请求；不带 Cookie、账号、设备标识；不跟随重定向；响应上限 32 KiB。
 - 版本切换（升级 app）后如果缓存的清单没有匹配当前版本的 variant，会在下次冷启动重新拉取。
 - 拉取失败、超时、HTTP 非 200、JSON 非法、`schema` 不认识、host/path 未通过校验时，**保留上次有效缓存**；从未成功过则使用内置默认值。
@@ -93,7 +93,7 @@ key 与 value 都是**不含前导斜杠的 host 相对路径**，只允许字�
 1. 编辑 [`website/upstream-routes.json`](../website/upstream-routes.json)，修改 `revision`。
 2. 本地校验：`.\gradlew.bat :app:testDebugUnitTest --tests "com.hongguo.watch.upstream.UpstreamManifestTest"`（`shippedWebsiteManifestIsValidAndCoversCurrentVersion` 会解析仓库里的实际文件）。
 3. 提交并推送到 `main`；`Deploy project website` 工作流会把 `upstream-routes.json` 一起发布到 Pages。
-4. 客户端在下次冷启动（且缓存超过 6 小时）时拉取并应用；新版本 app 如果缓存清单里没有匹配 variant，会立即重拉。
+4. 客户端在下次冷启动或回到首页（且缓存超过 6 小时）时拉取并应用；新版本 app 如果缓存清单里没有匹配 variant，会立即重拉。
 5. 回滚：改回上一版 JSON 并递增 `revision`，或使用空 variant。紧急情况下仓库回滚后，已缓存坏清单的客户端最长 6 小时内仍会使用旧清单——所以发现坏配置时应尽快发布修正版，而不是只 revert。
 
 ## 边界与后续

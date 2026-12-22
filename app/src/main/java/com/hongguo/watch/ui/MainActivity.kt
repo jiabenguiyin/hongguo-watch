@@ -668,6 +668,8 @@ class MainActivity : WatchDisplayActivity() {
             timeLock = container.timeLock,
             finishIfCancel = false,
         )
+        // 超过 6 小时 TTL 时在回到首页时异步更新接口清单；未过期时只是一次内存判断。
+        lifecycleScope.launch { container.upstreamConfig.refreshIfStale() }
         // 返回首页可能只是取消安装或刚授予权限，不能据此判断安装已完成。
         if (firstResume) lifecycleScope.launch(Dispatchers.IO) {
             UpdateApkInstaller.cleanupOnAppStart(applicationContext)

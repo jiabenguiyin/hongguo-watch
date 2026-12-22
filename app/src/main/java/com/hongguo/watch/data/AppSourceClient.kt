@@ -51,6 +51,7 @@ import com.hongguo.watch.upstream.UpstreamRoutes
 import com.hongguo.watch.upstream.VendorConstants
 import com.hongguo.watch.upstream.objects
 import com.hongguo.watch.upstream.str
+import com.hongguo.watch.upstream.ApiHostHealth
 import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -150,7 +151,7 @@ class AppSourceClient(
                     body = bytes,
                     identity = identity,
                 )
-                return JSONObject(execute(signed, cookies))
+                return execute(signed, cookies)
             } catch (error: Exception) {
                 lastError = error
             }
@@ -171,7 +172,7 @@ class AppSourceClient(
                     params,
                     identity = identity,
                 )
-                return JSONObject(execute(signed, cookies))
+                return execute(signed, cookies)
             } catch (error: Exception) {
                 lastError = error
             }
@@ -187,7 +188,7 @@ class AppSourceClient(
             RequestScope.ensureActive()
             try {
                 val signed = signer.sign(upstreamUrl(host, "reading/bookapi/$path"), params)
-                return JSONObject(execute(signed, cookies))
+                return execute(signed, cookies)
             } catch (error: Exception) {
                 lastError = error
             }
@@ -204,7 +205,7 @@ class AppSourceClient(
             RequestScope.ensureActive()
             try {
                 val signed = signer.sign(upstreamUrl(host, "reading/ugc/$path"), params)
-                return JSONObject(execute(signed, cookies))
+                return execute(signed, cookies)
             } catch (error: Exception) {
                 lastError = error
             }
@@ -259,10 +260,10 @@ class AppSourceClient(
         )
 
         val signed = signer.sign(
-            upstreamUrl(UpstreamRoutes.hosts("search", DEFAULT_SEARCH_HOSTS).first(), "reading/bookapi/search/tab/v"),
+            upstreamUrl(ApiHostHealth.content.ordered(UpstreamRoutes.hosts("search", DEFAULT_SEARCH_HOSTS)).first(), "reading/bookapi/search/tab/v"),
             values,
         )
-        val data = JSONObject(execute(signed))
+        val data = execute(signed)
         if (data.optInt("code", -1) != 0) throw IllegalStateException("App 搜索暂不可用")
         val tabs = data.optJSONArray("search_tabs")
             ?: data.optJSONObject("data")?.optJSONArray("search_tabs")
@@ -331,7 +332,7 @@ class AppSourceClient(
         for (host in FEED_HOSTS) {
             try {
                 val signed = signer.sign(upstreamUrl(host, "reading/bookapi/bookmall/tab/v1/"), values)
-                val root = JSONObject(execute(signed, cookies))
+                val root = execute(signed, cookies)
                 root.requireAppSuccess("听书推荐暂不可用")
                 val page = AudiobookParser.parseBookmallFeed(root, offset, ::safeCover)
                 if (page.items.isNotEmpty()) return page
@@ -367,10 +368,10 @@ class AppSourceClient(
         )
         val cookies = registerCookies()
         val signed = signer.sign(
-            upstreamUrl(UpstreamRoutes.hosts("search", DEFAULT_SEARCH_HOSTS).first(), "reading/bookapi/search/tab/v"),
+            upstreamUrl(ApiHostHealth.content.ordered(UpstreamRoutes.hosts("search", DEFAULT_SEARCH_HOSTS)).first(), "reading/bookapi/search/tab/v"),
             values,
         )
-        val root = JSONObject(execute(signed, cookies))
+        val root = execute(signed, cookies)
         if (root.optInt("code", -1) != 0) throw IllegalStateException("听书搜索暂不可用")
         return AudiobookParser.parseSearchTab(root, offset, ::safeCover)
     }
@@ -388,7 +389,7 @@ class AppSourceClient(
             for (host in FEED_HOSTS) {
                 try {
                     val signed = signer.sign(upstreamUrl(host, path), values)
-                    val root = JSONObject(execute(signed, cookies))
+                    val root = execute(signed, cookies)
                     if (root.optInt("code", 0) == 0) return root
                     last = IllegalStateException(root.str("message").ifBlank { "上游错误 ${root.optInt("code")}" })
                 } catch (e: Exception) {
@@ -515,7 +516,7 @@ class AppSourceClient(
                         put("tone_id", candidateTone.toString())
                     }
                     val signed = signer.sign(upstreamUrl(host, "reading/reader/audio/playinfo/"), values)
-                    val root = JSONObject(execute(signed, cookies))
+                    val root = execute(signed, cookies)
                     val code = root.optInt("code", 0)
                     val msg = root.str("message")
                     if (AudiobookParser.isNoSuchToneError(code, msg)) {
@@ -542,7 +543,7 @@ class AppSourceClient(
                             audioIdentity(),
                             body = bodyBytes,
                         )
-                        val root = JSONObject(execute(signed, cookies))
+                        val root = execute(signed, cookies)
                         val code = root.optInt("code", 0)
                         val msg = root.str("message")
                         if (AudiobookParser.isNoSuchToneError(code, msg)) {
@@ -700,7 +701,7 @@ class AppSourceClient(
         for (host in FEED_HOSTS) {
             try {
                 val signed = signer.sign(upstreamUrl(host, "reading/bookapi/bookmall/tab/v1/"), values)
-                val root = JSONObject(execute(signed))
+                val root = execute(signed)
                 root.requireAppSuccess("推荐暂不可用")
                 val tab = root.optJSONObject("data")?.optJSONArray("tab_item")?.objects()
                     ?.firstOrNull { it.str("tab_type") == "16" || it.optInt("tab_type") == 16 }
@@ -741,7 +742,7 @@ class AppSourceClient(
                 RequestScope.ensureActive()
                 try {
                     val signed = signer.sign(upstreamUrl(host, path), values)
-                    val root = JSONObject(execute(signed))
+                    val root = execute(signed)
                     root.requireAppSuccess("榜单暂不可用")
                     val data = checkNotNull(root.optJSONObject("data")) { "榜单数据缺失" }
                     return RankFeed.parse(data, query, page, offset, sessionId, rankVersion)
@@ -798,7 +799,7 @@ class AppSourceClient(
                     values,
                     body = body,
                 )
-                val root = JSONObject(execute(signed))
+                val root = execute(signed)
                 root.requireAppSuccess("分类暂不可用")
                 val data = root.optJSONObject("data")
                     ?: throw IllegalStateException("分类数据缺失")
@@ -833,7 +834,7 @@ class AppSourceClient(
 
     // Detail hosts, fallback directory and optional metadata share a deadline.
     // In particular, a stalled first host must not use the generic 30s call timeout.
-    private fun executeDetail(signed: Signer.Request, cookies: Map<String, String> = emptyMap()): String =
+    private fun executeDetail(signed: Signer.Request, cookies: Map<String, String> = emptyMap()): JSONObject =
         RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500)) {
             RequestScope.ensureWithinDeadline()
             execute(signed, cookies)
@@ -952,11 +953,11 @@ class AppSourceClient(
                     identityQuery(),
                     body = body,
                 )
-                val text = executeDetail(signed)
-                val root = JSONObject(text)
-                val detail = VideoDetailParser.parseSingle(root, id)
+                val detail = RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500)) {
+                    executeParsed(signed) { VideoDetailParser.parseSingle(JSONObject(it), id) }
+                }
                 PlayerDiagLog.i(
-                    "video_detail ok host=$host bodyLen=${text.length} " +
+                    "video_detail ok host=$host " +
                         "episodes=${detail.episodes.size}",
                 )
                 return detail
@@ -999,7 +1000,7 @@ class AppSourceClient(
             values,
             body = body,
         )
-        return VideoDetailParser.parseKeyed(JSONObject(executeDetail(signed)), id)
+        return VideoDetailParser.parseKeyed(executeDetail(signed), id)
     }
 
     /**
@@ -1028,7 +1029,7 @@ class AppSourceClient(
                     upstreamUrl(host, "reading/bookapi/directory/all_items/v/"),
                     values,
                 )
-                val root = JSONObject(executeDetail(signed, cookies))
+                val root = executeDetail(signed, cookies)
                 val code = root.optInt("code", -1)
                 val message = root.str("message").ifBlank { root.str("msg") }
                 if (code != 0) {
@@ -1102,7 +1103,7 @@ class AppSourceClient(
                         upstreamUrl(host, path),
                         values,
                     )
-                    val root = JSONObject(executeDetail(signed, cookies))
+                    val root = executeDetail(signed, cookies)
                     root.requireAppSuccess("multi-detail")
                     return BookapiDirectoryDetailParser.parseMeta(root, id)
                         ?: throw IllegalStateException("multi-detail 无匹配剧集")
@@ -1134,12 +1135,7 @@ fun fetchRelated(seriesId: String, force: Boolean = false): List<RelatedWork> {
         for (host in RELATED_HOSTS) {
             try {
                 val signed = signer.sign(upstreamUrl(host, "reading/bookapi/plan/v:version/"), values)
-                val raw = execute(signed)
-                if (raw.isBlank()) {
-                    lastError = IllegalStateException("相关作品接口暂无响应")
-                    continue
-                }
-                val rows = RelatedWorks.parse(raw, id)
+                val rows = executeParsed(signed) { RelatedWorks.parse(it, id) }
                 relatedCache[id] = rows
                 return rows
             } catch (e: Exception) {
@@ -1171,12 +1167,7 @@ fun fetchRelated(seriesId: String, force: Boolean = false): List<RelatedWork> {
         for (host in RELATED_HOSTS) {
             try {
                 val signed = signer.sign(upstreamUrl(host, "reading/bookapi/plan/v:version/"), values)
-                val raw = execute(signed)
-                if (raw.isBlank()) {
-                    lastError = IllegalStateException("同系列季表接口暂无响应")
-                    continue
-                }
-                val rows = RelatedWorks.parseSameIpSeries(raw, id)
+                val rows = executeParsed(signed) { RelatedWorks.parseSameIpSeries(it, id) }
                 if (rows.isNotEmpty()) {
                     sameIpCache[id] = rows
                     return rows
@@ -1946,7 +1937,13 @@ private fun feedIdentity(): Map<String, String> {
     private fun execute(
         signed: Signer.Request,
         cookies: Map<String, String> = emptyMap(),
-    ): String {
+    ): JSONObject = executeParsed(signed, cookies) { JSONObject(it) }
+
+    private fun <T> executeParsed(
+        signed: Signer.Request,
+        cookies: Map<String, String> = emptyMap(),
+        parse: (String) -> T,
+    ): T {
         val builder = Request.Builder()
             .url(signed.url)
             .header("User-Agent", VendorConstants.contentVideoUa)
@@ -1962,8 +1959,12 @@ private fun feedIdentity(): Map<String, String> {
             builder.post(it.toRequestBody("application/json; charset=utf-8".toMediaType()))
         }
         val startedAt = System.nanoTime()
+        val generation = UpstreamRoutes.generation()
+        val call = client.newCall(builder.build())
+        val host = call.request().url.host
+        val deadline = startedAt + TimeUnit.MILLISECONDS.toNanos(UpstreamRoutes.limit("contentTimeoutMs", 30000L))
         return try {
-            val text = RequestScope.execute(client.newCall(builder.build())) { response ->
+            val text = RequestScope.execute(call, deadline) { response ->
                 if (!response.isSuccessful) {
                     throw IllegalStateException("HTTP ${response.code}")
                 }
@@ -1971,11 +1972,19 @@ private fun feedIdentity(): Map<String, String> {
                 if (body.isBlank()) throw IllegalStateException("上游返回空响应")
                 body
             }
-            UpstreamTelemetry.recordUrl(signed.url, startedAt, null)
-            text
+            val result = parse(text)
+            val category = if (result is JSONObject) {
+                UpstreamTelemetryError.content(UpstreamTelemetryRoutes.forUrl(signed.url).second, result)
+            } else "none"
+            ApiHostHealth.content.record(host, category, generation)
+            UpstreamTelemetry.recordUrl(signed.url, startedAt, category, generation)
+            if (category != "none") UpstreamEmergencyRefresh.noteFailure()
+            result
         } catch (error: Exception) {
-            if (UpstreamTelemetryError.classify(error) == "cancelled") throw error
-            UpstreamTelemetry.recordUrl(signed.url, startedAt, error)
+            val category = UpstreamTelemetryError.classify(error)
+            if (category == "cancelled") throw error
+            ApiHostHealth.content.record(host, category, generation)
+            UpstreamTelemetry.recordUrl(signed.url, startedAt, category, generation)
             UpstreamEmergencyRefresh.noteFailure()
             throw error
         }
@@ -1992,9 +2001,9 @@ private fun feedIdentity(): Map<String, String> {
         private val SERIES_ID = Regex("^[1-9][0-9]{5,29}$")
         private val DEVICE_ID = Regex("^[1-9][0-9]{0,29}$")
         private val RELATED_HOSTS: List<String>
-            get() = UpstreamRoutes.hosts("related", DEFAULT_RELATED_HOSTS)
+            get() = ApiHostHealth.content.ordered(UpstreamRoutes.hosts("related", DEFAULT_RELATED_HOSTS))
         private val FEED_HOSTS: List<String>
-            get() = UpstreamRoutes.hosts("feed", DEFAULT_FEED_HOSTS)
+            get() = ApiHostHealth.content.ordered(UpstreamRoutes.hosts("feed", DEFAULT_FEED_HOSTS))
         private val DEFAULT_RELATED_HOSTS = listOf(
             "api5-normal-sinfonlinec.fqnovel.com",
             "api5-normal-hl.fqnovel.com",

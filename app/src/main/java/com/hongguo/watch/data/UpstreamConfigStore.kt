@@ -21,7 +21,7 @@ import java.security.MessageDigest
  * 远程接口清单：冷启动/回到首页异步拉取；按 app VERSION_CODE 选 variant，并用匿名安装标识做灰度分组。
  *
  * 三级保底：服务器最新已验签配置 → 本地最后一次已验签且未过期的配置 → APK 内置基线。
- * 6 小时 TTL；失败或清单非法时保留上次有效结果；本地缓存也受 expiresAt 硬过期约束。
+ * 默认 6 小时 TTL；失败或清单非法时保留上次有效结果；本地缓存也受 expiresAt 硬过期约束。
  * 只读匿名 GET，不携带 Cookie、账号或原始安装标识（只发灰度桶号）。
  */
 internal class UpstreamConfigStore(
@@ -181,7 +181,7 @@ internal object UpstreamConfigPolicy {
     ): Boolean {
         if (force || !hasActiveConfig || fetchedAtMs <= 0L) return true
         val age = nowMs - fetchedAtMs
-        return age !in 0 until TTL_MS
+        return age !in 0 until (UpstreamRoutes.limit("configTtlSec", TTL_MS / 1000L) * 1000L)
     }
 
     /** generation 必须不小于本机已接受最大值；回滚也必须由服务器发布更大的 generation。 */

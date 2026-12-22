@@ -7,7 +7,7 @@ import org.json.JSONObject
 /**
  * 服务端下发的远程接口清单（schema 1）。
  *
- * 只允许覆盖 host 池、host 相对路径、版本 profile 和功能开关；拒绝任意 URL、脚本和未知字段。
+ * 只允许覆盖 host 池、host 相对路径、版本 profile、受限参数和功能开关；拒绝任意 URL、脚本和未知字段。
  * 客户端按自己的 VERSION_CODE 选中一个 variant；找不到匹配、过期或清单非法时整份忽略，
  * 回退到编译进 APK 的默认值。远程清单不能重写响应 schema；那仍需要客户端 Adapter 升级。
  */
@@ -21,6 +21,7 @@ internal data class UpstreamRouteOverlay(
     val paths: Map<String, String> = emptyMap(),
     val profiles: Map<String, UpstreamProfile> = emptyMap(),
     val disabled: Set<String> = emptySet(),
+    val limits: Map<String, Long> = emptyMap(),
 ) {
     fun mergedWith(other: UpstreamRouteOverlay): UpstreamRouteOverlay =
         UpstreamRouteOverlay(
@@ -28,10 +29,11 @@ internal data class UpstreamRouteOverlay(
             paths = paths + other.paths,
             profiles = profiles + other.profiles,
             disabled = disabled + other.disabled,
+            limits = limits + other.limits,
         )
 
     val isEmpty: Boolean
-        get() = hosts.isEmpty() && paths.isEmpty() && profiles.isEmpty() && disabled.isEmpty()
+        get() = hosts.isEmpty() && paths.isEmpty() && profiles.isEmpty() && disabled.isEmpty() && limits.isEmpty()
 }
 
 internal data class UpstreamManifest(
@@ -99,7 +101,7 @@ internal data class UpstreamManifest(
                 require(expiresAt > issuedAt)
                 require(expiresAt - issuedAt <= MAX_VALIDITY_SECONDS)
                 val base = parseOverlay(root)
-                val variantsArray = root.optJSONArray("variants")
+                val variantsArray = if (root.has("variants")) root.getJSONArray("variants") else null
                 val variants = mutableListOf<Variant>()
                 if (variantsArray != null) {
                     require(variantsArray.length() <= MAX_VARIANTS)
@@ -135,7 +137,8 @@ internal data class UpstreamManifest(
             val paths = parsePaths(obj.optJSONObject("paths"))
             val profiles = parseProfiles(obj.optJSONObject("profiles"))
             val disabled = parseDisabled(obj.optJSONArray("disabled"))
-            return UpstreamRouteOverlay(hosts, paths, profiles, disabled)
+            val limits = if (obj.has("limits")) UpstreamLimits.parse(obj.getJSONObject("limits")) else emptyMap()
+            return UpstreamRouteOverlay(hosts, paths, profiles, disabled, limits)
         }
 
         private fun parseHosts(obj: JSONObject?): Map<String, List<String>> {
@@ -272,6 +275,8 @@ internal object UpstreamRoutes {
 
     fun profileOrDefault(name: String, defaultCode: String, defaultName: String): UpstreamProfile =
         profile(name) ?: UpstreamProfile(defaultCode, defaultName)
+
+    fun limit(name: String, fallback: Long): Long = state.overlay.limits[name] ?: fallback
 
     fun isEnabled(feature: String): Boolean = feature !in state.overlay.disabled
 }

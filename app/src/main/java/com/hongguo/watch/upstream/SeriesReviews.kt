@@ -57,7 +57,7 @@ class SeriesReviews(
         if (!authed) {
             synchronized(cache) {
                 cache[key]
-                    ?.takeIf { clock() - it.first < CACHE_TTL_MS }
+                    ?.takeIf { clock() - it.first in 0 until (UpstreamRoutes.limit("commentsTtlSec", CACHE_TTL_MS / 1000L) * 1000L) }
                     ?.let { return it.second }
             }
         }

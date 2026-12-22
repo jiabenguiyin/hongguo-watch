@@ -75,6 +75,38 @@ internal object UpstreamTelemetryRoutes {
 }
 
 internal object UpstreamTelemetryError {
+    /** Only validate known response shapes. Empty search results are legitimate. */
+    fun content(route: String, root: JSONObject): String {
+        if (root.has("code")) {
+            val code = root.opt("code")?.toString()?.toIntOrNull() ?: return "schema_invalid"
+            when (code) {
+                0 -> Unit
+                429 -> return "rate_limit"
+                401, 403 -> return "auth"
+                else -> return "rejected"
+            }
+        }
+        val data = root.optJSONObject("data")
+        return when (route) {
+            "bookmall_tab" -> when {
+                data?.optJSONArray("tab_item") != null -> "none"
+                data?.has("tab_item") == true -> "schema_invalid"
+                else -> "schema_missing"
+            }
+            "search" -> when {
+                root.optJSONArray("search_tabs") != null || data?.optJSONArray("search_tabs") != null -> "none"
+                root.has("search_tabs") || data?.has("search_tabs") == true -> "schema_invalid"
+                else -> "schema_missing"
+            }
+            "category_landpage", "bookmall_cell" -> when {
+                data != null -> "none"
+                root.has("data") -> "schema_invalid"
+                else -> "schema_missing"
+            }
+            else -> "none"
+        }
+    }
+
     fun classify(error: Throwable?): String {
         if (error == null) return "none"
         val message = error.message.orEmpty()
@@ -83,14 +115,22 @@ internal object UpstreamTelemetryError {
         if (error is java.util.concurrent.CancellationException) return "cancelled"
         if (error is IOException && (message == "请求已取消" || message.equals("Canceled", true))) return "cancelled"
         if (error is EmptyPlaybackResponseException) return "empty"
-        if (error is org.json.JSONException) return "schema"
+        if (error is java.io.InterruptedIOException && message.contains("timeout", true)) return "timeout"
+        if (error is org.json.JSONException) return "schema_invalid"
+        if (message.contains("数据格式已变化")) return "schema_missing"
         if (error is PlaybackSourceException) {
+            when (error.modelIssue) {
+                PlaybackSourceException.ModelIssue.MODEL_MISSING -> return "schema_missing"
+                PlaybackSourceException.ModelIssue.MODEL_INVALID -> return "schema_invalid"
+                else -> Unit
+            }
             when (error.reason) {
                 PlaybackSourceException.Reason.NO_CONTENT -> return "empty"
                 PlaybackSourceException.Reason.INVALID_RESPONSE -> return "schema"
                 PlaybackSourceException.Reason.HTTP_REJECTED,
                 PlaybackSourceException.Reason.TEMPORARY_UNAVAILABLE -> return httpError(error.upstreamCode)
-                else -> return "other"
+                PlaybackSourceException.Reason.REJECTED -> return if (error.upstreamCode == 429) "rate_limit" else "rejected"
+                PlaybackSourceException.Reason.NO_PLAYABLE_SOURCE -> return "no_source"
             }
         }
         val code = Regex("\\bHTTP\\s+(\\d{3})\\b").find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
@@ -148,10 +188,11 @@ internal object UpstreamTelemetry {
         error: String,
         latencyMs: Int,
         count: Int = 1,
+        requestGeneration: Int = UpstreamRoutes.generation(),
     ) {
         if (!enabled.get() || BuildConfig.UPSTREAM_EVENTS_URL.isBlank()) return
         val (generation, revision) = UpstreamRoutes.activeVersion()
-        if (generation <= 0 || revision.isEmpty()) return
+        if (generation <= 0 || generation != requestGeneration || revision.isEmpty()) return
         val event = UpstreamTelemetryEvent(
             module = module.take(40),
             route = route.take(40),
@@ -163,16 +204,16 @@ internal object UpstreamTelemetry {
             generation = generation,
             revision = revision,
         )
-        var shouldFlush = false
-        synchronized(lock) {
+        val shouldFlush = synchronized(lock) {
+            if (!enabled.get()) return
             if (pending.size >= MAX_BATCH * 2) pending.removeFirst()
             pending.addLast(event)
-            shouldFlush = pending.size >= MAX_PENDING
+            pending.size >= MAX_PENDING
         }
         if (shouldFlush) scope?.launch(Dispatchers.IO) { flush() }
     }
 
-    fun recordUrl(url: String, startedAtNanos: Long, error: Throwable?) {
+    fun recordUrl(url: String, startedAtNanos: Long, category: String, generation: Int) {
         if (!enabled.get()) return
         val (module, route) = UpstreamTelemetryRoutes.forUrl(url)
         val host = url.toHttpUrlOrNull()?.host.orEmpty()
@@ -180,8 +221,9 @@ internal object UpstreamTelemetry {
             module = module,
             route = route,
             host = host,
-            ok = error == null,
-            error = UpstreamTelemetryError.classify(error),
+            ok = category == "none",
+            error = category,
+            requestGeneration = generation,
             latencyMs = ((System.nanoTime() - startedAtNanos) / 1_000_000L).toInt(),
         )
     }
@@ -205,6 +247,7 @@ internal object UpstreamTelemetry {
         val clientHash = UpstreamRollout.clientHash(installId)
         val groups = events.groupBy { it.generation to it.revision }
         for ((key, group) in groups) {
+            if (!enabled.get()) return
             val body = JSONObject()
                 .put("schema", 1)
                 .put("versionCode", BuildConfig.VERSION_CODE)

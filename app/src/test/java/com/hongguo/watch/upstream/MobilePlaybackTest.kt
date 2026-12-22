@@ -23,6 +23,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MobilePlaybackTest {
+    @org.junit.Before
+    @org.junit.After
+    fun clearRouteHealth() = ApiHostHealth.playback.reset()
+
     private val device = mapOf("device_id" to "123456", "iid" to "654321", "cdid" to "test-device")
 
     private fun model(
@@ -102,6 +106,26 @@ class MobilePlaybackTest {
     }
 
     @Test
+    fun repeatedEmptyPreloadsDeprioritizeHostButKeepManualSelection() {
+        repeat(2) {
+            val hits = mutableListOf<String>()
+            MobilePlayback.ladder("123", device, http(listOf("", model(videoTab = true))) {
+                hits += it.url.host
+            }, passthroughSigner, 1000)
+            assertEquals(MobilePlayback.preloadHost(), hits.first())
+        }
+        val hits = mutableListOf<String>()
+        MobilePlayback.ladder("123", device, http(listOf(model(videoTab = true))) {
+            hits += it.url.host
+        }, passthroughSigner, 1000)
+        assertEquals(UpstreamEndpoints.videoTabHost(), hits.first())
+        MobilePlayback.ladder("123", device, http(listOf(model(typed = true))) {
+            hits += it.url.host
+        }, passthroughSigner, 1000, PlaybackRoutePreference.PRELOAD)
+        assertEquals(MobilePlayback.preloadHost(), hits.last())
+    }
+
+    @Test
     fun autoPrefersPreloadOnReadingHost() {
         val requests = mutableListOf<Pair<String, String>>()
         val rows = MobilePlayback.ladder(
@@ -164,6 +188,8 @@ class MobilePlaybackTest {
         assertEquals(MobilePlayback.modelHosts().first(), advancedHosts.last())
 
         for (status in listOf(401, 403, 429)) {
+            // Each status is an independent first request, unrelated to the 503 scenario.
+            clearRouteHealth()
             val hosts = mutableListOf<String>()
             val error = assertThrows(PlaybackSourceException::class.java) {
                 MobilePlayback.ladder(
@@ -797,6 +823,7 @@ class MobilePlaybackTest {
         )
         val empties = List(1 + MobilePlayback.modelHosts().size + MobilePlayback.videoModelHosts().size) { "" }
         for ((videoTabBody, issue) in cases) {
+            clearRouteHealth()
             val reports = mutableListOf<PlaybackRouteAttempt>()
             val error = assertThrows(PlaybackSourceException::class.java) {
                 MobilePlayback.ladder(

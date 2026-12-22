@@ -103,6 +103,8 @@ class DetailActivity : WatchDisplayActivity() {
     /** 详情页手动下载：多选模式。 */
     private var downloadSelectMode = false
     private var downloadWithDanmaku = true
+    private val includeDanmaku: Boolean
+        get() = downloadWithDanmaku && UpstreamRoutes.isEnabled("video.danmaku")
     private val downloadChecked = linkedSetOf<String>()
     private val downloads get() = container.downloads
     private var downloadEnqueueJob: Job? = null
@@ -200,11 +202,8 @@ class DetailActivity : WatchDisplayActivity() {
             if (downloadSelectMode) exitDownloadSelectMode()
             loadDetail()
         }
-    binding.reviewsAction.setOnClickListener { openReviewsSheet() }
-    binding.reviewsAction.contentDescription = getString(R.string.cd_series_reviews)
-    if (!UpstreamRoutes.isEnabled("video.comments")) {
-        binding.reviewsAction.isVisible = false
-    }
+        binding.reviewsAction.setOnClickListener { openReviewsSheet() }
+        binding.reviewsAction.contentDescription = getString(R.string.cd_series_reviews)
         binding.reviewsScrim.setOnClickListener { closeReviewsSheet() }
         binding.cacheAction.setOnClickListener {
             if (downloadSelectMode) exitDownloadSelectMode() else enterDownloadSelectMode()
@@ -214,10 +213,7 @@ class DetailActivity : WatchDisplayActivity() {
         binding.downloadSeasonButton.setOnClickListener { enqueueDownload(mode = DownloadEnqueueMode.FULL_SEASON) }
         binding.downloadSelectedButton.setOnClickListener { enqueueDownload(mode = DownloadEnqueueMode.CHECKED) }
         binding.downloadCancelButton.setOnClickListener { exitDownloadSelectMode() }
-    binding.downloadDanmakuToggle.setOnClickListener { toggleDownloadWithDanmaku() }
-    if (!UpstreamRoutes.isEnabled("video.danmaku")) {
-        binding.downloadDanmakuToggle.isVisible = false
-    }
+        binding.downloadDanmakuToggle.setOnClickListener { toggleDownloadWithDanmaku() }
         binding.downloadActiveBanner.setOnClickListener { DownloadsActivity.open(this, seriesId) }
         observeDownloads()
         lifecycleScope.launch {
@@ -371,6 +367,8 @@ class DetailActivity : WatchDisplayActivity() {
 
     override fun onResume() {
         super.onResume()
+        binding.reviewsAction.isVisible = UpstreamRoutes.isEnabled("video.comments")
+        binding.downloadDanmakuToggle.isVisible = UpstreamRoutes.isEnabled("video.danmaku")
         if (recreateForDisplaySizeChange()) return
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         applyDetailInsets()
@@ -848,7 +846,7 @@ class DetailActivity : WatchDisplayActivity() {
         val readyIds = videoCache.listReady().asSequence()
             .filter { it.seriesId == seriesId }.map { it.episodeId }.toHashSet()
         val pending = targets.filterNot { it.id in readyIds || it.id in queuedIds }
-        val missingDanmakuForCached = if (downloadWithDanmaku) {
+        val missingDanmakuForCached = if (includeDanmaku) {
             targets.filter {
                 it.id in readyIds && !offlineDanmaku.store.has(seriesId, it.id)
             }
@@ -881,7 +879,7 @@ class DetailActivity : WatchDisplayActivity() {
             if (pending.size > LARGE_BATCH_CONFIRM_THRESHOLD && !confirmLargeBatchDownload(pending.size)) {
                 return@launch
             }
-            val withDanmaku = downloadWithDanmaku
+            val withDanmaku = includeDanmaku
             val requests = pending.map { VideoCacheRequest(seriesId, it.id, seriesTitle, it.number, cover) }
             // 确认后即使立刻退页也保留本次提交。仅本地读设置和保存队列，网络工作不引用页面。
             val queued = withContext(NonCancellable) {
@@ -910,7 +908,7 @@ class DetailActivity : WatchDisplayActivity() {
 
     private suspend fun confirmLargeBatchDownload(count: Int): Boolean {
         val note = getString(
-            if (downloadWithDanmaku) R.string.download_with_danmaku_short else R.string.download_video_only_short,
+            if (includeDanmaku) R.string.download_with_danmaku_short else R.string.download_video_only_short,
         )
         return awaitWatchApproval(
             R.string.download_large_batch_title,

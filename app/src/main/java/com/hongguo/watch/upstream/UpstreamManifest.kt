@@ -55,7 +55,7 @@ internal data class UpstreamManifest(
         versionCode: Int,
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): UpstreamRouteOverlay? {
-        if (nowSec > expiresAt) return null
+        if (nowSec < issuedAt || nowSec >= expiresAt) return null
         if (variants.isEmpty()) return base.takeIf { !it.isEmpty }
         val variant = variants.firstOrNull {
             versionCode in it.minVersionCode..it.maxVersionCode && it.adapter == SUPPORTED_ADAPTER
@@ -219,27 +219,38 @@ internal object UpstreamRoutes {
         val overlay: UpstreamRouteOverlay,
         val revision: String,
         val generation: Int,
+        val expiresAt: Long = Long.MAX_VALUE,
+        val clock: () -> Long = { System.currentTimeMillis() / 1000L },
     )
 
-    @Volatile private var state = State(UpstreamRouteOverlay(), "", 0)
+    private val builtin = State(UpstreamRouteOverlay(), "", 0)
+    @Volatile private var installed = builtin
+    private val state: State
+        get() {
+            val snapshot = installed
+            return if (snapshot === builtin || snapshot.clock() < snapshot.expiresAt) snapshot else builtin
+        }
 
     fun install(
         manifest: UpstreamManifest?,
         versionCode: Int = com.hongguo.watch.BuildConfig.VERSION_CODE,
-        nowSec: Long = System.currentTimeMillis() / 1000L,
+        clock: () -> Long = { System.currentTimeMillis() / 1000L },
+        retainOnMiss: Boolean = false,
     ): Boolean {
-        val overlay = manifest?.select(versionCode, nowSec)
+        val overlay = manifest?.select(versionCode, clock())
         if (overlay == null) {
-            state = State(UpstreamRouteOverlay(), "", 0)
+            if (!retainOnMiss) reset()
             return false
         }
-        state = State(overlay, manifest.revision, manifest.generation)
+        installed = State(overlay, manifest.revision, manifest.generation, manifest.expiresAt, clock)
         return true
     }
 
     fun reset() {
-        state = State(UpstreamRouteOverlay(), "", 0)
+        installed = builtin
     }
+
+    fun activeVersion(): Pair<Int, String> = state.let { it.generation to it.revision }
 
     fun revision(): String = state.revision
 

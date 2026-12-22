@@ -40,23 +40,23 @@ internal class UpstreamConfigStore(
         val raw = prefs.getString(KEY_RAW, null)
         if (raw.isNullOrBlank()) {
             clearStoredConfig()
-            UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
+            UpstreamRoutes.reset()
             return false
         }
         val payload = UpstreamConfigVerifier.verify(raw, UpstreamTrust.keys) ?: run {
             Log.w(TAG, "cached config failed signature verification; using built-in baseline")
             clearStoredConfig()
-            UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
+            UpstreamRoutes.reset()
             return false
         }
         val manifest = UpstreamManifest.parse(payload) ?: run {
             clearStoredConfig()
-            UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
+            UpstreamRoutes.reset()
             return false
         }
         if (!UpstreamConfigPolicy.generationAccepted(manifest.generation, prefs.getInt(KEY_MAX_GENERATION, 0))) {
             Log.w(TAG, "cached config generation=${manifest.generation} is older than accepted; ignored")
-            UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
+            UpstreamRoutes.reset()
             return false
         }
         val digest = UpstreamConfigPolicy.payloadDigest(payload)
@@ -66,10 +66,10 @@ internal class UpstreamConfigStore(
         ) {
             Log.w(TAG, "cached config generation=${manifest.generation} changed content; ignored")
             clearStoredConfig()
-            UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
+            UpstreamRoutes.reset()
             return false
         }
-        return UpstreamRoutes.install(manifest, BuildConfig.VERSION_CODE, now() / 1000L)
+        return UpstreamRoutes.install(manifest, clock = { now() / 1000L })
     }
 
     suspend fun refreshIfStale(force: Boolean = false) = refreshMutex.withLock {
@@ -90,7 +90,7 @@ internal class UpstreamConfigStore(
                     url = url,
                     appVersionCode = BuildConfig.VERSION_CODE,
                     bucket = bucket,
-                    ifNoneMatch = prefs.getString(KEY_ETAG, null),
+                    ifNoneMatch = if (hasActive) prefs.getString(KEY_ETAG, null) else null,
                 )
             }
         } catch (cancelled: CancellationException) {
@@ -100,7 +100,7 @@ internal class UpstreamConfigStore(
         }
         when (result) {
             UpstreamFetchResult.NotModified -> {
-                if (hasActive) {
+                if (UpstreamRoutes.generation() > 0) {
                     prefs.edit().putLong(KEY_FETCHED_AT, now()).apply()
                     Log.i(TAG, "remote config not modified; generation=${UpstreamRoutes.generation()}")
                 } else {
@@ -129,7 +129,7 @@ internal class UpstreamConfigStore(
                     Log.w(TAG, "remote config generation=${manifest.generation} changed content; rejected")
                     return
                 }
-                val applied = UpstreamRoutes.install(manifest, BuildConfig.VERSION_CODE, now() / 1000L)
+                val applied = UpstreamRoutes.install(manifest, clock = { now() / 1000L }, retainOnMiss = true)
                 if (!applied) {
                     // 没有匹配当前版本/已过期：不覆盖最后可用缓存，也不推进 generation。
                     Log.w(TAG, "remote config revision=${manifest.revision} not applicable to version=${BuildConfig.VERSION_CODE}")

@@ -1768,14 +1768,19 @@ fun readSeriesReviews(
                 if (name.isNotEmpty() && value.isNotEmpty()) cookies[name] = value
             }
         }
-    val commentProfile = UpstreamRoutes.profileOrDefault("comments", "74332", "7.4.3.32")
-    return RegisteredCommentIdentity(
-        deviceId = deviceId,
-        installId = iid,
-        cookies = cookies,
-        versionCode = commentProfile.versionCode,
-        versionName = commentProfile.versionName,
-    )
+        val commentProfile = UpstreamRoutes.profileOrDefault("comments", "74332", "7.4.3.32")
+        return RegisteredCommentIdentity(
+            deviceId = deviceId,
+            installId = iid,
+            cookies = cookies,
+            versionCode = commentProfile.versionCode,
+            versionName = commentProfile.versionName,
+        )
+    }
+
+    // 此请求可携带登录凭据，固定目标并禁止重定向。
+    private val commentClient by lazy {
+        client.newBuilder().followRedirects(false).followSslRedirects(false).build()
     }
 
     private fun postCommentList(
@@ -1796,10 +1801,7 @@ fun readSeriesReviews(
         values["cdid"] = prefs.getString(KEY_CDID, "").orEmpty().ifBlank {
             UUID.randomUUID().toString()
         }
-        val base = upstreamUrl(
-            UpstreamRoutes.hosts("comment", DEFAULT_COMMENT_HOSTS).first(),
-            "novel/commentapi/comment/list/$episodeId/v1/",
-        )
+        val base = "https://${DEFAULT_COMMENT_HOSTS.first()}/novel/commentapi/comment/list/$episodeId/v1/"
         val signed = signer.sign(base, values, body = body, identity = values)
         val builder = Request.Builder()
             .url(signed.url)
@@ -1824,7 +1826,7 @@ fun readSeriesReviews(
             builder.header("X-Tt-Token", accountToken)
         }
         builder.post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
-        val text = RequestScope.execute(client.newCall(builder.build())) { response ->
+        val text = RequestScope.execute(commentClient.newCall(builder.build())) { response ->
             if (!response.isSuccessful) {
                 throw IOException("评论读取失败（HTTP ${response.code}）")
             }
@@ -1972,6 +1974,7 @@ private fun feedIdentity(): Map<String, String> {
             UpstreamTelemetry.recordUrl(signed.url, startedAt, null)
             text
         } catch (error: Exception) {
+            if (UpstreamTelemetryError.classify(error) == "cancelled") throw error
             UpstreamTelemetry.recordUrl(signed.url, startedAt, error)
             UpstreamEmergencyRefresh.noteFailure()
             throw error

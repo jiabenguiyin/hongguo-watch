@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.watch.data
 
+import com.hongguo.watch.upstream.EmptyPlaybackResponseException
+import com.hongguo.watch.upstream.PlaybackSourceException
 import java.io.IOException
 import java.net.SocketTimeoutException
 import org.junit.Assert.assertEquals
@@ -40,6 +42,11 @@ class UpstreamTelemetryTest {
     @Test
     fun classifiesFailuresWithoutLeakingText() {
         assertEquals("none", UpstreamTelemetryError.classify(null))
+        assertEquals("empty", UpstreamTelemetryError.classify(EmptyPlaybackResponseException()))
+        assertEquals("rate_limit", UpstreamTelemetryError.classify(IOException("HTTP 429")))
+        assertEquals("cancelled", UpstreamTelemetryError.classify(IOException("请求已取消")))
+        assertEquals("schema", UpstreamTelemetryError.classify(PlaybackSourceException(PlaybackSourceException.Reason.INVALID_RESPONSE)))
+        assertEquals("http_5xx", UpstreamTelemetryError.classify(PlaybackSourceException(PlaybackSourceException.Reason.TEMPORARY_UNAVAILABLE, 503)))
         assertEquals("timeout", UpstreamTelemetryError.classify(SocketTimeoutException("x")))
         assertEquals("network", UpstreamTelemetryError.classify(java.net.UnknownHostException("x")))
         assertEquals("network", UpstreamTelemetryError.classify(IOException("x")))

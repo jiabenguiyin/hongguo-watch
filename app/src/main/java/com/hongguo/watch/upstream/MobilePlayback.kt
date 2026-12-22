@@ -168,7 +168,7 @@ internal object MobilePlayback {
         RequestScope.ensureWithinDeadline()
         val cookies = sanitizeRegisterCookies(registerCookies)
         val hosts = modelHosts()
-        val pending = ArrayDeque(Route.entries)
+        val pending = ArrayDeque(Route.entries.filter { it.hostIndex == null || it.hostIndex in hosts.indices })
         // AUTO: TV batch order — preload first, then video_tab, then spare v1 hosts.
         if (preference == PlaybackRoutePreference.AUTO) {
             pending.remove(Route.PRELOAD)
@@ -177,8 +177,7 @@ internal object MobilePlayback {
             pending.addFirst(Route.PRELOAD)
         }
         val preferred = Route.entries.firstOrNull { it.preference == preference }
-        if (preferred != null && preference != PlaybackRoutePreference.AUTO) {
-            pending.remove(preferred)
+        if (preferred != null && preference != PlaybackRoutePreference.AUTO && pending.remove(preferred)) {
             pending.addFirst(preferred)
         }
         var lastTransient: IOException? = null
@@ -604,12 +603,14 @@ private inline fun <T> measuredPlayback(route: String, host: String, block: () -
         )
         result
     } catch (error: Exception) {
+        val category = UpstreamTelemetryError.classify(error)
+        if (category == "cancelled") throw error
         UpstreamTelemetry.record(
             "playback",
             route,
             host,
             ok = false,
-            error = UpstreamTelemetryError.classify(error),
+            error = category,
             latencyMs = ((System.nanoTime() - started) / 1_000_000L).toInt(),
         )
         UpstreamEmergencyRefresh.noteFailure()

@@ -4,6 +4,8 @@ package com.hongguo.watch.data
 import android.util.Log
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.player.PlayerDiagLog
+import com.hongguo.watch.upstream.EmptyPlaybackResponseException
+import com.hongguo.watch.upstream.PlaybackSourceException
 import com.hongguo.watch.upstream.UpstreamRollout
 import com.hongguo.watch.upstream.UpstreamRoutes
 import java.io.IOException
@@ -79,22 +81,36 @@ internal object UpstreamTelemetryError {
         if (error is SocketTimeoutException) return "timeout"
         if (error is UnknownHostException) return "network"
         if (error is java.util.concurrent.CancellationException) return "cancelled"
-        if (error is IOException) return "network"
-        val code = Regex("\\bHTTP\\s+(\\d{3})\\b").find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        if (code != null) return when {
-            code == 401 || code == 403 -> "auth"
-            code == 429 -> "rate_limit"
-            code in 400..499 -> "http_4xx"
-            code in 500..599 -> "http_5xx"
-            else -> "other"
+        if (error is IOException && (message == "请求已取消" || message.equals("Canceled", true))) return "cancelled"
+        if (error is EmptyPlaybackResponseException) return "empty"
+        if (error is org.json.JSONException) return "schema"
+        if (error is PlaybackSourceException) {
+            when (error.reason) {
+                PlaybackSourceException.Reason.NO_CONTENT -> return "empty"
+                PlaybackSourceException.Reason.INVALID_RESPONSE -> return "schema"
+                PlaybackSourceException.Reason.HTTP_REJECTED,
+                PlaybackSourceException.Reason.TEMPORARY_UNAVAILABLE -> return httpError(error.upstreamCode)
+                else -> return "other"
+            }
         }
+        val code = Regex("\\bHTTP\\s+(\\d{3})\\b").find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (code != null) return httpError(code)
         if (message.contains("空响应") || message.contains("empty", ignoreCase = true)) return "empty"
         if (message.contains("JSON", ignoreCase = true) ||
             message.contains("解析") ||
             message.contains("数据缺失") ||
             message.contains("字段")
         ) return "schema"
-        return "other"
+        return if (error is IOException) "network" else "other"
+    }
+
+    private fun httpError(code: Int?): String = when {
+        code == null -> "other"
+        code == 401 || code == 403 -> "auth"
+        code == 429 -> "rate_limit"
+        code in 400..499 -> "http_4xx"
+        code in 500..599 -> "http_5xx"
+        else -> "other"
     }
 }
 
@@ -134,8 +150,7 @@ internal object UpstreamTelemetry {
         count: Int = 1,
     ) {
         if (!enabled.get() || BuildConfig.UPSTREAM_EVENTS_URL.isBlank()) return
-        val generation = UpstreamRoutes.generation()
-        val revision = UpstreamRoutes.revision()
+        val (generation, revision) = UpstreamRoutes.activeVersion()
         if (generation <= 0 || revision.isEmpty()) return
         val event = UpstreamTelemetryEvent(
             module = module.take(40),

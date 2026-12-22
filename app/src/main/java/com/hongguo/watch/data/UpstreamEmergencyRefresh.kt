@@ -18,6 +18,7 @@ internal class UpstreamFailureBurst(
 
     fun note(nowMs: Long): Boolean {
         while (failures.isNotEmpty() && nowMs - failures.first() > windowMs) failures.removeFirst()
+        if (failures.size >= threshold) failures.removeFirst()
         failures.addLast(nowMs)
         if (failures.size < threshold) return false
         val last = lastTriggerAt

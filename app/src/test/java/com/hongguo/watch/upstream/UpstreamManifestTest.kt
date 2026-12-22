@@ -132,7 +132,9 @@ class UpstreamManifestTest {
     @Test
     fun expiresAndRejectsMalformedPayloads() {
         val manifest = UpstreamManifest.parse(valid)!!
-        assertNotNull(manifest.select(87, nowSec = expiresAt))
+        assertNull(manifest.select(87, nowSec = issuedAt - 1))
+        assertNotNull(manifest.select(87, nowSec = expiresAt - 1))
+        assertNull(manifest.select(87, nowSec = expiresAt))
         assertNull(manifest.select(87, nowSec = expiresAt + 1))
 
         assertNull(UpstreamManifest.parse("{not json"))
@@ -183,10 +185,23 @@ class UpstreamManifestTest {
     }
 
     @Test
+    fun unmatchedRefreshRetainsActiveRoutesOnlyUntilExpiry() {
+        val manifest = UpstreamManifest.parse(valid)!!
+        var time = nowSec
+        assertTrue(UpstreamRoutes.install(manifest, 87, clock = { time }))
+        assertFalse(UpstreamRoutes.install(manifest, 1, clock = { time }, retainOnMiss = true))
+        assertEquals(manifest.generation, UpstreamRoutes.generation())
+        time = expiresAt
+        assertEquals(0, UpstreamRoutes.generation())
+        assertEquals("", UpstreamRoutes.revision())
+        assertEquals(listOf("local"), UpstreamRoutes.hosts("feed", listOf("local")))
+    }
+
+    @Test
     fun installAppliesOverridesAndFallsBackToBuiltin() {
         val defaults = listOf("api5-normal-a.fqnovel.com")
         val manifest = UpstreamManifest.parse(valid)!!
-        assertTrue(UpstreamRoutes.install(manifest, versionCode = 87, nowSec = nowSec))
+        assertTrue(UpstreamRoutes.install(manifest, versionCode = 87, clock = { nowSec }))
         assertEquals("2026-12-22.1", UpstreamRoutes.revision())
         assertEquals(7, UpstreamRoutes.generation())
         assertEquals(listOf("api5-normal-new.fqnovel.com", "api5-normal-new2.fqnovel.com"), UpstreamRoutes.hosts("feed", defaults))
@@ -204,7 +219,7 @@ class UpstreamManifestTest {
         // 未配置的 host 组仍回退到调用方内置值。
         assertEquals(defaults, UpstreamRoutes.hosts("search", defaults))
 
-        assertFalse(UpstreamRoutes.install(manifest, versionCode = 1, nowSec = nowSec))
+        assertFalse(UpstreamRoutes.install(manifest, versionCode = 1, clock = { nowSec }))
         assertEquals("", UpstreamRoutes.revision())
         assertEquals(0, UpstreamRoutes.generation())
         assertEquals(defaults, UpstreamRoutes.hosts("feed", defaults))
@@ -266,7 +281,7 @@ class UpstreamManifestTest {
             }
             """.trimIndent(),
         )!!
-        assertTrue(UpstreamRoutes.install(manifest, versionCode = 87, nowSec = nowSec))
+        assertTrue(UpstreamRoutes.install(manifest, versionCode = 87, clock = { nowSec }))
         assertEquals(listOf("api5-normal-alt.fqnovel.com"), UpstreamEndpoints.modelHosts())
         assertEquals(listOf("api5-normal-alt2.fqnovel.com"), UpstreamEndpoints.videoModelHosts())
         assertEquals("api5-normal-vt.fqnovel.com", UpstreamEndpoints.videoTabHost())
@@ -303,7 +318,7 @@ class UpstreamManifestTest {
             }
             """.trimIndent(),
         )!!
-        assertTrue(UpstreamRoutes.install(manifest, versionCode = 87, nowSec = nowSec))
+        assertTrue(UpstreamRoutes.install(manifest, versionCode = 87, clock = { nowSec }))
         assertTrue(VendorConstants.contentVideoUa.contains("com.phoenix.read/74632 "))
         assertTrue(VendorConstants.contentAppUa.contains("com.phoenix.read/74632 "))
         assertTrue(VendorConstants.contentPlayerUa.contains("com.phoenix.read/74632 "))

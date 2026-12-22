@@ -38,4 +38,13 @@ class UpstreamConfigPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun generationMustNotGoBackwards() {
+        assertTrue(UpstreamConfigPolicy.generationAccepted(generation = 1, maxGeneration = 0))
+        assertTrue(UpstreamConfigPolicy.generationAccepted(generation = 12, maxGeneration = 12))
+        assertTrue(UpstreamConfigPolicy.generationAccepted(generation = 13, maxGeneration = 12))
+        assertFalse(UpstreamConfigPolicy.generationAccepted(generation = 11, maxGeneration = 12))
+        assertFalse(UpstreamConfigPolicy.generationAccepted(generation = 0, maxGeneration = 0))
+    }
 }

@@ -215,16 +215,34 @@ class AppSourceClient(
     private fun upstreamUrl(host: String, hostPath: String): String =
         "https://$host/${UpstreamRoutes.path(hostPath)}"
 
+    /** 内容接口的通用身份；账号连接不使用它，账号 host/path/profile 保持冻结。 */
+    private fun contentCommonIdentity(): MutableMap<String, String> =
+        VendorConstants.device.toMutableMap().also {
+            applyProfile(it, "common", "74532", "7.4.5.32")
+        }
+
+    private fun applyProfile(
+        values: MutableMap<String, String>,
+        profile: String,
+        defaultCode: String,
+        defaultName: String,
+    ) {
+        val resolved = UpstreamRoutes.profileOrDefault(profile, defaultCode, defaultName)
+        val code = resolved.versionCode
+        val name = resolved.versionName
+        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
+            values[k] = code
+        }
+        values["version_name"] = name
+    }
+
     fun search(query: String, page: Int = 1): SearchPage {
         val keyword = query.trim()
         require(keyword.isNotEmpty()) { "请输入搜索词" }
         ensureDevice()
 
-        val values = VendorConstants.device.toMutableMap()
-        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
-            values[k] = "72232"
-        }
-        values["version_name"] = "7.2.2.32"
+        val values = contentCommonIdentity()
+        applyProfile(values, "search", "72232", "7.2.2.32")
         values["device_id"] = prefs.getString(KEY_DEVICE_ID, "").orEmpty()
         values["iid"] = prefs.getString(KEY_IID, "").orEmpty()
         values["cdid"] = prefs.getString(KEY_CDID, "").orEmpty()
@@ -331,11 +349,8 @@ class AppSourceClient(
         require(keyword.isNotEmpty()) { "请输入听书关键词" }
         ensureDevice()
         val offset = ((page - 1).coerceAtLeast(0)) * 12
-        val values = VendorConstants.device.toMutableMap()
-        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
-            values[k] = "72232"
-        }
-        values["version_name"] = "7.2.2.32"
+        val values = contentCommonIdentity()
+        applyProfile(values, "search", "72232", "7.2.2.32")
         values["device_id"] = prefs.getString(KEY_DEVICE_ID, "").orEmpty()
         values["iid"] = prefs.getString(KEY_IID, "").orEmpty()
         values["cdid"] = prefs.getString(KEY_CDID, "").orEmpty()
@@ -548,14 +563,7 @@ class AppSourceClient(
         throw IllegalStateException(lastError?.message ?: "本章音频暂时无法获取", lastError)
     }
 
-    private fun audioIdentity(): Map<String, String> {
-        val base = identityQuery().toMutableMap()
-        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
-            base[k] = "74532"
-        }
-        base["version_name"] = "7.4.5.32"
-        return base
-    }
+    private fun audioIdentity(): Map<String, String> = identityQuery()
 
     /**
      * AI 搜剧零登录流式检索：`POST .../reading/ai_answer_card_stream/v`（SSE）。
@@ -1663,9 +1671,10 @@ class AppSourceClient(
 
     @Synchronized
     private fun registerDeviceLocked() {
-        val body = DeviceRegister.payload(VendorConstants.device)
+        val identity = contentCommonIdentity()
+        val body = DeviceRegister.payload(identity)
         val request = Request.Builder().url(DeviceRegister.url())
-        DeviceRegister.headers(body, VendorConstants.device).forEach { (k, v) -> request.header(k, v) }
+        DeviceRegister.headers(body, identity).forEach { (k, v) -> request.header(k, v) }
         request.post(body.toRequestBody("application/octet-stream".toMediaType()))
         val transport = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
         val registered = RequestScope.execute(transport.newCall(request.build())) { response ->
@@ -1692,7 +1701,7 @@ class AppSourceClient(
 
     private fun identityQuery(): Map<String, String> {
         ensureDevice()
-        return VendorConstants.device + mapOf(
+        return contentCommonIdentity() + mapOf(
             "device_id" to prefs.getString(KEY_DEVICE_ID, "").orEmpty(),
             "iid" to prefs.getString(KEY_IID, "").orEmpty(),
             "cdid" to prefs.getString(KEY_CDID, "").orEmpty(),
@@ -1724,11 +1733,14 @@ class AppSourceClient(
                 if (name.isNotEmpty() && value.isNotEmpty()) cookies[name] = value
             }
         }
-        return RegisteredCommentIdentity(
-            deviceId = deviceId,
-            installId = iid,
-            cookies = cookies,
-        )
+    val commentProfile = UpstreamRoutes.profileOrDefault("comments", "74332", "7.4.3.32")
+    return RegisteredCommentIdentity(
+        deviceId = deviceId,
+        installId = iid,
+        cookies = cookies,
+        versionCode = commentProfile.versionCode,
+        versionName = commentProfile.versionName,
+    )
     }
 
     private fun postCommentList(
@@ -1739,7 +1751,7 @@ class AppSourceClient(
         serverChannel: Int,
     ): JSONObject {
         val body = payload.toString().toByteArray(Charsets.UTF_8)
-        val values = VendorConstants.device.toMutableMap()
+        val values = contentCommonIdentity()
         for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
             values[k] = identity.versionCode
         }
@@ -1802,15 +1814,12 @@ class AppSourceClient(
         }
     }
 
-    /** 推荐 / 分类用 73532 版本组合（对照 hongguoTV RecommendationFeed 游客态）。 */
-    private fun feedIdentity(): Map<String, String> {
-        val base = identityQuery().toMutableMap()
-        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
-            base[k] = "73532"
-        }
-        base["version_name"] = "7.3.5.32"
-        return base
-    }
+/** 推荐 / 分类用 73532 版本组合（对照 hongguoTV RecommendationFeed 游客态）。 */
+private fun feedIdentity(): Map<String, String> {
+    val base = identityQuery().toMutableMap()
+    applyProfile(base, "feed", "73532", "7.3.5.32")
+    return base
+}
 
     private fun parseBookmallTab(root: JSONObject): List<Series> {
         val tab = root.optJSONObject("data")?.optJSONArray("tab_item")?.objects()

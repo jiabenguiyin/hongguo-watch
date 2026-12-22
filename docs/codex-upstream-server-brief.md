@@ -25,7 +25,7 @@
 2. 在前台异步 `GET /terminal/upstream-config?app=<versionCode>&b=<0-99>`；成功后验签、解析、按 `versionCode` 选 variant，再应用。
 3. 6 小时 TTL；成功结果持久化；失败/离线继续使用本地最后可用配置，但超过 `expiresAt` 必须回退 APK 内置基线。
 4. 严格用 `generation` 防重放：`generation` 小于本机已接受最大值的清单直接拒绝（回滚也必须由服务器发布**更高 generation**）。
-5. 客户端公开 key 由客户端团队内置；客户端只接受本契约签名的 JSON。当前客户端还是旧的未签名 Pages 版，**会由客户端团队改到本契约**；Codex 按本文件实现即可。
+5. 客户端公开 key 由客户端团队内置（等待你返回公钥 PEM + keyId）；客户端只接受本契约签名的 JSON，旧的 GitHub Pages 未签名清单路径已移除。Codex 按本文件实现即可。
 
 ## 3. 公开接口 A：读取接口清单
 

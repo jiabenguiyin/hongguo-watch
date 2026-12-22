@@ -47,10 +47,10 @@ android {
             "HG_NOTICE_URL must be an HTTPS origin or empty"
         }
         buildConfigField("String", "NOTICE_ORIGIN", "\"$noticeOrigin\"")
-        // 远程接口清单：按 app 版本选择 host/path 覆盖；空字符串关闭热更新，只使用内置默认值。
+        // 自建服务器下发的已签名接口清单；空字符串关闭热更新，只使用内置基线。
         val upstreamConfigUrl = (
             System.getenv("HG_UPSTREAM_CONFIG_URL")
-                ?: "https://jiabenguiyin.github.io/hongguo-watch/upstream-routes.json"
+                ?: "https://121.4.26.60:18768/terminal/upstream-config"
             ).trim()
         require(upstreamConfigUrl.isEmpty() || runCatching {
             val uri = URI(upstreamConfigUrl)
@@ -65,6 +65,17 @@ android {
             "UPSTREAM_CONFIG_URL",
             "\"${upstreamConfigUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
         )
+        // 清单验签公钥：公开信息，可随构建注入；私钥只保存在服务器。
+        val upstreamSigningKeyId = (System.getenv("HG_UPSTREAM_SIGNING_KEY_ID") ?: "").trim()
+        val upstreamSigningPublicKey = (System.getenv("HG_UPSTREAM_SIGNING_PUBLIC_KEY_B64") ?: "").trim()
+        require(upstreamSigningKeyId.isEmpty() || Regex("[A-Za-z0-9._-]{1,64}").matches(upstreamSigningKeyId)) {
+            "HG_UPSTREAM_SIGNING_KEY_ID must be 1-64 chars of [A-Za-z0-9._-]"
+        }
+        require(upstreamSigningPublicKey.isEmpty() || Regex("[A-Za-z0-9+/=]+").matches(upstreamSigningPublicKey)) {
+            "HG_UPSTREAM_SIGNING_PUBLIC_KEY_B64 must be Base64 (SPKI public key) or empty"
+        }
+        buildConfigField("String", "UPSTREAM_SIGNING_KEY_ID", "\"$upstreamSigningKeyId\"")
+        buildConfigField("String", "UPSTREAM_SIGNING_PUBLIC_KEY_B64", "\"$upstreamSigningPublicKey\"")
         val syncUrl = providers.gradleProperty("hongguoSyncUrl")
             .orElse(providers.environmentVariable("HG_SYNC_URL")).orElse("").get()
         require(syncUrl.isBlank() || Regex("https://[a-zA-Z0-9.-]+(?::[0-9]+)?/?").matches(syncUrl)) {

@@ -4,16 +4,22 @@ package com.hongguo.watch.data
 import android.content.Context
 import android.util.Log
 import com.hongguo.watch.BuildConfig
+import com.hongguo.watch.player.PlayerDiagLog
+import com.hongguo.watch.upstream.UpstreamConfigVerifier
 import com.hongguo.watch.upstream.UpstreamManifest
+import com.hongguo.watch.upstream.UpstreamRollout
 import com.hongguo.watch.upstream.UpstreamRoutes
+import com.hongguo.watch.upstream.UpstreamTrust
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 远程接口清单：冷启动异步拉取一次，按 app VERSION_CODE 选择 variant。
- * 6 小时 TTL；失败或清单非法时保留上次有效结果，最终兜底是 APK 内置默认值。
- * 只读匿名 GET，不带账号、Cookie 或设备标识。
+ * 远程接口清单：冷启动/回到首页异步拉取；按 app VERSION_CODE 选 variant，并用匿名安装标识做灰度分组。
+ *
+ * 三级保底：服务器最新已验签配置 → 本地最后一次已验签且未过期的配置 → APK 内置基线。
+ * 6 小时 TTL；失败或清单非法时保留上次有效结果；本地缓存也受 expiresAt 硬过期约束。
+ * 只读匿名 GET，不携带 Cookie、账号或原始安装标识（只发灰度桶号）。
  */
 internal class UpstreamConfigStore(
     context: Context,
@@ -32,7 +38,20 @@ internal class UpstreamConfigStore(
             UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
             return false
         }
-        val manifest = UpstreamManifest.parse(raw)
+        val payload = UpstreamConfigVerifier.verify(raw, UpstreamTrust.keys) ?: run {
+            Log.w(TAG, "cached config failed signature verification; using built-in baseline")
+            UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
+            return false
+        }
+        val manifest = UpstreamManifest.parse(payload) ?: run {
+            UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
+            return false
+        }
+        if (!UpstreamConfigPolicy.generationAccepted(manifest.generation, prefs.getInt(KEY_MAX_GENERATION, 0))) {
+            Log.w(TAG, "cached config generation=${manifest.generation} is older than accepted; ignored")
+            UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
+            return false
+        }
         return UpstreamRoutes.install(manifest, BuildConfig.VERSION_CODE, now() / 1000L)
     }
 
@@ -40,26 +59,67 @@ internal class UpstreamConfigStore(
         val url = BuildConfig.UPSTREAM_CONFIG_URL
         if (url.isBlank()) return
         val fetchedAt = prefs.getLong(KEY_FETCHED_AT, 0L)
-        if (!UpstreamConfigPolicy.shouldFetch(now(), fetchedAt, UpstreamRoutes.revision().isNotEmpty(), force)) {
-            return
-        }
-        val raw = try {
-            withContext(Dispatchers.IO) { UpstreamConfigClient.fetch(url) }
+        val hasActive = UpstreamRoutes.revision().isNotEmpty()
+        if (!UpstreamConfigPolicy.shouldFetch(now(), fetchedAt, hasActive, force)) return
+        val installId = runCatching { PlayerDiagLog.installId() }.getOrDefault("")
+        val bucket = UpstreamRollout.bucketFor(installId)
+        val result = try {
+            withContext(Dispatchers.IO) {
+                UpstreamConfigClient.fetch(
+                    url = url,
+                    appVersionCode = BuildConfig.VERSION_CODE,
+                    bucket = bucket,
+                    ifNoneMatch = prefs.getString(KEY_ETAG, null),
+                )
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             return
         }
-        val manifest = UpstreamManifest.parse(raw) ?: return
-        val applied = UpstreamRoutes.install(manifest, BuildConfig.VERSION_CODE, now() / 1000L)
-        Log.i(TAG, "remote routes revision=${manifest.revision} version=${BuildConfig.VERSION_CODE} applied=$applied")
-        prefs.edit()
-            .putString(KEY_RAW, raw)
-            .putLong(KEY_FETCHED_AT, now())
-            .apply()
-        if (!applied) {
-            // 没有匹配当前版本的 variant：继续保留内置默认线路，下次冷启动再拉。
-            prefs.edit().remove(KEY_FETCHED_AT).apply()
+        when (result) {
+            UpstreamFetchResult.NotModified -> {
+                if (hasActive) {
+                    prefs.edit().putLong(KEY_FETCHED_AT, now()).apply()
+                    Log.i(TAG, "remote config not modified; generation=${UpstreamRoutes.generation()}")
+                } else {
+                    // 304 但没有可用配置（例如本地配置已过期）：下次强制完整拉取。
+                    prefs.edit().remove(KEY_ETAG).remove(KEY_FETCHED_AT).apply()
+                }
+                return
+            }
+            is UpstreamFetchResult.Body -> {
+                val payload = UpstreamConfigVerifier.verify(result.raw, UpstreamTrust.keys) ?: run {
+                    Log.w(TAG, "remote config signature verification failed; keeping previous config")
+                    return
+                }
+                val manifest = UpstreamManifest.parse(payload) ?: run {
+                    Log.w(TAG, "remote config schema invalid; keeping previous config")
+                    return
+                }
+                val maxGeneration = prefs.getInt(KEY_MAX_GENERATION, 0)
+                if (!UpstreamConfigPolicy.generationAccepted(manifest.generation, maxGeneration)) {
+                    Log.w(TAG, "remote config generation=${manifest.generation} rejected (max=$maxGeneration)")
+                    return
+                }
+                val applied = UpstreamRoutes.install(manifest, BuildConfig.VERSION_CODE, now() / 1000L)
+                if (!applied) {
+                    // 没有匹配当前版本/已过期：不覆盖最后可用缓存，也不推进 generation。
+                    Log.w(TAG, "remote config revision=${manifest.revision} not applicable to version=${BuildConfig.VERSION_CODE}")
+                    return
+                }
+                prefs.edit()
+                    .putString(KEY_RAW, result.raw)
+                    .putString(KEY_ETAG, result.etag)
+                    .putLong(KEY_FETCHED_AT, now())
+                    .putInt(KEY_MAX_GENERATION, maxOf(maxGeneration, manifest.generation))
+                    .apply()
+                Log.i(
+                    TAG,
+                    "remote routes generation=${manifest.generation} revision=${manifest.revision} " +
+                        "version=${BuildConfig.VERSION_CODE} bucket=$bucket applied=true",
+                )
+            }
         }
     }
 
@@ -68,6 +128,8 @@ internal class UpstreamConfigStore(
         const val PREFS_NAME = "upstream_routes"
         const val KEY_RAW = "manifest_v1"
         const val KEY_FETCHED_AT = "fetched_at_v1"
+        const val KEY_ETAG = "etag_v1"
+        const val KEY_MAX_GENERATION = "max_generation_v1"
     }
 }
 
@@ -84,4 +146,8 @@ internal object UpstreamConfigPolicy {
         val age = nowMs - fetchedAtMs
         return age !in 0 until TTL_MS
     }
+
+    /** generation 必须不小于本机已接受最大值；回滚也必须由服务器发布更大的 generation。 */
+    fun generationAccepted(generation: Int, maxGeneration: Int): Boolean =
+        generation >= 1 && generation >= maxGeneration
 }

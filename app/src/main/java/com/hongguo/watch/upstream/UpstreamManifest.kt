@@ -7,37 +7,47 @@ import org.json.JSONObject
 /**
  * 服务端下发的远程接口清单（schema 1）。
  *
- * 只允许覆盖 host 池、host 相对路径和功能开关；拒绝任意 URL、脚本和未知字段。
+ * 只允许覆盖 host 池、host 相对路径、版本 profile 和功能开关；拒绝任意 URL、脚本和未知字段。
  * 客户端按自己的 VERSION_CODE 选中一个 variant；找不到匹配、过期或清单非法时整份忽略，
  * 回退到编译进 APK 的默认值。远程清单不能重写响应 schema；那仍需要客户端 Adapter 升级。
  */
+internal data class UpstreamProfile(
+    val versionCode: String,
+    val versionName: String,
+)
+
 internal data class UpstreamRouteOverlay(
     val hosts: Map<String, List<String>> = emptyMap(),
     val paths: Map<String, String> = emptyMap(),
+    val profiles: Map<String, UpstreamProfile> = emptyMap(),
     val disabled: Set<String> = emptySet(),
 ) {
     fun mergedWith(other: UpstreamRouteOverlay): UpstreamRouteOverlay =
         UpstreamRouteOverlay(
             hosts = hosts + other.hosts,
             paths = paths + other.paths,
+            profiles = profiles + other.profiles,
             disabled = disabled + other.disabled,
         )
 
     val isEmpty: Boolean
-        get() = hosts.isEmpty() && paths.isEmpty() && disabled.isEmpty()
+        get() = hosts.isEmpty() && paths.isEmpty() && profiles.isEmpty() && disabled.isEmpty()
 }
 
 internal data class UpstreamManifest(
     val schema: Int,
+    /** 严格递增的发布代号；客户端用于拒绝旧配置重放。 */
+    val generation: Int,
     val revision: String,
-    val issuedAt: Long?,
-    val expiresAt: Long?,
+    val issuedAt: Long,
+    val expiresAt: Long,
     val base: UpstreamRouteOverlay,
     val variants: List<Variant>,
 ) {
     data class Variant(
         val minVersionCode: Int,
         val maxVersionCode: Int,
+        val adapter: Int,
         val overlay: UpstreamRouteOverlay,
     )
 
@@ -45,38 +55,49 @@ internal data class UpstreamManifest(
         versionCode: Int,
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): UpstreamRouteOverlay? {
-        if (expiresAt != null && nowSec > expiresAt) return null
+        if (nowSec > expiresAt) return null
         if (variants.isEmpty()) return base.takeIf { !it.isEmpty }
-        val variant = variants.firstOrNull { versionCode in it.minVersionCode..it.maxVersionCode }
+        val variant = variants.firstOrNull {
+            versionCode in it.minVersionCode..it.maxVersionCode && it.adapter == SUPPORTED_ADAPTER
+        }
             ?: return null
         return base.mergedWith(variant.overlay)
     }
 
     companion object {
         const val SCHEMA = 1
-        const val MAX_BYTES = 32 * 1024
+        const val SUPPORTED_ADAPTER = 1
+        const val MAX_PAYLOAD_BYTES = 24 * 1024
         private const val MAX_VARIANTS = 8
         private const val MAX_HOSTS = 8
         private const val MAX_PATHS = 64
+        private const val MAX_PROFILES = 16
         private const val MAX_DISABLED = 32
         private const val MAX_PATH_LENGTH = 180
+        private const val MAX_VALIDITY_SECONDS = 30L * 86_400L
         private val REVISION = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
         private val GROUP = Regex("[a-z][a-z0-9_]{0,32}")
+        private val PROFILE_KEY = Regex("[a-z][a-z0-9_]{0,20}")
+        private val PROFILE_CODE = Regex("[0-9]{5,8}")
+        private val PROFILE_NAME = Regex("[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+")
         private val FEATURE = Regex("[a-z][a-z0-9_.-]{0,48}")
         private val HOST = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
         private val ALLOWED_HOST_SUFFIXES = listOf(".fqnovel.com", ".snssdk.com")
         private val PATH = Regex("[A-Za-z0-9][A-Za-z0-9._~:/-]{0,180}")
 
         fun parse(raw: String): UpstreamManifest? {
-            if (raw.isBlank() || raw.length > MAX_BYTES) return null
+            if (raw.isBlank() || raw.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) return null
             return runCatching {
                 val root = JSONObject(raw)
                 require(root.optInt("schema", -1) == SCHEMA)
+                val generation = root.optInt("generation", -1)
+                require(generation >= 1)
                 val revision = root.optString("revision").trim()
                 require(REVISION.matches(revision))
-                val issuedAt = optionalLong(root, "issuedAt")
-                val expiresAt = optionalLong(root, "expiresAt")
-                if (issuedAt != null && expiresAt != null) require(expiresAt >= issuedAt)
+                val issuedAt = requiredLong(root, "issuedAt")
+                val expiresAt = requiredLong(root, "expiresAt")
+                require(expiresAt > issuedAt)
+                require(expiresAt - issuedAt <= MAX_VALIDITY_SECONDS)
                 val base = parseOverlay(root)
                 val variantsArray = root.optJSONArray("variants")
                 val variants = mutableListOf<Variant>()
@@ -87,7 +108,9 @@ internal data class UpstreamManifest(
                         val min = item.optInt("minVersionCode", -1)
                         val max = item.optInt("maxVersionCode", -1)
                         require(min in 0..999_999 && max in min..999_999)
-                        variants += Variant(min, max, parseOverlay(item))
+                        val adapter = item.optInt("adapter", -1)
+                        require(adapter in 1..999)
+                        variants += Variant(min, max, adapter, parseOverlay(item))
                     }
                     variants.forEachIndexed { i, a ->
                         variants.drop(i + 1).forEach { b ->
@@ -96,12 +119,12 @@ internal data class UpstreamManifest(
                     }
                 }
                 require(variants.isNotEmpty() || !base.isEmpty)
-                UpstreamManifest(SCHEMA, revision, issuedAt, expiresAt, base, variants)
+                UpstreamManifest(SCHEMA, generation, revision, issuedAt, expiresAt, base, variants)
             }.getOrNull()
         }
 
-        private fun optionalLong(obj: JSONObject, key: String): Long? {
-            if (!obj.has(key) || obj.isNull(key)) return null
+        private fun requiredLong(obj: JSONObject, key: String): Long {
+            require(obj.has(key) && !obj.isNull(key))
             val value = obj.optLong(key, -1L)
             require(value in 0L..9_999_999_999L)
             return value
@@ -110,8 +133,9 @@ internal data class UpstreamManifest(
         private fun parseOverlay(obj: JSONObject): UpstreamRouteOverlay {
             val hosts = parseHosts(obj.optJSONObject("hosts"))
             val paths = parsePaths(obj.optJSONObject("paths"))
+            val profiles = parseProfiles(obj.optJSONObject("profiles"))
             val disabled = parseDisabled(obj.optJSONArray("disabled"))
-            return UpstreamRouteOverlay(hosts, paths, disabled)
+            return UpstreamRouteOverlay(hosts, paths, profiles, disabled)
         }
 
         private fun parseHosts(obj: JSONObject?): Map<String, List<String>> {
@@ -131,6 +155,21 @@ internal data class UpstreamManifest(
                 }
                 require(hosts.isNotEmpty())
                 out[key] = hosts
+            }
+            return out
+        }
+
+        private fun parseProfiles(obj: JSONObject?): Map<String, UpstreamProfile> {
+            if (obj == null) return emptyMap()
+            require(obj.length() <= MAX_PROFILES)
+            val out = linkedMapOf<String, UpstreamProfile>()
+            for (key in obj.keys()) {
+                require(PROFILE_KEY.matches(key))
+                val item = obj.optJSONObject(key) ?: error("profile")
+                val code = item.optString("versionCode").trim()
+                val name = item.optString("versionName").trim()
+                require(PROFILE_CODE.matches(code) && PROFILE_NAME.matches(name))
+                out[key] = UpstreamProfile(code, name)
             }
             return out
         }
@@ -176,9 +215,13 @@ internal data class UpstreamManifest(
 
 /** 当前进程生效的远程覆盖；未安装/安装失败时所有调用回退到内置值。 */
 internal object UpstreamRoutes {
-    private data class State(val overlay: UpstreamRouteOverlay, val revision: String)
+    private data class State(
+        val overlay: UpstreamRouteOverlay,
+        val revision: String,
+        val generation: Int,
+    )
 
-    @Volatile private var state = State(UpstreamRouteOverlay(), "")
+    @Volatile private var state = State(UpstreamRouteOverlay(), "", 0)
 
     fun install(
         manifest: UpstreamManifest?,
@@ -187,18 +230,20 @@ internal object UpstreamRoutes {
     ): Boolean {
         val overlay = manifest?.select(versionCode, nowSec)
         if (overlay == null) {
-            state = State(UpstreamRouteOverlay(), "")
+            state = State(UpstreamRouteOverlay(), "", 0)
             return false
         }
-        state = State(overlay, manifest.revision)
+        state = State(overlay, manifest.revision, manifest.generation)
         return true
     }
 
     fun reset() {
-        state = State(UpstreamRouteOverlay(), "")
+        state = State(UpstreamRouteOverlay(), "", 0)
     }
 
     fun revision(): String = state.revision
+
+    fun generation(): Int = state.generation
 
     fun hosts(group: String, fallback: List<String>): List<String> {
         val configured = state.overlay.hosts[group]
@@ -210,6 +255,12 @@ internal object UpstreamRoutes {
         val key = default.trimStart('/')
         return state.overlay.paths[key] ?: key
     }
+
+    /** 远程覆盖的版本 profile；没有对应覆盖时返回 null，由调用方使用内置默认值。 */
+    fun profile(name: String): UpstreamProfile? = state.overlay.profiles[name]
+
+    fun profileOrDefault(name: String, defaultCode: String, defaultName: String): UpstreamProfile =
+        profile(name) ?: UpstreamProfile(defaultCode, defaultName)
 
     fun isEnabled(feature: String): Boolean = feature !in state.overlay.disabled
 }

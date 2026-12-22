@@ -1,34 +1,49 @@
-# 远程接口清单（按 app 版本热更新线路）
+# 远程接口清单（0.8.1）
 
-目标：上游改域名、改接口路径或某个能力先不可用时，不必等发版。客户端按自己的 `VERSION_CODE` 读取服务端发布的清单，覆盖 host 池、host 相对路径和功能开关；清单缺失、过期、非法或网络失败时，自动回退到编译进 APK 的默认值。
+0.8.1 起，红果终端不再把上游路线只写死在 APK 里：**自建服务器按客户端版本下发已签名的接口清单**。日常的域名、路径、版本 profile、功能开关调整可在后台完成，不必发版；拉不到或校验失败时自动回退，保证应用仍能启动。
 
-> 它只解决「接口地址/线路怎么变」。**响应字段结构变了**仍需更新客户端 Adapter；这时可先用下方的 `disabled` 开关把受影响能力隐藏，让其它功能照常工作。
+服务器端完整任务与验收见 [Codex 交接文档](codex-upstream-server-brief.md)；接口契约以该文档为准，本文说明客户端行为。
 
-## 发布位置与拉取时机
+## 1. 数据流与三级保底
 
-- 清单地址：`https://jiabenguiyin.github.io/hongguo-watch/upstream-routes.json`
-  - 源文件是仓库里的 [`website/upstream-routes.json`](../website/upstream-routes.json)，由现有 Pages 工作流和网站一起发布。
-  - 自定义构建可用环境变量 `HG_UPSTREAM_CONFIG_URL` 指向自有 HTTPS 地址；设为空字符串则关闭远程清单，只用内置默认值。
-- 客户端冷启动时异步 `GET` 一次，回到首页时也会检查；未超过 6 小时 TTL 不发请求，不轮询；成功结果缓存 6 小时。
-- 只做匿名、只读请求；不带 Cookie、账号、设备标识；不跟随重定向；响应上限 32 KiB。
-- 版本切换（升级 app）后如果缓存的清单没有匹配当前版本的 variant，会在下次冷启动重新拉取。
-- 拉取失败、超时、HTTP 非 200、JSON 非法、`schema` 不认识、host/path 未通过校验时，**保留上次有效缓存**；从未成功过则使用内置默认值。
+1. **服务器最新已验签配置**：`GET https://121.4.26.60:18768/terminal/upstream-config?app=<VERSION_CODE>&b=<0..99>`，成功后验签、按 `VERSION_CODE` 选 variant，得到 host/path/profile/开关覆盖。
+2. **本地最后一次可用配置**：成功应用过的签名信封持久化；下次启动先验签并应用。它同样受 `expiresAt` 硬过期约束。
+3. **APK 内置基线**：没有有效远程配置、验签失败、过期、无匹配 variant 或网络失败时使用。
 
-## 清单格式（schema 1）
+启动时不等待网络：立即使用本地有效配置或内置基线；之后异步检查。冷启动和回到首页时检查，未超过 **6 小时 TTL** 不发请求，不轮询、不加常驻服务；播放中的当前流不会被配置刷新打断。
+
+## 2. 签名与防重放
+
+- 响应是签名信封：`{"schema":1,"keyId":"…","payload":"<base64 manifest>","signature":"<base64>"}`。
+- 对 Base64 解码后的 `payload` 字节做 **ECDSA P-256 / SHA-256 / DER** 验签；`keyId` 对应 APK 内置公钥。
+- 公钥构建参数：`HG_UPSTREAM_SIGNING_KEY_ID`、`HG_UPSTREAM_SIGNING_PUBLIC_KEY_B64`（SPKI 公钥 Base64；默认值在拿到服务器公钥后写入 `app/build.gradle.kts`）。私钥只保存在服务器，不进仓库、不进 APK。
+- `generation` 全局递增，客户端持久化已接受的最大值；小于该值的清单直接拒绝。回滚必须由服务器发布**更大的 generation**，不能把旧的签名包重放回来。
+- 清单 `expiresAt` 是硬过期时间；过期配置不能再用。`issuedAt/expiresAt` 最大有效期 30 天。
+- 只允许 `*.fqnovel.com`、`*.snssdk.com` 的 host；路径不含前导斜杠、`..`、`//`、query/fragment。不接受可执行代码、脚本或任意 URL。
+- **账号登录、收藏/历史同步的内部 host/path/profile 冻结**，不应用远程 profile；凭证不会发往远程配置指定的其他域名。
+
+## 3. 清单格式（manifest，schema 1）
 
 ```json
 {
   "schema": 1,
+  "generation": 12,
   "revision": "2026-12-22.1",
+  "issuedAt": 1797936249,
+  "expiresAt": 1798541049,
   "variants": [
     {
       "minVersionCode": 0,
       "maxVersionCode": 999999,
-      "hosts": {
-        "feed": ["api5-normal-sinfonlinea.fqnovel.com", "api5-normal-hl.fqnovel.com"]
-      },
-      "paths": {
-        "reading/bookapi/search/tab/v": "reading/bookapi/search/tab/v"
+      "adapter": 1,
+      "hosts": {"feed": ["api5-normal-sinfonlinea.fqnovel.com"]},
+      "paths": {"reading/bookapi/search/tab/v": "reading/bookapi/search/tab/v"},
+      "profiles": {
+        "common": {"versionCode": "74532", "versionName": "7.4.5.32"},
+        "search": {"versionCode": "72232", "versionName": "7.2.2.32"},
+        "feed": {"versionCode": "73532", "versionName": "7.3.5.32"},
+        "playback": {"versionCode": "74932", "versionName": "7.4.9.32"},
+        "comments": {"versionCode": "74332", "versionName": "7.4.3.32"}
       },
       "disabled": []
     }
@@ -36,68 +51,58 @@
 }
 ```
 
-- `revision`：仅用于运维/日志区分，`[A-Za-z0-9._-]`，1–64 字符；每次改动建议递增。
-- `variants`：按 `VERSION_CODE` 命中的区间；区间不允许重叠，最多 8 个。`minVersionCode` / `maxVersionCode` 必须在 `0..999999`。
-  - 有 `variants` 时，找不到匹配区间整份清单不生效（回退内置）。
-  - 也可不写 `variants`，改为在顶层直接写 `hosts` / `paths` / `disabled`（作为所有版本的基础值）。顶层基础值和命中 variant 的覆盖项按 key 合并：variant 同名 key 优先，`disabled` 取并集。
-  - 要「整体回滚到内置默认」又不想删文件，可发布一个所有区间都为空的 variant（如只写 `minVersionCode` / `maxVersionCode`）。
-- `expiresAt`（可选，Unix 秒）：当前时间超过它，整份清单失效。`issuedAt` 同上限约束；若同时存在要求 `expiresAt >= issuedAt`。
-- 不认识的顶层/对象字段会被忽略；任何校验失败整份清单作废，不会只应用一半。
+- `generation`：整数 ≥1；每次内容变化/回滚都必须递增；不复用。
+- `revision`：人类可读版本标签；`[A-Za-z0-9._-]{1,64}`。
+- `issuedAt` / `expiresAt`：Unix 秒；`issuedAt < expiresAt` 且间隔 ≤30 天；过期清单不生效。
+- `variants`：1–8 个；`minVersionCode` / `maxVersionCode` 在 0..999999 且不重叠；`adapter` 目前只能是 `1`，客户端会忽略未知 adapter 的 variant。也支持不用 `variants`、在顶层直接写基础 `hosts/paths/profiles/disabled`。
+- `hosts`：最多 20 组，每组 1–8 个 host，必须匹配 `*.fqnovel.com` 或 `*.snssdk.com`。
+- `paths`：最多 64 条；key/value 为 host 相对路径，允许 `[A-Za-z0-9._~:/-]`，≤180 字符。
+- `profiles`：当前支持 `common`、`search`、`feed`、`playback`、`comments`；`versionCode` 5–8 位数字，`versionName` 四段数字。客户端内置默认值：`common 74532/7.4.5.32`、`search 72232/7.2.2.32`、`feed 73532/7.3.5.32`、`playback 74932/7.4.9.32`、`comments 74332/7.4.3.32`。**官方当前仍是 7.4.9.32**。
+- `disabled`：功能开关名，`[a-z][a-z0-9_.-]{0,48}`；当前已接入 `novel.related`、`novel.comments`，短剧模块开关逐步补齐。
+- 信封正文 ≤30 KiB，manifest ≤24 KiB；额外未知字段会被忽略，服务端不应依赖客户端未知字段生效。
 
-### 可以覆盖的 host 组
+示例 seed 见 [upstream-server-seed.json](upstream-server-seed.json)（`issuedAt/expiresAt` 是示例时间，发布前必须更新）。
 
-每个组最多 8 个 host，必须是不含协议、端口、路径的 DNS 名，且只允许 `*.fqnovel.com` / `*.snssdk.com`。不写则用调用方的内置默认列表。
+## 4. 已接入远程覆盖的内容
 
-| 组 | 用途 | 内置默认（顺序即优先级） |
-| --- | --- | --- |
-| `feed` | 推荐、分类、听书/小说目录与 UGC 等主要请求 | a → hl → lf → b |
-| `related` | 相关推荐、同 IP 季表 | c → hl → lf → b |
-| `search` | 视频/听书搜索 | a |
-| `comment` | 分集评论、整剧评论、弹幕列表 | b |
-| `preload` | 详情 preload（另作旧版 `video_tab` 回退主机） | b |
-| `register` | 设备注册 | log5-applog-lf.fqnovel.com |
-| `playback_model` | 播放取流模型 POST 主机池 | a → b → hl → lf |
-| `playback_video_model` | 播放 `video_tab` 模型主机池 | a → c |
-| `video_tab` | `video_tab` 取流主机 | b |
+**Host 组**：`feed`、`related`、`search`、`comment`、`preload`、`register`、`playback_model`、`playback_video_model`、`video_tab`（默认顺序见 seed）。
 
-> 自建播放代理（在设置里配置）以及带 `PROXY_*` 环境变量的自建构建，仍然优先使用各自配置；远程清单只覆盖内置默认值。
+**路径**：搜索、书城/推荐、分类榜单、详情、preload、multi-detail、目录、相关推荐、plan、小说正文、书评、听书、播放模型、`video_tab`、AI 搜剧等主要路径（完整 key 见 seed）。带动态 episodeId 的评论/弹幕列表只支持 host 组覆盖，不能按完整路径远程改写。
 
-### 可以覆盖的路径
+**版本 profile**：`common` 用于内容接口通用身份（详情/相关/小说/听书等）；`search` 用于视频与听书搜索；`feed` 用于推荐/分类；`playback` 用于播放模型、403 刷新；`comments` 用于评论/弹幕。账号固定使用内置 profile，不受远程配置影响。
 
-key 与 value 都是**不含前导斜杠的 host 相对路径**，只允许字母数字和 `._~:/-`，不能有 `//`、`..`，最长 180 字符；最多 64 条。未列出的路径沿用客户端内置值。
+**功能开关**：`novel.related`、`novel.comments` 已接入 UI 隐藏与入口阻止；其余模块逐步补齐。
 
-以下为当前已接入远程覆盖的 key（部分动态路径只在代码中拼出默认值，见括号说明）：
+**尚未覆盖**：响应字段结构/schema、签名算法、播放选流策略、超时/缓存 TTL、线路优先级（host 数组顺序即优先级，可远程调）、账号登录、收藏与历史同步。任何 schema/签名变化仍需新 APK 的 Adapter 基线更新；见 [官方 APK 巡检](official-apk-watch.md)。
 
-| 分类 | 路径 key |
-| --- | --- |
-| 搜索 / 书城 / 推荐 | `reading/bookapi/search/tab/v`、`reading/bookapi/bookmall/tab/v1/`、`reading/bookapi/detail/related_book/v1/`、`reading/bookapi/plan/v:version/` |
-| 小说目录 / 章节 / 书评 | `reading/bookapi/directory/all_items/v`、`reading/bookapi/directory/all_items/v/`、`reading/reader/full/v`、`reading/ugc/novel_comment/book/v1/`、`reading/ugc/novel_comment/item/v1/`；其余 `novelCatalogRequest` / `novelUgcRequest` 传入的路径也按「`reading/bookapi/` 或 `reading/ugc/` + 传入路径」作为 key，具体以代码中传入的默认路径为准 |
-| 详情 / 播放 | `novel/player/video_detail/v1/`、`novel/player/multi_video_detail/preload/v1`、`novel/player/multi_video_model/preload/v1`、`novel/player/multi_video_model/v1`、`reading/bookapi/multi-detail/v`、`reading/bookapi/multi-detail/v1/`、`reading/bookapi/video_tab/multi_video_model/v1/`、`reading/bookapi/video_tab/video_model/v1/`、`reading/reader/audio/playinfo/`、`reading/bookapi/audio/playurl/`、`reading/bookapi/audio/detail/`、`reading/bookapi/audio/toneinfo/` |
-| 设备 / 其它 | `reading/crypt/registerkey`、`reading/ai_answer_card_stream/v`、`reading/distribution/category/landpage/v/` |
+## 5. 发布与回滚
 
-没有列入上表的路径（例如带 `episodeId` 的评论列表 `/novel/commentapi/comment/list/{id}/v1/`、带动态参数的路径、账号云接口、RedfruitCloudLibrary 的其它接口）目前只支持 host 组覆盖，或仍是内置写死路径。不要凭猜测写入不存在的 key：不会报错，但也不会生效。
+- 发布、灰度、回滚、暂停均在服务器管理后台完成；不再从 GitHub Pages 发布清单。
+- 后台发布新 `generation` 并签名；只要客户端应看到的 payload 变化，就必须新 generation。**回滚同样发布新 generation**，不能下发低 generation 的旧包。
+- 本地最后可用配置受 `expiresAt` 限制；服务端长期不可达时，过期后仍会回到 APK 内置基线。紧急回滚要及时发布修正 generation，因为离线设备最长 6 小时内仍可能用旧缓存（且不超过其 expiresAt）。
+- 服务器端密钥与验收要求见 [Codex 交接文档](codex-upstream-server-brief.md)。
 
-### 功能开关 `disabled`
+## 6. 本地验证
 
-数组里的名字会让对应的 UI 入口隐藏/提前返回：
+```powershell
+# 全量单测
+.\gradlew.bat :app:testDebugUnitTest
 
-| 开关 | 效果 |
-| --- | --- |
-| `novel.related` | 隐藏小说相关推荐入口，并阻止跳转 |
-| `novel.comments` | 隐藏书评/章评入口，并阻止跳转 |
+# 只跑签名/清单/灰度/客户端
+.\gradlew.bat :app:testDebugUnitTest --tests "com.hongguo.watch.upstream.Upstream*" --tests "com.hongguo.watch.data.Upstream*"
+```
 
-接口改动但短期无法修时，先把对应开关加入清单，能快速止损；恢复后移除即可。
+- `UpstreamConfigEnvelopeTest`：ECDSA 验签、篡改、未知 key、大小限制。
+- `UpstreamManifestTest`：schema、generation、过期、profiles、adapter、host/path 白名单、seed。
+- `UpstreamRolloutTest`：匿名灰度桶与遥测假名。
+- `UpstreamConfigClientTest`：`app/b` 查询、ETag/304、重定向/超大响应拒绝、无 Cookie。
+- 本地构建可临时用 `HG_UPSTREAM_CONFIG_URL`、`HG_UPSTREAM_SIGNING_KEY_ID`、`HG_UPSTREAM_SIGNING_PUBLIC_KEY_B64` 指向测试服务；未配置公钥时所有远程清单验签失败，自动用内置基线。
 
-## 发布 / 回滚步骤
+## 7. 与 0.8.2 / 下一次官方发版
 
-1. 编辑 [`website/upstream-routes.json`](../website/upstream-routes.json)，修改 `revision`。
-2. 本地校验：`.\gradlew.bat :app:testDebugUnitTest --tests "com.hongguo.watch.upstream.UpstreamManifestTest"`（`shippedWebsiteManifestIsValidAndCoversCurrentVersion` 会解析仓库里的实际文件）。
-3. 提交并推送到 `main`；`Deploy project website` 工作流会把 `upstream-routes.json` 一起发布到 Pages。
-4. 客户端在下次冷启动或回到首页（且缓存超过 6 小时）时拉取并应用；新版本 app 如果缓存清单里没有匹配 variant，会立即重拉。
-5. 回滚：改回上一版 JSON 并递增 `revision`，或使用空 variant。紧急情况下仓库回滚后，已缓存坏清单的客户端最长 6 小时内仍会使用旧清单——所以发现坏配置时应尽快发布修正版，而不是只 revert。
+远程清单只解决“已支持协议内的变化”。官方发新 APK 后，仍要：
 
-## 边界与后续
-
-- 不能远程改变响应 schema、签名算法、公共 query 版本 profile（`72232` / `74532` 等）、播放选流策略或账号写路径。
-- 远程清单是**运维加速器**，不是替代契约测试和错误分类：后续仍需补 `RouteError` / `RouteHealth` / fixture 回归，让 host 失败、限流、鉴权、解析失败有不同处理，而不是无差别轮询。
-- 新增可远程覆盖的路径/host 组时，要在代码里通过 `UpstreamRoutes.path(...)` / `UpstreamRoutes.hosts(...)` 接入，并更新本文件和 `website/upstream-routes.json`。
+1. 用 [official-apk-watch](official-apk-watch.md) 对比接口、版本 profile、签名与字段变化；
+2. 逐个模块更新兼容基线与解析器/签名实现；
+3. 在新客户端里随 APK 发布新内置基线；老版本继续用旧基线或服务端为老 versionCode 提供的兼容配置；
+4. 服务端按 versionCode 下发对应 variant，不把新协议强塞给旧客户端。

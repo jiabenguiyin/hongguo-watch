@@ -69,13 +69,19 @@ internal object MobilePlayback {
     }
 
     /** Playback wire profile (7.4.9.32 / 74932); detail/search still use 7.4.5.32. */
-    internal const val PLAYBACK_VERSION_CODE = "74932"
-    internal const val PLAYBACK_VERSION_NAME = "7.4.9.32"
-    private const val VERSION_CODE = PLAYBACK_VERSION_CODE
-    private const val VERSION_NAME = PLAYBACK_VERSION_NAME
-    private const val PLAYBACK_UA =
+    internal val PLAYBACK_VERSION_CODE: String
+        get() = UpstreamRoutes.profileOrDefault("playback", "74932", "7.4.9.32").versionCode
+    internal val PLAYBACK_VERSION_NAME: String
+        get() = UpstreamRoutes.profileOrDefault("playback", "74932", "7.4.9.32").versionName
+    private val VERSION_CODE: String
+        get() = PLAYBACK_VERSION_CODE
+    private val VERSION_NAME: String
+        get() = PLAYBACK_VERSION_NAME
+    private val PLAYBACK_UA: String
+        get() =
         "com.phoenix.read/$VERSION_CODE (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)"
-    private const val TAB_UA =
+    private val TAB_UA: String
+        get() =
         "com.phoenix.read/$VERSION_CODE (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)"
 
     /** TV current primary model host for preload/v1. Proxy: `PROXY_PRELOAD_HOST`. */

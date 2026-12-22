@@ -1389,7 +1389,7 @@ internal class RedfruitCloudLibrary(
         }
         val signingDevice = registered.filterKeys { it in SIGNING_DEVICE_KEYS }
         val identity = VendorConstants.device + signingDevice + ACCOUNT_VERSION
-        val signer = Signer(device = identity)
+        val signer = Signer(device = identity, profileAware = false)
         val signed = signer.sign(
             "${origin}${path}",
             identity + params,

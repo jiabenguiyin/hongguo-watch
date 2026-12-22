@@ -106,4 +106,20 @@ class UpstreamConfigEnvelopeTest {
 
     private val BuildConfigUpstreamKeyId: String
         get() = com.hongguo.watch.BuildConfig.UPSTREAM_SIGNING_KEY_ID
+
+    @Test
+    fun verifiesRenewedProductionEnvelopeG2() {
+        val raw = javaClass.classLoader!!
+            .getResource("upstream-envelope-production-g2.json")!!
+            .readText()
+        val payload = UpstreamConfigVerifier.verify(raw, UpstreamTrust.keys)
+        assertNotNull("embedded production key should verify g2 envelope", payload)
+        val manifest = UpstreamManifest.parse(payload!!)!!
+        assertEquals(2, manifest.generation)
+        assertEquals("20261222.2", manifest.revision)
+        val overlay = manifest.select(87, nowSec = manifest.issuedAt + 1)
+        assertNotNull(overlay)
+        assertTrue(overlay!!.disabled.isEmpty())
+        assertEquals(UpstreamProfile("74932", "7.4.9.32"), overlay.profiles["playback"])
+    }
 }

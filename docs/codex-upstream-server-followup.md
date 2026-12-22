@@ -1,5 +1,8 @@
 # 给 Codex 的 0.8.1 客户端接入后追加事项
 
+> 更新：Codex 已补充 `video.related` / `video.comments` / `video.danmaku` 后台开关、续签到 generation 2
+> （revision `20261222.2`，到期 2027-01-05）并优化健康看板。以下保留为对接记录；自动回滚仍待真实样本后开启。
+
 服务器端首版已上线（`keyId=hg-upstream-2026-12`、production `generation=1`、`revision=2026-12-22.1`）。
 客户端已完成接入：内置公钥验签、自建服务器地址、ETag/304、匿名灰度桶、健康事件上报、
 过期/离线/验签失败三级保底、`generation` 严格防重放。以下是服务器/后台侧还需要配合的少量事项。
@@ -22,7 +25,7 @@
 
 ## 2. 到期续签
 
-- 生产当前 `expiresAt` 为 2026-12-29 19:02:27（+08）；**到期前请在后台续签**，并保持 `generation` 递增。
+- 生产当前已续签到 generation 2（`expiresAt` 2027-01-05 19:32:50，+08）；**到期前请在后台续签**，并保持 `generation` 递增。
 - 客户端对本地缓存严格按 `expiresAt` 过期；若服务器返回 404 或过期配置，会退回 APK 内置基线。
 - 续签请生成新 generation；只改 `issuedAt/expiresAt` 也要重新签名。不要复用旧 generation。
 - 续签后建议在健康/审计里确认有客户端拉到新 generation。当前没有无人值守续签，到期前 48 小时提醒已足够。

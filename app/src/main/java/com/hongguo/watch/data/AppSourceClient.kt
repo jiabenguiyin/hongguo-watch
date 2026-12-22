@@ -601,7 +601,7 @@ class AppSourceClient(
                 )
                 val builder = Request.Builder()
                     .url(signed.url)
-                    .header("User-Agent", VendorConstants.VIDEO_UA)
+                    .header("User-Agent", VendorConstants.contentVideoUa)
                     .header("Accept", "text/event-stream")
                     .header("Accept-Language", "zh-CN,zh;q=0.9")
                     .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -1544,7 +1544,7 @@ fun readSeriesReviews(
                 quality = qualityLabel,
                 isPreview = false,
                 referer = VIDEO_REFERER,
-                userAgent = VendorConstants.PLAYER_UA,
+                userAgent = VendorConstants.contentPlayerUa,
                 decryptionKey = selected.key,
                 codec = selected.codec,
                 isCdnBackup = selected.isCdnBackup,
@@ -1947,7 +1947,7 @@ private fun feedIdentity(): Map<String, String> {
     ): String {
         val builder = Request.Builder()
             .url(signed.url)
-            .header("User-Agent", VendorConstants.VIDEO_UA)
+            .header("User-Agent", VendorConstants.contentVideoUa)
             .header("Accept-Language", "zh-CN,zh;q=0.9")
         signed.headers.forEach { (k, v) -> builder.header(k, v) }
         if (cookies.isNotEmpty()) {

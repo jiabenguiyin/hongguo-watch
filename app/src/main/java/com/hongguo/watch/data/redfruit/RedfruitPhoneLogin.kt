@@ -318,7 +318,7 @@ internal class RedfruitPhoneLogin(
         val identity: Map<String, String>,
         val deviceCookieHeader: String,
     ) {
-        val signer = Signer(device = identity)
+        val signer = Signer(device = identity, profileAware = false)
         val cookies = linkedMapOf<Triple<String, String, String>, Cookie>()
         val submittedCodes = mutableSetOf<String>()
         var token = ""

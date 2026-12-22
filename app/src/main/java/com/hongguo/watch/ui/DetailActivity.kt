@@ -44,6 +44,7 @@ import com.hongguo.watch.data.redfruit.RedfruitCloudLibrary
 import com.hongguo.watch.databinding.ActivityDetailBinding
 import com.hongguo.watch.player.PanelTouchTrace
 import com.hongguo.watch.player.WatchDecodePolicy
+import com.hongguo.watch.upstream.UpstreamRoutes
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -199,8 +200,11 @@ class DetailActivity : WatchDisplayActivity() {
             if (downloadSelectMode) exitDownloadSelectMode()
             loadDetail()
         }
-        binding.reviewsAction.setOnClickListener { openReviewsSheet() }
-        binding.reviewsAction.contentDescription = getString(R.string.cd_series_reviews)
+    binding.reviewsAction.setOnClickListener { openReviewsSheet() }
+    binding.reviewsAction.contentDescription = getString(R.string.cd_series_reviews)
+    if (!UpstreamRoutes.isEnabled("video.comments")) {
+        binding.reviewsAction.isVisible = false
+    }
         binding.reviewsScrim.setOnClickListener { closeReviewsSheet() }
         binding.cacheAction.setOnClickListener {
             if (downloadSelectMode) exitDownloadSelectMode() else enterDownloadSelectMode()
@@ -210,7 +214,10 @@ class DetailActivity : WatchDisplayActivity() {
         binding.downloadSeasonButton.setOnClickListener { enqueueDownload(mode = DownloadEnqueueMode.FULL_SEASON) }
         binding.downloadSelectedButton.setOnClickListener { enqueueDownload(mode = DownloadEnqueueMode.CHECKED) }
         binding.downloadCancelButton.setOnClickListener { exitDownloadSelectMode() }
-        binding.downloadDanmakuToggle.setOnClickListener { toggleDownloadWithDanmaku() }
+    binding.downloadDanmakuToggle.setOnClickListener { toggleDownloadWithDanmaku() }
+    if (!UpstreamRoutes.isEnabled("video.danmaku")) {
+        binding.downloadDanmakuToggle.isVisible = false
+    }
         binding.downloadActiveBanner.setOnClickListener { DownloadsActivity.open(this, seriesId) }
         observeDownloads()
         lifecycleScope.launch {
@@ -1296,6 +1303,11 @@ class DetailActivity : WatchDisplayActivity() {
     }
 
     private suspend fun loadRelated() {
+        if (!UpstreamRoutes.isEnabled("video.related")) {
+            binding.relatedLabel.isVisible = false
+            binding.relatedList.isVisible = false
+            return
+        }
         val rows = try {
             repo.related(seriesId, seriesTitle)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {

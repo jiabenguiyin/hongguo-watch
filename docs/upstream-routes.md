@@ -70,9 +70,9 @@
 
 **路径**：搜索、书城/推荐、分类榜单、详情、preload、multi-detail、目录、相关推荐、plan、小说正文、书评、听书、播放模型、`video_tab`、AI 搜剧等主要路径（完整 key 见 seed）。带动态 episodeId 的评论/弹幕列表只支持 host 组覆盖，不能按完整路径远程改写。
 
-**版本 profile**：`common` 用于内容接口通用身份（详情/相关/小说/听书等）；`search` 用于视频与听书搜索；`feed` 用于推荐/分类；`playback` 用于播放模型、403 刷新；`comments` 用于评论/弹幕。账号固定使用内置 profile，不受远程配置影响。
+**版本 profile**：`common` 用于内容接口通用身份（详情/相关/小说/听书等）；`search` 用于视频与听书搜索；`feed` 用于推荐/分类；`playback` 用于播放模型、403 刷新；`comments` 用于评论/弹幕。账号固定使用内置 profile，不受远程配置影响。内容接口的 UA 随 `common` profile 更新；账号连接使用内置静态 UA 和冻结身份。
 
-**功能开关**：`novel.related`、`novel.comments` 已接入 UI 隐藏与入口阻止；`video.related` 使详情相关推荐返回空列表并隐藏，`video.comments` 使分集/整剧评论返回空页，`video.danmaku` 使弹幕窗口返回空。这几项短剧开关目前是数据层降级，服务端管理页还需 Codex 补上可视化开关；其余模块逐步补齐。
+**功能开关**：`novel.related`、`novel.comments` 已接入 UI 隐藏与入口阻止；`video.related` 使详情相关推荐隐藏并不请求，`video.comments` 隐藏详情剧评入口及播放器评论入口，`video.danmaku` 隐藏播放器弹幕入口与「下载弹幕」选项并返回空弹幕窗口。服务端管理页已提供这 5 个开关；其余模块逐步补齐。
 
 **尚未覆盖**：响应字段结构/schema、签名算法、播放选流策略、超时/缓存 TTL、线路优先级（host 数组顺序即优先级，可远程调）、账号登录、收藏与历史同步。任何 schema/签名变化仍需新 APK 的 Adapter 基线更新；见 [官方 APK 巡检](official-apk-watch.md)。
 

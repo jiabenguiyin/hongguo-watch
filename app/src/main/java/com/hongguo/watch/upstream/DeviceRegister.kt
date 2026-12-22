@@ -184,7 +184,7 @@ object DeviceRegister {
     ): Map<String, String> =
         linkedMapOf(
             "User-Agent" to
-                (device["user_agent"]?.takeIf { it.isNotBlank() } ?: VendorConstants.APP_UA),
+                (device["user_agent"]?.takeIf { it.isNotBlank() } ?: VendorConstants.contentAppUa),
             "Content-Type" to "application/octet-stream;tt-data=a",
             "log-encode-type" to "gzip",
             "x-ss-dp" to "8662",

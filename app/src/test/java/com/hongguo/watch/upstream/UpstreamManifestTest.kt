@@ -281,4 +281,36 @@ class UpstreamManifestTest {
             UpstreamRoutes.path("novel/player/multi_video_model/preload/v1"),
         )
     }
+
+    @Test
+    fun contentUserAgentFollowsRemoteCommonProfileWhileAccountDefaultsStayFrozen() {
+        val manifest = UpstreamManifest.parse(
+            """
+            {
+              "schema": 1,
+              "generation": 1,
+              "revision": "ua-test",
+              "issuedAt": $issuedAt,
+              "expiresAt": $expiresAt,
+              "variants": [
+                {
+                  "minVersionCode": 87,
+                  "maxVersionCode": 87,
+                  "adapter": 1,
+                  "profiles": {"common": {"versionCode": "74632", "versionName": "7.4.6.32"}}
+                }
+              ]
+            }
+            """.trimIndent(),
+        )!!
+        assertTrue(UpstreamRoutes.install(manifest, versionCode = 87, nowSec = nowSec))
+        assertTrue(VendorConstants.contentVideoUa.contains("com.phoenix.read/74632 "))
+        assertTrue(VendorConstants.contentAppUa.contains("com.phoenix.read/74632 "))
+        assertTrue(VendorConstants.contentPlayerUa.contains("com.phoenix.read/74632 "))
+        // 账号/凭据静态常量与默认 SDK 身份不随远程 common profile 改变。
+        assertTrue(VendorConstants.VIDEO_UA.contains("com.phoenix.read/74532 "))
+        assertTrue(VendorConstants.APP_UA.contains("com.phoenix.read/74532 "))
+        assertTrue(VendorConstants.PLAYER_UA.contains("com.phoenix.read/74532 "))
+        assertEquals("74532", VendorConstants.device["version_code"])
+    }
 }

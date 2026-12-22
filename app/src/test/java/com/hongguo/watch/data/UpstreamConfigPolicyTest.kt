@@ -2,6 +2,7 @@
 package com.hongguo.watch.data
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,5 +47,13 @@ class UpstreamConfigPolicyTest {
         assertTrue(UpstreamConfigPolicy.generationAccepted(generation = 13, maxGeneration = 12))
         assertFalse(UpstreamConfigPolicy.generationAccepted(generation = 11, maxGeneration = 12))
         assertFalse(UpstreamConfigPolicy.generationAccepted(generation = 0, maxGeneration = 0))
+    }
+
+    @Test
+    fun payloadDigestIsDeterministicAndContentSensitive() {
+        val a = UpstreamConfigPolicy.payloadDigest("{\"generation\":1}")
+        assertEquals(64, a.length)
+        assertEquals(a, UpstreamConfigPolicy.payloadDigest("{\"generation\":1}"))
+        assertFalse(a == UpstreamConfigPolicy.payloadDigest("{\"generation\":2}"))
     }
 }

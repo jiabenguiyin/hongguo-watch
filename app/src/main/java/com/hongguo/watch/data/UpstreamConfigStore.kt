@@ -12,7 +12,10 @@ import com.hongguo.watch.upstream.UpstreamRoutes
 import com.hongguo.watch.upstream.UpstreamTrust
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 /**
  * 远程接口清单：冷启动/回到首页异步拉取；按 app VERSION_CODE 选 variant，并用匿名安装标识做灰度分组。
@@ -27,6 +30,7 @@ internal class UpstreamConfigStore(
 ) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val refreshMutex = Mutex()
 
     init {
         applyCached()
@@ -35,15 +39,18 @@ internal class UpstreamConfigStore(
     private fun applyCached(): Boolean {
         val raw = prefs.getString(KEY_RAW, null)
         if (raw.isNullOrBlank()) {
+            clearStoredConfig()
             UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
             return false
         }
         val payload = UpstreamConfigVerifier.verify(raw, UpstreamTrust.keys) ?: run {
             Log.w(TAG, "cached config failed signature verification; using built-in baseline")
+            clearStoredConfig()
             UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
             return false
         }
         val manifest = UpstreamManifest.parse(payload) ?: run {
+            clearStoredConfig()
             UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
             return false
         }
@@ -52,10 +59,24 @@ internal class UpstreamConfigStore(
             UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
             return false
         }
+        val digest = UpstreamConfigPolicy.payloadDigest(payload)
+        val storedDigest = prefs.getString(KEY_GENERATION_DIGEST, null)
+        if (manifest.generation == prefs.getInt(KEY_MAX_GENERATION, 0) &&
+            storedDigest != null && storedDigest != digest
+        ) {
+            Log.w(TAG, "cached config generation=${manifest.generation} changed content; ignored")
+            clearStoredConfig()
+            UpstreamRoutes.install(null, BuildConfig.VERSION_CODE, now() / 1000L)
+            return false
+        }
         return UpstreamRoutes.install(manifest, BuildConfig.VERSION_CODE, now() / 1000L)
     }
 
-    suspend fun refreshIfStale(force: Boolean = false) {
+    suspend fun refreshIfStale(force: Boolean = false) = refreshMutex.withLock {
+        refreshIfStaleLocked(force)
+    }
+
+    private suspend fun refreshIfStaleLocked(force: Boolean) {
         val url = BuildConfig.UPSTREAM_CONFIG_URL
         if (url.isBlank()) return
         val fetchedAt = prefs.getLong(KEY_FETCHED_AT, 0L)
@@ -102,6 +123,12 @@ internal class UpstreamConfigStore(
                     Log.w(TAG, "remote config generation=${manifest.generation} rejected (max=$maxGeneration)")
                     return
                 }
+                val digest = UpstreamConfigPolicy.payloadDigest(payload)
+                val storedDigest = prefs.getString(KEY_GENERATION_DIGEST, null)
+                if (manifest.generation == maxGeneration && storedDigest != null && storedDigest != digest) {
+                    Log.w(TAG, "remote config generation=${manifest.generation} changed content; rejected")
+                    return
+                }
                 val applied = UpstreamRoutes.install(manifest, BuildConfig.VERSION_CODE, now() / 1000L)
                 if (!applied) {
                     // 没有匹配当前版本/已过期：不覆盖最后可用缓存，也不推进 generation。
@@ -113,6 +140,7 @@ internal class UpstreamConfigStore(
                     .putString(KEY_ETAG, result.etag)
                     .putLong(KEY_FETCHED_AT, now())
                     .putInt(KEY_MAX_GENERATION, maxOf(maxGeneration, manifest.generation))
+                    .putString(KEY_GENERATION_DIGEST, digest)
                     .apply()
                 Log.i(
                     TAG,
@@ -123,6 +151,14 @@ internal class UpstreamConfigStore(
         }
     }
 
+    private fun clearStoredConfig() {
+        prefs.edit()
+            .remove(KEY_RAW)
+            .remove(KEY_ETAG)
+            .remove(KEY_FETCHED_AT)
+            .apply()
+    }
+
     private companion object {
         const val TAG = "UpstreamRoutes"
         const val PREFS_NAME = "upstream_routes"
@@ -130,6 +166,7 @@ internal class UpstreamConfigStore(
         const val KEY_FETCHED_AT = "fetched_at_v1"
         const val KEY_ETAG = "etag_v1"
         const val KEY_MAX_GENERATION = "max_generation_v1"
+        const val KEY_GENERATION_DIGEST = "generation_digest_v1"
     }
 }
 
@@ -150,4 +187,9 @@ internal object UpstreamConfigPolicy {
     /** generation 必须不小于本机已接受最大值；回滚也必须由服务器发布更大的 generation。 */
     fun generationAccepted(generation: Int, maxGeneration: Int): Boolean =
         generation >= 1 && generation >= maxGeneration
+
+    fun payloadDigest(payload: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(payload.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 }

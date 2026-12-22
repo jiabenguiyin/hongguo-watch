@@ -41,7 +41,7 @@ class UpstreamManifestTest {
                 "search": {"versionCode": "72332", "versionName": "7.2.3.32"},
                 "playback": {"versionCode": "75932", "versionName": "7.5.9.32"}
               },
-              "disabled": ["novel.related"]
+              "disabled": ["novel.related", "video.related", "video.comments", "video.danmaku"]
             }
           ]
         }
@@ -198,6 +198,9 @@ class UpstreamManifestTest {
         assertEquals("7.5.9.32", MobilePlayback.PLAYBACK_VERSION_NAME)
         assertFalse(UpstreamRoutes.isEnabled("novel.related"))
         assertTrue(UpstreamRoutes.isEnabled("novel.comments"))
+        assertFalse(UpstreamRoutes.isEnabled("video.related"))
+        assertFalse(UpstreamRoutes.isEnabled("video.comments"))
+        assertFalse(UpstreamRoutes.isEnabled("video.danmaku"))
         // 未配置的 host 组仍回退到调用方内置值。
         assertEquals(defaults, UpstreamRoutes.hosts("search", defaults))
 

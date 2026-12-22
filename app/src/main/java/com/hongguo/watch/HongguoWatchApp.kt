@@ -14,6 +14,8 @@ import com.hongguo.watch.data.AppContainer
 import com.hongguo.watch.data.AppNoticeSession
 import com.hongguo.watch.data.AppUpdateSession
 import com.hongguo.watch.data.SharedHttpClients
+import com.hongguo.watch.data.UpstreamEmergencyRefresh
+import com.hongguo.watch.data.UpstreamTelemetry
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
@@ -80,6 +82,8 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
     PlayerDiagLog.initialize(this)
     container = AppContainer(this)
     appScope.launch { container.upstreamConfig.refreshIfStale() }
+    UpstreamEmergencyRefresh.configure(appScope, container.upstreamConfig)
+    UpstreamTelemetry.configure(appScope, container.settings.analyticsEnabled)
     ActiveHeartbeatTracker(this, appScope, container.settings.analyticsEnabled).start()
         MetaSecPlayback.bindApp(this)
         val connectivity = downloadConnectivity(this, container.settings.wifiOnly).shareIn(

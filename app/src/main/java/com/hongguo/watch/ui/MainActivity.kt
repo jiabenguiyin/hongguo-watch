@@ -30,6 +30,7 @@ import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.data.RankUnavailable
 import com.hongguo.watch.data.SearchHistoryStore
 import com.hongguo.watch.data.UpdateApkInstaller
+import com.hongguo.watch.data.UpstreamTelemetry
 import com.hongguo.watch.data.cache.DownloadStatus
 import com.hongguo.watch.data.cache.VideoCacheEntry
 import com.hongguo.watch.data.cache.VideoCacheManager
@@ -670,6 +671,7 @@ class MainActivity : WatchDisplayActivity() {
         )
         // 超过 6 小时 TTL 时在回到首页时异步更新接口清单；未过期时只是一次内存判断。
         lifecycleScope.launch { container.upstreamConfig.refreshIfStale() }
+        lifecycleScope.launch { UpstreamTelemetry.flush() }
         // 返回首页可能只是取消安装或刚授予权限，不能据此判断安装已完成。
         if (firstResume) lifecycleScope.launch(Dispatchers.IO) {
             UpdateApkInstaller.cleanupOnAppStart(applicationContext)

@@ -6,6 +6,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -83,4 +84,26 @@ class UpstreamConfigEnvelopeTest {
         assertTrue(UpstreamTrust.keysOf(keyId, "not-base64!").isEmpty())
         assertTrue(UpstreamTrust.keysOf(keyId, "AAAA").isEmpty())
     }
+
+    @Test
+    fun verifiesRealProductionEnvelopeWithEmbeddedKey() {
+        val raw = javaClass.classLoader!!
+            .getResource("upstream-envelope-production-g1.json")!!
+            .readText()
+        val payload = UpstreamConfigVerifier.verify(raw, UpstreamTrust.keys)
+        assertNotNull("embedded production key should verify the real server envelope", payload)
+        val manifest = UpstreamManifest.parse(payload!!)
+        assertNotNull(manifest)
+        assertEquals(1, manifest!!.generation)
+        assertEquals("2026-12-22.1", manifest.revision)
+        val overlay = manifest.select(87, nowSec = manifest.issuedAt + 1)
+        assertNotNull(overlay)
+        assertEquals(26, overlay!!.paths.size)
+        assertEquals("hg-upstream-2026-12", BuildConfigUpstreamKeyId)
+        assertEquals(UpstreamProfile("74532", "7.4.5.32"), overlay.profiles["common"])
+        assertEquals(UpstreamProfile("74932", "7.4.9.32"), overlay.profiles["playback"])
+    }
+
+    private val BuildConfigUpstreamKeyId: String
+        get() = com.hongguo.watch.BuildConfig.UPSTREAM_SIGNING_KEY_ID
 }

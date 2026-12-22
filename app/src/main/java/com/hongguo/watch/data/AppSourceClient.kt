@@ -1123,8 +1123,9 @@ class AppSourceClient(
      * `GET .../reading/bookapi/plan/v:version/` + `scene=10` + `from=detail_page_more_related`。
      * **不要**单独用它做自动续季：会混入跨工作室同题材推荐。
      */
-    fun fetchRelated(seriesId: String, force: Boolean = false): List<RelatedWork> {
-        val id = seriesId.trim()
+fun fetchRelated(seriesId: String, force: Boolean = false): List<RelatedWork> {
+    if (!UpstreamRoutes.isEnabled("video.related")) return emptyList()
+    val id = seriesId.trim()
         require(SERIES_ID.matches(id)) { "无效剧集 ID" }
         if (!force) relatedCache[id]?.let { return it }
         ensureDevice()
@@ -1224,19 +1225,32 @@ class AppSourceClient(
      * 时间轴弹幕窗口（只读，`comment_source=601`）。
      * 复用已登记 `device_id`/`iid`/register cookies + Signer；登记失败直接抛错，不退回占位身份。
      */
-    fun readDanmakuWindow(
-        seriesId: String,
-        episodeId: String,
-        startMs: Long,
-        durationMs: Long,
-        cursor: String = "",
-    ): DanmakuWindow = timedComments.read(
-        seriesId = seriesId.trim(),
-        episodeId = episodeId.trim(),
-        startMs = startMs,
-        durationMs = durationMs,
-        cursor = cursor,
-    )
+fun readDanmakuWindow(
+    seriesId: String,
+    episodeId: String,
+    startMs: Long,
+    durationMs: Long,
+    cursor: String = "",
+): DanmakuWindow =
+    if (!UpstreamRoutes.isEnabled("video.danmaku")) {
+        DanmakuWindow(
+            seriesId = seriesId.trim(),
+            episodeId = episodeId.trim(),
+            startMs = startMs,
+            nextMs = startMs,
+            items = emptyList(),
+            nextCursor = "",
+            hasMore = false,
+        )
+    } else {
+        timedComments.read(
+            seriesId = seriesId.trim(),
+            episodeId = episodeId.trim(),
+            startMs = startMs,
+            durationMs = durationMs,
+            cursor = cursor,
+        )
+    }
 
     fun clearDanmakuCache() = timedComments.clearCache()
 
@@ -1244,12 +1258,22 @@ class AppSourceClient(
      * 分集普通评论分页（只读，`comment_source=4`）。
      * 低优先级 IO；禁止与起播抢线程。调用方须在用户打开评论 sheet 后再请求。
      */
-    fun readEpisodeComments(
-        seriesId: String,
-        episodeId: String,
-        cursor: String = "",
-    ): EpisodeCommentPage {
-        val previous = Process.getThreadPriority(Process.myTid())
+fun readEpisodeComments(
+    seriesId: String,
+    episodeId: String,
+    cursor: String = "",
+): EpisodeCommentPage {
+    if (!UpstreamRoutes.isEnabled("video.comments")) {
+        return EpisodeCommentPage(
+            seriesId = seriesId.trim(),
+            episodeId = episodeId.trim(),
+            total = 0,
+            items = emptyList(),
+            nextCursor = "",
+            hasMore = false,
+        )
+    }
+    val previous = Process.getThreadPriority(Process.myTid())
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         return try {
             episodeComments.read(
@@ -1270,12 +1294,21 @@ class AppSourceClient(
     /**
      * 整剧剧评分页（只读）。用户打开详情「剧评」后再请求；可带首集 id 作空页兜底。
      */
-    fun readSeriesReviews(
-        seriesId: String,
-        cursor: String = "",
-        fallbackEpisodeId: String = "",
-    ): SeriesReviewPage {
-        val previous = Process.getThreadPriority(Process.myTid())
+fun readSeriesReviews(
+    seriesId: String,
+    cursor: String = "",
+    fallbackEpisodeId: String = "",
+): SeriesReviewPage {
+    if (!UpstreamRoutes.isEnabled("video.comments")) {
+        return SeriesReviewPage(
+            seriesId = seriesId.trim(),
+            total = 0,
+            items = emptyList(),
+            nextCursor = "",
+            hasMore = false,
+        )
+    }
+    val previous = Process.getThreadPriority(Process.myTid())
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         return try {
             seriesReviews.read(
@@ -1924,13 +1957,22 @@ private fun feedIdentity(): Map<String, String> {
         signed.body?.let {
             builder.post(it.toRequestBody("application/json; charset=utf-8".toMediaType()))
         }
-        return RequestScope.execute(client.newCall(builder.build())) { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code}")
+        val startedAt = System.nanoTime()
+        return try {
+            val text = RequestScope.execute(client.newCall(builder.build())) { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("HTTP ${response.code}")
+                }
+                val body = response.body?.string().orEmpty()
+                if (body.isBlank()) throw IllegalStateException("上游返回空响应")
+                body
             }
-            val text = response.body?.string().orEmpty()
-            if (text.isBlank()) throw IllegalStateException("上游返回空响应")
+            UpstreamTelemetry.recordUrl(signed.url, startedAt, null)
             text
+        } catch (error: Exception) {
+            UpstreamTelemetry.recordUrl(signed.url, startedAt, error)
+            UpstreamEmergencyRefresh.noteFailure()
+            throw error
         }
     }
 

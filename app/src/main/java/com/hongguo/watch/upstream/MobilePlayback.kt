@@ -2,6 +2,9 @@
 package com.hongguo.watch.upstream
 
 import com.hongguo.watch.data.PlaybackRoutePreference
+import com.hongguo.watch.data.UpstreamEmergencyRefresh
+import com.hongguo.watch.data.UpstreamTelemetry
+import com.hongguo.watch.data.UpstreamTelemetryError
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -584,10 +587,37 @@ internal object MobilePlayback {
         return this
     }
 
-    private fun playTransport(http: OkHttpClient): OkHttpClient =
-        http.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+private fun playTransport(http: OkHttpClient): OkHttpClient =
+    http.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
 
-    /** Official POST `/novel/player/multi_video_model/v1` (or legacy preload scene). */
+private inline fun <T> measuredPlayback(route: String, host: String, block: () -> T): T {
+    val started = System.nanoTime()
+    return try {
+        val result = block()
+        UpstreamTelemetry.record(
+            "playback",
+            route,
+            host,
+            ok = true,
+            error = "none",
+            latencyMs = ((System.nanoTime() - started) / 1_000_000L).toInt(),
+        )
+        result
+    } catch (error: Exception) {
+        UpstreamTelemetry.record(
+            "playback",
+            route,
+            host,
+            ok = false,
+            error = UpstreamTelemetryError.classify(error),
+            latencyMs = ((System.nanoTime() - started) / 1_000_000L).toInt(),
+        )
+        UpstreamEmergencyRefresh.noteFailure()
+        throw error
+    }
+}
+
+/** Official POST `/novel/player/multi_video_model/v1` (or legacy preload scene). */
     private fun ladderOnHost(
         host: String,
         id: String,
@@ -639,7 +669,8 @@ internal object MobilePlayback {
         request.post(bytes.toRequestBody("application/json; charset=utf-8".toMediaType()))
         // CookieJar.NO_COOKIES: register session is on Cookie header only (no account session).
         val transport = playTransport(http)
-        return RequestScope.execute(transport.newCall(request.build()), routeDeadline) { response ->
+        return measuredPlayback(if (preload) "preload" else "video_model", host) {
+            RequestScope.execute(transport.newCall(request.build()), routeDeadline) { response ->
             val stage = if (preload) "preload" else "mobile-model"
             val data = modelData(response, stage, host)
             directModel(data)?.let {
@@ -648,6 +679,7 @@ internal object MobilePlayback {
             val entries = data.optJSONObject("1004") ?: data
             val model = PlaybackModels.requireModel(entries, entries.optJSONObject(id))
             ladderFromModel(model, http, routeDeadline, id, claimFollowup, byteVc2)
+        }
         }
     }
 
@@ -699,7 +731,8 @@ internal object MobilePlayback {
                 RequestScope.ensureActive()
                 request.post(bytes.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 val transport = playTransport(http)
-                return RequestScope.execute(transport.newCall(request.build()), hostDeadline) { response ->
+                return measuredPlayback("video_model", host) {
+                    RequestScope.execute(transport.newCall(request.build()), hostDeadline) { response ->
                     val data = modelData(response, "video-model", host)
                     directModel(data)?.let {
                         return@execute ladderFromModel(it, http, routeDeadline, id, claimFollowup, byteVc2)
@@ -707,6 +740,7 @@ internal object MobilePlayback {
                     val entries = data.optJSONObject("1004") ?: data
                     val model = PlaybackModels.requireModel(entries, entries.optJSONObject(id))
                     ladderFromModel(model, http, routeDeadline, id, claimFollowup, byteVc2)
+                }
                 }
             } catch (e: EmptyPlaybackResponseException) {
                 lastEmpty = e
@@ -768,7 +802,8 @@ internal object MobilePlayback {
                 request.removeHeader("Content-Encoding")
                 request.get()
                 val transport = playTransport(http)
-                return RequestScope.execute(transport.newCall(request.build()), routeDeadline) { response ->
+                return measuredPlayback("video_tab", url.host) {
+                    RequestScope.execute(transport.newCall(request.build()), routeDeadline) { response ->
                     val data = modelData(response, "video-tab", url.host)
                     val entries = data.optJSONObject("video_model_data") ?: data
                     val entry = entries.optJSONObject(id)
@@ -776,6 +811,7 @@ internal object MobilePlayback {
                         PlaybackModels.requireModel(entries, entry ?: entries.takeIf { it.has("video_model") })
                     val episodeId = id.takeIf { entry != null }
                     ladderFromModel(model, http, routeDeadline, episodeId, claimFollowup, byteVc2)
+                }
                 }
             } catch (e: EmptyPlaybackResponseException) {
                 // Blank body is treated as global throttle — do not burn the deadline on alt tab URLs.

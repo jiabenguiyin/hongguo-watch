@@ -58,7 +58,7 @@
 - `hosts`：最多 20 组，每组 1–8 个 host，必须匹配 `*.fqnovel.com` 或 `*.snssdk.com`。
 - `paths`：最多 64 条；key/value 为 host 相对路径，允许 `[A-Za-z0-9._~:/-]`，≤180 字符。
 - `profiles`：当前支持 `common`、`search`、`feed`、`playback`、`comments`；`versionCode` 5–8 位数字，`versionName` 四段数字。客户端内置默认值：`common 74532/7.4.5.32`、`search 72232/7.2.2.32`、`feed 73532/7.3.5.32`、`playback 74932/7.4.9.32`、`comments 74332/7.4.3.32`。**官方当前仍是 7.4.9.32**。
-- `disabled`：功能开关名，`[a-z][a-z0-9_.-]{0,48}`；当前已接入 `novel.related`、`novel.comments`，短剧模块开关逐步补齐。
+- `disabled`：功能开关名，`[a-z][a-z0-9_.-]{0,48}`；当前已接入 `novel.related`、`novel.comments`、`video.related`、`video.comments`、`video.danmaku`。
 - 信封正文 ≤30 KiB，manifest ≤24 KiB；额外未知字段会被忽略，服务端不应依赖客户端未知字段生效。
 
 示例 seed 见 [upstream-server-seed.json](upstream-server-seed.json)（`issuedAt/expiresAt` 是示例时间，发布前必须更新）。
@@ -71,9 +71,20 @@
 
 **版本 profile**：`common` 用于内容接口通用身份（详情/相关/小说/听书等）；`search` 用于视频与听书搜索；`feed` 用于推荐/分类；`playback` 用于播放模型、403 刷新；`comments` 用于评论/弹幕。账号固定使用内置 profile，不受远程配置影响。
 
-**功能开关**：`novel.related`、`novel.comments` 已接入 UI 隐藏与入口阻止；其余模块逐步补齐。
+**功能开关**：`novel.related`、`novel.comments` 已接入 UI 隐藏与入口阻止；`video.related` 使详情相关推荐返回空列表并隐藏，`video.comments` 使分集/整剧评论返回空页，`video.danmaku` 使弹幕窗口返回空。这几项短剧开关目前是数据层降级，服务端管理页还需 Codex 补上可视化开关；其余模块逐步补齐。
 
 **尚未覆盖**：响应字段结构/schema、签名算法、播放选流策略、超时/缓存 TTL、线路优先级（host 数组顺序即优先级，可远程调）、账号登录、收藏与历史同步。任何 schema/签名变化仍需新 APK 的 Adapter 基线更新；见 [官方 APK 巡检](official-apk-watch.md)。
+
+## 4.1 健康上报、灰度与提前刷新
+
+- 上报地址：`POST https://121.4.26.60:18768/terminal/upstream-events`（可用 `HG_UPSTREAM_EVENTS_URL` 覆盖；空串关闭）。
+- 仅当远程配置已生效（`generation > 0`）且用户没有关闭匿名统计时上报；不落盘、不重试、不阻塞请求。
+- 事件包含 `module`、`route`、`host`、`ok`、`error`、`latencyMs`、`count`，批次带 `versionCode/versionName/bucket/generation/revision/clientHash`。
+  - `clientHash` 是匿名安装标识派生的 16 位假名，只用于服务端独立样本/去重；原始 install id 不上报。
+  - 不包含 URL、query、标题、剧集 ID、账号、Cookie、Token 或任何正文。
+  - 上报主体在 `AppSourceClient.execute` 和 `MobilePlayback` 的 preload/video_model/video_tab 取流处；目前只能覆盖这些取得的 HTTP/空响应/网络失败，解析器在 200 后报出的 schema 错误尚未全部纳入。
+- 匿名灰度桶：`bucket = SHA-256("hg-upstream-bucket-v1:" + installId) mod 100`，与服务端 `b` 参数一致。后端按稳定版/候选版比较健康数据；自动回滚默认关闭，需等真实样本积累后再开。
+- **持续失败提前刷新**：60 秒内累计 3 次业务请求失败（AppSourceClient 或播放取流），触发一次强制清单检查；10 分钟冷却。即使 TTL 未到也只额外拉一次，不改变当前播放。
 
 ## 5. 发布与回滚
 
@@ -96,6 +107,7 @@
 - `UpstreamManifestTest`：schema、generation、过期、profiles、adapter、host/path 白名单、seed。
 - `UpstreamRolloutTest`：匿名灰度桶与遥测假名。
 - `UpstreamConfigClientTest`：`app/b` 查询、ETag/304、重定向/超大响应拒绝、无 Cookie。
+- `UpstreamTelemetryTest` / `UpstreamFailureBurstTest`：事件模块路由、错误分类、失败突发/冷却。
 - 本地构建可临时用 `HG_UPSTREAM_CONFIG_URL`、`HG_UPSTREAM_SIGNING_KEY_ID`、`HG_UPSTREAM_SIGNING_PUBLIC_KEY_B64` 指向测试服务；未配置公钥时所有远程清单验签失败，自动用内置基线。
 
 ## 7. 与 0.8.2 / 下一次官方发版

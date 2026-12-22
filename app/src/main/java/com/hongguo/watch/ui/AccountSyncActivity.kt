@@ -77,6 +77,13 @@ class AccountSyncActivity : WatchDisplayActivity() {
         binding.backButton.setOnClickListener { navigateBack() }
         binding.pairButton.setOnClickListener { account.startQr() }
         binding.phoneButton.setOnClickListener { account.startPhone() }
+        binding.specialLoginButton.setOnClickListener {
+            startActivity(Intent(this, SpecialLoginActivity::class.java))
+        }
+        binding.exportLoginButton.setOnClickListener {
+            startActivity(Intent(this, SpecialLoginActivity::class.java)
+                .putExtra(SpecialLoginActivity.EXTRA_EXPORT, true))
+        }
         binding.retryQrButton.setOnClickListener { account.startQr() }
         binding.cancelPairingButton.setOnClickListener { account.cancelLogin() }
         binding.cancelPhoneButton.setOnClickListener {
@@ -180,7 +187,7 @@ class AccountSyncActivity : WatchDisplayActivity() {
 
     private fun fitLoginBrand() {
         binding.loginBrand.isVisible = binding.loginMethods.isVisible &&
-            binding.accountScroll.height >= WatchUi.dp(this, 220f)
+            binding.accountScroll.height >= WatchUi.dp(this, 270f)
     }
 
     private fun render(state: RedfruitAccountState) {
@@ -210,6 +217,8 @@ class AccountSyncActivity : WatchDisplayActivity() {
         fitLoginBrand()
         binding.pairButton.isEnabled = !state.busy
         binding.phoneButton.isEnabled = !state.busy
+        binding.specialLoginButton.isEnabled = !state.busy
+        binding.specialLoginButton.alpha = if (state.busy) 0.55f else 1f
         binding.pairButton.alpha = if (state.busy) 0.55f else 1f
         binding.phoneButton.alpha = if (state.busy) 0.55f else 1f
 
@@ -264,6 +273,7 @@ class AccountSyncActivity : WatchDisplayActivity() {
             binding.manageAccountName.text = state.accountName
             val canSignOut = !state.busy && state.writeSyncStatus != RedfruitWriteSyncStatus.RUNNING
             binding.signOutButton.isEnabled = canSignOut
+            binding.exportLoginButton.isEnabled = canSignOut
             binding.signOutButton.alpha = if (canSignOut) 1f else 0.55f
         }
         else if (signedIn) renderDashboard(state)

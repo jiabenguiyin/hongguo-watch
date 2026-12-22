@@ -29,6 +29,7 @@ import com.hongguo.watch.data.reader.NovelList
 import com.hongguo.watch.databinding.ActivityNovelStoreBinding
 import com.hongguo.watch.databinding.ItemNovelBinding
 import com.hongguo.watch.databinding.ItemNovelPosterBinding
+import com.hongguo.watch.upstream.UpstreamRoutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -365,8 +366,12 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
                 if (activity is BookshelfActivity) activity.refresh()
             }
         }
-        option(getString(R.string.novel_related_title)) { showRelatedBooks(novel) }
-        option(getString(R.string.novel_comments_book_entry)) { showNovelComments(novel) }
+        if (UpstreamRoutes.isEnabled("novel.related")) {
+            option(getString(R.string.novel_related_title)) { showRelatedBooks(novel) }
+        }
+        if (UpstreamRoutes.isEnabled("novel.comments")) {
+            option(getString(R.string.novel_comments_book_entry)) { showNovelComments(novel) }
+        }
         if (recent.chapterName.isNotEmpty()) message("上次读到 " + recent.chapterName, 11f)
         if (novel.summary.isNotBlank()) message(novel.summary.take(1200))
         message(if (account.status.value.autoSyncEnabled) "书城、目录和正文均来自红果官方接口，并随红果账号同步阅读进度。"
@@ -377,6 +382,7 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
 
 /** 相关推荐独立页：跟随列表 / 海报（圆屏 2 列、矩形 3 列）模式。 */
 internal fun WatchDisplayActivity.showRelatedBooks(novel: Novel) {
+    if (!UpstreamRoutes.isEnabled("novel.related")) return
     startActivity(
         Intent(this, NovelRelatedActivity::class.java)
             .putExtra(NovelRelatedActivity.EXTRA_NOVEL, novel.json()),
@@ -392,6 +398,7 @@ internal fun WatchDisplayActivity.showNovelComments(
     chapterId: String? = null,
     chapterTitle: String? = null,
 ) {
+    if (!UpstreamRoutes.isEnabled("novel.comments")) return
     val activity = this
     val repo = (application as HongguoWatchApp).container.repository
     val title = activity.getString(R.string.novel_comments_title)

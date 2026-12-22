@@ -48,6 +48,7 @@ import com.hongguo.watch.data.reader.ReadingCursor
 import com.hongguo.watch.data.reader.ReadingSync
 import com.hongguo.watch.data.reader.TextChapter
 import com.hongguo.watch.databinding.ActivityBookReaderBinding
+import com.hongguo.watch.upstream.UpstreamRoutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -620,12 +621,16 @@ class BookReaderActivity : WatchDisplayActivity() {
         option(cacheLabel) {
             showNovelOfflineCachePanel(targetBook, startChapterId = targetChapterId)
         }
-        option(getString(R.string.novel_related_title)) {
-            showRelatedBooks(targetBook)
+        if (UpstreamRoutes.isEnabled("novel.related")) {
+            option(getString(R.string.novel_related_title)) {
+                showRelatedBooks(targetBook)
+            }
         }
-        option(getString(R.string.novel_comments_entry)) {
-            val chapter = directory?.chapters?.getOrNull(chapterIndex)
-            showNovelComments(targetBook, chapter?.id, chapter?.title)
+        if (UpstreamRoutes.isEnabled("novel.comments")) {
+            option(getString(R.string.novel_comments_entry)) {
+                val chapter = directory?.chapters?.getOrNull(chapterIndex)
+                showNovelComments(targetBook, chapter?.id, chapter?.title)
+            }
         }
     }
             if (canSync) {

@@ -1,6 +1,6 @@
 # 红果终端下载页：部署与搜索收录
 
-本目录是静态下载页源码，包含 index.html、icon.png 与 sitemap.xml。GitHub Pages 已启用，项目官网：https://jiabenguiyin.github.io/hongguo-watch/ 。下载始终指向真实的 GitHub Releases 最新发布页，不固定版本号。
+本目录是静态下载页源码，包含 index.html、icon.png、sitemap.xml 与远程接口清单 upstream-routes.json。GitHub Pages 已启用，项目官网：https://jiabenguiyin.github.io/hongguo-watch/ 。下载始终指向真实的 GitHub Releases 最新发布页，不固定版本号。
 
 ## GitHub Pages 部署（推荐，可选）
 
@@ -9,7 +9,7 @@
 3. 确认部署成功，访问 Pages 实际分配的网址，检查 HTTP 200、移动端布局、图标和下载链接。
 4. 将官网地址填入仓库 About 的 Website，然后在 Google Search Console 与 Bing Webmaster Tools 验证所有权，提交站点地图 https://jiabenguiyin.github.io/hongguo-watch/sitemap.xml 与首页 URL。
 
-当前 canonical、og:url、结构化数据与 sitemap.xml 统一指向上述 GitHub Pages 地址。若以后迁移到其他域名，应同步更新这些地址。robots.txt 仅在主机根路径生效，项目子路径不单独放置无效的 robots.txt；直接向站长平台提交 sitemap。不要将开发文档、内部日志或未脱敏信息部署到下载站。工作流仅发布 index.html、icon.png 和 sitemap.xml。
+当前 canonical、og:url、结构化数据与 sitemap.xml 统一指向上述 GitHub Pages 地址。若以后迁移到其他域名，应同步更新这些地址。robots.txt 仅在主机根路径生效，项目子路径不单独放置无效的 robots.txt；直接向站长平台提交 sitemap。不要将开发文档、内部日志或未脱敏信息部署到下载站。工作流仅发布 index.html、icon.png、sitemap.xml 与远程接口清单 upstream-routes.json（后者用于客户端按版本热更新线路，见 [远程接口清单](../docs/upstream-routes.md)）。
 
 ## 仓库 About 与 Topics
 

@@ -21,6 +21,8 @@
 
 定时巡检和自建线路配置见[上游接口巡检](docs/upstream-contract.md)。
 
+上游改域名/路径时，优先更新[远程接口清单](docs/upstream-routes.md)，按 app 版本热切换，不必等发版。
+
 ## 发布与合规
 
 - 版本号与 versionCode 一起维护；普通文档 PR 不需要增版本号。

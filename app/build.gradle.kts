@@ -47,6 +47,24 @@ android {
             "HG_NOTICE_URL must be an HTTPS origin or empty"
         }
         buildConfigField("String", "NOTICE_ORIGIN", "\"$noticeOrigin\"")
+        // 远程接口清单：按 app 版本选择 host/path 覆盖；空字符串关闭热更新，只使用内置默认值。
+        val upstreamConfigUrl = (
+            System.getenv("HG_UPSTREAM_CONFIG_URL")
+                ?: "https://jiabenguiyin.github.io/hongguo-watch/upstream-routes.json"
+            ).trim()
+        require(upstreamConfigUrl.isEmpty() || runCatching {
+            val uri = URI(upstreamConfigUrl)
+            uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrEmpty() &&
+                uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+                (uri.port == -1 || uri.port in 1..65535)
+        }.getOrDefault(false)) {
+            "HG_UPSTREAM_CONFIG_URL must be an HTTPS URL without credentials, query or fragment, or empty"
+        }
+        buildConfigField(
+            "String",
+            "UPSTREAM_CONFIG_URL",
+            "\"${upstreamConfigUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
         val syncUrl = providers.gradleProperty("hongguoSyncUrl")
             .orElse(providers.environmentVariable("HG_SYNC_URL")).orElse("").get()
         require(syncUrl.isBlank() || Regex("https://[a-zA-Z0-9.-]+(?::[0-9]+)?/?").matches(syncUrl)) {

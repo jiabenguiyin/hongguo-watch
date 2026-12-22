@@ -77,9 +77,10 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         SplashGate.onApplicationCreated()
         logAbiPackaging()
         // 诊断本机落盘：杀进程后仍可上传近期播放日志
-        PlayerDiagLog.initialize(this)
-        container = AppContainer(this)
-        ActiveHeartbeatTracker(this, appScope, container.settings.analyticsEnabled).start()
+    PlayerDiagLog.initialize(this)
+    container = AppContainer(this)
+    appScope.launch { container.upstreamConfig.refreshIfStale() }
+    ActiveHeartbeatTracker(this, appScope, container.settings.analyticsEnabled).start()
         MetaSecPlayback.bindApp(this)
         val connectivity = downloadConnectivity(this, container.settings.wifiOnly).shareIn(
             CoroutineScope(appScope.coroutineContext + Dispatchers.IO),

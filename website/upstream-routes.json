@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "revision": "2026-12-22.1",
+  "variants": [
+    {
+      "minVersionCode": 0,
+      "maxVersionCode": 999999,
+      "hosts": {
+        "feed": [
+          "api5-normal-sinfonlinea.fqnovel.com",
+          "api5-normal-hl.fqnovel.com",
+          "api5-normal-lf.fqnovel.com",
+          "api5-normal-sinfonlineb.fqnovel.com"
+        ],
+        "related": [
+          "api5-normal-sinfonlinec.fqnovel.com",
+          "api5-normal-hl.fqnovel.com",
+          "api5-normal-lf.fqnovel.com",
+          "api5-normal-sinfonlineb.fqnovel.com"
+        ],
+        "search": [
+          "api5-normal-sinfonlinea.fqnovel.com"
+        ],
+        "comment": [
+          "api5-normal-sinfonlineb.fqnovel.com"
+        ],
+        "preload": [
+          "api5-normal-sinfonlineb.fqnovel.com"
+        ],
+        "register": [
+          "log5-applog-lf.fqnovel.com"
+        ],
+        "playback_model": [
+          "api5-normal-sinfonlinea.fqnovel.com",
+          "api5-normal-sinfonlineb.fqnovel.com",
+          "api5-normal-hl.fqnovel.com",
+          "api5-normal-lf.fqnovel.com"
+        ],
+        "playback_video_model": [
+          "api5-normal-sinfonlinea.fqnovel.com",
+          "api5-normal-sinfonlinec.fqnovel.com"
+        ],
+        "video_tab": [
+          "api5-normal-sinfonlineb.fqnovel.com"
+        ]
+      },
+      "paths": {
+        "reading/bookapi/search/tab/v": "reading/bookapi/search/tab/v",
+        "reading/bookapi/bookmall/tab/v1/": "reading/bookapi/bookmall/tab/v1/",
+        "reading/bookapi/directory/all_items/v": "reading/bookapi/directory/all_items/v",
+        "reading/bookapi/detail/related_book/v1/": "reading/bookapi/detail/related_book/v1/",
+        "reading/ugc/novel_comment/book/v1/": "reading/ugc/novel_comment/book/v1/",
+        "reading/ugc/novel_comment/item/v1/": "reading/ugc/novel_comment/item/v1/",
+        "reading/reader/full/v": "reading/reader/full/v"
+      },
+      "disabled": []
+    }
+  ]
+}

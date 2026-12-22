@@ -595,13 +595,13 @@ internal object MobilePlayback {
         registerCookies: Map<String, String>,
         byteVc2: ByteVc2Policy,
     ): StreamLadder {
-        val query = playbackQuery(device, now)
-        val path = if (preload) {
-            "/novel/player/multi_video_model/preload/v1"
-        } else {
-            // Spare v1 path (no /player/ segment, no dr_scene).
-            "/novel/player/multi_video_model/v1"
-        }
+    val query = playbackQuery(device, now)
+    val path = if (preload) {
+        "/${UpstreamRoutes.path("novel/player/multi_video_model/preload/v1")}"
+    } else {
+        // Spare v1 path (no /player/ segment, no dr_scene).
+        "/${UpstreamRoutes.path("novel/player/multi_video_model/v1")}"
+    }
         val url = "https://$host$path"
             .toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
         // preload uses device_level=2 + dr_scene=preload.

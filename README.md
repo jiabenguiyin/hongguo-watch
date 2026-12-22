@@ -127,6 +127,8 @@ cd hongguo-watch
 
 [参与开发](CONTRIBUTING.md) · [签名与发布](signing/README.md) · [CI 构建记录](https://github.com/jiabenguiyin/hongguo-watch/actions)
 
+上游线路/接口的远程清单与按版本热更新方式见 [远程接口清单](docs/upstream-routes.md)。
+
 ## 开源与声明
 
 本项目为独立开源项目，与红果短剧官方无隶属或授权关系。内容版权及商标归相应权利人所有，请遵守内容授权与平台条款。上游接口可能变化，不保证片源永久可用。

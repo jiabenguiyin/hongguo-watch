@@ -35,6 +35,8 @@ class AppContainer(context: Context) {
     internal val accountSync = AccountSyncManager(appContext, guestLibrary, SyncTransport(BuildConfig.SYNC_URL))
     internal val redfruitAccount = RedfruitAccountManager(appContext, accountSync::library)
     val settings = SettingsStore(appContext)
+    /** 远程接口清单；构造时先应用磁盘缓存，App 启动后再异步拉一次。 */
+    internal val upstreamConfig = UpstreamConfigStore(appContext)
     internal val books by lazy {
         com.hongguo.watch.data.reader.BookShelf(File(appContext.noBackupFilesDir, "books"))
     }

@@ -30,12 +30,14 @@ import com.hongguo.watch.databinding.ItemAiSearchPromptBinding
 import com.hongguo.watch.databinding.ItemAiSearchResultBinding
 import com.hongguo.watch.databinding.ItemAiSearchSummaryBinding
 import com.hongguo.watch.databinding.ItemAudiobookBinding
+import com.hongguo.watch.databinding.ItemAudiobookPosterBinding
 import com.hongguo.watch.databinding.ItemBannerBinding
 import com.hongguo.watch.databinding.ItemDiscoveryStripBinding
 import com.hongguo.watch.databinding.ItemHotSearchBinding
 import com.hongguo.watch.databinding.ItemLibraryPosterBinding
 import com.hongguo.watch.databinding.ItemLoadingFooterBinding
 import com.hongguo.watch.databinding.ItemNovelBinding
+import com.hongguo.watch.databinding.ItemNovelPosterBinding
 import com.hongguo.watch.databinding.ItemRoundFeedBinding
 import com.hongguo.watch.databinding.ItemSearchHistoryBinding
 import com.hongguo.watch.databinding.ItemSectionHeaderBinding
@@ -220,11 +222,17 @@ sealed class HomeRow {
         val onSwipeDelete: ((Audiobook) -> Unit)? = null,
     ) : HomeRow()
 
+    /** 听书频道海报模式；复用 [AudiobookRow] 的回调与元数据。 */
+    data class AudiobookPoster(val row: AudiobookRow) : HomeRow()
+
     /** 小说条目卡（首页搜索「小说」芯片结果与发现）。 */
     data class NovelRow(
         val novel: Novel,
         val onTap: (Novel) -> Unit,
     ) : HomeRow()
+
+    /** 小说搜索结果海报模式；复用 [NovelRow] 回调。 */
+    data class NovelPoster(val row: NovelRow) : HomeRow()
 
     /** 触底续页提示；通栏，不参与 snapshot / 滚动复位。 */
     data object LoadingFooter : HomeRow()
@@ -375,15 +383,20 @@ class SeriesListAdapter(
         is HomeRow.AiSummary -> 8
         is HomeRow.AiResult -> 9
         is HomeRow.AiPrompt -> 10
-        is HomeRow.AudiobookRow -> 11
-        is HomeRow.NovelRow -> 12
-        is HomeRow.SearchHistory -> 13
-    }
+    is HomeRow.AudiobookRow -> 11
+    is HomeRow.NovelRow -> 12
+    is HomeRow.SearchHistory -> 13
+    is HomeRow.AudiobookPoster -> 14
+    is HomeRow.NovelPoster -> 15
+}
 
     /** GridLayoutManager：海报占 1 列，其它行通栏。 */
     fun spanSizeFor(position: Int, spanCount: Int): Int {
         if (position !in rows.indices) return spanCount
-        return if (rows[position] is HomeRow.Poster) 1 else spanCount
+    return if (rows[position] is HomeRow.Poster ||
+        rows[position] is HomeRow.AudiobookPoster ||
+        rows[position] is HomeRow.NovelPoster
+    ) 1 else spanCount
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -402,7 +415,9 @@ class SeriesListAdapter(
         11 -> AudiobookHolder(ItemAudiobookBinding.inflate(inflater, parent, false))
         12 -> NovelHolder(ItemNovelBinding.inflate(inflater, parent, false))
         13 -> SearchHistoryHolder(ItemSearchHistoryBinding.inflate(inflater, parent, false))
-            else -> ItemHolder(ItemSeriesBinding.inflate(inflater, parent, false))
+        14 -> AudiobookPosterHolder(ItemAudiobookPosterBinding.inflate(inflater, parent, false))
+        15 -> NovelPosterHolder(ItemNovelPosterBinding.inflate(inflater, parent, false))
+        else -> ItemHolder(ItemSeriesBinding.inflate(inflater, parent, false))
         }
     }
 
@@ -421,7 +436,9 @@ class SeriesListAdapter(
             is HomeRow.AiResult -> (holder as AiResultHolder).bind(row)
             is HomeRow.AiPrompt -> (holder as AiPromptHolder).bind(row)
         is HomeRow.AudiobookRow -> (holder as AudiobookHolder).bind(row)
+        is HomeRow.AudiobookPoster -> (holder as AudiobookPosterHolder).bind(row.row)
         is HomeRow.NovelRow -> (holder as NovelHolder).bind(row)
+        is HomeRow.NovelPoster -> (holder as NovelPosterHolder).bind(row.row)
         is HomeRow.SearchHistory -> (holder as SearchHistoryHolder).bind(row)
         }
     }
@@ -496,7 +513,7 @@ class SeriesListAdapter(
         }
     }
 
-    private inner class AudiobookHolder(
+private inner class AudiobookHolder(
         private val binding: ItemAudiobookBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(row: HomeRow.AudiobookRow) {
@@ -514,14 +531,7 @@ class SeriesListAdapter(
             } else {
                 binding.audioBadge.isVisible = false
             }
-            val meta = row.metaOverride.ifBlank {
-                buildList {
-                    if (book.score.isNotBlank()) add("${book.score}分")
-                    if (book.chapterCount > 0) add("共${book.chapterCount}章")
-                    if (book.listenCountText.isNotBlank()) add(book.listenCountText)
-                    else if (book.author.isNotBlank()) add(book.author)
-                }.joinToString(" · ")
-            }
+        val meta = audiobookMeta(book, row.metaOverride)
             binding.audioMeta.text = meta
             binding.audioMeta.isVisible = meta.isNotBlank()
             binding.root.bindSwipeAction(
@@ -536,10 +546,82 @@ class SeriesListAdapter(
                 binding.root.dismissAction()
                 row.onLongPress?.invoke(book) == true
             }
+    }
+}
+
+private inner class AudiobookPosterHolder(
+    private val binding: ItemAudiobookPosterBinding,
+) : RecyclerView.ViewHolder(binding.root) {
+    fun bind(row: HomeRow.AudiobookRow) {
+        val book = row.book
+        binding.audioPosterCover.loadCoverFast(book.cover, width = 180, height = 180, radiusDp = 8f)
+        binding.audioPosterTitle.text = book.title
+        if (row.badgeText.isNotBlank()) {
+            binding.audioPosterBadge.isVisible = true
+            binding.audioPosterBadge.text = row.badgeText
+        } else {
+            binding.audioPosterBadge.isVisible = false
+        }
+        val meta = audiobookPosterMeta(row)
+        binding.audioPosterMeta.text = meta
+        binding.audioPosterMeta.isVisible = meta.isNotBlank()
+        binding.root.setOnClickListener { row.onTap(book) }
+        binding.root.setOnLongClickListener { row.onLongPress?.invoke(book) == true }
+    }
+}
+
+private fun audiobookMeta(book: Audiobook, override: String): String = override.ifBlank {
+    buildList {
+        if (book.score.isNotBlank()) add("${book.score}分")
+        if (book.chapterCount > 0) add("共${book.chapterCount}章")
+        if (book.listenCountText.isNotBlank()) add(book.listenCountText)
+        else if (book.author.isNotBlank()) add(book.author)
+    }.joinToString(" · ")
+}
+
+/** 海报每列窄：最近听只留「第N章 · mm:ss」，离线只留「已缓存N章」，普通书留评分/章数。 */
+private fun audiobookPosterMeta(row: HomeRow.AudiobookRow): String {
+    val override = row.metaOverride.trim()
+    if (override.isNotEmpty()) {
+        val parts = override.split(" · ")
+        return when {
+            override.startsWith("已缓存") -> parts.first()
+            override.startsWith("第") -> parts.take(2).joinToString(" · ")
+            else -> parts.first()
         }
     }
+    val book = row.book
+    return buildList {
+        if (book.score.isNotBlank()) add("${book.score}分")
+        if (book.chapterCount > 0) add("共${book.chapterCount}章")
+        if (book.score.isBlank() && book.chapterCount <= 0 && book.author.isNotBlank()) add(book.author)
+    }.joinToString(" · ").ifBlank { book.author }
+}
 
-    private inner class NovelHolder(
+private inner class NovelPosterHolder(
+    private val binding: ItemNovelPosterBinding,
+) : RecyclerView.ViewHolder(binding.root) {
+    fun bind(row: HomeRow.NovelRow) {
+        val novel = row.novel
+        binding.posterTitle.text = novel.title
+        binding.posterMeta.text = listOf(
+            novel.author,
+            if (novel.count > 0) "共 ${novel.count} 章" else "",
+        ).filter(String::isNotBlank).joinToString(" · ")
+        binding.posterCover.loadCoverFast(
+            novel.cover,
+            width = 180,
+            height = 240,
+            radiusDp = 6f,
+            placeholderRes = R.drawable.bg_reader_cover,
+            errorRes = R.drawable.bg_reader_cover,
+            bookCover = true,
+        )
+        binding.root.setOnClickListener { row.onTap(novel) }
+    }
+}
+
+private inner class NovelHolder(
         private val binding: ItemNovelBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(row: HomeRow.NovelRow) {

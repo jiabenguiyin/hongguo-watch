@@ -623,6 +623,10 @@ class BookReaderActivity : WatchDisplayActivity() {
         option(getString(R.string.novel_related_title)) {
             showRelatedBooks(targetBook)
         }
+        option(getString(R.string.novel_comments_entry)) {
+            val chapter = directory?.chapters?.getOrNull(chapterIndex)
+            showNovelComments(targetBook, chapter?.id, chapter?.title)
+        }
     }
             if (canSync) {
                 option(getText(R.string.reader_sync)) { confirmSync() }

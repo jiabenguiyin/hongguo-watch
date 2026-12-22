@@ -194,6 +194,23 @@ class AppSourceClient(
         throw IllegalStateException("小说书城暂时不可用", lastError)
     }
 
+    /** 官方 UGC 只读接口（书评 / 章评）；使用与书城相同的游客身份签名。 */
+    internal fun novelUgcRequest(path: String, args: Map<String, String>): JSONObject {
+        val params = identityQuery() + args
+        val cookies = registerCookies()
+        var lastError: Exception? = null
+        for (host in FEED_HOSTS.take(2)) {
+            RequestScope.ensureActive()
+            try {
+                val signed = signer.sign("https://$host/reading/ugc/$path", params)
+                return JSONObject(execute(signed, cookies))
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        throw IllegalStateException("书评服务暂时不可用", lastError)
+    }
+
     fun search(query: String, page: Int = 1): SearchPage {
         val keyword = query.trim()
         require(keyword.isNotEmpty()) { "请输入搜索词" }

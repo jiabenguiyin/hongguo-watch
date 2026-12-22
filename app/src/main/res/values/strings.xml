@@ -181,7 +181,7 @@
     <string name="offline_episode_swipe_delete">删除本集缓存</string>
     <string name="library_list_gesture_hint">长按多选 · 左滑删除</string>
     <string name="library_layout_list">列表模式</string>
-    <string name="library_layout_list_summary">关=首页与库三列海报（默认）；开=首页与库列表</string>
+    <string name="library_layout_list_summary">关=首页/库/书城/听书海报（默认）；开=统一列表</string>
     <string name="chase_subtitle_local">本地集数游标（官方追更不可用）</string>
     <string name="chase_subtitle_cloud">官方追更</string>
     <string name="library_search">库内搜索</string>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.watch.data
 
+import android.util.Log
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.upstream.UpstreamRollout
@@ -218,7 +219,13 @@ internal object UpstreamTelemetry {
                 }.toString()
             try {
                 withContext(Dispatchers.IO) { UpstreamTelemetryClient.post(body) }
-            } catch (_: Exception) {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "events sent count=${group.size} generation=${key.first}")
+                }
+            } catch (error: Exception) {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "events send failed: ${error.javaClass.simpleName}")
+                }
                 // 健康数据可丢，不重复堆积，也不影响业务请求。
             }
         }

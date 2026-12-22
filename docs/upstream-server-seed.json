@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "generation": 1,
+  "revision": "2026-12-22.1",
+  "issuedAt": 1797936249,
+  "expiresAt": 1798541049,
+  "variants": [
+    {
+      "minVersionCode": 0,
+      "maxVersionCode": 999999,
+      "adapter": 1,
+      "hosts": {
+        "feed": [
+          "api5-normal-sinfonlinea.fqnovel.com",
+          "api5-normal-hl.fqnovel.com",
+          "api5-normal-lf.fqnovel.com",
+          "api5-normal-sinfonlineb.fqnovel.com"
+        ],
+        "related": [
+          "api5-normal-sinfonlinec.fqnovel.com",
+          "api5-normal-hl.fqnovel.com",
+          "api5-normal-lf.fqnovel.com",
+          "api5-normal-sinfonlineb.fqnovel.com"
+        ],
+        "search": [
+          "api5-normal-sinfonlinea.fqnovel.com"
+        ],
+        "comment": [
+          "api5-normal-sinfonlineb.fqnovel.com"
+        ],
+        "preload": [
+          "api5-normal-sinfonlineb.fqnovel.com"
+        ],
+        "register": [
+          "log5-applog-lf.fqnovel.com"
+        ],
+        "playback_model": [
+          "api5-normal-sinfonlinea.fqnovel.com",
+          "api5-normal-sinfonlineb.fqnovel.com",
+          "api5-normal-hl.fqnovel.com",
+          "api5-normal-lf.fqnovel.com"
+        ],
+        "playback_video_model": [
+          "api5-normal-sinfonlinea.fqnovel.com",
+          "api5-normal-sinfonlinec.fqnovel.com"
+        ],
+        "video_tab": [
+          "api5-normal-sinfonlineb.fqnovel.com"
+        ]
+      },
+      "paths": {
+        "reading/bookapi/search/tab/v": "reading/bookapi/search/tab/v",
+        "reading/bookapi/bookmall/tab/v1/": "reading/bookapi/bookmall/tab/v1/",
+        "reading/bookapi/bookmall/cell/change/v1/": "reading/bookapi/bookmall/cell/change/v1/",
+        "reading/bookapi/bookmall/cell/change/v": "reading/bookapi/bookmall/cell/change/v",
+        "reading/distribution/category/landpage/v/": "reading/distribution/category/landpage/v/",
+        "novel/player/video_detail/v1/": "novel/player/video_detail/v1/",
+        "novel/player/multi_video_detail/preload/v1": "novel/player/multi_video_detail/preload/v1",
+        "novel/player/multi_video_model/preload/v1": "novel/player/multi_video_model/preload/v1",
+        "novel/player/multi_video_model/v1": "novel/player/multi_video_model/v1",
+        "reading/bookapi/video_tab/multi_video_model/v1/": "reading/bookapi/video_tab/multi_video_model/v1/",
+        "reading/bookapi/video_tab/video_model/v1/": "reading/bookapi/video_tab/video_model/v1/",
+        "reading/bookapi/multi-detail/v": "reading/bookapi/multi-detail/v",
+        "reading/bookapi/multi-detail/v1/": "reading/bookapi/multi-detail/v1/",
+        "reading/bookapi/directory/all_items/v": "reading/bookapi/directory/all_items/v",
+        "reading/bookapi/directory/all_items/v/": "reading/bookapi/directory/all_items/v/",
+        "reading/bookapi/detail/related_book/v1/": "reading/bookapi/detail/related_book/v1/",
+        "reading/bookapi/plan/v:version/": "reading/bookapi/plan/v:version/",
+        "reading/crypt/registerkey": "reading/crypt/registerkey",
+        "reading/reader/full/v": "reading/reader/full/v",
+        "reading/ugc/novel_comment/book/v1/": "reading/ugc/novel_comment/book/v1/",
+        "reading/ugc/novel_comment/item/v1/": "reading/ugc/novel_comment/item/v1/",
+        "reading/bookapi/audio/detail/": "reading/bookapi/audio/detail/",
+        "reading/bookapi/audio/toneinfo/": "reading/bookapi/audio/toneinfo/",
+        "reading/reader/audio/playinfo/": "reading/reader/audio/playinfo/",
+        "reading/bookapi/audio/playurl/": "reading/bookapi/audio/playurl/",
+        "reading/ai_answer_card_stream/v": "reading/ai_answer_card_stream/v"
+      },
+      "profiles": {
+        "common": {
+          "versionCode": "74532",
+          "versionName": "7.4.5.32"
+        },
+        "search": {
+          "versionCode": "72232",
+          "versionName": "7.2.2.32"
+        },
+        "feed": {
+          "versionCode": "73532",
+          "versionName": "7.3.5.32"
+        },
+        "playback": {
+          "versionCode": "74932",
+          "versionName": "7.4.9.32"
+        },
+        "comments": {
+          "versionCode": "74332",
+          "versionName": "7.4.3.32"
+        }
+      },
+      "disabled": []
+    }
+  ]
+}

@@ -116,17 +116,26 @@ class RedfruitCloudLibraryTest {
 
     @Test
     fun sparseHistoryUsesServerOffsetsAndPreservesMissingLocalRows() = runBlocking {
+        checkSparseHistory(1104, listOf(317, 326, 62), 705)
+    }
+
+    @Test
+    fun sparseHistoryWithSmallGapStillProtectsLocalRows() = runBlocking {
+        checkSparseHistory(1118, listOf(491, 496, 114), 1101)
+    }
+
+    private suspend fun checkSparseHistory(total: Int, counts: List<Int>, expected: Int) {
         val offsets = mutableListOf<Int>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val offset = chain.request().url.queryParameter("offset")!!.toInt()
             offsets.add(offset)
-            val count = mapOf(0 to 317, 500 to 326, 1000 to 62).getValue(offset)
+            val count = counts[offset / 500]
             val rows = org.json.JSONArray()
             repeat(count) { n ->
                 rows.put(JSONObject().put("book_id", 100000 + offset + n).put("vid_index", 2))
             }
             val data = JSONObject().put("data_list", rows).put("has_more", offset < 1000)
-                .put("next_offset", minOf(1104, offset + 500)).put("total", 1104)
+                .put("next_offset", minOf(total, offset + 500)).put("total", total)
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
                 .message("fixture").body(JSONObject().put("code", 0).put("data", data).toString().toResponseBody()).build()
         }.build()
@@ -136,9 +145,9 @@ class RedfruitCloudLibraryTest {
         val read = api.historyRead(credentials)
         assertEquals(listOf(0, 500, 1000), offsets)
         assertEquals(3, read.pages)
-        assertEquals(1104, read.reported)
-        assertEquals(705, read.received)
-        assertEquals(705, read.rows.size)
+        assertEquals(total, read.reported)
+        assertEquals(expected, read.received)
+        assertEquals(expected, read.rows.size)
         assertTrue(read.partial)
         val missing = read.rows.first().copy(seriesId = "999999")
         val merged = RedfruitSyncPolicy.mergedHistory(listOf(missing), read.rows, replaceLocal = true,

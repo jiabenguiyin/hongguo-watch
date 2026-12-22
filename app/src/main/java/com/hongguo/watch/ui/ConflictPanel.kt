@@ -63,6 +63,9 @@ internal fun Activity.reviewConflicts(
                 }
                 val impact = buildString {
                     append(one?.title ?: "共 ${rows.size} 项").append("\n").append(warning)
+                    if (rows.any { it.local != null && it.preferLocal(choice) }) {
+                        append("\n提交的进度可能排到手机历史前面。")
+                    }
                     if (backwards > 0) append("\n有 ${backwards} 项会回退进度。")
                     if (removedHistory > 0) append("\n将移除${target}的 ${removedHistory} 条历史。")
                     if (removedStars > 0) append("\n将取消${target}的 ${removedStars} 项收藏。")

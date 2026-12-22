@@ -324,6 +324,7 @@ class AccountSyncActivity : WatchDisplayActivity() {
         // 自动同步开启时，常规核对状态已收进顶部头卡；仅在关闭自动同步或失败时单独提示
         val secondaryWriteStatus = when {
             state.reviewChanged && state.conflicts.isNotEmpty() -> getString(R.string.sync_review_changed)
+            state.reviewBehind > 0 && state.conflicts.isNotEmpty() -> getString(R.string.sync_review_behind, state.reviewBehind)
             state.conflicts.isNotEmpty() -> null
             !state.autoSyncEnabled -> getString(R.string.redfruit_sync_disabled)
             state.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS && state.uploadedHistoryCount > 0 ->

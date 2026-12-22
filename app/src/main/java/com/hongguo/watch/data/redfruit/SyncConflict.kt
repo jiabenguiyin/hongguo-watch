@@ -43,6 +43,11 @@ internal data class SyncConflict(
     fun currentCloud(row: WatchHistoryEntity?, star: FavoriteEntity?) =
         if (favorite) sameStar(remoteStar, star) else sameCursor(remote, row)
 
+    fun smartCloudWins(row: WatchHistoryEntity?): Boolean =
+        local != null && row != null && row.seriesId == id &&
+            (row.episodeNumber > local.episodeNumber ||
+                (row.episodeNumber == local.episodeNumber && row.positionMs > local.positionMs))
+
     fun matchesProgress(row: WatchHistoryEntity?): Boolean {
         val wanted = local ?: return row == null
         return row != null && row.seriesId == id && row.episodeNumber == wanted.episodeNumber &&
@@ -57,4 +62,12 @@ internal data class SyncConflict(
     private fun sameCursor(a: WatchHistoryEntity?, b: WatchHistoryEntity?) =
         a?.seriesId == b?.seriesId && a?.episodeNumber == b?.episodeNumber && a?.episodeId == b?.episodeId &&
             a?.positionMs == b?.positionMs && a?.updatedAt == b?.updatedAt && a?.source == b?.source
+}
+
+/** A manual decision is a new sync event. Keep the on-device playback timestamps intact.
+ * Preserve the relative ordering of the selected titles; do not synthesize future times.
+ */
+internal fun manualProgressWrites(sending: List<SyncConflict>, now: Long): List<WatchHistoryEntity> {
+    val rows = sending.mapNotNull { it.local }.sortedBy { it.updatedAt }
+    return rows.mapIndexed { index, row -> row.copy(updatedAt = now - rows.lastIndex + index) }
 }

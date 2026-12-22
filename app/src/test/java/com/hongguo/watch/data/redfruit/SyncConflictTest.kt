@@ -54,4 +54,26 @@ class SyncConflictTest {
         assertFalse(issue.currentCloud(null, null))
         assertFalse(issue.matchesProgress(a.copy(seriesId = "7100002")))
     }
+
+    @Test fun threeOlderLocalCursorsBecomeNewDecisionsOnlyWhenSelected() {
+        val stale = (1..3).map {
+            val row = a.copy(seriesId = "100000$it", updatedAt = it * 10L)
+            SyncConflict(row.seriesId, row, b.copy(seriesId = row.seriesId))
+        }
+        val writes = manualProgressWrites(stale.reversed(), 1000)
+        assertEquals(listOf(998L, 999L, 1000L), writes.map { it.updatedAt })
+        assertEquals(listOf(10L,20L,30L), stale.map { it.local!!.updatedAt })
+        assertTrue(stale.all { it.preferLocal(ProgressChoice.SMART) })
+        assertTrue(writes.all { it.episodeNumber == 3 && it.positionMs == 23000L && it.updatedAt > b.updatedAt })
+        assertEquals(listOf("1000002"), manualProgressWrites(listOf(stale[1]), 1000).map { it.seriesId })
+    }
+
+    @Test fun advancedPhoneWinsDuringSmartReadbackWithoutConfirmingUnchangedOlderRows() {
+        assertTrue(issue.smartCloudWins(a.copy(episodeNumber = 4, positionMs = 1000)))
+        assertTrue(issue.smartCloudWins(a.copy(positionMs = 29000)))
+        assertFalse(issue.smartCloudWins(b))
+        assertFalse(issue.smartCloudWins(null))
+        assertFalse(issue.matchesProgress(b))
+        assertFalse(issue.smartCloudWins(a.copy(seriesId = "wrong", positionMs = 90000)))
+    }
 }

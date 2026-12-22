@@ -102,4 +102,5 @@
     <string name="sync_review_needed">有记录待核对</string>
     <string name="sync_in_progress">同步中…</string>
     <string name="sync_review_changed">进度有变化，已跳过并更新列表，请重新核对</string>
+    <string name="sync_review_behind">已保留本机进度，%1$d 条云端记录仍落后，请稍后再查</string>
 </resources>

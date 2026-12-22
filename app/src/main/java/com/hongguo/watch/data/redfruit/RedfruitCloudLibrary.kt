@@ -340,7 +340,7 @@ internal class RedfruitCloudLibrary(
             if (page.length() == 0) throw RedfruitCloudException("云端观看历史分页未完整返回")
             val suggestedOffset = data.exactNumber("next_offset")?.toIntOrNull()
             // Older history responses omit the next offset even when reporting more pages.
-            offset = suggestedOffset?.takeIf { it > offset } ?: (offset + HISTORY_PAGE_STRIDE)
+            offset = suggestedOffset?.takeIf { it > offset } ?: (offset + page.length())
         }
         throw RedfruitCloudException("云端观看历史超过本次读取范围")
     }
@@ -1501,7 +1501,6 @@ internal class RedfruitCloudLibrary(
         )
         const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
         const val MAX_HISTORY_PAGES = 24
-        const val HISTORY_PAGE_STRIDE = 500
         private const val UPLOAD_CONCURRENCY = 4
         const val HISTORY_UPDATE_BATCH_SIZE = 50
         const val HISTORY_UPDATE_PATH_V1 = "/reading/bookapi/read_history/update/v1/"

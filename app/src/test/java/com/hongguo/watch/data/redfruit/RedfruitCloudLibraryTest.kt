@@ -90,6 +90,31 @@ class RedfruitCloudLibraryTest {
     }
 
     @Test
+    fun manualMergeUsesOneDecisionTimeForResumeAndHistory() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val row = WatchHistoryEntity("12345", "测试", "", "23456", 3, 8000, 60000, 100, "APP")
+        val phone = row.copy(episodeNumber = 2, updatedAt = 200)
+        val writes = manualProgressWrites(listOf(SyncConflict(row.seriesId, row, phone)), 300)
+        cloud(requests).uploadWatchRecords(credentials, writes, mapOf(phone.seriesId to phone))
+        val resume = JSONObject(requests.first().bodyText()).getJSONArray("books").getJSONObject(0)
+        val history = JSONObject(requests.last().bodyText()).getJSONArray("update_datas").getJSONObject(0)
+        assertEquals(300L, resume.getLong("read_timestamp_ms"))
+        assertEquals(300L, history.getLong("read_timestamp_ms"))
+        assertEquals(300L, history.getLong("update_timestamp_ms"))
+        assertEquals(8000L, history.getLong("current_play_position"))
+        assertEquals(100L, row.updatedAt)
+    }
+
+    @Test
+    fun missingNextOffsetUsesActualPageLength() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val service = cloud(requests, responseBody = """{"code":0,"data":{"data_list":[
+            {"book_id_str":"12345","vid_str":"23456","vid_index":3}],"has_more":true}}""")
+        assertTrue(runCatching { service.history(credentials) }.isFailure)
+        assertEquals(listOf("0", "1"), requests.map { it.url.queryParameter("offset") })
+    }
+
+    @Test
     fun olderButFurtherMergePreservesPlaybackTimeAndUsesCurrentUpdateTime() = runBlocking {
         val requests = mutableListOf<okhttp3.Request>()
         val row = WatchHistoryEntity("12345", "测试", "", "23456", 3, 8000, 60000, 100, "APP")

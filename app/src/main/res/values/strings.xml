@@ -48,6 +48,16 @@
     <string name="audiobook_resume_chapter">续听 · 第 %1$d 章</string>
     <string name="audiobook_tone_button">音色</string>
     <string name="audiobook_tone_short">音色</string>
+    <string name="audiobook_bookmark_short">书签</string>
+    <string name="audiobook_bookmark_title">听书书签</string>
+    <string name="audiobook_bookmark_add">添加当前位置</string>
+    <string name="audiobook_bookmark_empty">还没有书签；听到想记的地方点「添加当前位置」。</string>
+    <string name="audiobook_bookmark_added">已添加书签 · %1$s</string>
+    <string name="audiobook_bookmark_clear">清空本书书签</string>
+    <string name="audiobook_bookmark_clear_message">将删除这本书的全部 %1$d 个听书书签。</string>
+    <string name="audiobook_bookmark_cleared">已清空本书书签</string>
+    <string name="audiobook_bookmark_hint">点击书签可跳到该位置</string>
+    <string name="audiobook_bookmark_unavailable">当前没有正在听的章节</string>
     <string name="audiobook_tone_named">音色 · %1$s</string>
     <string name="audiobook_tone_panel_title">选择朗读音色</string>
     <string name="audiobook_tone_empty">本书仅支持默认音色</string>

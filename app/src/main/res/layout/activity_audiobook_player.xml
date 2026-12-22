@@ -217,7 +217,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 底栏快捷操作：倍速 | 定时 | 目录 | 音色 -->
+    <!-- 底栏快捷操作：倍速 | 定时 | 目录 | 音色 | 书签 -->
     <LinearLayout
         android:id="@+id/audioPlayerBottomTools"
         android:layout_width="match_parent"
@@ -272,12 +272,26 @@
             android:id="@+id/toneSwitchButton"
             android:layout_width="0dp"
             android:layout_height="28dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/bg_watch_quiet"
             android:gravity="center"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="@string/audiobook_tone_short"
+            android:textColor="@color/text_primary"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/bookmarkButton"
+            android:layout_width="0dp"
+            android:layout_height="28dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_watch_quiet"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="@string/audiobook_bookmark_short"
             android:textColor="@color/text_primary"
             android:textSize="10sp" />
     </LinearLayout>

@@ -354,8 +354,11 @@ internal class RedfruitCloudLibrary(
             val count = page.length()
             received += count
             reported = maxOf(reported, data.optInt("total", 0))
-            if (suggestedOffset != null && suggestedOffset.toLong() > offset.toLong() + count) gaps = true
-            if (!data.booleanValue("has_more")) {
+            // A rounded cursor on the last page alone doesn't imply lost rows if totals match.
+            val more = data.booleanValue("has_more")
+            val skipped = suggestedOffset != null && suggestedOffset.toLong() > offset.toLong() + count
+            if (skipped && (more || reported == 0 || reported != received)) gaps = true
+            if (!more) {
                 return HistoryRead(rowsBySeries.values.sortedByDescending { it.updatedAt },
                     reported, received, pageIndex + 1, gaps)
             }

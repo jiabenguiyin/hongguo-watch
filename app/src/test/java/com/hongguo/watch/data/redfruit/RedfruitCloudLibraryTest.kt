@@ -147,6 +147,18 @@ class RedfruitCloudLibraryTest {
     }
 
     @Test
+    fun terminalCursorRoundingOnlyIgnoredWhenCountsMatch() = runBlocking {
+        for (total in listOf(0, 1, 17)) {
+            val api = cloud(mutableListOf(), responseBody = """{"code":0,"data":{"data_list":[
+                {"book_id_str":"12345","vid_str":"23456","vid_index":3}],
+                "has_more":false,"next_offset":500,"total":$total}}""")
+            val read = api.historyRead(credentials)
+            assertEquals(1, read.received)
+            assertEquals(total != 1, read.partial)
+        }
+    }
+
+    @Test
     fun duplicateSeriesDoNotImplyIncompletePages() {
         assertFalse(HistoryRead(emptyList(), 2, 2, 1, false).partial)
         assertTrue(HistoryRead(emptyList(), 0, 0, 1, true).partial)

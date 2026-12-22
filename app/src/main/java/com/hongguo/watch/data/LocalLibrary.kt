@@ -11,6 +11,7 @@ import com.hongguo.watch.data.db.LibraryChangeEntity.Companion.REDFRUIT_PROGRESS
 import com.hongguo.watch.data.db.LibrarySyncState
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.redfruit.RedfruitSyncPolicy
+import com.hongguo.watch.data.redfruit.SyncConflict
 import kotlinx.coroutines.flow.Flow
 
 /** Keeps the visible library and the unsent local changes in the same Room transaction. */
@@ -41,6 +42,34 @@ internal class LocalLibrary(
         val ids = changes.pendingKind(REDFRUIT_PROGRESS).map { it.seriesId }
         ids.chunked(KEY_CHUNK_SIZE).flatMap { history.findAll(it) }
             .filter { RedfruitSyncPolicy.isUploadableWatchRecord(it) }
+    }
+
+    /** Compare and apply only reviewed keys. Never turn a cloud choice into a new upload. */
+    suspend fun settleConflicts(
+        reviewed: List<SyncConflict>,
+        remote: Map<String, WatchHistoryEntity>,
+        stars: Map<String, FavoriteEntity>,
+        keepLocal: Set<Pair<Boolean, String>>,
+    ): List<SyncConflict> = database.withTransaction {
+        check(redfruitAccount)
+        reviewed.filter { item ->
+            val id = item.id
+            if (item.favorite) {
+                if (!item.currentLocal(null, favorites.find(id))) return@filter false
+                if (item.key !in keepLocal) {
+                    val star = stars[id]
+                    if (star == null) favorites.delete(id) else favorites.upsert(star)
+                }
+            } else {
+                if (!item.currentLocal(history.find(id), null)) return@filter false
+                if (item.key !in keepLocal) {
+                    val row = remote[id]
+                    if (row == null) history.deleteAll(listOf(id)) else history.upsert(row)
+                }
+                changes.discardSeries(REDFRUIT_PROGRESS, listOf(id))
+            }
+            true
+        }
     }
 
     suspend fun forgetPendingWatchProgress() = changes.discardKind(REDFRUIT_PROGRESS)

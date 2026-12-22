@@ -75,13 +75,16 @@ internal data class RedfruitAccountState(
     val autoSyncEnabled: Boolean = false,
     val writeSyncStatus: RedfruitWriteSyncStatus = RedfruitWriteSyncStatus.DISABLED,
     val writeIssue: SyncIssue? = null,
-    val outstandingCount: Int = 0,
+    val conflicts: List<SyncConflict> = emptyList(),
+    val reviewChanged: Boolean = false,
     val readIssue: SyncIssue? = null,
     val uploadedHistoryCount: Int = 0,
     val uploadedFavoriteCount: Int = 0,
     /** 云端历史/收藏真正落盘到本机数据库后递增，确保 UI 刷新在删除/合并提交之后。 */
     val librarySyncedRevision: Long = 0L,
-)
+) {
+    val outstandingCount get() = conflicts.size
+}
 
 internal class RedfruitAccountManager(
     context: Context,
@@ -843,7 +846,7 @@ internal class RedfruitAccountManager(
 
     private fun mayRecoverWrite(state: RedfruitAccountState, networkChanged: Boolean) =
         RedfruitSyncRetryPolicy.recoverWrite(
-            autoSyncEnabled, state.writeSyncStatus == RedfruitWriteSyncStatus.FAILED,
+            autoSyncEnabled && state.conflicts.isEmpty(), state.writeSyncStatus == RedfruitWriteSyncStatus.FAILED,
             state.writeIssue, networkChanged,
         )
 
@@ -912,8 +915,8 @@ internal class RedfruitAccountManager(
         writeSyncJob = scope.launch {
             mutableStatus.update {
                 it.copy(
-                    writeSyncStatus = RedfruitWriteSyncStatus.RUNNING,
-                    writeIssue = null, outstandingCount = 0,
+                    writeSyncStatus = RedfruitWriteSyncStatus.RUNNING, reviewChanged = false,
+                    writeIssue = null,
                     uploadedHistoryCount = 0,
                     uploadedFavoriteCount = 0,
                 )
@@ -938,7 +941,7 @@ internal class RedfruitAccountManager(
                     completeInitialMergeChoice()
                     mutableStatus.update {
                         it.copy(
-                            autoSyncEnabled = true,
+                            autoSyncEnabled = true, conflicts = emptyList(),
                             writeSyncStatus = RedfruitWriteSyncStatus.SUCCESS,
                             history = remoteHistory,
                             favorites = remoteFavorites,
@@ -1004,8 +1007,8 @@ internal class RedfruitAccountManager(
         if (userInitiated) cancelAutoRetry(resetAttempts = true)
         mutableStatus.update {
             it.copy(
-                writeSyncStatus = RedfruitWriteSyncStatus.RUNNING,
-                writeIssue = null, outstandingCount = 0,
+                writeSyncStatus = RedfruitWriteSyncStatus.RUNNING, reviewChanged = false,
+                writeIssue = null,
                 uploadedHistoryCount = 0,
                 uploadedFavoriteCount = 0,
             )
@@ -1057,6 +1060,161 @@ internal class RedfruitAccountManager(
                 syncNetworkRecoveryRegistration()
             }
         }
+    }
+
+    // The history API can acknowledge only part of a batch. Read it back to
+    // identify the missing rows instead of dropping the whole batch from review.
+    private suspend fun verifyPartialHistory(write: suspend () -> Unit) {
+        try {
+            write()
+        } catch (e: RedfruitCloudException) {
+            if (e.issue != SyncIssue.HISTORY || e.authenticationRejected || e.httpStatus != null) throw e
+        }
+    }
+
+    /** Resolve a snapshot of selected rows, without invoking a whole-library sync. */
+    fun resolveConflicts(selected: List<SyncConflict>, choice: ProgressChoice) {
+        val credentials = session ?: return
+        val library = accountLibrary ?: return
+        val owner = profile ?: return
+        val before = status.value
+        val keys = selected.map { it.key }.toSet()
+        val available = before.conflicts.associateBy { it.key }
+        if (selected.isEmpty() || selected.size != keys.size || before.busy || before.needsInitialMergeChoice ||
+            writeSyncJob?.isActive == true || selected.any { available[it.key] !== it }
+        ) return
+        deferredWrite?.cancel()
+        deferredWrite = null
+        cancelAutoRetry(resetAttempts = true)
+        writeSyncJob = scope.launch {
+            mutableStatus.update { it.copy(writeSyncStatus = RedfruitWriteSyncStatus.RUNNING, reviewChanged = false,
+                writeIssue = null, uploadedHistoryCount = 0, uploadedFavoriteCount = 0) }
+            try {
+                withTimeout(WRITE_SYNC_TIMEOUT_MS) {
+                    ensureActiveSession(credentials, library)
+                    writePhase = "review"
+                    val hasHistory = selected.any { !it.favorite }
+                    val hasStars = selected.any { it.favorite }
+                    val shelfOwner = if (hasStars) resolveShelfOwner(credentials, owner) else owner
+                    var history = if (hasHistory) readWithTransientRetry { cloud.history(credentials) } else emptyList()
+                    var stars = if (hasStars) readWithTransientRetry { cloud.favorites(credentials, shelfOwner) } else emptyList()
+                    val oldRows = history.associateBy { it.seriesId }
+                    val oldStars = stars.associateBy { it.seriesId }
+                    val snapshot = library.snapshot()
+                    val local = snapshot.history.associateBy { it.seriesId }
+                    val favorites = snapshot.favorites.associateBy { it.seriesId }
+                    val valid = selected.filter { item ->
+                        item.currentLocal(local[item.id], favorites[item.id]) &&
+                            item.currentCloud(oldRows[item.id], oldStars[item.id]) &&
+                            (item.favorite || pendingHistoryDeletes[item.id] == item.deletedAt)
+                    }
+                    val sending = valid.filter { it.preferLocal(choice) }
+                    val uploads = sending.mapNotNull { it.local }
+                    val deletes = sending.filter { it.deletedAt != null }.associate { it.id to it.deletedAt!! }
+                    val starChanges = sending.filter { it.favorite }
+                    ensureActiveSession(credentials, library)
+                    writePhase = "resolve"
+                    if (uploads.isNotEmpty()) verifyPartialHistory { cloud.uploadWatchRecords(credentials, uploads, oldRows) }
+                    if (deletes.isNotEmpty()) verifyPartialHistory { cloud.deleteHistory(credentials, deletes) }
+                    for (item in starChanges) {
+                        ensureActiveSession(credentials, library)
+                        cloud.setFavorite(credentials, item.id, item.localStar != null)
+                    }
+                    writePhase = "verify_resolution"
+                    var rows = oldRows
+                    var savedStars = oldStars
+                    var pending = sending
+                    for (wait in listOf(0L) + RedfruitSyncRetryPolicy.CONFIRM_READBACK_DELAYS_MS) {
+                        if (pending.isEmpty()) break
+                        delay(wait)
+                        if (pending.any { !it.favorite }) {
+                            history = readWithTransientRetry { cloud.history(credentials) }
+                            rows = history.associateBy { it.seriesId }
+                        }
+                        if (pending.any { it.favorite }) {
+                            stars = mergeFavoriteMetadata(readWithTransientRetry {
+                                cloud.favorites(credentials, shelfOwner, fetchMissingDetails = false)
+                            }, stars, snapshot.favorites)
+                            savedStars = stars.associateBy { it.seriesId }
+                        }
+                        pending = sending.filterNot {
+                            if (it.favorite) (it.id in savedStars) == (it.localStar != null)
+                            else it.matchesProgress(rows[it.id])
+                        }
+                    }
+                    val keepLocal = sending.mapTo(hashSetOf()) { it.key }
+                    val unresolved = pending.mapTo(hashSetOf()) { it.key }
+                    val confirmed = valid.filter { item ->
+                        if (item.key in keepLocal) item.key !in unresolved
+                        else item.currentCloud(rows[item.id], savedStars[item.id])
+                    }
+                    ensureActiveSession(credentials, library)
+                    writePhase = "settle"
+                    val settled = library.settleConflicts(confirmed, rows, savedStars, keepLocal)
+                    ensureActiveSession(credentials, library)
+                    for (item in settled) {
+                        val id = item.id
+                        if (item.favorite) {
+                            if (pendingFavorites[id] == (item.localStar != null)) pendingFavorites.remove(id)
+                        } else {
+                            if (pendingProgress[id]?.let { item.currentLocal(it.record, null) } == true) pendingProgress.remove(id)
+                            if (pendingHistoryDeletes[id] == item.deletedAt) {
+                                pendingHistoryDeletes.remove(id)
+                                dismissedHistory.remove(id)
+                            }
+                        }
+                    }
+                    if (settled.any { it.favorite || it.deletedAt != null }) persistCurrentSession()
+                    val done = settled.mapTo(hashSetOf()) { it.key }
+                    val changed = confirmed.size != settled.size || valid.size != selected.size
+                    val latest = if (changed) library.snapshot() else snapshot
+                    val latestHistory = latest.history.associateBy { it.seriesId }
+                    val latestFavorites = latest.favorites.associateBy { it.seriesId }
+                    val remaining = before.conflicts.filterNot { it.key in done }.mapNotNull { item ->
+                        val id = item.id
+                        when {
+                            item.key !in keys -> item
+                            item.favorite -> {
+                                val star = latestFavorites[id]
+                                if (star == null && id !in pendingFavorites && item.localStar != null) null
+                                else item.copy(localStar = star, remoteStar = savedStars[id])
+                            }
+                            latestHistory[id] == null && id !in pendingHistoryDeletes -> null
+                            else -> item.copy(local = latestHistory[id], remote = rows[id], deletedAt = pendingHistoryDeletes[id])
+                        }
+                    }
+                    ensureActiveSession(credentials, library)
+                    mutableStatus.update { state ->
+                        state.copy(
+                            conflicts = remaining, reviewChanged = changed,
+                            history = if (hasHistory) history else state.history,
+                            favorites = if (hasStars) stars else state.favorites,
+                            historyFailed = state.historyFailed && !hasHistory,
+                            favoritesFailed = state.favoritesFailed && !hasStars,
+                            writeSyncStatus = if (remaining.isEmpty()) RedfruitWriteSyncStatus.SUCCESS else RedfruitWriteSyncStatus.FAILED,
+                            writeIssue = if (remaining.isEmpty()) null else SyncIssue.unconfirmed(
+                                remaining.any { !it.favorite }, remaining.any { it.favorite }),
+                            librarySyncedRevision = state.librarySyncedRevision + 1,
+                        )
+                    }
+                    PlayerDiagLog.i("AccountSync op=resolve done=${done.size} changed=${selected.size - valid.size} pending=${remaining.size}")
+                }
+            } catch (e: TimeoutCancellationException) {
+                failWrite("resolve", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failWrite("resolve", e)
+            } finally {
+                writeSyncJob = null
+                ensureNotStuckRunning()
+                syncNetworkRecoveryRegistration()
+            }
+        }
+    }
+
+    private fun ensureActiveSession(credentials: RedfruitCredentials, library: LocalLibrary) {
+        if (credentials !== session || library !== accountLibrary) throw CancellationException("账号已切换")
     }
 
     private suspend fun completeInitialMergeChoice() {
@@ -1292,9 +1450,9 @@ internal class RedfruitAccountManager(
                     remoteHistory = visibleHistory,
                     remoteFavorites = current.favorites.orEmpty().filter { pendingFavorites[it.seriesId] != false },
                     replaceLocalHistory = !needsInitialChoice,
-                    preserveHistoryIds = pendingProgress.keys.toSet(),
+                    preserveHistoryIds = pendingProgress.keys + status.value.conflicts.filterNot { it.favorite }.map { it.id },
                     replaceLocalFavorites = !needsInitialChoice,
-                    preserveFavoriteIds = pendingFavorites.filterValues { it }.keys,
+                    preserveFavoriteIds = pendingFavorites.filterValues { it }.keys + status.value.conflicts.filter { it.favorite }.map { it.id },
                 )
                 mutableStatus.update {
                     it.copy(librarySyncedRevision = it.librarySyncedRevision + 1)
@@ -1380,13 +1538,13 @@ internal class RedfruitAccountManager(
             local = localHistory,
             remote = remoteHistory,
             includeLocalOnly = isInitialMerge || includeWatchOnly,
-            pendingIds = pendingProgress.keys,
+            pendingIds = pendingProgress.keys + status.value.conflicts.filter { it.local != null }.map { it.id },
         )
         val favoritesToAdd = RedfruitSyncPolicy.favoritesToAdd(
             local = localFavorites,
             remote = remoteFavorites,
             includeLocalOnly = isInitialMerge,
-            pendingAddIds = pendingFavorites.filterValues { it }.keys,
+            pendingAddIds = pendingFavorites.filterValues { it }.keys + status.value.conflicts.filter { it.localStar != null }.map { it.id },
         )
 
         val totals = localFavorites.associate { it.seriesId to it.episodeCount }
@@ -1397,7 +1555,7 @@ internal class RedfruitAccountManager(
             }
         writePhase = "upload_history"
         if (watchRows.isNotEmpty()) withContext(Dispatchers.IO) {
-            cloud.uploadWatchRecords(credentials, watchRows, remoteHistory.associateBy { it.seriesId })
+            verifyPartialHistory { cloud.uploadWatchRecords(credentials, watchRows, remoteHistory.associateBy { it.seriesId }) }
         }
         writePhase = "upload_favorites"
         if (favoritesToAdd.isNotEmpty()) withContext(Dispatchers.IO) {
@@ -1457,12 +1615,9 @@ internal class RedfruitAccountManager(
             !RedfruitSyncPolicy.isUploadableWatchRecord(pending.record) ||
                 RedfruitSyncPolicy.confirmsAtLeastAsNew(pending.record, confirmedById[id])
         }
-        val uploadedCount = watchRows.size + favoritesToAdd.size
         val unconfirmedCount = unconfirmedHistory.size + unconfirmedFavorites.size
         val confirmedHistoryCount = (watchRows.size - unconfirmedHistory.size).coerceAtLeast(0)
         val confirmedFavoritesCount = (favoritesToAdd.size - unconfirmedFavorites.size).coerceAtLeast(0)
-        // 首登合并时若个别旧剧已下架导致云端写成功(code=0)但列表不再返回，只要其余记录已确认，不让用户永久卡在合并态。
-        val partialInitialMergeAcceptable = isInitialMerge && uploadedCount > 0 && unconfirmedCount < uploadedCount
         val shouldPersistMerge = watchRows.isNotEmpty() || favoritesToAdd.isNotEmpty() ||
             prefetchedHistory == null || prefetchedFavorites == null || isInitialMerge
         writePhase = "save_merge"
@@ -1481,9 +1636,17 @@ internal class RedfruitAccountManager(
             }
         }
         lastCloudRefreshAt = System.currentTimeMillis()
-        if (unconfirmedCount > 0 && !partialInitialMergeAcceptable) {
+        val cloudStars = confirmedFavorites.associateBy { it.seriesId }
+        val missed = unconfirmedHistory.map { SyncConflict(it.seriesId, it, confirmedById[it.seriesId]) } +
+            unconfirmedFavorites.map { SyncConflict(it.seriesId, favorite = true, localStar = it, remoteStar = cloudStars[it.seriesId]) }
+        mutableStatus.update { state ->
+            state.copy(conflicts = missed + state.conflicts.filter { item ->
+                if (item.favorite) item.id in pendingFavorites else item.id in pendingHistoryDeletes
+            }.filterNot { old -> missed.any { it.key == old.key } })
+        }
+        if (unconfirmedCount > 0) {
             writePhase = "confirm_merge"
-            mutableStatus.update { it.copy(outstandingCount = unconfirmedCount) }
+            if (isInitialMerge) completeInitialMergeChoice()
             throw RedfruitCloudException(
                 "红果云端尚未确认全部本机记录，请稍后重试",
                 issue = SyncIssue.unconfirmed(unconfirmedHistory.isNotEmpty(), unconfirmedFavorites.isNotEmpty()),
@@ -1533,11 +1696,11 @@ internal class RedfruitAccountManager(
             }
             writePhase = "upload_history"
             if (changed.isNotEmpty()) withContext(Dispatchers.IO) {
-                cloud.uploadWatchRecords(credentials, changed, remoteProgressBySeries)
+                verifyPartialHistory { cloud.uploadWatchRecords(credentials, changed, remoteProgressBySeries) }
             }
             if (deleteBatch.isNotEmpty()) {
                 writePhase = "delete_history"
-                cloud.deleteHistory(credentials, deleteBatch)
+                verifyPartialHistory { cloud.deleteHistory(credentials, deleteBatch) }
             }
             val favoritesToChange = favoriteBatch.entries.filter { (seriesId, add) ->
                 (seriesId in remoteFavoriteIds) != add
@@ -1624,12 +1787,27 @@ internal class RedfruitAccountManager(
             }
             if (favoriteBatch.isNotEmpty() || deleteBatch.isNotEmpty()) persistCurrentSession()
 
-            if (!progressConfirmed || !deletesConfirmed || !favoritesConfirmed) {
+            val batchKeys = progressBatch.map { false to it.record.seriesId }.toSet() +
+                deleteBatch.keys.map { false to it } + favoriteBatch.keys.map { true to it }
+            val pendingRows = buildList {
+                for (p in progressBatch) {
+                    val id = p.record.seriesId
+                    if (pendingProgress[id] == p) add(SyncConflict(id, p.record, confirmedProgressBySeries[id]))
+                }
+                for ((id, time) in deleteBatch) if (pendingHistoryDeletes[id] == time) {
+                    add(SyncConflict(id, remote = confirmedProgressBySeries[id], deletedAt = time))
+                }
+                for ((id, addStar) in favoriteBatch) if (pendingFavorites[id] == addStar) {
+                    val star = activeLibrary().favorites.find(id)
+                    if ((star != null) == addStar) add(SyncConflict(id, favorite = true, localStar = star,
+                        remoteStar = confirmedFavoriteRows.firstOrNull { it.seriesId == id }))
+                }
+            }
+            mutableStatus.update { state ->
+                state.copy(conflicts = state.conflicts.filterNot { it.key in batchKeys } + pendingRows)
+            }
+            if (pendingRows.isNotEmpty()) {
                 writePhase = "confirm_pending"
-                val outstanding = progressBatch.count { pendingProgress[it.record.seriesId] == it } +
-                    deleteBatch.count { pendingHistoryDeletes[it.key] == it.value } +
-                    favoriteBatch.count { pendingFavorites[it.key] == it.value }
-                mutableStatus.update { it.copy(outstandingCount = outstanding) }
                 throw RedfruitCloudException(
                     "红果云端尚未确认本次进度、历史或收藏变更",
                     issue = SyncIssue.unconfirmed(!progressConfirmed || !deletesConfirmed, !favoritesConfirmed),
@@ -1644,9 +1822,9 @@ internal class RedfruitAccountManager(
                 remoteHistory = visibleProgress,
                 remoteFavorites = confirmedFavoriteRows,
                 replaceLocalHistory = historyChanged,
-                preserveHistoryIds = pendingProgress.keys.toSet(),
+                preserveHistoryIds = pendingProgress.keys + status.value.conflicts.filterNot { it.favorite }.map { it.id },
                 replaceLocalFavorites = favoriteBatch.isNotEmpty(),
-                preserveFavoriteIds = pendingFavorites.filterValues { it }.keys,
+                preserveFavoriteIds = pendingFavorites.filterValues { it }.keys + status.value.conflicts.filter { it.favorite }.map { it.id },
             )
             mutableStatus.update {
                 it.copy(
@@ -1700,8 +1878,8 @@ internal class RedfruitAccountManager(
             try {
                 mutableStatus.update {
                     it.copy(
-                        writeSyncStatus = RedfruitWriteSyncStatus.RUNNING,
-                        writeIssue = null, outstandingCount = 0,
+                        writeSyncStatus = RedfruitWriteSyncStatus.RUNNING, reviewChanged = false,
+                        writeIssue = null,
                         uploadedHistoryCount = 0,
                         uploadedFavoriteCount = 0,
                     )
@@ -2096,7 +2274,7 @@ internal class RedfruitAccountManager(
                 accountName = null,
                 accountAvatarUrl = null,
                 writeIssue = null,
-                outstandingCount = 0,
+                conflicts = emptyList(), reviewChanged = false,
                 readIssue = null,
                 history = null,
                 favorites = null,

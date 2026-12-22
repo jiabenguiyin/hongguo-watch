@@ -28,6 +28,7 @@ import com.hongguo.watch.data.AppNotice
 import com.hongguo.watch.data.CategoryFilterPolicy
 import com.hongguo.watch.data.ChaseUpdatePolicy
 import com.hongguo.watch.data.RankUnavailable
+import com.hongguo.watch.data.SearchHistoryStore
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.cache.DownloadStatus
 import com.hongguo.watch.data.cache.VideoCacheEntry
@@ -179,6 +180,7 @@ class MainActivity : WatchDisplayActivity() {
     private var historyFilterCriteria = HistoryFilterPolicy.Criteria()
 
     private val container get() = (application as HongguoWatchApp).container
+    private val searchHistory by lazy { SearchHistoryStore(applicationContext) }
     private val repo get() = container.repository
     private val updateDialogs by lazy { UpdateDialogs(this) }
 
@@ -2891,6 +2893,7 @@ class MainActivity : WatchDisplayActivity() {
             showSearchDiscovery(fromSwipe = fromSwipe)
             return
         }
+        searchHistory.remember(query)
         hideKeyboard()
         mode = Mode.HOME
         homeNav = HomeNav.SEARCH
@@ -3087,6 +3090,29 @@ class MainActivity : WatchDisplayActivity() {
                 val hotItems = hotPage.items.take(8)
                 val discoverItems = discoverPage.items.take(12)
                 val rows = mutableListOf<HomeRow>()
+                val history = searchHistory.recent()
+                if (history.isNotEmpty()) {
+                    rows += HomeRow.Header(
+                        title = getString(R.string.search_history_title),
+                        actionLabel = getString(R.string.search_history_clear),
+                        onAction = {
+                            searchHistory.clear()
+                            showSearchDiscovery()
+                        },
+                    )
+                    rows += HomeRow.SearchHistory(
+                        queries = history,
+                        onPick = { picked ->
+                            binding.searchInput.setText(picked)
+                            binding.searchInput.setSelection(picked.length)
+                            runSearch()
+                        },
+                        onRemove = { removed ->
+                            searchHistory.remove(removed)
+                            showSearchDiscovery()
+                        },
+                    )
+                }
                 rows += HomeRow.Header(
                     title = getString(R.string.hot_search),
                     actionLabel = getString(R.string.hot_search_refresh),
@@ -3104,7 +3130,9 @@ class MainActivity : WatchDisplayActivity() {
                     rows += HomeRow.SearchDiscoveryStrip(discoverItems)
                 }
                 adapter.submit(rows)
-                val empty = rows.none { it is HomeRow.SearchHotWord || it is HomeRow.SearchDiscoveryStrip }
+                val empty = rows.none {
+                    it is HomeRow.SearchHotWord || it is HomeRow.SearchDiscoveryStrip || it is HomeRow.SearchHistory
+                }
                 binding.emptyView.visibility = if (empty) View.VISIBLE else View.GONE
                 binding.emptyView.text = getString(R.string.empty_search)
             } catch (e: Exception) {

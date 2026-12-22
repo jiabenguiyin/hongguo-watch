@@ -74,4 +74,25 @@
     <string name="novel_remove_short">移出</string>
     <string name="novel_delete_short">删除</string>
     <string name="novel_next">下一步</string>
+    <string name="shelf_search">搜索书架</string>
+    <string name="shelf_search_hint">搜索书名、作者</string>
+    <string name="shelf_search_cancel">取消</string>
+    <string name="shelf_sort_format">排序·%1$s</string>
+    <string name="shelf_sort_recent">最近</string>
+    <string name="shelf_sort_title">书名</string>
+    <string name="shelf_sort_cached">已缓存</string>
+    <string name="shelf_search_empty">没有匹配的书籍</string>
+    <string name="shelf_cached_empty">暂无已缓存书籍</string>
+    <string name="reader_stats_title">阅读统计</string>
+    <string name="reader_stats_summary">今日已读 %1$s · 连续 %2$d 天 ›</string>
+    <string name="reader_stats_today">今日已读：%1$s</string>
+    <string name="reader_stats_week">近 7 天：%1$s</string>
+    <string name="reader_stats_total">累计阅读：%1$s</string>
+    <string name="reader_stats_streak">连续阅读：%1$d 天</string>
+    <string name="reader_stats_note">只统计本机阅读页前台时长，不上传账号。</string>
+    <string name="reader_stats_clear">清空阅读统计</string>
+    <string name="reader_stats_cleared">已清空阅读统计</string>
+    <string name="reader_duration_under_minute">不足 1 分钟</string>
+    <string name="reader_duration_minutes">%1$d 分钟</string>
+    <string name="reader_duration_hours_minutes">%1$d 小时 %2$d 分</string>
 </resources>

@@ -2,13 +2,18 @@
 package com.hongguo.watch.ui
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +25,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
+import com.hongguo.watch.data.ReadingStatsStore
 import com.hongguo.watch.data.reader.ImportResult
 import com.hongguo.watch.data.reader.InvalidBook
 import com.hongguo.watch.data.reader.ShelfSummary
@@ -41,6 +47,8 @@ class BookshelfActivity : WatchDisplayActivity() {
     private val books get() = (application as HongguoWatchApp).container.books
     private val novelCache get() = (application as HongguoWatchApp).container.novelCache
     private val prefs by lazy { ReadingPrefs(this) }
+    private val readingStats by lazy { ReadingStatsStore(applicationContext) }
+    private var readingStatsTotal = 0L
     private val account get() = (application as HongguoWatchApp).container.redfruitAccount
     private val online get() = NovelShelf(this, account.readerOwner())
     private lateinit var binding: ActivityBookshelfBinding
@@ -55,7 +63,12 @@ class BookshelfActivity : WatchDisplayActivity() {
     private var shownOwner = ""
     private var shelfReady = false
     private var historyReady = false
+    private var shelfSearchOpen = false
+    private var shelfSearchQuery = ""
+    private var shelfSort = ShelfSort.RECENT
     private val selectedKeys = linkedSetOf<String>()
+
+    private enum class ShelfSort { RECENT, TITLE, CACHED }
 
     private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uri = result.data?.data
@@ -79,7 +92,30 @@ class BookshelfActivity : WatchDisplayActivity() {
         binding.backButton.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         binding.cloudStatus.setOnClickListener { selectSection(false) }
         binding.recentTab.setOnClickListener { selectSection(true) }
+        binding.shelfSearchButton.setOnClickListener { openShelfSearch() }
+        binding.shelfSearchClose.setOnClickListener { closeShelfSearch() }
+        binding.shelfSortButton.setOnClickListener { cycleShelfSort() }
+        binding.shelfSortButton.text = shelfSortLabel()
+        binding.shelfSearchInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                hideShelfKeyboard()
+                true
+            } else {
+                false
+            }
+        }
+        binding.shelfSearchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val next = s?.toString().orEmpty().trim()
+                if (next == shelfSearchQuery) return
+                shelfSearchQuery = next
+                if (shelfSearchOpen) showItems(allRows, preserveScroll = false)
+            }
+        })
         binding.manageButton.setOnClickListener { enterEditMode() }
+        binding.shelfReadingStats.setOnClickListener { showReadingStats() }
         binding.selectAllButton.setOnClickListener { toggleSelectAll() }
         binding.editDoneButton.setOnClickListener { exitEditMode() }
         binding.deleteSelectedButton.setOnClickListener { confirmBatchDelete() }
@@ -207,8 +243,57 @@ class BookshelfActivity : WatchDisplayActivity() {
         startActivity(Intent(this, BookReaderActivity::class.java).putExtra(BookReaderActivity.ID, id))
     }
 
+    private fun updateReadingStatsDisplay() {
+        val snapshot = readingStats.snapshot()
+        readingStatsTotal = snapshot.totalSeconds
+        if (snapshot.totalSeconds <= 0L) {
+            binding.shelfReadingStats.isVisible = false
+            return
+        }
+        binding.shelfReadingStats.text = getString(
+            R.string.reader_stats_summary,
+            durationLabel(snapshot.todaySeconds),
+            snapshot.streakDays,
+        )
+        binding.shelfReadingStats.isVisible = !shelfSearchOpen && !editMode
+    }
+
+    private fun durationLabel(seconds: Long): String {
+        val value = seconds.coerceAtLeast(0L)
+        return when {
+            value < 60L -> getString(R.string.reader_duration_under_minute)
+            value < 3_600L -> getString(R.string.reader_duration_minutes, (value / 60L).toInt())
+            else -> getString(
+                R.string.reader_duration_hours_minutes,
+                (value / 3_600L).toInt(),
+                ((value % 3_600L) / 60L).toInt(),
+            )
+        }
+    }
+
+    private fun showReadingStats() {
+        val snapshot = readingStats.snapshot()
+        WatchPanel(this, getString(R.string.reader_stats_title)).apply {
+            message(getString(R.string.reader_stats_today, durationLabel(snapshot.todaySeconds)))
+            message(getString(R.string.reader_stats_week, durationLabel(snapshot.weekSeconds)))
+            message(getString(R.string.reader_stats_total, durationLabel(snapshot.totalSeconds)))
+            message(getString(R.string.reader_stats_streak, snapshot.streakDays))
+            message(getString(R.string.reader_stats_note), 10f)
+            if (snapshot.totalSeconds > 0L) {
+                option(getString(R.string.reader_stats_clear)) {
+                    readingStats.clear()
+                    updateReadingStatsDisplay()
+                    updateSubBarVisibility()
+                    Toast.makeText(this@BookshelfActivity, R.string.reader_stats_cleared, Toast.LENGTH_SHORT).show()
+                }
+            }
+            show()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        updateReadingStatsDisplay()
         if (work?.isActive != true) refresh()
     }
 
@@ -223,6 +308,9 @@ class BookshelfActivity : WatchDisplayActivity() {
         syncing?.cancel()
         rowSwipe.closeOpenRow(animate = false)
         binding.shelfSubBar.isVisible = false
+        binding.shelfSearchRow.isVisible = false
+        binding.shelfSearchButton.isVisible = false
+        binding.shelfReadingStats.isVisible = false
         binding.cloudStatus.isVisible = false
         binding.manageButton.isVisible = false
         binding.addButton.isEnabled = false
@@ -244,6 +332,16 @@ class BookshelfActivity : WatchDisplayActivity() {
         val cachedChapters: Int = 0,
     ) {
         val selectable get() = removable || cloud || record != null
+
+        val displayTitle: String
+            get() = local?.title ?: remote?.book?.title ?: record?.book?.title ?: ""
+
+        val displayAuthor: String
+            get() = local?.author ?: remote?.book?.author ?: record?.book?.author ?: ""
+
+        fun matches(query: String): Boolean =
+            displayTitle.contains(query, ignoreCase = true) ||
+                displayAuthor.contains(query, ignoreCase = true)
     }
 
     private fun selectSection(toRecent: Boolean) {
@@ -298,12 +396,18 @@ class BookshelfActivity : WatchDisplayActivity() {
     private fun showItems(rows: List<ShelfBook>, preserveScroll: Boolean = false) {
         allRows = rows
         val signedIn = shownOwner != "guest"
-        val items = when {
+        val base = when {
             !signedIn -> rows
             recent -> rows.filter { it.record != null || it.localRecent }
                 .sortedByDescending { maxOf(it.record?.readMs ?: 0, if (it.localRecent) it.updated else 0) }
             else -> rows.filter { it.local != null || it.cloud || it.remote?.pinned == true ||
                 it.cachedChapters > 0 || !shelfReady && it.removable }
+        }
+        val filtered = if (shelfSearchQuery.isBlank()) base else base.filter { it.matches(shelfSearchQuery) }
+        val items = when (shelfSort) {
+            ShelfSort.TITLE -> filtered.sortedBy { it.displayTitle.lowercase() }
+            ShelfSort.CACHED -> filtered.filter { it.cachedChapters > 0 }
+            ShelfSort.RECENT -> filtered
         }
         if (signedIn) {
             fun style(tab: android.widget.TextView, active: Boolean, label: String, ready: Boolean) {
@@ -322,10 +426,16 @@ class BookshelfActivity : WatchDisplayActivity() {
         } else 0
         binding.shelfStatus.isVisible = false
         binding.addButton.isEnabled = true
-        binding.intro.isVisible = items.isEmpty() && !recent
-        if (recent && items.isEmpty()) {
+        val filtering = shelfSearchQuery.isNotBlank() || shelfSort == ShelfSort.CACHED
+        binding.intro.isVisible = items.isEmpty() && !recent && !filtering
+        if (items.isEmpty() && (recent || filtering)) {
             binding.shelfStatus.isVisible = true
-            binding.shelfStatus.text = if (historyReady) "暂无阅读历史" else "正在读取最近阅读…"
+            binding.shelfStatus.text = when {
+                shelfSearchQuery.isNotBlank() -> getString(R.string.shelf_search_empty)
+                shelfSort == ShelfSort.CACHED -> getString(R.string.shelf_cached_empty)
+                historyReady -> "暂无阅读历史"
+                else -> "正在读取最近阅读…"
+            }
         }
         binding.shelfList.isVisible = items.isNotEmpty()
         adapter.rows = items
@@ -348,14 +458,69 @@ class BookshelfActivity : WatchDisplayActivity() {
         val hasRemovable = adapter.rows.any { it.selectable }
         val showCloud = binding.cloudStatus.isVisible && !editMode
         val showManage = hasRemovable && !editMode && binding.shelfList.isVisible
+        val showSearch = !editMode && !shelfSearchOpen && binding.shelfList.isVisible && allRows.isNotEmpty()
+        binding.shelfSearchButton.isVisible = showSearch
         binding.manageButton.isVisible = showManage
         binding.manageButton.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-            marginStart = if (showCloud) WatchUi.dp(this@BookshelfActivity, 8f) else 0
+            marginStart = if (showCloud || showSearch) WatchUi.dp(this@BookshelfActivity, 6f) else 0
         }
-        binding.shelfSubBar.isVisible = !editMode && (showCloud || showManage)
+        binding.shelfSearchRow.isVisible = !editMode && shelfSearchOpen
+        binding.shelfReadingStats.isVisible = readingStatsTotal > 0L && !editMode && !shelfSearchOpen
+        binding.shelfSubBar.isVisible = !editMode && !shelfSearchOpen && (showCloud || showManage || showSearch)
+    }
+
+    private fun openShelfSearch() {
+        if (editMode || !binding.shelfList.isVisible) return
+        shelfSearchOpen = true
+        shelfSearchQuery = ""
+        shelfSort = ShelfSort.RECENT
+        binding.shelfSortButton.text = shelfSortLabel()
+        binding.shelfSearchInput.setText("")
+        updateSubBarVisibility()
+        binding.shelfSearchInput.requestFocus()
+        binding.shelfSearchInput.post {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(binding.shelfSearchInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun closeShelfSearch() {
+        if (!shelfSearchOpen) return
+        shelfSearchOpen = false
+        shelfSearchQuery = ""
+        shelfSort = ShelfSort.RECENT
+        binding.shelfSearchInput.setText("")
+        hideShelfKeyboard()
+        showItems(allRows, preserveScroll = false)
+    }
+
+    private fun cycleShelfSort() {
+        shelfSort = when (shelfSort) {
+            ShelfSort.RECENT -> ShelfSort.TITLE
+            ShelfSort.TITLE -> ShelfSort.CACHED
+            ShelfSort.CACHED -> ShelfSort.RECENT
+        }
+        binding.shelfSortButton.text = shelfSortLabel()
+        showItems(allRows, preserveScroll = false)
+    }
+
+    private fun shelfSortLabel(): String = getString(
+        R.string.shelf_sort_format,
+        when (shelfSort) {
+            ShelfSort.RECENT -> getString(R.string.shelf_sort_recent)
+            ShelfSort.TITLE -> getString(R.string.shelf_sort_title)
+            ShelfSort.CACHED -> getString(R.string.shelf_sort_cached)
+        },
+    )
+
+    private fun hideShelfKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(binding.shelfSearchInput.windowToken, 0)
+        binding.shelfSearchInput.clearFocus()
     }
 
     private fun enterEditMode(preselectKey: String? = null) {
+        if (shelfSearchOpen) closeShelfSearch()
         val removable = adapter.rows.filter { it.selectable }
         if (removable.isEmpty()) {
             Toast.makeText(this, R.string.reader_cloud_only_hint, Toast.LENGTH_SHORT).show()

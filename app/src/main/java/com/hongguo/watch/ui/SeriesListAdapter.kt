@@ -2,6 +2,7 @@ package com.hongguo.watch.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Outline
+import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -10,6 +11,7 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
@@ -35,6 +37,7 @@ import com.hongguo.watch.databinding.ItemLibraryPosterBinding
 import com.hongguo.watch.databinding.ItemLoadingFooterBinding
 import com.hongguo.watch.databinding.ItemNovelBinding
 import com.hongguo.watch.databinding.ItemRoundFeedBinding
+import com.hongguo.watch.databinding.ItemSearchHistoryBinding
 import com.hongguo.watch.databinding.ItemSectionHeaderBinding
 import com.hongguo.watch.databinding.ItemSeriesBinding
 import kotlin.math.abs
@@ -157,6 +160,13 @@ sealed class HomeRow {
 
     data class SearchDiscoveryStrip(
         val items: List<Series>,
+    ) : HomeRow()
+
+    /** 最近搜索关键词；点击复用，长按删除。 */
+    data class SearchHistory(
+        val queries: List<String>,
+        val onPick: (String) -> Unit,
+        val onRemove: (String) -> Unit,
     ) : HomeRow()
 
     /**
@@ -367,6 +377,7 @@ class SeriesListAdapter(
         is HomeRow.AiPrompt -> 10
         is HomeRow.AudiobookRow -> 11
         is HomeRow.NovelRow -> 12
+        is HomeRow.SearchHistory -> 13
     }
 
     /** GridLayoutManager：海报占 1 列，其它行通栏。 */
@@ -388,8 +399,9 @@ class SeriesListAdapter(
             8 -> AiSummaryHolder(ItemAiSearchSummaryBinding.inflate(inflater, parent, false))
             9 -> AiResultHolder(ItemAiSearchResultBinding.inflate(inflater, parent, false))
             10 -> AiPromptHolder(ItemAiSearchPromptBinding.inflate(inflater, parent, false))
-            11 -> AudiobookHolder(ItemAudiobookBinding.inflate(inflater, parent, false))
-            12 -> NovelHolder(ItemNovelBinding.inflate(inflater, parent, false))
+        11 -> AudiobookHolder(ItemAudiobookBinding.inflate(inflater, parent, false))
+        12 -> NovelHolder(ItemNovelBinding.inflate(inflater, parent, false))
+        13 -> SearchHistoryHolder(ItemSearchHistoryBinding.inflate(inflater, parent, false))
             else -> ItemHolder(ItemSeriesBinding.inflate(inflater, parent, false))
         }
     }
@@ -408,8 +420,9 @@ class SeriesListAdapter(
             is HomeRow.AiSummary -> (holder as AiSummaryHolder).bind(row)
             is HomeRow.AiResult -> (holder as AiResultHolder).bind(row)
             is HomeRow.AiPrompt -> (holder as AiPromptHolder).bind(row)
-            is HomeRow.AudiobookRow -> (holder as AudiobookHolder).bind(row)
-            is HomeRow.NovelRow -> (holder as NovelHolder).bind(row)
+        is HomeRow.AudiobookRow -> (holder as AudiobookHolder).bind(row)
+        is HomeRow.NovelRow -> (holder as NovelHolder).bind(row)
+        is HomeRow.SearchHistory -> (holder as SearchHistoryHolder).bind(row)
         }
     }
 
@@ -776,7 +789,7 @@ class SeriesListAdapter(
         }
     }
 
-    private inner class DiscoveryStripHolder(
+private inner class DiscoveryStripHolder(
         private val binding: ItemDiscoveryStripBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(row: HomeRow.SearchDiscoveryStrip) {
@@ -797,10 +810,48 @@ class SeriesListAdapter(
                 }
                 container.addView(poster)
             }
+    }
+}
+
+private inner class SearchHistoryHolder(
+    private val binding: ItemSearchHistoryBinding,
+) : RecyclerView.ViewHolder(binding.root) {
+    fun bind(row: HomeRow.SearchHistory) {
+        val ctx = binding.root.context
+        binding.searchHistoryRow.removeAllViews()
+        row.queries.forEach { query ->
+            val chip = TextView(ctx).apply {
+                text = query
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+                val padH = WatchUi.dp(ctx, 8f)
+                setPadding(padH, WatchUi.dp(ctx, 2f), padH, WatchUi.dp(ctx, 2f))
+                background = ContextCompat.getDrawable(ctx, R.drawable.bg_home_sub_chip)
+                minHeight = WatchUi.dp(ctx, 24f)
+                gravity = android.view.Gravity.CENTER
+                includeFontPadding = false
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                maxWidth = WatchUi.dp(ctx, 170f)
+                contentDescription = ctx.getString(R.string.search_history_remove) + "：" + query
+                setOnClickListener { row.onPick(query) }
+                setOnLongClickListener {
+                    row.onRemove(query)
+                    true
+                }
+            }
+            binding.searchHistoryRow.addView(
+                chip,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginEnd = WatchUi.dp(ctx, 5f) },
+            )
         }
     }
+}
 
-    private inner class PosterHolder(
+private inner class PosterHolder(
         private val binding: ItemLibraryPosterBinding,
         private val parent: ViewGroup,
     ) : RecyclerView.ViewHolder(binding.root) {

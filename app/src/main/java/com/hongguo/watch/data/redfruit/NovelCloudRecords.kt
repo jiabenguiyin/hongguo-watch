@@ -53,9 +53,20 @@ internal class NovelCloudRecords(
     private suspend fun shelf(): Set<String> {
         val root = call("/reading/bookapi/bookshelf/list/v1/", mapOf("server_time" to "0"), null)
         val data = root.optJSONObject("data") ?: invalid()
+        if (data.flag("has_more") || (data.has("is_all") && !data.flag("is_all"))) invalid()
+        // The last removal returns a full snapshot with metadata only, omitting the array.
+        // Never infer absence from an incomplete, unknown, or malformed response.
         val list = data.optJSONArray("book_shelf_info_all") ?: data.optJSONArray("book_shelf_info")
-            ?: data.optJSONObject("book_shelf_info_update")?.optJSONArray("book_shelf_info") ?: invalid()
-        if (data.flag("has_more")) invalid()
+            ?: data.optJSONObject("book_shelf_info_update")?.optJSONArray("book_shelf_info")
+        if (list == null) {
+            val metadata = setOf("is_all", "server_time", "limit", "fold_except_recent_n_days", "has_more")
+            if (data.opt("is_all") == true && data.optLong("server_time", 0) > 0 &&
+                data.opt("limit") is Number && data.opt("fold_except_recent_n_days") is Number &&
+                data.keys().asSequence().all { it in metadata } &&
+                (!data.has("has_more") || data.opt("has_more") == false)
+            ) return emptySet()
+            invalid()
+        }
         return buildSet {
             for (i in 0 until list.length()) {
                 val row = list.optJSONObject(i) ?: invalid()

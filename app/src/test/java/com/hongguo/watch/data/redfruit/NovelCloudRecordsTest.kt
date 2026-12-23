@@ -140,6 +140,38 @@ class NovelCloudRecordsTest {
         assertEquals(2, calls)
     }
 
+    private fun emptySnapshot() = JSONObject().put("is_all", true).put("server_time", 12345)
+        .put("limit", 500).put("fold_except_recent_n_days", 30)
+
+    @Test fun lastBookCanReturnMetadataOnly() = runBlocking {
+        val selected = setOf("100001")
+        var writes = 0
+        var reads = 0
+        val api = NovelCloudRecords { _, _, body ->
+            if (body != null) { writes++; JSONObject() }
+            else if (++reads == 1) shelf(selected)
+            else JSONObject().put("data", emptySnapshot())
+        }
+        assertEquals(selected, api.remove(NovelRecordKind.SHELF, selected, emptyMap()))
+        assertEquals(2, reads)
+        assertEquals(1, writes)
+    }
+
+    @Test fun unsafeEmptySnapshotsCannotTriggerLocalCleanup() = runBlocking {
+        for (data in listOf(JSONObject(), emptySnapshot().put("is_all", false),
+            emptySnapshot().put("has_more", true), emptySnapshot().put("book_shelf_info_all", "bad"),
+            emptySnapshot().put("book_shelf_info_update", JSONObject()), emptySnapshot().put("unexpected", JSONArray()))) {
+            var writes = 0
+            val api = NovelCloudRecords { _, _, body ->
+                if (body != null) { writes++; JSONObject() }
+                else if (writes == 0) shelf(setOf("100001"))
+                else JSONObject().put("data", data)
+            }
+            assertTrue(runCatching { api.remove(NovelRecordKind.SHELF, setOf("100001"), emptyMap()) }.isFailure)
+            assertEquals(1, writes)
+        }
+    }
+
     @Test fun malformedResponseCannotConfirmLocalCleanup() = runBlocking {
         var posted = false
         val service = NovelCloudRecords { _, _, body ->

@@ -595,10 +595,14 @@ class BookshelfActivity : WatchDisplayActivity() {
 
     private enum class Removal { SHELF, HISTORY, ALL }
 
+    // Recent can include online novels with only a local reading position.
+    private fun hasRecentRecord(item: ShelfBook) = item.record != null ||
+        (recent && historyReady && item.localRecent && item.remote != null)
+
     private fun WatchPanel.removalOptions(items: List<ShelfBook>) {
         val local = items.filter { it.removable }
         val shelf = items.filter { it.cloud }
-        val history = items.filter { it.record != null }
+        val history = items.filter(::hasRecentRecord)
         val onlineBooks = items.filter { it.remote != null && (it.cloud || it.record != null) }
         fun label(name: String, size: Int) = if (items.size == 1) name else "$name · $size 本"
         if (local.isNotEmpty()) option(label("清除本机记录", local.size)) {
@@ -626,7 +630,12 @@ class BookshelfActivity : WatchDisplayActivity() {
             if (targets.size > 3) "等 ${targets.size} 本" else ""
         val scope = when (mode) {
             Removal.SHELF -> "从红果云书架移出，手机也会同步。保留最近阅读、本机置顶和离线缓存。"
-            Removal.HISTORY -> "删除红果阅读历史，并从本机最近阅读隐藏。保留书架、续读位置、书签及缓存。"
+            Removal.HISTORY -> {
+                val cloudCount = targets.count { it.record != null }
+                val action = if (cloudCount == 0) "仅从本机最近阅读隐藏。" else
+                    "删除 $cloudCount 本红果阅读历史，并从本机最近阅读隐藏所选书籍。"
+                action + "保留书架、续读位置、书签及缓存。"
+            }
             Removal.ALL -> "移出红果云书架并删除阅读历史，清除这些小说的本机记录、书签和离线缓存。不会删除导入文件。"
         }
         val action = when (mode) {
@@ -670,6 +679,10 @@ class BookshelfActivity : WatchDisplayActivity() {
                 val historyDone = if (mode == Removal.SHELF) emptySet() else
                     account.removeNovelRecords(owner, NovelRecordKind.HISTORY, records.keys, records, ::explain)
                 historyConfirmed = historyDone.size
+                if (mode == Removal.ALL && account.readerOwner() == owner) {
+                    // Do not resurrect a confirmed history deletion if shelf verification fails later.
+                    targets.mapNotNull { it.remote?.book }.filter { it.id in historyDone }.forEach(personal::hideRecent)
+                }
                 val shelfTargets = if (mode == Removal.ALL) shelf.filterTo(hashSetOf()) {
                     it !in records || it in historyDone
                 } else shelf
@@ -711,7 +724,7 @@ class BookshelfActivity : WatchDisplayActivity() {
                     val result = when {
                         done == targets.size -> when (mode) {
                             Removal.SHELF -> "已从云书架移出 $done 本"
-                            Removal.HISTORY -> "已删除 $done 本阅读历史"
+                            Removal.HISTORY -> if (records.isEmpty()) "已从最近阅读隐藏 $done 本" else "已移除 $done 本阅读历史"
                             Removal.ALL -> "已全部移除 $done 本"
                         }
                         mode == Removal.ALL && targets.size > 1 ->
@@ -730,7 +743,7 @@ class BookshelfActivity : WatchDisplayActivity() {
 
     private fun confirmBatchDelete() {
         val targets = adapter.rows.filter { it.selectable && it.key in selectedKeys }
-        if (targets.none { it.cloud || it.record != null }) return confirmLocalRemoval(targets)
+        if (targets.none { it.cloud || hasRecentRecord(it) }) return confirmLocalRemoval(targets)
         WatchPanel(this, "已选 ${targets.size} 本").apply {
             removalOptions(targets)
             show()
@@ -823,15 +836,19 @@ class BookshelfActivity : WatchDisplayActivity() {
             val history = async { optionalCloud("progress") { account.readingProgress() } }
             val shelf = async { optionalCloud("shelf") { account.readingShelf() } }
             val recentBooks = async { optionalCloud("history") { account.novelHistory(owner) } }
-            val cursors = history.await()
             val titles = shelf.await()
             val historyRows = recentBooks.await()
+            // No cloud row can use progress metadata when both lists are empty.
+            val cursors = if (titles.isNullOrEmpty() && historyRows.isNullOrEmpty()) {
+                history.cancel()
+                emptyList()
+            } else history.await().orEmpty()
             if (owner != shownOwner || owner != account.readerOwner()) return@launch
             shelfReady = titles != null
             historyReady = historyRows != null
             val shelfIds = titles.orEmpty().mapTo(hashSetOf()) { it.id }
             val records = historyRows.orEmpty().associateBy { it.book.id }
-            val newest = cursors.orEmpty().associateBy { it.book.id }
+            val newest = cursors.associateBy { it.book.id }
             val combined = items.mapNotNull { it.remote?.let { r -> r.book.id to it } }.toMap().toMutableMap()
             val personal = online
             for (book in (titles.orEmpty() + historyRows.orEmpty().map { it.book }).distinctBy { it.id }) {
@@ -882,7 +899,7 @@ class BookshelfActivity : WatchDisplayActivity() {
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
-            PlayerDiagLog.w("NovelShelf read=$part result=${error.javaClass.simpleName}")
+            PlayerDiagLog.w("NovelShelf read=$part result=${SyncIssue.classify(error)}")
             null
         }
     }
@@ -965,7 +982,7 @@ class BookshelfActivity : WatchDisplayActivity() {
             root.bindSwipeAction(
                 label = R.string.reader_remove,
                 onDelete = if (!editMode && entry.selectable) ({
-                    if (entry.cloud || entry.record != null) {
+                    if (entry.cloud || hasRecentRecord(entry)) {
                         WatchPanel(this@BookshelfActivity, entry.remote?.book?.title.orEmpty()).apply {
                             removalOptions(listOf(entry))
                             show()

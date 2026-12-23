@@ -4,15 +4,15 @@
 
 # 红果终端 · 红果短剧手表版（hongguo-watch）
 
-**安卓手表短剧与漫剧播放器 · 开源非官方客户端**
+**为安卓手表打造的红果客户端 · 追剧、阅读、听书**
 
 [![Release](https://img.shields.io/github/v/release/jiabenguiyin/hongguo-watch?label=Release&color=E85D4C)](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/jiabenguiyin/hongguo-watch/total?label=Downloads)](https://github.com/jiabenguiyin/hongguo-watch/releases)
 [![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84)](#设备要求)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
-红果终端（hongguo-watch）是一款面向安卓手表与小屏 Android 设备的开源非官方**红果短剧手表版**客户端。圆屏和方屏都能用，支持 5 档清晰度、离线视频与弹幕、听书、AI 搜剧、分类筛选、自定义缓存位置、定时暂停和红果账号云端续播。<br>
-Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Android watches & small-screen devices, featuring ByteVC2 (≤720p) playback, 5 quality tiers, offline cache, danmaku, and cloud sync.
+红果终端（hongguo-watch）是一款为安卓手表和小屏 Android 设备设计的开源非官方红果客户端，适配圆屏和方屏。你可以在手腕上追短剧、看漫剧、读小说、听有声书，还能用 AI 根据剧情找剧。视频支持 5 档清晰度、离线弹幕和 DLNA 投屏，小说和有声书支持整本缓存。登录红果账号后，可同步收藏和观看进度，在手机与手表之间接着看。<br>
+Hongguo Watch is an unofficial, open-source client for Android watches and small screens. Watch short dramas and animated series, read novels, or listen to audiobooks on round and square displays. It supports offline downloads, AI-assisted search, DLNA casting, and cross-device playback sync.
 
 **[项目官网](https://jiabenguiyin.github.io/hongguo-watch/)** · **[下载最新版 APK](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)** · [新手安装](docs/install.md) · [离线下载与播放](docs/video-cache.md) · [更新记录](https://github.com/jiabenguiyin/hongguo-watch/releases) · [问题反馈](https://github.com/jiabenguiyin/hongguo-watch/issues/new/choose)
 

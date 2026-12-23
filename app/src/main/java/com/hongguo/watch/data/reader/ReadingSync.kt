@@ -61,7 +61,7 @@ internal object ReadingSync {
         val entries = data.optJSONArray("book_shelf_info_all") ?: data.optJSONArray("book_shelf_info")
             ?: data.optJSONObject("book_shelf_info_update")?.optJSONArray("book_shelf_info")
             ?: return emptyList()
-        return entries.objects().filter { it.optInt("book_type", -1) == 0 && !it.optBoolean("is_delete") }
+        return entries.objects().filter { it.optInt("book_type", -1) == 0 && !it.optBoolean("is_delete") && it.optInt("is_delete", 0) != 1 }
             .sortedByDescending { it.optLong("last_operate_time") }
             .map { it.optString("book_id") }.filter { Novel.ID.matches(it) }.distinct()
     }

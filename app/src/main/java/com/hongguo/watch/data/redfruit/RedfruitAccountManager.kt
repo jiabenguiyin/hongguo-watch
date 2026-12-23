@@ -285,15 +285,21 @@ internal class RedfruitAccountManager(
 
     suspend fun removeNovelRecords(
         owner: String, kind: NovelRecordKind, ids: Set<String>, expected: Map<String, NovelHistory>,
+        onIssue: (RemovalIssue) -> Unit,
     ): Set<String> {
         val credentials = session ?: throw IOException("请先登录红果账号")
         require(owner != "guest" && owner == readerOwner())
         return novelWrites.withLock {
             if (session !== credentials || owner != readerOwner()) throw IOException("账号已切换")
+            val issues = mutableSetOf<RemovalIssue>()
             val confirmed = withContext(Dispatchers.IO) {
-                cloud.novelRecords(credentials).remove(kind, ids, expected)
+                cloud.novelRecords(credentials).remove(kind, ids, expected,
+                    report = { PlayerDiagLog.i("NovelShelf kind=$kind $it") },
+                    onIssue = { issues.add(it) },
+                )
             }
             if (session !== credentials || owner != readerOwner()) throw IOException("账号已切换")
+            issues.forEach(onIssue)
             confirmed
         }
     }

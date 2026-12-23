@@ -25,12 +25,15 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
+import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.data.ReadingStatsStore
 import com.hongguo.watch.data.reader.ImportResult
 import com.hongguo.watch.data.reader.InvalidBook
 import com.hongguo.watch.data.reader.ShelfSummary
 import com.hongguo.watch.data.redfruit.NovelHistory
 import com.hongguo.watch.data.redfruit.NovelRecordKind
+import com.hongguo.watch.data.redfruit.RemovalIssue
+import com.hongguo.watch.data.redfruit.SyncIssue
 import com.hongguo.watch.databinding.ActivityBookshelfBinding
 import com.hongguo.watch.databinding.ItemShelfBookBinding
 import kotlinx.coroutines.CancellationException
@@ -649,14 +652,31 @@ class BookshelfActivity : WatchDisplayActivity() {
         busy("正在核对 ${targets.size} 本书…")
         work = lifecycleScope.launch {
             var done = 0
+            var historyConfirmed = 0
+            var shelfConfirmed = 0
+            var cleaningLocal = false
+            var hint = "云端尚未确认，请稍后刷新"
+            fun explain(issue: RemovalIssue) {
+                hint = when (issue) {
+                    RemovalIssue.CHANGED -> "阅读进度已变化，请重新核对"
+                    RemovalIssue.MISSING -> if (mode == Removal.SHELF && targets.size == 1)
+                        "云书架中已无此书" else "云端未找到所选记录，请核对列表"
+                    RemovalIssue.REJECTED -> "云端未接受移除请求"
+                    RemovalIssue.UNCONFIRMED -> "云端结果待确认，请稍后刷新"
+                }
+            }
+            PlayerDiagLog.i("NovelShelf remove=$mode selected=${targets.size} shelf=${shelf.size} history=${records.size}")
             try {
                 val historyDone = if (mode == Removal.SHELF) emptySet() else
-                    account.removeNovelRecords(owner, NovelRecordKind.HISTORY, records.keys, records)
+                    account.removeNovelRecords(owner, NovelRecordKind.HISTORY, records.keys, records, ::explain)
+                historyConfirmed = historyDone.size
                 val shelfTargets = if (mode == Removal.ALL) shelf.filterTo(hashSetOf()) {
                     it !in records || it in historyDone
                 } else shelf
                 val shelfDone = if (mode == Removal.HISTORY) emptySet() else
-                    account.removeNovelRecords(owner, NovelRecordKind.SHELF, shelfTargets, emptyMap())
+                    account.removeNovelRecords(owner, NovelRecordKind.SHELF, shelfTargets, emptyMap(), ::explain)
+                shelfConfirmed = shelfDone.size
+                PlayerDiagLog.i("NovelShelf confirmed=$mode shelf=${shelfDone.size} history=${historyDone.size}")
                 for (target in targets) {
                     if (account.readerOwner() != owner) break
                     val book = target.remote!!.book
@@ -664,22 +684,43 @@ class BookshelfActivity : WatchDisplayActivity() {
                     if (mode != Removal.HISTORY && book.id in shelf && book.id !in shelfDone) continue
                     if (mode == Removal.HISTORY) personal.hideRecent(book)
                     if (mode == Removal.ALL) {
+                        cleaningLocal = true
                         withContext(Dispatchers.IO) {
                             (application as HongguoWatchApp).container.bookDownloads.removeBook(book.id, false, owner)
                             novelCache.removeBook(book.id)
                             personal.remove(book)
                         }
+                        cleaningLocal = false
                     }
                     done++
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // No automatic replay: a previous batch may already be committed.
+                val issue = SyncIssue.classify(error)
+                hint = when {
+                    issue.reconnectable -> "连接中断，请稍后刷新核对"
+                    issue == SyncIssue.SESSION -> "登录状态已失效，请重新登录"
+                    issue == SyncIssue.RATE_LIMIT -> "请求过于频繁，请稍后刷新"
+                    else -> "未能核对移除结果，请稍后刷新"
+                }
+                PlayerDiagLog.w("NovelShelf remove=$mode result=$issue done=$done")
             } finally {
                 if (isActive) {
-                    val result = if (done == targets.size) "已处理 $done 本" else
-                        "完成 $done/${targets.size} 本，部分操作未确认，请刷新核对"
+                    val result = when {
+                        done == targets.size -> when (mode) {
+                            Removal.SHELF -> "已从云书架移出 $done 本"
+                            Removal.HISTORY -> "已删除 $done 本阅读历史"
+                            Removal.ALL -> "已全部移除 $done 本"
+                        }
+                        mode == Removal.ALL && targets.size > 1 ->
+                            "已移出书架 $shelfConfirmed 本，删除历史 $historyConfirmed 本，本机清理 $done 本"
+                        cleaningLocal -> "云端已处理，本机清理未完成"
+                        historyConfirmed > 0 && mode == Removal.ALL -> "已删除阅读历史，书架移出待核对"
+                        targets.size == 1 -> hint
+                        else -> "完成 $done/${targets.size} 本，$hint"
+                    }
                     Toast.makeText(this@BookshelfActivity, result, Toast.LENGTH_LONG).show()
                     refresh()
                 }
@@ -779,9 +820,9 @@ class BookshelfActivity : WatchDisplayActivity() {
         binding.cloudStatus.text = "书架…"
         binding.recentTab.text = "最近…"
         syncing = lifecycleScope.launch {
-            val history = async { optionalCloud { account.readingProgress() } }
-            val shelf = async { optionalCloud { account.readingShelf() } }
-            val recentBooks = async { optionalCloud { account.novelHistory(owner) } }
+            val history = async { optionalCloud("progress") { account.readingProgress() } }
+            val shelf = async { optionalCloud("shelf") { account.readingShelf() } }
+            val recentBooks = async { optionalCloud("history") { account.novelHistory(owner) } }
             val cursors = history.await()
             val titles = shelf.await()
             val historyRows = recentBooks.await()
@@ -831,12 +872,17 @@ class BookshelfActivity : WatchDisplayActivity() {
         }
     }
 
-    private suspend fun <T> optionalCloud(load: suspend () -> T): T? {
+    private suspend fun <T> optionalCloud(part: String, load: suspend () -> List<T>): List<T>? {
+        val start = android.os.SystemClock.elapsedRealtime()
         return try {
-            withTimeoutOrNull(12_000L) { load() }
+            val rows = withTimeoutOrNull(12_000L) { load() }
+            val result = if (rows == null) "timeout" else "ok"
+            PlayerDiagLog.i("NovelShelf read=$part result=$result count=${rows?.size ?: 0} ms=${android.os.SystemClock.elapsedRealtime() - start}")
+            rows
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            PlayerDiagLog.w("NovelShelf read=$part result=${error.javaClass.simpleName}")
             null
         }
     }

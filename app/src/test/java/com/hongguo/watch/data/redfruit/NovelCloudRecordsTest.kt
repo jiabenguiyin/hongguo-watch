@@ -85,6 +85,61 @@ class NovelCloudRecordsTest {
         assertEquals(1, writes)
     }
 
+    @Test fun delayedShelfReadbackConfirmsWithoutSecondWrite() = runBlocking {
+        val selected = setOf("100001")
+        var reads = 0
+        var writes = 0
+        val api = NovelCloudRecords { _, _, body ->
+            if (body != null) { writes++; JSONObject() }
+            else shelf(if (++reads <= 3) selected else emptySet())
+        }
+        assertEquals(selected, api.remove(NovelRecordKind.SHELF, selected, emptyMap()))
+        assertEquals(1, writes)
+        assertEquals(4, reads)
+    }
+
+    @Test fun lostAcknowledgementRequiresConsistentAbsence() = runBlocking {
+        val selected = setOf("100001")
+        var reads = 0
+        var writes = 0
+        val api = NovelCloudRecords { _, _, body ->
+            if (body != null) { writes++; throw IOException("lost response") }
+            else shelf(if (++reads == 1) selected else emptySet())
+        }
+        assertEquals(selected, api.remove(NovelRecordKind.SHELF, selected, emptyMap()))
+        assertEquals(3, reads)
+        assertEquals(1, writes)
+    }
+
+    @Test fun transientVerificationFailureRetriesOnlyTheRead() = runBlocking {
+        val selected = setOf("100001")
+        var reads = 0
+        var writes = 0
+        val api = NovelCloudRecords { _, _, body ->
+            if (body != null) { writes++; JSONObject() }
+            else when (++reads) {
+                1 -> shelf(selected)
+                2 -> throw IOException()
+                else -> shelf(emptySet())
+            }
+        }
+        assertEquals(selected, api.remove(NovelRecordKind.SHELF, selected, emptyMap()))
+        assertEquals(1, writes)
+    }
+
+    @Test fun rateLimitDoesNotRetryOrClaimSuccess() = runBlocking {
+        val selected = setOf("100001")
+        var calls = 0
+        val api = NovelCloudRecords { _, _, body ->
+            calls++
+            if (body != null) throw RedfruitCloudException("rate limited", httpStatus = 429)
+            shelf(selected)
+        }
+        val error = runCatching { api.remove(NovelRecordKind.SHELF, selected, emptyMap()) }.exceptionOrNull()
+        assertEquals(429, (error as RedfruitCloudException).httpStatus)
+        assertEquals(2, calls)
+    }
+
     @Test fun malformedResponseCannotConfirmLocalCleanup() = runBlocking {
         var posted = false
         val service = NovelCloudRecords { _, _, body ->

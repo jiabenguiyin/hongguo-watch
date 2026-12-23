@@ -83,7 +83,7 @@ Lightweight open-source **Hongguo short-drama** (`红果短剧`) player for Andr
 
 打开 [最新正式发布页](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)，下载 **`hongguo-watch-*-universal.apk`**（同时含 `armeabi-v7a` + `arm64-v8a`，无需区分架构）。
 
-首次安装可用手机传到手表，详见 [QQ、互传、蓝牙与 ADB 安装教程](docs/install.md)。升级时可在「我的 → 设置 → 检查更新」下载，也可手动覆盖安装。本分支的版本号为 **0.8.0**，正式构建内部版本 **86**，测试构建为 **0.8.0-dev（85）**。已发布版本以 Releases 为准。
+首次安装可用手机传到手表，详见 [QQ、互传、蓝牙与 ADB 安装教程](docs/install.md)。升级时可在「我的 → 设置 → 检查更新」下载，也可手动覆盖安装。本分支的版本号为 **0.8.1**，正式构建内部版本 **87**，测试构建为 **0.8.1-dev（86）**。已发布版本以 Releases 为准。
 
 0.4.4 起的同证书安装包通常可覆盖升级。遇到签名冲突先查看 [安装指南](docs/install.md)，卸载会清除本地数据。当前测试发行签名的私钥公开，请只从本仓库 Releases 下载；详见 [安全说明](SECURITY.md)。
 

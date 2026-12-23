@@ -8,9 +8,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 internal class Signer(
-    private val clock: () -> Long = System::currentTimeMillis,
-    private val device: Map<String, String> = VendorConstants.device,
-    private val random: () -> Double = Math::random,
+private val clock: () -> Long = System::currentTimeMillis,
+private val device: Map<String, String> = VendorConstants.device,
+/** 内容请求跟随远程 common profile 改变 UA；账号/凭据连接必须传 false 保持内置静态 UA。 */
+private val profileAware: Boolean = true,
+private val random: () -> Double = Math::random,
     // 官方 App 的 medusa 明文内嵌「进程 nonce」（每次冷启动随机生成一次）与
     // 「进程启动时间」；测试对拍时注入固定值与 oracle 对齐。
     private val processNonce: String = ByteArray(18).also(java.security.SecureRandom()::nextBytes)
@@ -497,10 +499,10 @@ internal class Signer(
                 val headers =
                     linkedMapOf(
                         "User-Agent" to
-                            when {
-                                playback -> VendorConstants.PLAYER_UA
-                                body != null -> VendorConstants.VIDEO_UA
-                                else -> VendorConstants.APP_UA
+                when {
+                    playback -> if (profileAware) VendorConstants.contentPlayerUa else VendorConstants.PLAYER_UA
+                    body != null -> if (profileAware) VendorConstants.contentVideoUa else VendorConstants.VIDEO_UA
+                    else -> if (profileAware) VendorConstants.contentAppUa else VendorConstants.APP_UA
                             },
                         "Accept" to "application/json; charset=utf-8,application/x-protobuf",
                         "x-ss-req-ticket" to ticket.toString(),
@@ -551,7 +553,7 @@ internal class Signer(
             if (branch(query, body, ts) != 0) continue
             val url = "$base?$query"
             val headers = linkedMapOf(
-                "User-Agent" to VendorConstants.PLAYER_UA,
+        "User-Agent" to if (profileAware) VendorConstants.contentPlayerUa else VendorConstants.PLAYER_UA,
                 "Accept" to "application/json; charset=utf-8,application/x-protobuf",
                 "x-ss-req-ticket" to ticket.toString(), "sdk-version" to "2",
                 "x-xs-from-web" to "0", "x-khronos" to ts.toString(),

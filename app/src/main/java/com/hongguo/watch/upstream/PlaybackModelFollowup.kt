@@ -74,7 +74,7 @@ internal object PlaybackModelFollowup {
             }
             .build()
         val request = Request.Builder().url(url).get()
-            .header("User-Agent", VendorConstants.PLAYER_UA)
+            .header("User-Agent", VendorConstants.contentPlayerUa)
             .header("Accept", "application/json")
             .build()
         return RequestScope.execute(transport.newCall(request), routeDeadlineNanos) { response ->

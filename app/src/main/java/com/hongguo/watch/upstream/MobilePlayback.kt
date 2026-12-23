@@ -2,6 +2,9 @@
 package com.hongguo.watch.upstream
 
 import com.hongguo.watch.data.PlaybackRoutePreference
+import com.hongguo.watch.data.UpstreamEmergencyRefresh
+import com.hongguo.watch.data.UpstreamTelemetry
+import com.hongguo.watch.data.UpstreamTelemetryError
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -69,13 +72,19 @@ internal object MobilePlayback {
     }
 
     /** Playback wire profile (7.4.9.32 / 74932); detail/search still use 7.4.5.32. */
-    internal const val PLAYBACK_VERSION_CODE = "74932"
-    internal const val PLAYBACK_VERSION_NAME = "7.4.9.32"
-    private const val VERSION_CODE = PLAYBACK_VERSION_CODE
-    private const val VERSION_NAME = PLAYBACK_VERSION_NAME
-    private const val PLAYBACK_UA =
+    internal val PLAYBACK_VERSION_CODE: String
+        get() = UpstreamRoutes.profileOrDefault("playback", "74932", "7.4.9.32").versionCode
+    internal val PLAYBACK_VERSION_NAME: String
+        get() = UpstreamRoutes.profileOrDefault("playback", "74932", "7.4.9.32").versionName
+    private val VERSION_CODE: String
+        get() = PLAYBACK_VERSION_CODE
+    private val VERSION_NAME: String
+        get() = PLAYBACK_VERSION_NAME
+    private val PLAYBACK_UA: String
+        get() =
         "com.phoenix.read/$VERSION_CODE (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)"
-    private const val TAB_UA =
+    private val TAB_UA: String
+        get() =
         "com.phoenix.read/$VERSION_CODE (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)"
 
     /** TV current primary model host for preload/v1. Proxy: `PROXY_PRELOAD_HOST`. */
@@ -159,17 +168,18 @@ internal object MobilePlayback {
         RequestScope.ensureWithinDeadline()
         val cookies = sanitizeRegisterCookies(registerCookies)
         val hosts = modelHosts()
-        val pending = ArrayDeque(Route.entries)
-        // AUTO: TV batch order — preload first, then video_tab, then spare v1 hosts.
-        if (preference == PlaybackRoutePreference.AUTO) {
-            pending.remove(Route.PRELOAD)
-            pending.remove(Route.VIDEO_TAB)
-            pending.addFirst(Route.VIDEO_TAB)
-            pending.addFirst(Route.PRELOAD)
-        }
+        val routes = Route.entries.filter { it.hostIndex == null || it.hostIndex in hosts.indices }
+        // Keep the legacy fallback last. Preserve route identity even when the host order changes.
+        val pending = ArrayDeque(ApiHostHealth.playback.ordered(routes - Route.VIDEO_MODEL) { route ->
+            when (route) {
+                Route.PRELOAD -> preloadHost()
+                Route.VIDEO_TAB -> UpstreamEndpoints.videoTabHost()
+                else -> hosts[requireNotNull(route.hostIndex)]
+            }
+        })
+        pending.addLast(Route.VIDEO_MODEL)
         val preferred = Route.entries.firstOrNull { it.preference == preference }
-        if (preferred != null && preference != PlaybackRoutePreference.AUTO) {
-            pending.remove(preferred)
+        if (preferred != null && preference != PlaybackRoutePreference.AUTO && pending.remove(preferred)) {
             pending.addFirst(preferred)
         }
         var lastTransient: IOException? = null
@@ -321,7 +331,7 @@ internal object MobilePlayback {
             val reserve = when {
                 route == Route.VIDEO_TAB -> 0L
                 Route.PRIMARY in pending || Route.VIDEO_TAB in pending -> {
-                    val backupBudget = TimeUnit.MILLISECONDS.toNanos(Route.PRIMARY.timeoutMs + 100)
+                    val backupBudget = TimeUnit.MILLISECONDS.toNanos(UpstreamLimits.playbackMs(Route.PRIMARY.timeoutMs) + 100)
                     if (firstChoice) minOf(backupBudget, remaining / 2) else backupBudget
                 }
                 else -> 0L
@@ -332,7 +342,7 @@ internal object MobilePlayback {
                 route == Route.VIDEO_TAB && softwareSearchDeadline != null -> 1_250L
                 else -> route.timeoutMs
             }
-            val budget = minOf(TimeUnit.MILLISECONDS.toNanos(attemptMs), remaining - reserve)
+            val budget = minOf(TimeUnit.MILLISECONDS.toNanos(UpstreamLimits.playbackMs(attemptMs)), remaining - reserve)
             if (budget <= 0L) {
                 report(route, "budget", start)
                 if (lastTransient == null) lastTransient = PlaybackRouteTimeoutException()
@@ -578,10 +588,44 @@ internal object MobilePlayback {
         return this
     }
 
-    private fun playTransport(http: OkHttpClient): OkHttpClient =
-        http.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+private fun playTransport(http: OkHttpClient): OkHttpClient =
+    http.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
 
-    /** Official POST `/novel/player/multi_video_model/v1` (or legacy preload scene). */
+private inline fun <T> measuredPlayback(route: String, host: String, block: () -> T): T {
+    val started = System.nanoTime()
+    val generation = UpstreamRoutes.generation()
+    return try {
+        val result = block()
+        ApiHostHealth.playback.record(host, "none", generation)
+        UpstreamTelemetry.record(
+            "playback",
+            route,
+            host,
+            ok = true,
+            error = "none",
+            requestGeneration = generation,
+            latencyMs = ((System.nanoTime() - started) / 1_000_000L).toInt(),
+        )
+        result
+    } catch (error: Exception) {
+        val category = UpstreamTelemetryError.classify(error)
+        if (category == "cancelled") throw error
+        ApiHostHealth.playback.record(host, category, generation)
+        UpstreamTelemetry.record(
+            "playback",
+            route,
+            host,
+            ok = false,
+            error = category,
+            requestGeneration = generation,
+            latencyMs = ((System.nanoTime() - started) / 1_000_000L).toInt(),
+        )
+        UpstreamEmergencyRefresh.noteFailure()
+        throw error
+    }
+}
+
+/** Official POST `/novel/player/multi_video_model/v1` (or legacy preload scene). */
     private fun ladderOnHost(
         host: String,
         id: String,
@@ -595,13 +639,13 @@ internal object MobilePlayback {
         registerCookies: Map<String, String>,
         byteVc2: ByteVc2Policy,
     ): StreamLadder {
-        val query = playbackQuery(device, now)
-        val path = if (preload) {
-            "/novel/player/multi_video_model/preload/v1"
-        } else {
-            // Spare v1 path (no /player/ segment, no dr_scene).
-            "/novel/player/multi_video_model/v1"
-        }
+    val query = playbackQuery(device, now)
+    val path = if (preload) {
+        "/${UpstreamRoutes.path("novel/player/multi_video_model/preload/v1")}"
+    } else {
+        // Spare v1 path (no /player/ segment, no dr_scene).
+        "/${UpstreamRoutes.path("novel/player/multi_video_model/v1")}"
+    }
         val url = "https://$host$path"
             .toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
         // preload uses device_level=2 + dr_scene=preload.
@@ -633,7 +677,8 @@ internal object MobilePlayback {
         request.post(bytes.toRequestBody("application/json; charset=utf-8".toMediaType()))
         // CookieJar.NO_COOKIES: register session is on Cookie header only (no account session).
         val transport = playTransport(http)
-        return RequestScope.execute(transport.newCall(request.build()), routeDeadline) { response ->
+        return measuredPlayback(if (preload) "preload" else "video_model", host) {
+            RequestScope.execute(transport.newCall(request.build()), routeDeadline) { response ->
             val stage = if (preload) "preload" else "mobile-model"
             val data = modelData(response, stage, host)
             directModel(data)?.let {
@@ -642,6 +687,7 @@ internal object MobilePlayback {
             val entries = data.optJSONObject("1004") ?: data
             val model = PlaybackModels.requireModel(entries, entries.optJSONObject(id))
             ladderFromModel(model, http, routeDeadline, id, claimFollowup, byteVc2)
+        }
         }
     }
 
@@ -664,7 +710,7 @@ internal object MobilePlayback {
     ): StreamLadder {
         var lastEmpty: EmptyPlaybackResponseException? = null
         var lastTransient: IOException? = null
-        for ((index, host) in videoModelHosts().withIndex()) {
+        for ((index, host) in ApiHostHealth.playback.ordered(videoModelHosts()).withIndex()) {
             RequestScope.ensureWithinDeadline()
             val remaining = RequestScope.remainingNanos()
             val perHost = (routeDeadline - System.nanoTime()).coerceAtMost(
@@ -693,7 +739,8 @@ internal object MobilePlayback {
                 RequestScope.ensureActive()
                 request.post(bytes.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 val transport = playTransport(http)
-                return RequestScope.execute(transport.newCall(request.build()), hostDeadline) { response ->
+                return measuredPlayback("video_model", host) {
+                    RequestScope.execute(transport.newCall(request.build()), hostDeadline) { response ->
                     val data = modelData(response, "video-model", host)
                     directModel(data)?.let {
                         return@execute ladderFromModel(it, http, routeDeadline, id, claimFollowup, byteVc2)
@@ -701,6 +748,7 @@ internal object MobilePlayback {
                     val entries = data.optJSONObject("1004") ?: data
                     val model = PlaybackModels.requireModel(entries, entries.optJSONObject(id))
                     ladderFromModel(model, http, routeDeadline, id, claimFollowup, byteVc2)
+                }
                 }
             } catch (e: EmptyPlaybackResponseException) {
                 lastEmpty = e
@@ -739,7 +787,7 @@ internal object MobilePlayback {
             put("source", "0")
             put("from_video_id", "")
         }
-        val bases = UpstreamEndpoints.videoTabBases()
+        val bases = ApiHostHealth.playback.ordered(UpstreamEndpoints.videoTabBases()) { it.toHttpUrl().host }
         var lastEmpty: EmptyPlaybackResponseException? = null
         var lastTransient: IOException? = null
         for (base in bases) {
@@ -762,7 +810,8 @@ internal object MobilePlayback {
                 request.removeHeader("Content-Encoding")
                 request.get()
                 val transport = playTransport(http)
-                return RequestScope.execute(transport.newCall(request.build()), routeDeadline) { response ->
+                return measuredPlayback("video_tab", url.host) {
+                    RequestScope.execute(transport.newCall(request.build()), routeDeadline) { response ->
                     val data = modelData(response, "video-tab", url.host)
                     val entries = data.optJSONObject("video_model_data") ?: data
                     val entry = entries.optJSONObject(id)
@@ -770,6 +819,7 @@ internal object MobilePlayback {
                         PlaybackModels.requireModel(entries, entry ?: entries.takeIf { it.has("video_model") })
                     val episodeId = id.takeIf { entry != null }
                     ladderFromModel(model, http, routeDeadline, episodeId, claimFollowup, byteVc2)
+                }
                 }
             } catch (e: EmptyPlaybackResponseException) {
                 // Blank body is treated as global throttle — do not burn the deadline on alt tab URLs.
@@ -853,6 +903,10 @@ internal object MobilePlayback {
         }
         val data = root.optJSONObject("data")
         PlaybackModels.checkStatus(root, data)
-        return data ?: throw PlaybackSourceException(PlaybackSourceException.Reason.INVALID_RESPONSE)
+        return data ?: throw PlaybackSourceException(
+            PlaybackSourceException.Reason.INVALID_RESPONSE,
+            modelIssue = if (root.has("data")) PlaybackSourceException.ModelIssue.MODEL_INVALID
+                else PlaybackSourceException.ModelIssue.MODEL_MISSING,
+        )
     }
 }

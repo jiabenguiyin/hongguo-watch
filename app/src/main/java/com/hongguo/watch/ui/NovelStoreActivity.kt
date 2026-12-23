@@ -15,7 +15,11 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
@@ -24,6 +28,8 @@ import com.hongguo.watch.data.reader.Novel
 import com.hongguo.watch.data.reader.NovelList
 import com.hongguo.watch.databinding.ActivityNovelStoreBinding
 import com.hongguo.watch.databinding.ItemNovelBinding
+import com.hongguo.watch.databinding.ItemNovelPosterBinding
+import com.hongguo.watch.upstream.UpstreamRoutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,12 +38,15 @@ import kotlinx.coroutines.withContext
 
 class NovelStoreActivity : WatchDisplayActivity() {
     private lateinit var binding: ActivityNovelStoreBinding
-    private val repo get() = (application as HongguoWatchApp).container.repository
+    private val container get() = (application as HongguoWatchApp).container
+    private val repo get() = container.repository
     private val adapter = NovelRows()
     private var job: Job? = null
     private var query = ""
     private var page: NovelList? = null
     private var recommendations: NovelList? = null
+    private var listMode = false
+    private var columns = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,7 +75,57 @@ class NovelStoreActivity : WatchDisplayActivity() {
             } else false
         }
         binding.status.setOnClickListener { if (job?.isActive != true) load(query) }
-        load(savedInstanceState?.getString("search").orEmpty())
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.settings.libraryLayoutList.collect { applyLayout(it) }
+            }
+        }
+        lifecycleScope.launch {
+            applyLayout(runCatching { container.settings.libraryLayoutListNow() }.getOrDefault(false))
+            load(savedInstanceState?.getString("search").orEmpty())
+        }
+    }
+
+    /** 书城与搜索结果共用全局列表 / 海报模式；海报按圆屏 2 列、矩形屏 3 列。 */
+    private fun applyLayout(useList: Boolean) {
+        val nextColumns = WatchPresentation.novelColumns(
+            listMode = useList,
+            round = WatchUi.useRoundLayout(this),
+            widthDp = WatchUi.availableWidthDp(this),
+        )
+        if (useList == listMode && nextColumns == columns) return
+        val oldManager = binding.books.layoutManager as? LinearLayoutManager
+        val anchorPosition = oldManager?.findFirstVisibleItemPosition()?.takeIf { it >= 0 }
+        val anchorTop = anchorPosition?.let {
+            binding.books.findViewHolderForAdapterPosition(it)?.itemView?.top ?: 0
+        } ?: 0
+        listMode = useList
+        columns = nextColumns
+        adapter.listMode = useList
+        binding.books.layoutManager = if (useList) {
+            watchListLayout(binding.root)
+        } else {
+            GridLayoutManager(this, nextColumns).apply {
+                spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                    override fun getSpanSize(position: Int): Int = adapter.spanSizeFor(position, nextColumns)
+                }
+            }
+        }
+        binding.books.recycledViewPool.clear()
+        adapter.notifyDataSetChanged()
+        if (anchorPosition != null && adapter.itemCount > 0) {
+            val target = anchorPosition.coerceIn(0, adapter.itemCount - 1)
+            binding.books.post {
+                (binding.books.layoutManager as? LinearLayoutManager)
+                    ?.scrollToPositionWithOffset(target, anchorTop)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 显示尺寸/屏幕形态参数可能在设置里变化；重算列数，保留当前列表模式。
+        if (columns != 0) applyLayout(listMode)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -130,38 +189,71 @@ class NovelStoreActivity : WatchDisplayActivity() {
 
     private inner class NovelRows : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         var rows = emptyList<Novel>()
+        var listMode: Boolean = false
         override fun getItemCount() = rows.size + if (page?.more == true) 1 else 0
-        override fun getItemViewType(position: Int) = if (position == rows.size) 1 else 0
+        override fun getItemViewType(position: Int) = when {
+            position >= rows.size -> 2
+            listMode -> 0
+            else -> 1
+        }
+
+        /** 海报模式仅普通书占 1 列，触底提示跨整行。 */
+        fun spanSizeFor(position: Int, spanCount: Int): Int =
+            if (position >= rows.size) spanCount else 1
 
         override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder {
-            if (type == 0) return BookRow(ItemNovelBinding.inflate(LayoutInflater.from(parent.context), parent, false))
-            return object : RecyclerView.ViewHolder(TextView(parent.context).apply {
-                layoutParams = RecyclerView.LayoutParams(-1, WatchUi.dp(context, 35f))
-                gravity = Gravity.CENTER
-                textSize = 12f
-                setTextColor(ContextCompat.getColor(context, R.color.watch_rose))
-                setBackgroundResource(R.drawable.bg_watch_quiet)
-            }) {}
+            val inflater = LayoutInflater.from(parent.context)
+            return when (type) {
+                0 -> BookRow(ItemNovelBinding.inflate(inflater, parent, false))
+                1 -> PosterRow(ItemNovelPosterBinding.inflate(inflater, parent, false))
+                else -> object : RecyclerView.ViewHolder(TextView(parent.context).apply {
+                    layoutParams = RecyclerView.LayoutParams(-1, WatchUi.dp(context, 35f))
+                    gravity = Gravity.CENTER
+                    textSize = 12f
+                    setTextColor(ContextCompat.getColor(context, R.color.watch_rose))
+                    setBackgroundResource(R.drawable.bg_watch_quiet)
+                }) {}
+            }
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            if (holder !is BookRow) {
+            if (holder !is BookRow && holder !is PosterRow) {
                 (holder.itemView as TextView).setText(if (query.isBlank()) R.string.reader_refresh else R.string.reader_load_more)
                 holder.itemView.setOnClickListener { if (job?.isActive != true) load(query, true) }
                 return
             }
             val item = rows[position]
-            with(holder.ui) {
-                title.text = item.title
-                author.text = listOf(if (item.count > 0) "共 " + item.count + " 章" else "", item.author)
-                    .filter(String::isNotBlank).joinToString(" · ")
-                cover.loadCoverFast(item.cover, 110, 148, 5f,
-                    R.drawable.bg_reader_cover, R.drawable.bg_reader_cover, bookCover = true)
-                root.setOnClickListener { showNovel(item) }
+            when (holder) {
+                is BookRow -> with(holder.ui) {
+                    title.text = item.title
+                    author.text = listOf(if (item.count > 0) "共 " + item.count + " 章" else "", item.author)
+                        .filter(String::isNotBlank).joinToString(" · ")
+                    cover.loadCoverFast(item.cover, 110, 148, 5f,
+                        R.drawable.bg_reader_cover, R.drawable.bg_reader_cover, bookCover = true)
+                    root.setOnClickListener { showNovel(item) }
+                }
+                is PosterRow -> with(holder.ui) {
+                    posterTitle.text = item.title
+                    posterMeta.text = listOf(
+                        item.author,
+                        if (item.count > 0) "共 ${item.count} 章" else "",
+                    ).filter(String::isNotBlank).joinToString(" · ")
+                    posterCover.loadCoverFast(
+                        item.cover,
+                        width = 180,
+                        height = 240,
+                        radiusDp = 6f,
+                        placeholderRes = R.drawable.bg_reader_cover,
+                        errorRes = R.drawable.bg_reader_cover,
+                        bookCover = true,
+                    )
+                    root.setOnClickListener { showNovel(item) }
+                }
             }
         }
     }
     private class BookRow(val ui: ItemNovelBinding) : RecyclerView.ViewHolder(ui.root)
+    private class PosterRow(val ui: ItemNovelPosterBinding) : RecyclerView.ViewHolder(ui.root)
 }
 
 internal fun WatchDisplayActivity.openNovel(novel: Novel, chapter: String? = null) {
@@ -247,8 +339,6 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
                     lifecycleScope.launch {
                         try {
                             account.addReadingBook(novel)
-                            shelf.save(recent.copy(pinned = true, updated = recent.updated.takeIf { it > 0L }
-                                ?: System.currentTimeMillis()))
                             Toast.makeText(activity, "已提交到红果书架", Toast.LENGTH_SHORT).show()
                             if (activity is BookshelfActivity) activity.refresh()
                         } catch (cancelled: CancellationException) {
@@ -276,12 +366,140 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
                 if (activity is BookshelfActivity) activity.refresh()
             }
         }
+        if (UpstreamRoutes.isEnabled("novel.related")) {
+            option(getString(R.string.novel_related_title)) { showRelatedBooks(novel) }
+        }
+        if (UpstreamRoutes.isEnabled("novel.comments")) {
+            option(getString(R.string.novel_comments_book_entry)) { showNovelComments(novel) }
+        }
         if (recent.chapterName.isNotEmpty()) message("上次读到 " + recent.chapterName, 11f)
         if (novel.summary.isNotBlank()) message(novel.summary.take(1200))
         message(if (account.status.value.autoSyncEnabled) "书城、目录和正文均来自红果官方接口，并随红果账号同步阅读进度。"
             else "书城、目录和正文均来自红果官方接口。登录后可按账号权限阅读并同步进度。", 11f)
         show()
     }
+}
+
+/** 相关推荐独立页：跟随列表 / 海报（圆屏 2 列、矩形 3 列）模式。 */
+internal fun WatchDisplayActivity.showRelatedBooks(novel: Novel) {
+    if (!UpstreamRoutes.isEnabled("novel.related")) return
+    startActivity(
+        Intent(this, NovelRelatedActivity::class.java)
+            .putExtra(NovelRelatedActivity.EXTRA_NOVEL, novel.json()),
+    )
+}
+
+/**
+ * 只读官方书评/章评摘要：最多各 3 条，不发布、不点赞，游客也可用。
+ * 官方 UGC 暂时不可用时只显示空/失败提示，不弹登录。
+ */
+internal fun WatchDisplayActivity.showNovelComments(
+    novel: Novel,
+    chapterId: String? = null,
+    chapterTitle: String? = null,
+) {
+    if (!UpstreamRoutes.isEnabled("novel.comments")) return
+    val activity = this
+    val repo = (application as HongguoWatchApp).container.repository
+    val title = activity.getString(R.string.novel_comments_title)
+    val wait = WatchPanel(activity, title).apply {
+        message(activity.getString(R.string.novel_comments_loading), 11f)
+        show()
+    }
+    val load = lifecycleScope.launch {
+        val book = try {
+            repo.novelBookComments(novel, 3)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val chapter = if (!chapterId.isNullOrBlank() && Novel.ID.matches(chapterId)) {
+            try {
+                repo.novelChapterComments(novel, chapterId, 3)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        if (!wait.isShowing) return@launch
+        wait.dismiss()
+        if (book == null && chapter == null) {
+            WatchPanel(activity, title).apply {
+                message(activity.getString(R.string.novel_comments_all_failed), 11f)
+                show()
+            }
+            return@launch
+        }
+        val panel = WatchPanel(activity, title)
+        if (book == null) {
+            panel.message(activity.getString(R.string.novel_comments_book_failed), 11f)
+        } else {
+            panel.message(
+                activity.getString(R.string.novel_comments_book_section, book.totalCount.toInt()),
+                12f,
+            )
+            if (book.comments.isEmpty()) {
+                panel.message(activity.getString(R.string.novel_comments_book_empty), 11f)
+            } else {
+                book.comments.forEach { item ->
+                    panel.message(
+                        activity.getString(
+                            R.string.novel_comments_line,
+                            item.text,
+                            item.userName,
+                            item.diggCount,
+                            item.replyCount,
+                        ),
+                        11f,
+                    )
+                }
+            }
+        }
+        if (!chapterId.isNullOrBlank()) {
+            if (chapter == null) {
+                panel.message(activity.getString(R.string.novel_comments_chapter_failed), 11f)
+            } else {
+                val chapterName = chapterTitle?.trim().orEmpty()
+                panel.message(
+                    if (chapterName.isNotEmpty()) {
+                        activity.getString(
+                            R.string.novel_comments_chapter_section,
+                            chapterName,
+                            chapter.totalCount.toInt(),
+                        )
+                    } else {
+                        activity.getString(
+                            R.string.novel_comments_chapter_section_plain,
+                            chapter.totalCount.toInt(),
+                        )
+                    },
+                    12f,
+                )
+                if (chapter.comments.isEmpty()) {
+                    panel.message(activity.getString(R.string.novel_comments_chapter_empty), 11f)
+                } else {
+                    chapter.comments.forEach { item ->
+                        panel.message(
+                            activity.getString(
+                                R.string.novel_comments_line,
+                                item.text,
+                                item.userName,
+                                item.diggCount,
+                                item.replyCount,
+                            ),
+                            11f,
+                        )
+                    }
+                }
+            }
+        }
+        panel.show()
+    }
+    wait.setOnCancelListener { load.cancel() }
 }
 
 internal fun WatchDisplayActivity.showNovelOfflineCachePanel(

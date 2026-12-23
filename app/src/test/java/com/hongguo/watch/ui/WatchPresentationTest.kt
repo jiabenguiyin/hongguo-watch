@@ -36,6 +36,11 @@ class WatchPresentationTest {
         assertEquals(2, WatchPresentation.posterColumns(true, 230))
         assertEquals(2, WatchPresentation.posterColumns(false, 176))
         assertEquals(3, WatchPresentation.posterColumns(false, 280))
+        assertEquals(1, WatchPresentation.novelColumns(true, true, 280))
+        assertEquals(1, WatchPresentation.novelColumns(true, false, 280))
+        assertEquals(2, WatchPresentation.novelColumns(false, true, 280))
+        assertEquals(2, WatchPresentation.novelColumns(false, false, 176))
+        assertEquals(3, WatchPresentation.novelColumns(false, false, 280))
     }
 
     @Test

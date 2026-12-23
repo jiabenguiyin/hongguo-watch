@@ -141,6 +141,16 @@ internal data class RedfruitBookshelfFolderItem(
     val bookType: Int,
 )
 
+internal data class HistoryRead(
+    val rows: List<WatchHistoryEntity>,
+    val reported: Int,
+    val received: Int,
+    val pages: Int,
+    val gaps: Boolean,
+) {
+    val partial get() = gaps || reported > received
+}
+
 internal class RedfruitCloudException(
     message: String,
     val authenticationRejected: Boolean = false,
@@ -259,10 +269,18 @@ internal class RedfruitCloudLibrary(
         return ReadingSync.progress(root)
     }
 
+    fun novelRecords(credentials: RedfruitCredentials) = NovelCloudRecords { path, params, body ->
+        request(credentials, path, params, body)
+    }
+
     suspend fun readingShelf(credentials: RedfruitCredentials): List<Novel> {
         val root = request(credentials, "/reading/bookapi/bookshelf/list/v1/", mapOf("server_time" to "0"))
         val ids = ReadingSync.textIds(root)
-        if (ids.isEmpty()) return emptyList()
+        val resolved = novelDetails(credentials, ids)
+        return ids.map { id -> resolved[id] ?: Novel(id, "云端书籍 · " + id.takeLast(6)) }
+    }
+
+    suspend fun novelDetails(credentials: RedfruitCredentials, ids: List<String>): Map<String, Novel> {
         val resolved = linkedMapOf<String, Novel>()
         // Load the most recent covers only. Older items can still open their own catalog by ID.
         for (batch in ids.take(60).chunked(20)) {
@@ -275,7 +293,7 @@ internal class RedfruitCloudLibrary(
                 if (book.id in batch) resolved[book.id] = book
             }
         }
-        return ids.mapIndexed { i, id -> resolved[id] ?: Novel(id, "云端书籍 " + (i + 1)) }
+        return resolved
     }
 
     suspend fun uploadReadingProgress(credentials: RedfruitCredentials, cursor: ReadingCursor) {
@@ -294,11 +312,17 @@ internal class RedfruitCloudLibrary(
         }
     }
 
-    suspend fun history(credentials: RedfruitCredentials): List<WatchHistoryEntity> {
+    suspend fun history(credentials: RedfruitCredentials): List<WatchHistoryEntity> =
+        historyRead(credentials).rows
+
+    suspend fun historyRead(credentials: RedfruitCredentials): HistoryRead {
+        var reported = 0
+        var received = 0
+        var gaps = false
         val rowsBySeries = linkedMapOf<String, WatchHistoryEntity>()
         val seenPages = mutableSetOf<List<String>>()
         var offset = 0
-        repeat(MAX_HISTORY_PAGES) {
+        repeat(MAX_HISTORY_PAGES) { pageIndex ->
             val data = requestVariants(
                 credentials,
                 listOf(
@@ -326,13 +350,21 @@ internal class RedfruitCloudLibrary(
                     rowsBySeries[row.seriesId] = row
                 }
             }
-            if (!data.booleanValue("has_more")) {
-                return rowsBySeries.values.sortedByDescending { it.updatedAt }
-            }
-            if (page.length() == 0) throw RedfruitCloudException("云端观看历史分页未完整返回")
             val suggestedOffset = data.exactNumber("next_offset")?.toIntOrNull()
+            val count = page.length()
+            received += count
+            reported = maxOf(reported, data.optInt("total", 0))
+            // A rounded cursor on the last page alone doesn't imply lost rows if totals match.
+            val more = data.booleanValue("has_more")
+            val skipped = suggestedOffset != null && suggestedOffset.toLong() > offset.toLong() + count
+            if (skipped && (more || reported == 0 || reported != received)) gaps = true
+            if (!more) {
+                return HistoryRead(rowsBySeries.values.sortedByDescending { it.updatedAt },
+                    reported, received, pageIndex + 1, gaps)
+            }
+            if (count == 0) throw RedfruitCloudException("云端观看历史分页未完整返回")
             // Older history responses omit the next offset even when reporting more pages.
-            offset = suggestedOffset?.takeIf { it > offset } ?: (offset + HISTORY_PAGE_STRIDE)
+            offset = suggestedOffset?.takeIf { it > offset } ?: (offset + page.length())
         }
         throw RedfruitCloudException("云端观看历史超过本次读取范围")
     }
@@ -1360,7 +1392,7 @@ internal class RedfruitCloudLibrary(
         }
         val signingDevice = registered.filterKeys { it in SIGNING_DEVICE_KEYS }
         val identity = VendorConstants.device + signingDevice + ACCOUNT_VERSION
-        val signer = Signer(device = identity)
+        val signer = Signer(device = identity, profileAware = false)
         val signed = signer.sign(
             "${origin}${path}",
             identity + params,
@@ -1493,7 +1525,6 @@ internal class RedfruitCloudLibrary(
         )
         const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
         const val MAX_HISTORY_PAGES = 24
-        const val HISTORY_PAGE_STRIDE = 500
         private const val UPLOAD_CONCURRENCY = 4
         const val HISTORY_UPDATE_BATCH_SIZE = 50
         const val HISTORY_UPDATE_PATH_V1 = "/reading/bookapi/read_history/update/v1/"

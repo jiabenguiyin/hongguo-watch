@@ -116,7 +116,7 @@ internal fun OkHttpClient.forCdnBackup(): OkHttpClient =
 class RemoteVideo @JvmOverloads constructor(
     http: OkHttpClient,
     val info: StreamInfo,
-    private val userAgent: String = VendorConstants.VIDEO_UA,
+    private val userAgent: String = VendorConstants.contentVideoUa,
     private val referer: String? = "https://novel.snssdk.com/",
 ) : Closeable {
     private val transport = if (info.isCdnBackup) http.forCdnBackup() else http

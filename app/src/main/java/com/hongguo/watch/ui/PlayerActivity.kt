@@ -121,6 +121,7 @@ import com.hongguo.watch.upstream.prepareForPlayback
 import com.hongguo.watch.upstream.Rendition
 import com.hongguo.watch.upstream.StreamFailover
 import com.hongguo.watch.upstream.StreamInfo as UpstreamStreamInfo
+import com.hongguo.watch.upstream.UpstreamRoutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1146,8 +1147,10 @@ class PlayerActivity : WatchDisplayActivity() {
         compactPlayerControls = round
         val quickActionsVisible = if (compactPlayerControls) View.GONE else View.VISIBLE
         binding.qualityButton.visibility = quickActionsVisible
-        binding.danmakuButton.visibility = quickActionsVisible
-        binding.commentsButton.visibility = if (offlineOnly) View.GONE else quickActionsVisible
+        binding.danmakuButton.visibility =
+            if (quickActionsVisible == View.VISIBLE && UpstreamRoutes.isEnabled("video.danmaku")) View.VISIBLE else View.GONE
+        binding.commentsButton.visibility =
+            if (offlineOnly || !UpstreamRoutes.isEnabled("video.comments")) View.GONE else quickActionsVisible
         binding.rotateButton.visibility = quickActionsVisible
         binding.prevButton.visibility = quickActionsVisible
         binding.lockButton.visibility = quickActionsVisible
@@ -1990,7 +1993,10 @@ class PlayerActivity : WatchDisplayActivity() {
         val extra = if (compactPlayerControls) View.VISIBLE else View.GONE
         listOf(moreQualityButton, moreSpeedButton, moreRotateButton, morePreviousButton, moreLockButton)
             .forEach { it.visibility = extra }
-        moreCommentsButton.visibility = if (offlineOnly) View.GONE else extra
+        moreCommentsButton.visibility =
+            if (offlineOnly || !UpstreamRoutes.isEnabled("video.comments")) View.GONE else extra
+        moreDanmakuRow.visibility =
+            if (extra == View.VISIBLE && UpstreamRoutes.isEnabled("video.danmaku")) View.VISIBLE else View.GONE
         // 离线播放没有评论，第二行剩下的入口均分可用宽度。
         listOf(moreAspectRow, moreDanmakuRow, moreRotateButton, moreSleepTimerRow).forEach { button ->
             val lp = button.layoutParams as LinearLayout.LayoutParams
@@ -4617,7 +4623,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun danmakuActive(): Boolean =
-        danmakuEnabled && danmakuArea != DanmakuArea.OFF
+        danmakuEnabled && danmakuArea != DanmakuArea.OFF && UpstreamRoutes.isEnabled("video.danmaku")
 
     private fun usingOfflineDanmaku(): Boolean =
         offlineOnly || (offlineDanmakuLoaded && offlineDanmakuItems.isNotEmpty())

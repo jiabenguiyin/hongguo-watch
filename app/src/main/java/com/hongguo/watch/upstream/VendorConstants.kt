@@ -18,6 +18,20 @@ internal object VendorConstants {
     /** ?????????????????UA??/novel/player` ??`video_tab` ?????? version code??*/
     const val PLAYER_UA =
         "com.phoenix.read/$OFFICIAL_VERSION_CODE (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)"
+
+    /** 内容接口可跟随远程 common profile 更新 UA；账号连接继续使用上面的静态常量。 */
+    val contentVideoUa: String
+        get() = "com.phoenix.read/${contentVersionCode()} (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
+
+    val contentAppUa: String
+        get() = "com.phoenix.read/${contentVersionCode()} (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)"
+
+    val contentPlayerUa: String
+        get() = "com.phoenix.read/${contentVersionCode()} (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)"
+
+    private fun contentVersionCode(): String =
+        UpstreamRoutes.profileOrDefault("common", OFFICIAL_VERSION_CODE, OFFICIAL_VERSION_NAME).versionCode
+
     val device =
         linkedMapOf(
             "iid" to "1905892595382586",

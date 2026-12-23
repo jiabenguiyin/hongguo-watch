@@ -14,6 +14,8 @@ import com.hongguo.watch.data.AppContainer
 import com.hongguo.watch.data.AppNoticeSession
 import com.hongguo.watch.data.AppUpdateSession
 import com.hongguo.watch.data.SharedHttpClients
+import com.hongguo.watch.data.UpstreamEmergencyRefresh
+import com.hongguo.watch.data.UpstreamTelemetry
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
@@ -77,9 +79,12 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         SplashGate.onApplicationCreated()
         logAbiPackaging()
         // 诊断本机落盘：杀进程后仍可上传近期播放日志
-        PlayerDiagLog.initialize(this)
-        container = AppContainer(this)
-        ActiveHeartbeatTracker(this, appScope, container.settings.analyticsEnabled).start()
+    PlayerDiagLog.initialize(this)
+    container = AppContainer(this)
+    appScope.launch { container.upstreamConfig.refreshIfStale() }
+    UpstreamEmergencyRefresh.configure(appScope, container.upstreamConfig)
+    UpstreamTelemetry.configure(appScope, container.settings.analyticsEnabled)
+    ActiveHeartbeatTracker(this, appScope, container.settings.analyticsEnabled).start()
         MetaSecPlayback.bindApp(this)
         val connectivity = downloadConnectivity(this, container.settings.wifiOnly).shareIn(
             CoroutineScope(appScope.coroutineContext + Dispatchers.IO),
@@ -125,7 +130,7 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
                 val host = chain.request().url.host
                 // 剧封 CDN 常校验 Referer；账号头像多在 passport/byteacctimg 等域，带 Referer 易 403。
                 val builder = chain.request().newBuilder()
-                    .header("User-Agent", VendorConstants.VIDEO_UA)
+                    .header("User-Agent", VendorConstants.contentVideoUa)
                     .header("Accept", "image/webp,image/*,*/*;q=0.8")
                 if (COVER_REFERER_HOST.containsMatchIn(host)) {
                     builder.header("Referer", "https://novel.snssdk.com/")

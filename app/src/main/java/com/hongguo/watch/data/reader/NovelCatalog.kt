@@ -5,6 +5,7 @@ import com.hongguo.watch.data.requireAppSuccess
 import com.hongguo.watch.upstream.AudiobookParser
 import com.hongguo.watch.upstream.RequestScope
 import com.hongguo.watch.upstream.objects
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 data class Novel(
@@ -30,6 +31,13 @@ data class Novel(
 internal data class NovelChapter(val id: String, val title: String, val wordCount: Int = 0)
 internal data class NovelDirectory(val book: Novel, val chapters: List<NovelChapter>)
 internal data class NovelList(val books: List<Novel>, val next: Int, val session: String, val more: Boolean)
+internal enum class NovelRelatedSource { OFFICIAL, AUTHOR, STORE }
+
+internal data class NovelRelated(
+    val title: String,
+    val books: List<Novel>,
+    val source: NovelRelatedSource = NovelRelatedSource.OFFICIAL,
+)
 
 /** Hongguo returns comic, video, audiobook and text cards together. Only index text editions. */
 internal class NovelCatalog(
@@ -114,5 +122,103 @@ internal class NovelCatalog(
         RequestScope.ensureActive()
         recent = Recent(result, System.nanoTime())
         return result
+    }
+
+    /**
+     * 官方相关推荐：book_id → title/show/related_book_list；只取少量文字书。
+     * 官方对部分书籍 / 游客返回 show=false 且不返回列表；此时用搜索接口按同作者兜底。
+     */
+    suspend fun related(novel: Novel): NovelRelated {
+        require(Novel.ID.matches(novel.id))
+        var official: NovelRelated? = null
+        var lastError: Exception? = null
+        try {
+            official = relatedOfficial(novel)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            lastError = error
+        }
+        if (official != null && official.books.isNotEmpty()) return official
+
+        val author = novel.author.trim()
+        if (author.isNotEmpty()) {
+            try {
+                val byAuthor = list(author, 0, "")
+                val books = byAuthor.books.filter { it.id != novel.id }
+                    .distinctBy { it.id }
+                    .sortedBy { if (it.author.contains(author, ignoreCase = true)) 0 else 1 }
+                    .take(5)
+                if (books.isNotEmpty()) {
+                    return NovelRelated("相关推荐", books, NovelRelatedSource.AUTHOR)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        // 游客兜底：官方相关推荐可能不返回书单，同作者也搜不到时，用公开书城推荐池补上。
+        try {
+            val feed = list("", 0, "")
+            val books = feed.books.filter { it.id != novel.id }.distinctBy { it.id }.take(5)
+            if (books.isNotEmpty()) return NovelRelated("相关推荐", books, NovelRelatedSource.STORE)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            lastError = error
+        }
+        official?.let { return it }
+        throw lastError ?: IllegalStateException("相关推荐暂时不可用")
+    }
+
+    private suspend fun relatedOfficial(novel: Novel): NovelRelated {
+        var lastError: Exception? = null
+        for (path in RELATED_PATHS) {
+            try {
+                val root = get(path, mapOf("book_id" to novel.id))
+                root.requireAppSuccess("相关推荐暂时不可用")
+                val data = root.optJSONObject("data")
+                    ?: return NovelRelated("相关推荐", emptyList())
+                val title = data.optString("title").trim().ifBlank { "相关推荐" }
+                val rawList = data.optJSONArray("related_book_list")
+                val show = data.optBoolean("show", true)
+                val books = rawList?.objects().orEmpty()
+                    .mapNotNull(::parseRelated)
+                    .distinctBy { it.id }
+                    .take(5)
+                if (!show) return NovelRelated(title, emptyList())
+                return NovelRelated(title, books)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        throw lastError ?: IllegalStateException("相关推荐暂时不可用")
+    }
+
+    private fun parseRelated(row: JSONObject): Novel? {
+        val id = row.optString("book_id").trim()
+        val title = row.optString("book_name").trim()
+        if (!Novel.ID.matches(id) || title.isEmpty()) return null
+        val summary = row.optString("abstract").trim()
+            .ifBlank { row.optString("book_abstract_v2").trim() }
+        return Novel(
+            id = id,
+            title = title,
+            author = row.optString("author").trim(),
+            cover = cover(row.optString("thumb_url").trim()),
+            summary = summary,
+            count = row.optString("serial_count").toIntOrNull()?.coerceAtLeast(0) ?: 0,
+        )
+    }
+
+    private companion object {
+        val RELATED_PATHS = listOf(
+            "detail/related_book/v1/",
+            "detail/related_book/v",
+            "detail/related_book/v:version/",
+        )
     }
 }

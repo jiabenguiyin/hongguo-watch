@@ -56,7 +56,7 @@ class TimedComments(
         val key = "$seriesId/$episodeId/$startMs/$durationMs/$cursor"
         synchronized(cache) {
             cache[key]
-                ?.takeIf { clock() - it.first < CACHE_TTL_MS }
+                ?.takeIf { clock() - it.first in 0 until (UpstreamRoutes.limit("danmakuTtlSec", CACHE_TTL_MS / 1000L) * 1000L) }
                 ?.let { return it.second }
         }
         val identity = identityProvider()

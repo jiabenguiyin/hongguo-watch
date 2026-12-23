@@ -19,6 +19,8 @@ import com.hongguo.watch.R
 import com.hongguo.watch.audio.AudiobookPlaybackController
 import com.hongguo.watch.audio.AudiobookPlaybackState
 import com.hongguo.watch.audio.AudiobookSleepMode
+import com.hongguo.watch.data.audio.AudiobookBookmark
+import com.hongguo.watch.data.audio.AudiobookBookmarkStore
 import com.hongguo.watch.databinding.ActivityAudiobookPlayerBinding
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -33,6 +35,7 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
 
     private val container get() = (application as HongguoWatchApp).container
     private val controller get() = container.audiobookPlayer
+    private val bookmarkStore by lazy { AudiobookBookmarkStore(applicationContext) }
 
     private var userScrubbing = false
     private var lastCoverUrl = ""
@@ -90,6 +93,7 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
         binding.sleepButton.setOnClickListener { openSleepPanel() }
         binding.chaptersButton.setOnClickListener { openChaptersPanel() }
         binding.toneSwitchButton.setOnClickListener { openTonePanel() }
+        binding.bookmarkButton.setOnClickListener { openBookmarksPanel() }
         maybeRequestAudioNotificationPermission()
 
         binding.playerSeekBar.setOnSeekBarChangeListener(
@@ -268,6 +272,94 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
             }
             show()
         }
+    }
+
+    private fun openBookmarksPanel() {
+        val state = controller.state.value
+        val book = state.book
+        if (book == null) {
+            Toast.makeText(this, R.string.audiobook_bookmark_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val marks = bookmarkStore.forBook(book.id)
+        WatchPanel(this, getString(R.string.audiobook_bookmark_title)).apply {
+            option(getString(R.string.audiobook_bookmark_add)) { addBookmark() }
+            if (marks.isEmpty()) {
+                message(getString(R.string.audiobook_bookmark_empty), 11f)
+            } else {
+                message(getString(R.string.audiobook_bookmark_hint), 10.5f)
+                marks.forEach { mark ->
+                    option(bookmarkLabel(mark)) { jumpToBookmark(mark) }
+                }
+                option(getString(R.string.audiobook_bookmark_clear)) {
+                    confirmClearBookmarks(book.id, marks.size)
+                }
+            }
+            show()
+        }
+    }
+
+    private fun addBookmark() {
+        val state = controller.state.value
+        val book = state.book
+        val chapter = state.currentChapter
+        if (book == null || chapter == null) {
+            Toast.makeText(this, R.string.audiobook_bookmark_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val position = state.positionMs.coerceAtLeast(0L)
+        bookmarkStore.add(
+            AudiobookBookmark(
+                bookId = book.id,
+                chapterId = chapter.id,
+                chapterIndex = state.currentIndex.coerceAtLeast(0),
+                chapterTitle = chapter.title,
+                positionMs = position,
+                createdAtMs = System.currentTimeMillis(),
+            ),
+        )
+        Toast.makeText(
+            this,
+            getString(R.string.audiobook_bookmark_added, formatTime(position)),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    private fun jumpToBookmark(mark: AudiobookBookmark) {
+        val state = controller.state.value
+        if (state.book?.id != mark.bookId) {
+            Toast.makeText(this, R.string.audiobook_bookmark_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val index = state.chapters.indexOfFirst { it.id == mark.chapterId }
+            .takeIf { it >= 0 }
+            ?: mark.chapterIndex
+        if (index !in state.chapters.indices) {
+            Toast.makeText(this, R.string.audiobook_bookmark_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        controller.playChapterFrom(index, mark.positionMs)
+    }
+
+    private fun confirmClearBookmarks(bookId: String, count: Int) {
+        WatchPanel(this, getString(R.string.audiobook_bookmark_title)).apply {
+            message(getString(R.string.audiobook_bookmark_clear_message, count), 11f)
+            confirm(getString(R.string.audiobook_bookmark_clear)) {
+                bookmarkStore.clearBook(bookId)
+                Toast.makeText(
+                    this@AudiobookPlayerActivity,
+                    R.string.audiobook_bookmark_cleared,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            show()
+        }
+    }
+
+    private fun bookmarkLabel(mark: AudiobookBookmark): String {
+        val raw = mark.chapterTitle.trim().ifBlank { "第 ${mark.chapterIndex + 1} 章" }
+        val title = if (raw.length > 14) raw.take(14) + "…" else raw
+        return "$title · ${formatTime(mark.positionMs)}"
     }
 
     private fun formatSpeed(speed: Float): String =

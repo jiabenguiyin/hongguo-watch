@@ -24,32 +24,43 @@ internal object UpstreamEndpoints {
     private fun env(name: String): String? =
         System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
 
-    private fun csv(name: String, fallback: List<String>): List<String> {
-        val raw = env(name) ?: return fallback
+    private fun parseHosts(raw: String, fallback: List<String>): List<String> {
         val parts = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         return parts.ifEmpty { fallback }
     }
 
     fun registerBaseUrl(): String =
-        env("PROXY_REGISTER_HOST")?.trimEnd('/') ?: DEFAULT_REGISTER_HOST
+        env("PROXY_REGISTER_HOST")?.trimEnd('/')
+            ?: "https://${UpstreamRoutes.hosts("register", listOf(DEFAULT_REGISTER_HOST.removePrefix("https://"))).first()}"
 
-    fun preloadHost(): String = env("PROXY_PRELOAD_HOST") ?: DEFAULT_PRELOAD_HOST
+    fun preloadHost(): String =
+        env("PROXY_PRELOAD_HOST")
+            ?: UpstreamRoutes.hosts("preload", listOf(DEFAULT_PRELOAD_HOST)).first()
 
-    fun modelHosts(): List<String> = csv("PROXY_MODEL_HOSTS", DEFAULT_MODEL_HOSTS)
+    fun modelHosts(): List<String> {
+        val raw = env("PROXY_MODEL_HOSTS")
+        if (raw != null) return parseHosts(raw, DEFAULT_MODEL_HOSTS)
+        return UpstreamRoutes.hosts("playback_model", DEFAULT_MODEL_HOSTS)
+    }
 
-    fun videoModelHosts(): List<String> =
-        csv("PROXY_VIDEO_MODEL_HOSTS", DEFAULT_VIDEO_MODEL_HOSTS)
+    fun videoModelHosts(): List<String> {
+        val raw = env("PROXY_VIDEO_MODEL_HOSTS")
+        if (raw != null) return parseHosts(raw, DEFAULT_VIDEO_MODEL_HOSTS)
+        return UpstreamRoutes.hosts("playback_video_model", DEFAULT_VIDEO_MODEL_HOSTS)
+    }
 
-    fun videoTabHost(): String = env("PROXY_VIDEO_TAB_HOST") ?: DEFAULT_VIDEO_TAB_HOST
+    fun videoTabHost(): String =
+        env("PROXY_VIDEO_TAB_HOST")
+            ?: UpstreamRoutes.hosts("video_tab", listOf(DEFAULT_VIDEO_TAB_HOST)).first()
 
     /** Bases tried for GET video_tab ladder (host + reading fallback). */
     fun videoTabBases(): List<String> {
         val tab = videoTabHost()
         val reading = preloadHost()
         return listOf(
-            "https://$tab/reading/bookapi/video_tab/multi_video_model/v1/",
-            "https://$tab/reading/bookapi/video_tab/video_model/v1/",
-            "https://$reading/reading/bookapi/video_tab/multi_video_model/v1/",
+            "https://$tab/${UpstreamRoutes.path("reading/bookapi/video_tab/multi_video_model/v1/")}",
+            "https://$tab/${UpstreamRoutes.path("reading/bookapi/video_tab/video_model/v1/")}",
+            "https://$reading/${UpstreamRoutes.path("reading/bookapi/video_tab/multi_video_model/v1/")}",
         )
     }
 

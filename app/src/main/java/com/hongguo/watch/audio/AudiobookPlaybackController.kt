@@ -294,6 +294,18 @@ class AudiobookPlaybackController(
         loadAndPlayChapter(index = index, seekMs = 0L, toneId = s.currentToneId)
     }
 
+    /** 听书书签跳转：直接进入指定章节的毫秒位置。 */
+    fun playChapterFrom(index: Int, positionMs: Long) {
+        val s = _state.value
+        if (index !in s.chapters.indices) return
+        persistProgressNow()
+        loadAndPlayChapter(
+            index = index,
+            seekMs = positionMs.coerceAtLeast(0L),
+            toneId = s.currentToneId,
+        )
+    }
+
     fun seekTo(positionMs: Long) {
         val p = player ?: return
         val dur = _state.value.durationMs.coerceAtLeast(0L)

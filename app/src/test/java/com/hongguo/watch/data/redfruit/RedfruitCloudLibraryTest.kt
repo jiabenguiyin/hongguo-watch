@@ -90,6 +90,91 @@ class RedfruitCloudLibraryTest {
     }
 
     @Test
+    fun manualMergeUsesOneDecisionTimeForResumeAndHistory() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val row = WatchHistoryEntity("12345", "测试", "", "23456", 3, 8000, 60000, 100, "APP")
+        val phone = row.copy(episodeNumber = 2, updatedAt = 200)
+        val writes = manualProgressWrites(listOf(SyncConflict(row.seriesId, row, phone)), 300)
+        cloud(requests).uploadWatchRecords(credentials, writes, mapOf(phone.seriesId to phone))
+        val resume = JSONObject(requests.first().bodyText()).getJSONArray("books").getJSONObject(0)
+        val history = JSONObject(requests.last().bodyText()).getJSONArray("update_datas").getJSONObject(0)
+        assertEquals(300L, resume.getLong("read_timestamp_ms"))
+        assertEquals(300L, history.getLong("read_timestamp_ms"))
+        assertEquals(300L, history.getLong("update_timestamp_ms"))
+        assertEquals(8000L, history.getLong("current_play_position"))
+        assertEquals(100L, row.updatedAt)
+    }
+
+    @Test
+    fun missingNextOffsetUsesActualPageLength() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val service = cloud(requests, responseBody = """{"code":0,"data":{"data_list":[
+            {"book_id_str":"12345","vid_str":"23456","vid_index":3}],"has_more":true}}""")
+        assertTrue(runCatching { service.history(credentials) }.isFailure)
+        assertEquals(listOf("0", "1"), requests.map { it.url.queryParameter("offset") })
+    }
+
+    @Test
+    fun sparseHistoryUsesServerOffsetsAndPreservesMissingLocalRows() = runBlocking {
+        checkSparseHistory(1104, listOf(317, 326, 62), 705)
+    }
+
+    @Test
+    fun sparseHistoryWithSmallGapStillProtectsLocalRows() = runBlocking {
+        checkSparseHistory(1118, listOf(491, 496, 114), 1101)
+    }
+
+    private suspend fun checkSparseHistory(total: Int, counts: List<Int>, expected: Int) {
+        val offsets = mutableListOf<Int>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val offset = chain.request().url.queryParameter("offset")!!.toInt()
+            offsets.add(offset)
+            val count = counts[offset / 500]
+            val rows = org.json.JSONArray()
+            repeat(count) { n ->
+                rows.put(JSONObject().put("book_id", 100000 + offset + n).put("vid_index", 2))
+            }
+            val data = JSONObject().put("data_list", rows).put("has_more", offset < 1000)
+                .put("next_offset", minOf(total, offset + 500)).put("total", total)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
+                .message("fixture").body(JSONObject().put("code", 0).put("data", data).toString().toResponseBody()).build()
+        }.build()
+        val api = RedfruitCloudLibrary(client) {
+            VendorConstants.device + mapOf("device_id" to "1905892595378490", "iid" to "1905892595382586")
+        }
+        val read = api.historyRead(credentials)
+        assertEquals(listOf(0, 500, 1000), offsets)
+        assertEquals(3, read.pages)
+        assertEquals(total, read.reported)
+        assertEquals(expected, read.received)
+        assertEquals(expected, read.rows.size)
+        assertTrue(read.partial)
+        val missing = read.rows.first().copy(seriesId = "999999")
+        val merged = RedfruitSyncPolicy.mergedHistory(listOf(missing), read.rows, replaceLocal = true,
+            preserveLocalIds = if (read.partial) setOf(missing.seriesId) else emptySet())
+        assertTrue(missing in merged)
+    }
+
+    @Test
+    fun terminalCursorRoundingOnlyIgnoredWhenCountsMatch() = runBlocking {
+        for (total in listOf(0, 1, 17)) {
+            val api = cloud(mutableListOf(), responseBody = """{"code":0,"data":{"data_list":[
+                {"book_id_str":"12345","vid_str":"23456","vid_index":3}],
+                "has_more":false,"next_offset":500,"total":$total}}""")
+            val read = api.historyRead(credentials)
+            assertEquals(1, read.received)
+            assertEquals(total != 1, read.partial)
+        }
+    }
+
+    @Test
+    fun duplicateSeriesDoNotImplyIncompletePages() {
+        assertFalse(HistoryRead(emptyList(), 2, 2, 1, false).partial)
+        assertTrue(HistoryRead(emptyList(), 0, 0, 1, true).partial)
+        assertFalse(HistoryRead(emptyList(), 0, 0, 1, false).partial)
+    }
+
+    @Test
     fun olderButFurtherMergePreservesPlaybackTimeAndUsesCurrentUpdateTime() = runBlocking {
         val requests = mutableListOf<okhttp3.Request>()
         val row = WatchHistoryEntity("12345", "测试", "", "23456", 3, 8000, 60000, 100, "APP")

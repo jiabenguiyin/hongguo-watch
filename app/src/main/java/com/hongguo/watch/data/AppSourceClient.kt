@@ -47,9 +47,11 @@ import com.hongguo.watch.upstream.Signer
 import com.hongguo.watch.upstream.StreamFailover
 import com.hongguo.watch.upstream.StreamLadder
 import com.hongguo.watch.upstream.TimedComments
+import com.hongguo.watch.upstream.UpstreamRoutes
 import com.hongguo.watch.upstream.VendorConstants
 import com.hongguo.watch.upstream.objects
 import com.hongguo.watch.upstream.str
+import com.hongguo.watch.upstream.ApiHostHealth
 import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -144,12 +146,12 @@ class AppSourceClient(
             RequestScope.ensureActive()
             try {
                 val signed = signer.sign(
-                    "https://$host/reading/crypt/registerkey",
+                    upstreamUrl(host, "reading/crypt/registerkey"),
                     identity,
                     body = bytes,
                     identity = identity,
                 )
-                return JSONObject(execute(signed, cookies))
+                return execute(signed, cookies)
             } catch (error: Exception) {
                 lastError = error
             }
@@ -166,11 +168,11 @@ class AppSourceClient(
             RequestScope.ensureActive()
             try {
                 val signed = signer.sign(
-                    "https://$host/reading/reader/full/v",
+                    upstreamUrl(host, "reading/reader/full/v"),
                     params,
                     identity = identity,
                 )
-                return JSONObject(execute(signed, cookies))
+                return execute(signed, cookies)
             } catch (error: Exception) {
                 lastError = error
             }
@@ -185,8 +187,8 @@ class AppSourceClient(
         for (host in FEED_HOSTS.take(2)) {
             RequestScope.ensureActive()
             try {
-                val signed = signer.sign("https://$host/reading/bookapi/$path", params)
-                return JSONObject(execute(signed, cookies))
+                val signed = signer.sign(upstreamUrl(host, "reading/bookapi/$path"), params)
+                return execute(signed, cookies)
             } catch (error: Exception) {
                 lastError = error
             }
@@ -194,16 +196,54 @@ class AppSourceClient(
         throw IllegalStateException("小说书城暂时不可用", lastError)
     }
 
+    /** 官方 UGC 只读接口（书评 / 章评）；使用与书城相同的游客身份签名。 */
+    internal fun novelUgcRequest(path: String, args: Map<String, String>): JSONObject {
+        val params = identityQuery() + args
+        val cookies = registerCookies()
+        var lastError: Exception? = null
+        for (host in FEED_HOSTS.take(2)) {
+            RequestScope.ensureActive()
+            try {
+                val signed = signer.sign(upstreamUrl(host, "reading/ugc/$path"), params)
+                return execute(signed, cookies)
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        throw IllegalStateException("书评服务暂时不可用", lastError)
+    }
+
+    private fun upstreamUrl(host: String, hostPath: String): String =
+        "https://$host/${UpstreamRoutes.path(hostPath)}"
+
+    /** 内容接口的通用身份；账号连接不使用它，账号 host/path/profile 保持冻结。 */
+    private fun contentCommonIdentity(): MutableMap<String, String> =
+        VendorConstants.device.toMutableMap().also {
+            applyProfile(it, "common", "74532", "7.4.5.32")
+        }
+
+    private fun applyProfile(
+        values: MutableMap<String, String>,
+        profile: String,
+        defaultCode: String,
+        defaultName: String,
+    ) {
+        val resolved = UpstreamRoutes.profileOrDefault(profile, defaultCode, defaultName)
+        val code = resolved.versionCode
+        val name = resolved.versionName
+        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
+            values[k] = code
+        }
+        values["version_name"] = name
+    }
+
     fun search(query: String, page: Int = 1): SearchPage {
         val keyword = query.trim()
         require(keyword.isNotEmpty()) { "请输入搜索词" }
         ensureDevice()
 
-        val values = VendorConstants.device.toMutableMap()
-        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
-            values[k] = "72232"
-        }
-        values["version_name"] = "7.2.2.32"
+        val values = contentCommonIdentity()
+        applyProfile(values, "search", "72232", "7.2.2.32")
         values["device_id"] = prefs.getString(KEY_DEVICE_ID, "").orEmpty()
         values["iid"] = prefs.getString(KEY_IID, "").orEmpty()
         values["cdid"] = prefs.getString(KEY_CDID, "").orEmpty()
@@ -220,10 +260,10 @@ class AppSourceClient(
         )
 
         val signed = signer.sign(
-            "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/search/tab/v",
+            upstreamUrl(ApiHostHealth.content.ordered(UpstreamRoutes.hosts("search", DEFAULT_SEARCH_HOSTS)).first(), "reading/bookapi/search/tab/v"),
             values,
         )
-        val data = JSONObject(execute(signed))
+        val data = execute(signed)
         if (data.optInt("code", -1) != 0) throw IllegalStateException("App 搜索暂不可用")
         val tabs = data.optJSONArray("search_tabs")
             ?: data.optJSONObject("data")?.optJSONArray("search_tabs")
@@ -291,8 +331,8 @@ class AppSourceClient(
         var last: Exception? = null
         for (host in FEED_HOSTS) {
             try {
-                val signed = signer.sign("https://$host/reading/bookapi/bookmall/tab/v1/", values)
-                val root = JSONObject(execute(signed, cookies))
+                val signed = signer.sign(upstreamUrl(host, "reading/bookapi/bookmall/tab/v1/"), values)
+                val root = execute(signed, cookies)
                 root.requireAppSuccess("听书推荐暂不可用")
                 val page = AudiobookParser.parseBookmallFeed(root, offset, ::safeCover)
                 if (page.items.isNotEmpty()) return page
@@ -310,11 +350,8 @@ class AppSourceClient(
         require(keyword.isNotEmpty()) { "请输入听书关键词" }
         ensureDevice()
         val offset = ((page - 1).coerceAtLeast(0)) * 12
-        val values = VendorConstants.device.toMutableMap()
-        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
-            values[k] = "72232"
-        }
-        values["version_name"] = "7.2.2.32"
+        val values = contentCommonIdentity()
+        applyProfile(values, "search", "72232", "7.2.2.32")
         values["device_id"] = prefs.getString(KEY_DEVICE_ID, "").orEmpty()
         values["iid"] = prefs.getString(KEY_IID, "").orEmpty()
         values["cdid"] = prefs.getString(KEY_CDID, "").orEmpty()
@@ -331,10 +368,10 @@ class AppSourceClient(
         )
         val cookies = registerCookies()
         val signed = signer.sign(
-            "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/search/tab/v",
+            upstreamUrl(ApiHostHealth.content.ordered(UpstreamRoutes.hosts("search", DEFAULT_SEARCH_HOSTS)).first(), "reading/bookapi/search/tab/v"),
             values,
         )
-        val root = JSONObject(execute(signed, cookies))
+        val root = execute(signed, cookies)
         if (root.optInt("code", -1) != 0) throw IllegalStateException("听书搜索暂不可用")
         return AudiobookParser.parseSearchTab(root, offset, ::safeCover)
     }
@@ -351,8 +388,8 @@ class AppSourceClient(
             var last: Exception? = null
             for (host in FEED_HOSTS) {
                 try {
-                    val signed = signer.sign("https://$host$path", values)
-                    val root = JSONObject(execute(signed, cookies))
+                    val signed = signer.sign(upstreamUrl(host, path), values)
+                    val root = execute(signed, cookies)
                     if (root.optInt("code", 0) == 0) return root
                     last = IllegalStateException(root.str("message").ifBlank { "上游错误 ${root.optInt("code")}" })
                 } catch (e: Exception) {
@@ -478,8 +515,8 @@ class AppSourceClient(
                         put("item_ids", cid)
                         put("tone_id", candidateTone.toString())
                     }
-                    val signed = signer.sign("https://$host/reading/reader/audio/playinfo/", values)
-                    val root = JSONObject(execute(signed, cookies))
+                    val signed = signer.sign(upstreamUrl(host, "reading/reader/audio/playinfo/"), values)
+                    val root = execute(signed, cookies)
                     val code = root.optInt("code", 0)
                     val msg = root.str("message")
                     if (AudiobookParser.isNoSuchToneError(code, msg)) {
@@ -502,11 +539,11 @@ class AppSourceClient(
                             .toString()
                             .toByteArray(Charsets.UTF_8)
                         val signed = signer.sign(
-                            "https://$host/reading/bookapi/audio/playurl/",
+                            upstreamUrl(host, "reading/bookapi/audio/playurl/"),
                             audioIdentity(),
                             body = bodyBytes,
                         )
-                        val root = JSONObject(execute(signed, cookies))
+                        val root = execute(signed, cookies)
                         val code = root.optInt("code", 0)
                         val msg = root.str("message")
                         if (AudiobookParser.isNoSuchToneError(code, msg)) {
@@ -527,14 +564,7 @@ class AppSourceClient(
         throw IllegalStateException(lastError?.message ?: "本章音频暂时无法获取", lastError)
     }
 
-    private fun audioIdentity(): Map<String, String> {
-        val base = identityQuery().toMutableMap()
-        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
-            base[k] = "74532"
-        }
-        base["version_name"] = "7.4.5.32"
-        return base
-    }
+    private fun audioIdentity(): Map<String, String> = identityQuery()
 
     /**
      * AI 搜剧零登录流式检索：`POST .../reading/ai_answer_card_stream/v`（SSE）。
@@ -566,13 +596,13 @@ class AppSourceClient(
             var emittedUseful = false
             try {
                 val signed = signer.sign(
-                    "https://$host/reading/ai_answer_card_stream/v",
+                    upstreamUrl(host, "reading/ai_answer_card_stream/v"),
                     values,
                     body = body,
                 )
                 val builder = Request.Builder()
                     .url(signed.url)
-                    .header("User-Agent", VendorConstants.VIDEO_UA)
+                    .header("User-Agent", VendorConstants.contentVideoUa)
                     .header("Accept", "text/event-stream")
                     .header("Accept-Language", "zh-CN,zh;q=0.9")
                     .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -670,8 +700,8 @@ class AppSourceClient(
         var last: Exception? = null
         for (host in FEED_HOSTS) {
             try {
-                val signed = signer.sign("https://$host/reading/bookapi/bookmall/tab/v1/", values)
-                val root = JSONObject(execute(signed))
+                val signed = signer.sign(upstreamUrl(host, "reading/bookapi/bookmall/tab/v1/"), values)
+                val root = execute(signed)
                 root.requireAppSuccess("推荐暂不可用")
                 val tab = root.optJSONObject("data")?.optJSONArray("tab_item")?.objects()
                     ?.firstOrNull { it.str("tab_type") == "16" || it.optInt("tab_type") == 16 }
@@ -711,8 +741,8 @@ class AppSourceClient(
             for (path in listOf(RankFeed.PATH, RankFeed.ALTERNATE_PATH)) {
                 RequestScope.ensureActive()
                 try {
-                    val signed = signer.sign("https://$host$path", values)
-                    val root = JSONObject(execute(signed))
+                    val signed = signer.sign(upstreamUrl(host, path), values)
+                    val root = execute(signed)
                     root.requireAppSuccess("榜单暂不可用")
                     val data = checkNotNull(root.optJSONObject("data")) { "榜单数据缺失" }
                     return RankFeed.parse(data, query, page, offset, sessionId, rankVersion)
@@ -765,11 +795,11 @@ class AppSourceClient(
         for (host in FEED_HOSTS) {
             try {
                 val signed = signer.sign(
-                    "https://$host/reading/distribution/category/landpage/v/",
+                    upstreamUrl(host, "reading/distribution/category/landpage/v/"),
                     values,
                     body = body,
                 )
-                val root = JSONObject(execute(signed))
+                val root = execute(signed)
                 root.requireAppSuccess("分类暂不可用")
                 val data = root.optJSONObject("data")
                     ?: throw IllegalStateException("分类数据缺失")
@@ -804,7 +834,7 @@ class AppSourceClient(
 
     // Detail hosts, fallback directory and optional metadata share a deadline.
     // In particular, a stalled first host must not use the generic 30s call timeout.
-    private fun executeDetail(signed: Signer.Request, cookies: Map<String, String> = emptyMap()): String =
+    private fun executeDetail(signed: Signer.Request, cookies: Map<String, String> = emptyMap()): JSONObject =
         RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500)) {
             RequestScope.ensureWithinDeadline()
             execute(signed, cookies)
@@ -919,15 +949,15 @@ class AppSourceClient(
             RequestScope.ensureWithinDeadline()
             try {
                 val signed = signer.sign(
-                    "https://$host/novel/player/video_detail/v1/",
+                    upstreamUrl(host, "novel/player/video_detail/v1/"),
                     identityQuery(),
                     body = body,
                 )
-                val text = executeDetail(signed)
-                val root = JSONObject(text)
-                val detail = VideoDetailParser.parseSingle(root, id)
+                val detail = RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500)) {
+                    executeParsed(signed) { VideoDetailParser.parseSingle(JSONObject(it), id) }
+                }
                 PlayerDiagLog.i(
-                    "video_detail ok host=$host bodyLen=${text.length} " +
+                    "video_detail ok host=$host " +
                         "episodes=${detail.episodes.size}",
                 )
                 return detail
@@ -966,11 +996,11 @@ class AppSourceClient(
 
         val values = identityQuery()
         val signed = signer.sign(
-            "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_detail/preload/v1",
+            upstreamUrl(UpstreamRoutes.hosts("preload", DEFAULT_PRELOAD_HOSTS).first(), "novel/player/multi_video_detail/preload/v1"),
             values,
             body = body,
         )
-        return VideoDetailParser.parseKeyed(JSONObject(executeDetail(signed)), id)
+        return VideoDetailParser.parseKeyed(executeDetail(signed), id)
     }
 
     /**
@@ -996,10 +1026,10 @@ class AppSourceClient(
                 values["book_id"] = id
                 values["series_id"] = id
                 val signed = signer.sign(
-                    "https://$host/reading/bookapi/directory/all_items/v/",
+                    upstreamUrl(host, "reading/bookapi/directory/all_items/v/"),
                     values,
                 )
-                val root = JSONObject(executeDetail(signed, cookies))
+                val root = executeDetail(signed, cookies)
                 val code = root.optInt("code", -1)
                 val message = root.str("message").ifBlank { root.str("msg") }
                 if (code != 0) {
@@ -1070,10 +1100,10 @@ class AppSourceClient(
                     val values = identityQuery().toMutableMap()
                     values["book_id"] = id
                     val signed = signer.sign(
-                        "https://$host$path",
+                        upstreamUrl(host, path),
                         values,
                     )
-                    val root = JSONObject(executeDetail(signed, cookies))
+                    val root = executeDetail(signed, cookies)
                     root.requireAppSuccess("multi-detail")
                     return BookapiDirectoryDetailParser.parseMeta(root, id)
                         ?: throw IllegalStateException("multi-detail 无匹配剧集")
@@ -1094,22 +1124,18 @@ class AppSourceClient(
      * `GET .../reading/bookapi/plan/v:version/` + `scene=10` + `from=detail_page_more_related`。
      * **不要**单独用它做自动续季：会混入跨工作室同题材推荐。
      */
-    fun fetchRelated(seriesId: String, force: Boolean = false): List<RelatedWork> {
-        val id = seriesId.trim()
-        require(SERIES_ID.matches(id)) { "无效剧集 ID" }
+fun fetchRelated(seriesId: String, force: Boolean = false): List<RelatedWork> {
+    val id = seriesId.trim()
+    if (!UpstreamRoutes.isEnabled("video.related")) return emptyList()
+    require(SERIES_ID.matches(id)) { "无效剧集 ID" }
         if (!force) relatedCache[id]?.let { return it }
         ensureDevice()
         val values = planQuery(id, from = "detail_page_more_related")
         var lastError: Exception? = null
         for (host in RELATED_HOSTS) {
             try {
-                val signed = signer.sign("https://$host/reading/bookapi/plan/v:version/", values)
-                val raw = execute(signed)
-                if (raw.isBlank()) {
-                    lastError = IllegalStateException("相关作品接口暂无响应")
-                    continue
-                }
-                val rows = RelatedWorks.parse(raw, id)
+                val signed = signer.sign(upstreamUrl(host, "reading/bookapi/plan/v:version/"), values)
+                val rows = executeParsed(signed) { RelatedWorks.parse(it, id) }
                 relatedCache[id] = rows
                 return rows
             } catch (e: Exception) {
@@ -1140,13 +1166,8 @@ class AppSourceClient(
         var lastError: Exception? = null
         for (host in RELATED_HOSTS) {
             try {
-                val signed = signer.sign("https://$host/reading/bookapi/plan/v:version/", values)
-                val raw = execute(signed)
-                if (raw.isBlank()) {
-                    lastError = IllegalStateException("同系列季表接口暂无响应")
-                    continue
-                }
-                val rows = RelatedWorks.parseSameIpSeries(raw, id)
+                val signed = signer.sign(upstreamUrl(host, "reading/bookapi/plan/v:version/"), values)
+                val rows = executeParsed(signed) { RelatedWorks.parseSameIpSeries(it, id) }
                 if (rows.isNotEmpty()) {
                     sameIpCache[id] = rows
                     return rows
@@ -1195,19 +1216,32 @@ class AppSourceClient(
      * 时间轴弹幕窗口（只读，`comment_source=601`）。
      * 复用已登记 `device_id`/`iid`/register cookies + Signer；登记失败直接抛错，不退回占位身份。
      */
-    fun readDanmakuWindow(
-        seriesId: String,
-        episodeId: String,
-        startMs: Long,
-        durationMs: Long,
-        cursor: String = "",
-    ): DanmakuWindow = timedComments.read(
-        seriesId = seriesId.trim(),
-        episodeId = episodeId.trim(),
-        startMs = startMs,
-        durationMs = durationMs,
-        cursor = cursor,
-    )
+fun readDanmakuWindow(
+    seriesId: String,
+    episodeId: String,
+    startMs: Long,
+    durationMs: Long,
+    cursor: String = "",
+): DanmakuWindow =
+    if (!UpstreamRoutes.isEnabled("video.danmaku")) {
+        DanmakuWindow(
+            seriesId = seriesId.trim(),
+            episodeId = episodeId.trim(),
+            startMs = startMs,
+            nextMs = startMs,
+            items = emptyList(),
+            nextCursor = "",
+            hasMore = false,
+        )
+    } else {
+        timedComments.read(
+            seriesId = seriesId.trim(),
+            episodeId = episodeId.trim(),
+            startMs = startMs,
+            durationMs = durationMs,
+            cursor = cursor,
+        )
+    }
 
     fun clearDanmakuCache() = timedComments.clearCache()
 
@@ -1215,14 +1249,25 @@ class AppSourceClient(
      * 分集普通评论分页（只读，`comment_source=4`）。
      * 低优先级 IO；禁止与起播抢线程。调用方须在用户打开评论 sheet 后再请求。
      */
-    fun readEpisodeComments(
-        seriesId: String,
-        episodeId: String,
-        cursor: String = "",
-    ): EpisodeCommentPage {
-        val previous = Process.getThreadPriority(Process.myTid())
-        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-        return try {
+fun readEpisodeComments(
+    seriesId: String,
+    episodeId: String,
+    cursor: String = "",
+): EpisodeCommentPage {
+    val previous = Process.getThreadPriority(Process.myTid())
+    Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+    if (!UpstreamRoutes.isEnabled("video.comments")) {
+        Process.setThreadPriority(previous)
+        return EpisodeCommentPage(
+            seriesId = seriesId.trim(),
+            episodeId = episodeId.trim(),
+            total = 0,
+            items = emptyList(),
+            nextCursor = "",
+            hasMore = false,
+        )
+    }
+    return try {
             episodeComments.read(
                 seriesId = seriesId.trim(),
                 episodeId = episodeId.trim(),
@@ -1241,14 +1286,24 @@ class AppSourceClient(
     /**
      * 整剧剧评分页（只读）。用户打开详情「剧评」后再请求；可带首集 id 作空页兜底。
      */
-    fun readSeriesReviews(
-        seriesId: String,
-        cursor: String = "",
-        fallbackEpisodeId: String = "",
-    ): SeriesReviewPage {
-        val previous = Process.getThreadPriority(Process.myTid())
-        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-        return try {
+fun readSeriesReviews(
+    seriesId: String,
+    cursor: String = "",
+    fallbackEpisodeId: String = "",
+): SeriesReviewPage {
+    val previous = Process.getThreadPriority(Process.myTid())
+    Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+    if (!UpstreamRoutes.isEnabled("video.comments")) {
+        Process.setThreadPriority(previous)
+        return SeriesReviewPage(
+            seriesId = seriesId.trim(),
+            total = 0,
+            items = emptyList(),
+            nextCursor = "",
+            hasMore = false,
+        )
+    }
+    return try {
             seriesReviews.read(
                 seriesId = seriesId.trim(),
                 cursor = cursor,
@@ -1480,7 +1535,7 @@ class AppSourceClient(
                 quality = qualityLabel,
                 isPreview = false,
                 referer = VIDEO_REFERER,
-                userAgent = VendorConstants.PLAYER_UA,
+                userAgent = VendorConstants.contentPlayerUa,
                 decryptionKey = selected.key,
                 codec = selected.codec,
                 isCdnBackup = selected.isCdnBackup,
@@ -1642,9 +1697,10 @@ class AppSourceClient(
 
     @Synchronized
     private fun registerDeviceLocked() {
-        val body = DeviceRegister.payload(VendorConstants.device)
+        val identity = contentCommonIdentity()
+        val body = DeviceRegister.payload(identity)
         val request = Request.Builder().url(DeviceRegister.url())
-        DeviceRegister.headers(body, VendorConstants.device).forEach { (k, v) -> request.header(k, v) }
+        DeviceRegister.headers(body, identity).forEach { (k, v) -> request.header(k, v) }
         request.post(body.toRequestBody("application/octet-stream".toMediaType()))
         val transport = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
         val registered = RequestScope.execute(transport.newCall(request.build())) { response ->
@@ -1671,7 +1727,7 @@ class AppSourceClient(
 
     private fun identityQuery(): Map<String, String> {
         ensureDevice()
-        return VendorConstants.device + mapOf(
+        return contentCommonIdentity() + mapOf(
             "device_id" to prefs.getString(KEY_DEVICE_ID, "").orEmpty(),
             "iid" to prefs.getString(KEY_IID, "").orEmpty(),
             "cdid" to prefs.getString(KEY_CDID, "").orEmpty(),
@@ -1703,11 +1759,19 @@ class AppSourceClient(
                 if (name.isNotEmpty() && value.isNotEmpty()) cookies[name] = value
             }
         }
+        val commentProfile = UpstreamRoutes.profileOrDefault("comments", "74332", "7.4.3.32")
         return RegisteredCommentIdentity(
             deviceId = deviceId,
             installId = iid,
             cookies = cookies,
+            versionCode = commentProfile.versionCode,
+            versionName = commentProfile.versionName,
         )
+    }
+
+    // 此请求可携带登录凭据，固定目标并禁止重定向。
+    private val commentClient by lazy {
+        client.newBuilder().followRedirects(false).followSslRedirects(false).build()
     }
 
     private fun postCommentList(
@@ -1718,7 +1782,7 @@ class AppSourceClient(
         serverChannel: Int,
     ): JSONObject {
         val body = payload.toString().toByteArray(Charsets.UTF_8)
-        val values = VendorConstants.device.toMutableMap()
+        val values = contentCommonIdentity()
         for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
             values[k] = identity.versionCode
         }
@@ -1728,8 +1792,7 @@ class AppSourceClient(
         values["cdid"] = prefs.getString(KEY_CDID, "").orEmpty().ifBlank {
             UUID.randomUUID().toString()
         }
-        val base =
-            "https://api5-normal-sinfonlineb.fqnovel.com/novel/commentapi/comment/list/$episodeId/v1/"
+        val base = "https://${DEFAULT_COMMENT_HOSTS.first()}/novel/commentapi/comment/list/$episodeId/v1/"
         val signed = signer.sign(base, values, body = body, identity = values)
         val builder = Request.Builder()
             .url(signed.url)
@@ -1754,7 +1817,7 @@ class AppSourceClient(
             builder.header("X-Tt-Token", accountToken)
         }
         builder.post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
-        val text = RequestScope.execute(client.newCall(builder.build())) { response ->
+        val text = RequestScope.execute(commentClient.newCall(builder.build())) { response ->
             if (!response.isSuccessful) {
                 throw IOException("评论读取失败（HTTP ${response.code}）")
             }
@@ -1779,15 +1842,12 @@ class AppSourceClient(
         }
     }
 
-    /** 推荐 / 分类用 73532 版本组合（对照 hongguoTV RecommendationFeed 游客态）。 */
-    private fun feedIdentity(): Map<String, String> {
-        val base = identityQuery().toMutableMap()
-        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
-            base[k] = "73532"
-        }
-        base["version_name"] = "7.3.5.32"
-        return base
-    }
+/** 推荐 / 分类用 73532 版本组合（对照 hongguoTV RecommendationFeed 游客态）。 */
+private fun feedIdentity(): Map<String, String> {
+    val base = identityQuery().toMutableMap()
+    applyProfile(base, "feed", "73532", "7.3.5.32")
+    return base
+}
 
     private fun parseBookmallTab(root: JSONObject): List<Series> {
         val tab = root.optJSONObject("data")?.optJSONArray("tab_item")?.objects()
@@ -1877,10 +1937,16 @@ class AppSourceClient(
     private fun execute(
         signed: Signer.Request,
         cookies: Map<String, String> = emptyMap(),
-    ): String {
+    ): JSONObject = executeParsed(signed, cookies) { JSONObject(it) }
+
+    private fun <T> executeParsed(
+        signed: Signer.Request,
+        cookies: Map<String, String> = emptyMap(),
+        parse: (String) -> T,
+    ): T {
         val builder = Request.Builder()
             .url(signed.url)
-            .header("User-Agent", VendorConstants.VIDEO_UA)
+            .header("User-Agent", VendorConstants.contentVideoUa)
             .header("Accept-Language", "zh-CN,zh;q=0.9")
         signed.headers.forEach { (k, v) -> builder.header(k, v) }
         if (cookies.isNotEmpty()) {
@@ -1892,13 +1958,35 @@ class AppSourceClient(
         signed.body?.let {
             builder.post(it.toRequestBody("application/json; charset=utf-8".toMediaType()))
         }
-        return RequestScope.execute(client.newCall(builder.build())) { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code}")
+        val startedAt = System.nanoTime()
+        val generation = UpstreamRoutes.generation()
+        val call = client.newCall(builder.build())
+        val host = call.request().url.host
+        val deadline = startedAt + TimeUnit.MILLISECONDS.toNanos(UpstreamRoutes.limit("contentTimeoutMs", 30000L))
+        return try {
+            val text = RequestScope.execute(call, deadline) { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("HTTP ${response.code}")
+                }
+                val body = response.body?.string().orEmpty()
+                if (body.isBlank()) throw IllegalStateException("上游返回空响应")
+                body
             }
-            val text = response.body?.string().orEmpty()
-            if (text.isBlank()) throw IllegalStateException("上游返回空响应")
-            text
+            val result = parse(text)
+            val category = if (result is JSONObject) {
+                UpstreamTelemetryError.content(UpstreamTelemetryRoutes.forUrl(signed.url).second, result)
+            } else "none"
+            ApiHostHealth.content.record(host, category, generation)
+            UpstreamTelemetry.recordUrl(signed.url, startedAt, category, generation)
+            if (category != "none") UpstreamEmergencyRefresh.noteFailure()
+            result
+        } catch (error: Exception) {
+            val category = UpstreamTelemetryError.classify(error)
+            if (category == "cancelled") throw error
+            ApiHostHealth.content.record(host, category, generation)
+            UpstreamTelemetry.recordUrl(signed.url, startedAt, category, generation)
+            UpstreamEmergencyRefresh.noteFailure()
+            throw error
         }
     }
 
@@ -1912,18 +2000,25 @@ class AppSourceClient(
         private const val VIDEO_REFERER = "https://novel.snssdk.com/"
         private val SERIES_ID = Regex("^[1-9][0-9]{5,29}$")
         private val DEVICE_ID = Regex("^[1-9][0-9]{0,29}$")
-        private val RELATED_HOSTS = listOf(
+        private val RELATED_HOSTS: List<String>
+            get() = ApiHostHealth.content.ordered(UpstreamRoutes.hosts("related", DEFAULT_RELATED_HOSTS))
+        private val FEED_HOSTS: List<String>
+            get() = ApiHostHealth.content.ordered(UpstreamRoutes.hosts("feed", DEFAULT_FEED_HOSTS))
+        private val DEFAULT_RELATED_HOSTS = listOf(
             "api5-normal-sinfonlinec.fqnovel.com",
             "api5-normal-hl.fqnovel.com",
             "api5-normal-lf.fqnovel.com",
             "api5-normal-sinfonlineb.fqnovel.com",
         )
-        private val FEED_HOSTS = listOf(
+        private val DEFAULT_FEED_HOSTS = listOf(
             "api5-normal-sinfonlinea.fqnovel.com",
             "api5-normal-hl.fqnovel.com",
             "api5-normal-lf.fqnovel.com",
             "api5-normal-sinfonlineb.fqnovel.com",
         )
+        private val DEFAULT_SEARCH_HOSTS = listOf("api5-normal-sinfonlinea.fqnovel.com")
+        private val DEFAULT_COMMENT_HOSTS = listOf("api5-normal-sinfonlineb.fqnovel.com")
+        private val DEFAULT_PRELOAD_HOSTS = listOf("api5-normal-sinfonlineb.fqnovel.com")
 
         private val SELECTOR_ID = Regex("^[a-zA-Z0-9_-]{1,80}$")
 

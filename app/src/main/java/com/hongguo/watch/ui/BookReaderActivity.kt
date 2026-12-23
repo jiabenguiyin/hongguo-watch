@@ -39,6 +39,7 @@ import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.lifecycleScope
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
+import com.hongguo.watch.data.ReadingStatsStore
 import com.hongguo.watch.data.reader.LocalBook
 import com.hongguo.watch.data.reader.InvalidBook
 import com.hongguo.watch.data.reader.Novel
@@ -47,6 +48,7 @@ import com.hongguo.watch.data.reader.ReadingCursor
 import com.hongguo.watch.data.reader.ReadingSync
 import com.hongguo.watch.data.reader.TextChapter
 import com.hongguo.watch.databinding.ActivityBookReaderBinding
+import com.hongguo.watch.upstream.UpstreamRoutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +63,8 @@ class BookReaderActivity : WatchDisplayActivity() {
     private val shelf get() = (application as HongguoWatchApp).container.books
     private val novelCache get() = (application as HongguoWatchApp).container.novelCache
     private val prefs by lazy { ReadingPrefs(this) }
+    private val readingStats by lazy { ReadingStatsStore(applicationContext) }
+    private var readingSessionStartedAt = 0L
     private val account get() = (application as HongguoWatchApp).container.redfruitAccount
     private lateinit var online: NovelShelf
     private var owner = "guest"
@@ -158,6 +162,24 @@ class BookReaderActivity : WatchDisplayActivity() {
                 unavailable()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (readingSessionStartedAt == 0L) readingSessionStartedAt = SystemClock.elapsedRealtime()
+    }
+
+    override fun onPause() {
+        flushReadingSession()
+        super.onPause()
+    }
+
+    private fun flushReadingSession() {
+        val started = readingSessionStartedAt
+        readingSessionStartedAt = 0L
+        if (started <= 0L) return
+        val elapsed = (SystemClock.elapsedRealtime() - started) / 1000L
+        if (elapsed > 0L) readingStats.addSeconds(elapsed.coerceAtMost(MAX_READING_SESSION_SECONDS))
     }
 
     private fun chapter(id: String, offset: Int = 0, lastPage: Boolean = false) {
@@ -596,10 +618,21 @@ class BookReaderActivity : WatchDisplayActivity() {
                     cachedCount > 0 -> getString(R.string.reader_offline_cache_count, cachedCount)
                     else -> getString(R.string.reader_offline_cache)
                 }
-                option(cacheLabel) {
-                    showNovelOfflineCachePanel(targetBook, startChapterId = targetChapterId)
-                }
+        option(cacheLabel) {
+            showNovelOfflineCachePanel(targetBook, startChapterId = targetChapterId)
+        }
+        if (UpstreamRoutes.isEnabled("novel.related")) {
+            option(getString(R.string.novel_related_title)) {
+                showRelatedBooks(targetBook)
             }
+        }
+        if (UpstreamRoutes.isEnabled("novel.comments")) {
+            option(getString(R.string.novel_comments_entry)) {
+                val chapter = directory?.chapters?.getOrNull(chapterIndex)
+                showNovelComments(targetBook, chapter?.id, chapter?.title)
+            }
+        }
+    }
             if (canSync) {
                 option(getText(R.string.reader_sync)) { confirmSync() }
             }
@@ -1062,5 +1095,6 @@ class BookReaderActivity : WatchDisplayActivity() {
         internal const val CHAPTER = "chapter"
         internal const val FROM_STORE = "from_store"
         internal const val FROM_DRAMA = "from_drama"
+        private const val MAX_READING_SESSION_SECONDS = 6 * 60 * 60L
     }
 }

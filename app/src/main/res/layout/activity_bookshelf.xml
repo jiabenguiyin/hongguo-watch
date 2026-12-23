@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical">
@@ -118,13 +119,43 @@
 
         <TextView
             android:id="@+id/cloudStatus"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:minHeight="28dp"
+            android:background="@drawable/bg_watch_quiet"
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
             android:textColor="@color/watch_label"
             android:textSize="11sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/recentTab"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:minHeight="28dp"
+            android:background="@drawable/bg_watch_quiet"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:textColor="@color/watch_label"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/shelfSearchButton"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_icon_borderless"
+            android:contentDescription="@string/shelf_search"
+            android:padding="5dp"
+            android:src="@drawable/ic_search"
+            app:tint="@color/watch_label"
             android:visibility="gone" />
 
         <TextView
@@ -146,6 +177,76 @@
             android:textStyle="bold"
             android:visibility="gone" />
     </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/shelfSearchRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingTop="1dp"
+        android:paddingBottom="5dp"
+        android:visibility="gone">
+
+        <EditText
+            android:id="@+id/shelfSearchInput"
+            android:layout_width="0dp"
+            android:layout_height="28dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_panel"
+            android:hint="@string/shelf_search_hint"
+            android:imeOptions="actionSearch"
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:maxLines="1"
+            android:paddingHorizontal="8dp"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_secondary"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/shelfSortButton"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_home_sub_chip"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="58dp"
+            android:paddingHorizontal="6dp"
+            android:text="@string/shelf_sort_recent"
+            android:textColor="@color/text_primary"
+            android:textSize="10.5sp" />
+
+        <TextView
+            android:id="@+id/shelfSearchClose"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_watch_quiet"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="38dp"
+            android:paddingHorizontal="7dp"
+            android:text="@string/shelf_search_cancel"
+            android:textColor="@color/text_secondary"
+            android:textSize="10.5sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/shelfReadingStats"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:minHeight="24dp"
+        android:paddingHorizontal="4dp"
+        android:paddingBottom="3dp"
+        android:textColor="@color/watch_label"
+        android:textSize="10.5sp"
+        android:visibility="gone" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/shelfList"

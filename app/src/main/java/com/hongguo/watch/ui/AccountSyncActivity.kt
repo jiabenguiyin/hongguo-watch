@@ -113,6 +113,9 @@ class AccountSyncActivity : WatchDisplayActivity() {
             }
         }
         binding.cloudRefreshButton.setOnClickListener { account.refresh() }
+        binding.reviewConflictsButton.setOnClickListener {
+            reviewConflicts(account.status.value.conflicts, account::resolveConflicts)
+        }
         binding.syncLocalButton.setOnClickListener { confirmLocalSync() }
         binding.autoSyncSwitch.setOnCheckedChangeListener { _, checked ->
             if (checked && !account.status.value.autoSyncEnabled) {
@@ -303,13 +306,16 @@ class AccountSyncActivity : WatchDisplayActivity() {
             state.historyFailed && state.favoritesFailed -> getString(R.string.redfruit_cloud_failed)
             failed -> getString(R.string.redfruit_cloud_partial)
             state.writeSyncStatus == RedfruitWriteSyncStatus.FAILED -> getString(R.string.redfruit_sync_failed)
+            state.conflicts.isNotEmpty() -> getString(R.string.sync_review_needed)
             state.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS &&
                 (state.uploadedHistoryCount > 0 || state.uploadedFavoriteCount > 0) -> getString(
                 R.string.redfruit_sync_success_counts,
                 state.uploadedHistoryCount,
                 state.uploadedFavoriteCount,
             )
-            state.autoSyncEnabled && state.history != null && state.favorites != null -> getString(R.string.redfruit_sync_success)
+            // The result of a merge and the completeness of the history list are independent.
+            state.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS &&
+                state.history != null && state.favorites != null -> getString(R.string.redfruit_sync_success)
             state.history != null && state.favorites != null -> getString(R.string.redfruit_cloud_ready)
             else -> getString(R.string.redfruit_cloud_pending)
         }
@@ -319,13 +325,19 @@ class AccountSyncActivity : WatchDisplayActivity() {
             binding.autoSyncSwitch.isChecked = state.autoSyncEnabled
         }
         binding.autoSyncSwitch.isEnabled = !state.busy && !syncBusy
+        binding.reviewConflictsButton.apply {
+            isVisible = state.conflicts.isNotEmpty() && !state.needsInitialMergeChoice
+            isEnabled = !state.busy && !syncBusy
+            if (isVisible) text = getString(R.string.sync_review_count, state.outstandingCount)
+        }
         binding.syncLocalButton.isVisible = !state.autoSyncEnabled
         binding.syncLocalButton.isEnabled = !state.busy && !syncBusy
         binding.syncLocalButton.alpha = if (state.busy || syncBusy) 0.55f else 1f
         // 自动同步开启时，常规核对状态已收进顶部头卡；仅在关闭自动同步或失败时单独提示
         val secondaryWriteStatus = when {
-            state.writeSyncStatus == RedfruitWriteSyncStatus.FAILED && state.outstandingCount > 0 ->
-                getString(R.string.sync_problem_pending_count, state.outstandingCount)
+            state.reviewChanged && state.conflicts.isNotEmpty() -> getString(R.string.sync_review_changed)
+            state.reviewBehind > 0 && state.conflicts.isNotEmpty() -> getString(R.string.sync_review_behind, state.reviewBehind)
+            state.conflicts.isNotEmpty() -> null
             !state.autoSyncEnabled -> getString(R.string.redfruit_sync_disabled)
             state.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS && state.uploadedHistoryCount > 0 ->
                 getString(R.string.redfruit_sync_phone_hint)
@@ -443,6 +455,12 @@ class AccountSyncActivity : WatchDisplayActivity() {
             failed && hasRows -> getString(R.string.redfruit_cloud_stale, rows.orEmpty().size)
             failed -> getString(R.string.redfruit_cloud_failed)
             rows == null -> getString(R.string.redfruit_cloud_pending)
+            history && state.historyRead?.partial == true -> {
+                val read = state.historyRead
+                if (read.reported > read.received) {
+                    getString(R.string.history_partial_counts, read.reported, read.received)
+                } else getString(R.string.history_partial_detail)
+            }
             rows.isEmpty() -> getString(
                 if (history) R.string.redfruit_cloud_history_empty else R.string.redfruit_cloud_favorites_empty,
             )

@@ -7,6 +7,8 @@ import com.hongguo.watch.data.model.AiSearchState
 import com.hongguo.watch.data.model.Audiobook
 import com.hongguo.watch.data.reader.Novel
 import com.hongguo.watch.data.reader.NovelCatalog
+import com.hongguo.watch.data.reader.NovelCommentDigest
+import com.hongguo.watch.data.reader.NovelCommentsApi
 import com.hongguo.watch.data.reader.OfficialNovelReader
 import com.hongguo.watch.data.reader.OfficialNovelTransport
 import com.hongguo.watch.data.reader.OfficialReaderAuthException
@@ -63,6 +65,10 @@ class ContentRepository internal constructor(
         cancellableRequest { appSource.novelCatalogRequest(path, args) }
     }, { CoverUrls.normalize(it) })
 
+    private val publicComments = NovelCommentsApi({ path, args ->
+        cancellableRequest { appSource.novelUgcRequest(path, args) }
+    })
+
     private val publicReader = OfficialNovelReader(object : OfficialNovelTransport {
         override suspend fun deviceId(): String = cancellableRequest { appSource.officialNovelDeviceId() }
         override suspend fun userId(): String = "0"
@@ -81,6 +87,22 @@ class ContentRepository internal constructor(
     internal suspend fun novelDirectory(book: Novel, refresh: Boolean = false): com.hongguo.watch.data.reader.NovelDirectory {
         val catalog = accountCatalog() ?: publicCatalog
         return withContext(Dispatchers.IO) { catalog.directory(book, refresh) }
+    }
+
+    internal suspend fun novelRelated(book: Novel): com.hongguo.watch.data.reader.NovelRelated {
+        val catalog = accountCatalog() ?: publicCatalog
+        return withContext(Dispatchers.IO) { catalog.related(book) }
+    }
+
+    internal suspend fun novelBookComments(book: Novel, count: Int = 3): NovelCommentDigest =
+        withContext(Dispatchers.IO) { publicComments.book(book.id, count) }
+
+    internal suspend fun novelChapterComments(
+        book: Novel,
+        chapterId: String,
+        count: Int = 3,
+    ): NovelCommentDigest = withContext(Dispatchers.IO) {
+        publicComments.item(book.id, chapterId, count)
     }
 
     internal suspend fun novelChapter(bookId: String, itemId: String): PublishedChapter {

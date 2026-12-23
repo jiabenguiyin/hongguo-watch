@@ -25,6 +25,9 @@ class ReadingSyncTest {
            {"book_type":0,"book_id":"6023104","last_operate_time":1},
            {"book_type":"0","book_id":"6023105","last_operate_time":2},
            {"book_type":2,"book_id":"6023106"},{"book_type":1,"book_id":"6023107"},
+           {"book_type":0,"book_id":"6023108","is_delete":1},
+           {"book_type":0,"book_id":"6023109","is_delete":"1"},
+           {"book_type":0,"book_id":"6023110","is_delete":true},
            {"book_type":0,"book_id":"..."}]}}}""")
         assertEquals(listOf("6023105","6023104"),ReadingSync.textIds(data))
         assertThrows(IllegalArgumentException::class.java) { cursor.copy(itemRate=Double.NaN).payload() }

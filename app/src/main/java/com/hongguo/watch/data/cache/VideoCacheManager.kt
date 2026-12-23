@@ -420,7 +420,7 @@ class VideoCacheManager internal constructor(
         }
         val request = Request.Builder()
             .url(stream.url)
-            .header("User-Agent", stream.userAgent ?: VendorConstants.VIDEO_UA)
+            .header("User-Agent", stream.userAgent ?: VendorConstants.contentVideoUa)
             .apply {
                 stream.referer?.takeIf { it.isNotBlank() }?.let { header("Referer", it) }
             }

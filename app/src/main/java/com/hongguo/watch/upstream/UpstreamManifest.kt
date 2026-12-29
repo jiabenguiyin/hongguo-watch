@@ -58,12 +58,26 @@ internal data class UpstreamManifest(
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): UpstreamRouteOverlay? {
         if (nowSec < issuedAt || nowSec >= expiresAt) return null
-        if (variants.isEmpty()) return base.takeIf { !it.isEmpty }
+        if (variants.isEmpty()) return base.takeIf { !it.isEmpty }?.forClient(versionCode, null)
         val variant = variants.firstOrNull {
             versionCode in it.minVersionCode..it.maxVersionCode && it.adapter == SUPPORTED_ADAPTER
         }
             ?: return null
-        return base.mergedWith(variant.overlay)
+        return base.mergedWith(variant.overlay).forClient(versionCode, variant)
+    }
+
+    // Legacy server templates (including g4 and g6) cover future clients up to 999999.
+    // Do not revert 0.8.2+ on cold start, cached install or renewal. A deliberate downgrade
+    // must name this exact client and explicitly set the affected profile in its variant.
+    private fun UpstreamRouteOverlay.forClient(code: Int, variant: Variant?): UpstreamRouteOverlay {
+        if (code < ContentProfile.FIRST_CLIENT || profiles.isEmpty()) return this
+        val targeted = variant?.takeIf { it.minVersionCode == code && it.maxVersionCode == code }
+        return copy(profiles = profiles.mapValues { (key, profile) ->
+            if (targeted?.overlay?.profiles?.containsKey(key) == true ||
+                profile.versionCode.toInt() >= ContentProfile.VERSION_CODE.toInt() ||
+                ContentProfile.entries.none { it.key == key }
+            ) profile else ContentProfile.baseline
+        })
     }
 
     companion object {

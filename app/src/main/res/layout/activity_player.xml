@@ -489,10 +489,32 @@
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_lock" />
 
-            <View
+            <!-- 错误时利用中间的空位，避免把进度条顶上去，或把重试按钮挤到表盘边缘。 -->
+            <FrameLayout
                 android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_weight="1" />
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/retryButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_quality_chip"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
+                    android:minWidth="104dp"
+                    android:minHeight="44dp"
+                    android:paddingHorizontal="5dp"
+                    android:text="@string/retry"
+                    android:textColor="@color/text_primary"
+                    android:visibility="gone"
+                    app:autoSizeMaxTextSize="13sp"
+                    app:autoSizeMinTextSize="9sp"
+                    app:autoSizeStepGranularity="1sp"
+                    app:autoSizeTextType="uniform" />
+            </FrameLayout>
 
             <TextView
                 android:id="@+id/speedButton"
@@ -659,18 +681,6 @@
                     android:visibility="gone" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/retryButton"
-                android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:layout_marginHorizontal="4dp"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_quality_chip"
-                android:gravity="center"
-                android:text="@string/retry"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/watch_body"
-                android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 
@@ -824,9 +834,8 @@
 
                 <TextView
                     android:id="@+id/moreTitle"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:paddingStart="6dp"
                     android:paddingEnd="4dp"
                     android:text="@string/more_sheet_title"
@@ -834,22 +843,29 @@
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/castButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="34dp"
-                        android:background="@drawable/bg_watch_quiet"
-                        app:drawableStartCompat="@drawable/ic_cast_tv"
-                        android:drawablePadding="4dp"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="8dp"
-                        android:text="@string/cast_title"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/moreFavoriteButton"
+                    style="@style/WatchAction.Secondary"
+                    android:layout_height="34dp"
+                    android:layout_weight="1.12"
+                    android:enabled="false"
+                    android:includeFontPadding="false"
+                    android:text="@string/favorite"
+                    android:textSize="12sp"
+                    app:icon="@drawable/ic_watch_heart"
+                    app:iconSize="16dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/castButton"
+                    style="@style/WatchAction.Secondary"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="4dp"
+                    android:includeFontPadding="false"
+                    android:text="@string/cast_title"
+                    android:textSize="12sp"
+                    app:icon="@drawable/ic_cast_tv"
+                    app:iconSize="16dp"
+                    app:iconTint="@color/accent" />
 
                 <ImageButton
                     android:id="@+id/moreCloseButton"
@@ -893,7 +909,9 @@
                                 android:text="@string/more_aspect" />
                         </LinearLayout>
 
-                        <LinearLayout style="@style/PlayerMenuRow">
+                        <LinearLayout
+                            android:id="@+id/morePlaybackTools"
+                            style="@style/PlayerMenuRow">
                             <TextView
                                 android:id="@+id/moreCommentsButton"
                                 style="@style/PlayerMenuAction"
@@ -1367,128 +1385,111 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:layout_marginHorizontal="14dp"
+            android:layout_marginVertical="8dp"
             android:background="@drawable/bg_panel"
+            android:clickable="true"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="true"
+            android:importantForAccessibility="no"
             android:orientation="vertical"
-            android:padding="12dp"
+            android:paddingHorizontal="8dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="8dp"
             android:visibility="gone">
 
             <LinearLayout
+                android:id="@+id/speedHeader"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="32dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <ImageButton
                     android:id="@+id/speedSheetBack"
                     style="@style/PlayerPanelBack"
-                    android:contentDescription="@string/settings_back" />
+                    android:layout_height="match_parent"
+                    android:contentDescription="@string/settings_back"
+                    android:visibility="visible" />
 
                 <TextView
                     android:id="@+id/speedSheetTitle"
                     android:layout_width="0dp"
-                    android:layout_weight="1"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
+                    android:layout_weight="1"
+                    android:gravity="start|center_vertical"
                     android:text="@string/speed_sheet_title"
                     android:textColor="@color/text_primary"
                     android:textSize="@dimen/watch_body"
                     android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/speedCurrentValue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:textColor="@color/watch_rose"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- 同行的按钮边缘对齐，不随字号或数字宽度错位。 -->
-            <LinearLayout
+            <ScrollView
+                android:id="@+id/speedScroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:baselineAligned="false"
-                android:orientation="horizontal">
+                android:focusable="false"
+                android:overScrollMode="ifContentScrolls"
+                android:scrollbars="none">
 
-                <TextView
-                    android:id="@+id/speed075"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginEnd="3dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_quality_chip"
-                    android:gravity="center"
-                    android:text="@string/player_speed_075"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_body"
-                    android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/speed100"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginHorizontal="2dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_quality_chip"
-                    android:gravity="center"
-                    android:text="@string/player_speed_100"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_body"
-                    android:textStyle="bold" />
+                    <include
+                        android:id="@+id/speedGrid"
+                        layout="@layout/view_video_speeds" />
 
-                <TextView
-                    android:id="@+id/speed125"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="3dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_quality_chip"
-                    android:gravity="center"
-                    android:text="@string/player_speed_125"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_body"
-                    android:textStyle="bold" />
-            </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/speedDefaultButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_player_menu_action"
+                        android:enabled="false"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="4dp">
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:baselineAligned="false"
-                android:orientation="horizontal">
+                        <TextView
+                            android:id="@+id/speedDefaultTitle"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="start|center_vertical"
+                            android:text="@string/settings_default_speed"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/speed150"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginEnd="3dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_quality_chip"
-                    android:gravity="center"
-                    android:text="@string/player_speed_150"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_body"
-                    android:textStyle="bold" />
+                        <TextView
+                            android:id="@+id/speedDefaultValue"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="end|center_vertical"
+                            android:textColor="@color/watch_label"
+                            android:textSize="11sp" />
 
-                <TextView
-                    android:id="@+id/speed200"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginHorizontal="2dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_quality_chip"
-                    android:gravity="center"
-                    android:text="@string/player_speed_200"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_body"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/speed300"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="3dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_quality_chip"
-                    android:gravity="center"
-                    android:text="@string/player_speed_300"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_body"
-                    android:textStyle="bold" />
-            </LinearLayout>
+                        <ImageView
+                            android:layout_width="13dp"
+                            android:layout_height="13dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_watch_next" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
         </LinearLayout>
 
         <LinearLayout

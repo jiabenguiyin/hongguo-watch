@@ -76,6 +76,39 @@ class MobilePlaybackTest {
 
     private val passthroughSigner = MobilePlaybackSigner { url, _, _ -> MobileSignedRequest(url, emptyMap()) }
 
+    @Test fun emptyMultiFirstAttemptsHealthySingleModelBeforeOtherCopies() {
+        val seen = mutableListOf<String>()
+        val selected = MobilePlayback.ladder(
+            "123", device, http(listOf(overCapOnlyModel(typed = true),
+                overCapOnlyModel(videoTab = true), "", inCapAvcModel())),
+            passthroughSigner, 1000, preferMaxQuality = 480, onAttempt = { seen.add(it.route) },
+        )
+        assertEquals(listOf("preload", "video-tab", "primary-a", "video-model"), seen)
+        assertEquals(480, selected.renditions.single().quality)
+    }
+
+    @Test fun emptySingleStillPermitsLaterUsableReplicaWithoutRepeatingTheSingle() {
+        val seen = mutableListOf<String>()
+        val selected = MobilePlayback.ladder(
+            "123", device, http(listOf(overCapOnlyModel(typed = true),
+                overCapOnlyModel(videoTab = true), "") + List(MobilePlayback.videoModelHosts().size) { "" } + inCapAvcModel()),
+            passthroughSigner, 1000, preferMaxQuality = 480, onAttempt = { seen.add(it.route) },
+        )
+        assertEquals(listOf("preload", "video-tab", "primary-a", "video-model", "primary-b"), seen)
+        assertEquals(480, selected.renditions.single().quality)
+    }
+
+    @Test fun coolingSingleIsNotMovedAheadOfOthers() {
+        val seen = mutableListOf<String>()
+        MobilePlayback.videoModelHosts().forEach { host ->
+            repeat(2) { ApiHostHealth.playback.record(PlaybackEndpoint.SINGLE_MODEL.key(host), "empty") }
+        }
+        MobilePlayback.ladder("123", device, http(listOf(overCapOnlyModel(typed = true),
+            overCapOnlyModel(videoTab = true), "", inCapAvcModel())), passthroughSigner, 1000,
+            preferMaxQuality = 480, onAttempt = { seen.add(it.route) })
+        assertEquals(listOf("preload", "video-tab", "primary-a", "primary-b"), seen)
+    }
+
     @Test
     fun supportsBothLiveResponseShapesWithoutSelectingOtherEpisodes() {
         for (typed in listOf(false, true)) {
@@ -123,6 +156,57 @@ class MobilePlaybackTest {
             hits += it.url.host
         }, passthroughSigner, 1000, PlaybackRoutePreference.PRELOAD)
         assertEquals(MobilePlayback.preloadHost(), hits.last())
+    }
+
+    @Test
+    fun oneHostServingMultipleEndpointsHasIndependentCooldowns() {
+        val host = UpstreamEndpoints.videoTabHost()
+        val health = ApiHostHealth.playback
+        val tab = PlaybackEndpoint.VIDEO_TAB.key(host)
+        val multi = PlaybackEndpoint.MULTI_MODEL.key(host)
+        val preload = PlaybackEndpoint.PRELOAD.key(host)
+        val single = PlaybackEndpoint.SINGLE_MODEL.key(host)
+        val baseline = listOf(multi, tab, preload, single)
+        repeat(2) {
+            health.record(multi, "empty")
+            health.record(tab, "none")
+            health.record(preload, "none")
+        }
+        assertEquals(listOf(tab, preload, single, multi), health.ordered(baseline))
+        health.record(multi, "none")
+        assertEquals(baseline, health.ordered(baseline))
+    }
+
+    @Test
+    fun repeatedMultiModelEmptiesBringSuccessfulSingleModelForward() {
+        val routes = mutableListOf<String>()
+        val firstBody = overCapOnlyModel(typed = true)
+        val tabBody = overCapOnlyModel(videoTab = true)
+        val bodies = listOf(firstBody, tabBody, "", inCapAvcModel())
+        repeat(3) { round ->
+            val requests = mutableListOf<String>()
+            val inputs = if (round < 2) bodies else listOf(firstBody, tabBody, inCapAvcModel())
+            val ladder = MobilePlayback.ladder("123", device, http(inputs) { requests += it.url.encodedPath },
+                passthroughSigner, 1000, preferMaxQuality = 480, onRoute = { routes += it })
+            assertEquals(480, ladder.renditions.single().quality)
+            assertEquals(if (round < 2) 4 else 3, requests.size)
+            assertTrue(requests.last().endsWith("/player/video_model/v1/"))
+        }
+        assertEquals(List(3) { "video-model" }, routes)
+        var explicitHost = ""
+        MobilePlayback.ladder("123", device, http(listOf(inCapAvcModel())) { explicitHost = it.url.host },
+            passthroughSigner, 1000, PlaybackRoutePreference.PRIMARY_HL, preferMaxQuality = 480)
+        assertEquals(MobilePlayback.modelHosts()[2], explicitHost)
+    }
+
+    @Test
+    fun emptyModelResponseIsNotDiagnosedAsAnExplicitRateLimit() {
+        val error = assertThrows(EmptyPlaybackResponseException::class.java) {
+            MobilePlayback.ladder("123", device, http(listOf("")), passthroughSigner, 1000)
+        }
+        assertFalse(error.message.orEmpty().contains("限流"))
+        assertFalse(PlaybackSourceException(PlaybackSourceException.Reason.NO_CONTENT, 204).message.orEmpty().contains("限流"))
+        assertTrue(PlaybackSourceException(PlaybackSourceException.Reason.HTTP_REJECTED, 429).message.orEmpty().contains("频繁"))
     }
 
     @Test

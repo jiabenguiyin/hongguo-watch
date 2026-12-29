@@ -34,6 +34,7 @@ import com.hongguo.watch.data.redfruit.NovelHistory
 import com.hongguo.watch.data.redfruit.NovelRecordKind
 import com.hongguo.watch.data.redfruit.RemovalIssue
 import com.hongguo.watch.data.redfruit.SyncIssue
+import com.hongguo.watch.data.reader.NovelOfflineCache
 import com.hongguo.watch.databinding.ActivityBookshelfBinding
 import com.hongguo.watch.databinding.ItemShelfBookBinding
 import kotlinx.coroutines.CancellationException
@@ -149,13 +150,8 @@ class BookshelfActivity : WatchDisplayActivity() {
         if (savedInstanceState == null) intent.data?.let { importBook(it) }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                var first = true
-                novelCache.revision.collect {
-                    if (first) {
-                        first = false
-                    } else if (!editMode && work?.isActive != true) {
-                        refresh()
-                    }
+                novelCache.changes.collect { change ->
+                    if (change != null && shownOwner == account.readerOwner()) updateCacheCount(change)
                 }
             }
         }
@@ -356,6 +352,31 @@ class BookshelfActivity : WatchDisplayActivity() {
         }
         recent = toRecent
         showItems(allRows)
+    }
+
+    /** A completed chapter never invalidates the account's cloud shelf or reading history. */
+    private fun updateCacheCount(change: NovelOfflineCache.Change) {
+        val id = change.bookId
+        if (id == null) {
+            if (allRows.any { it.cachedChapters > 0 }) {
+                showItems(allRows.map { it.copy(cachedChapters = 0) }, preserveScroll = true)
+            }
+            return
+        }
+        val i = allRows.indexOfFirst { it.remote?.book?.id == id }
+        if (i < 0) return
+        val old = allRows[i]
+        if (change.count == old.cachedChapters) return
+        val updated = old.copy(cachedChapters = change.count)
+        allRows = allRows.toMutableList().apply { this[i] = updated }
+        val visible = adapter.rows.indexOfFirst { it.key == old.key }
+        if (visible == -1 || old.cachedChapters == 0 || change.count == 0) {
+            // Crossing zero can change membership of the offline filter.
+            if (old.cachedChapters == 0 || change.count == 0) showItems(allRows, preserveScroll = true)
+        } else {
+            adapter.rows = adapter.rows.toMutableList().apply { this[visible] = updated }
+            adapter.notifyItemChanged(visible, "cache-count")
+        }
     }
 
     internal fun refresh() {
@@ -851,11 +872,18 @@ class BookshelfActivity : WatchDisplayActivity() {
             val newest = cursors.associateBy { it.book.id }
             val combined = items.mapNotNull { it.remote?.let { r -> r.book.id to it } }.toMap().toMutableMap()
             val personal = online
-            for (book in (titles.orEmpty() + historyRows.orEmpty().map { it.book }).distinctBy { it.id }) {
+            val accountBooks = (titles.orEmpty() + historyRows.orEmpty().map { it.book }).distinctBy { it.id }
+            val cached = withContext(Dispatchers.IO) {
+                accountBooks.associate { book ->
+                    ensureActive()
+                    book.id to (combined[book.id]?.cachedChapters ?: novelCache.cachedCount(book.id))
+                }
+            }
+            for (book in accountBooks) {
                 val local = combined[book.id]?.remote
                 val cursor = newest[book.id]
                 val hasLocalRecord = local != null
-                val cachedCount = withContext(Dispatchers.IO) { novelCache.cachedCount(book.id) }
+                val cachedCount = novelCache.knownCount(book.id) ?: cached.getValue(book.id)
                 val r = if (local != null && local.updated >= (cursor?.timestamp ?: 0L)) local
                 else NovelShelf.Entry(
                     local?.book ?: cursor?.book?.takeUnless { it.title == "在线小说" } ?: book,
@@ -877,7 +905,10 @@ class BookshelfActivity : WatchDisplayActivity() {
                 )
             }
             if (owner != account.readerOwner()) return@launch
-            val sorted = (items.filter { it.local != null } + combined.values)
+            val sorted = (items.filter { it.local != null } + combined.values.map { row ->
+                val count = row.remote?.book?.id?.let(novelCache::knownCount) ?: row.cachedChapters
+                if (count == row.cachedChapters) row else row.copy(cachedChapters = count)
+            })
                 .sortedWith(compareByDescending<ShelfBook> { it.remote?.pinned == true }.thenByDescending { it.updated })
             showItems(sorted, preserveScroll = true)
             if (!shelfReady) binding.cloudStatus.text = "书架 ↻"
@@ -933,12 +964,7 @@ class BookshelfActivity : WatchDisplayActivity() {
                     startChapterId = remote.chapterId.takeIf { it.isNotBlank() },
                 )
             }
-            val cacheLabel = if (entry.cachedChapters > 0) {
-                getString(R.string.reader_offline_cache_count, entry.cachedChapters)
-            } else {
-                getString(R.string.reader_offline_cache)
-            }
-            option(cacheLabel) {
+            option(novelCacheLabel(remote.book.id, entry.cachedChapters)) {
                 showNovelOfflineCachePanel(
                     novel = remote.book,
                     startChapterId = remote.chapterId.takeIf { it.isNotBlank() },
@@ -1014,9 +1040,13 @@ class BookshelfActivity : WatchDisplayActivity() {
                     )
                 }
                 val baseSummary = item.chapterName.ifBlank {
-                    if (entry.record != null) "最近阅读" else "在线阅读 · 尚未阅读"
+                    when {
+                        entry.record != null -> "最近阅读"
+                        hasOffline -> "尚未阅读"
+                        else -> "在线阅读 · 尚未阅读"
+                    }
                 }
-                summary.text = if (hasOffline) "已存${entry.cachedChapters}章 · $baseSummary" else baseSummary
+                summary.text = if (hasOffline) "已存${entry.cachedChapters}章　$baseSummary" else baseSummary
                 progress.isVisible = false
                 actions.setOnClickListener {
                     if (root.dismissAction()) return@setOnClickListener

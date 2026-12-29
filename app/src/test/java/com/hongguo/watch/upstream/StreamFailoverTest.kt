@@ -8,6 +8,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StreamFailoverTest {
+    @Test fun stallWatchRequiresOngoingBufferingAndDoesNotRestartPausedOrSeekingPlayback() {
+        assertTrue(StreamFailover.BACKUP_STALL_MS in 1 until StreamFailover.STALL_TIMEOUT_MS)
+        for (position in listOf(1_241L, 66_618L, 12_417L, 33_548L)) {
+            assertTrue(StreamFailover.stalled(position, position + 2, true, false, false))
+            assertFalse(StreamFailover.stalled(position, position, true, true, false))
+            assertFalse(StreamFailover.stalled(position, position, true, false, true))
+            assertFalse(StreamFailover.stalled(position, position, false, false, false))
+            assertFalse(StreamFailover.stalled(position, position + 400, true, false, false))
+            assertFalse(StreamFailover.stalled(position, position - 1, true, false, false))
+        }
+    }
+
     private fun r(q: Int, codec: String) =
         Rendition(q, codec, 854, 480, "https://example.test/$q-$codec", null)
 
@@ -72,7 +84,8 @@ class StreamFailoverTest {
         )
         assertNotNull(next)
         assertTrue(next!!.isHevc)
-        assertTrue(StreamFailover.shouldPreferIjkSoft(next))
+        assertTrue(StreamFailover.shouldPreferIjkSoft(next, "decode_error"))
+        assertFalse(StreamFailover.shouldPreferIjkSoft(next, "http_or_io_error"))
     }
 
     @Test
@@ -143,6 +156,11 @@ class StreamFailoverTest {
 
     @Test
     fun networkErrorsNeverTriggerDecodeRecovery() {
+        val hevc = r(480, "bytevc1")
+        assertFalse(StreamFailover.shouldPreferIjkSoft(hevc, "http_or_io_error"))
+        assertFalse(StreamFailover.shouldPreferIjkSoft(hevc, "fetch_or_select_failed"))
+        assertTrue(StreamFailover.shouldPreferIjkSoft(hevc, "decode_error"))
+        assertFalse(StreamFailover.shouldPreferIjkSoft(r(480, "h264"), "decode_error"))
         assertFalse(StreamFailover.shouldAttemptDecodeRecovery("http_or_io_error"))
         assertFalse(StreamFailover.shouldAttemptDecodeRecovery("fetch_or_select_failed"))
         assertTrue(StreamFailover.shouldAttemptDecodeRecovery("decode_error"))

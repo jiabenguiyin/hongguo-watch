@@ -21,10 +21,20 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-internal class MediaRangeHttpException(val statusCode: Int) :
-    IOException("视频服务器不支持分段读取（HTTP $statusCode）")
+internal class MediaRangeHttpException(val statusCode: Int) : IOException(mediaHttpHint(statusCode))
 
-internal class MediaRangeFormatException :
+internal fun mediaHttpHint(statusCode: Int): String =
+    when (statusCode) {
+        401, 403 -> "播放请求被拒绝（HTTP $statusCode）"
+        404, 410 -> "视频地址已失效，请重试"
+        408, 504 -> "视频连接超时，请重试"
+        429 -> "播放请求过于频繁，请稍后重试"
+        in 500..599 -> "视频服务暂时不可用，请稍后重试"
+        in 200..299, 416 -> "视频服务器不支持分段读取（HTTP $statusCode）"
+        else -> "视频读取失败（HTTP $statusCode）"
+    }
+
+internal class MediaRangeFormatException(val fault: String = "invalid") :
     IOException("视频分段响应异常")
 
 /** 本地播放和电视投屏共用首段准备逻辑。取消时中断在途请求。 */
@@ -118,23 +128,23 @@ class RemoteVideo @JvmOverloads constructor(
     val info: StreamInfo,
     private val userAgent: String = VendorConstants.contentVideoUa,
     private val referer: String? = "https://novel.snssdk.com/",
+    hasReadyBackup: Boolean = false,
 ) : Closeable {
     private val transport = if (info.isCdnBackup) http.forCdnBackup() else http
+    // Only shorten the primary probe when the current rendition has a usable second CDN.
+    // The backup, continued reads, cache and casting keep their ordinary timeouts.
+    private val quickProbe = hasReadyBackup && !info.isCdnBackup
     private val prepareTransport = transport.newBuilder()
         .connectTimeout(
-            minOf(transport.connectTimeoutMillis.toLong(), PREPARE_CONNECT_TIMEOUT_MS),
+            probeLimit(transport.connectTimeoutMillis, if (quickProbe) 4_000L else PREPARE_CONNECT_TIMEOUT_MS),
             TimeUnit.MILLISECONDS,
         )
         .readTimeout(
-            minOf(transport.readTimeoutMillis.toLong(), PREPARE_READ_TIMEOUT_MS),
+            probeLimit(transport.readTimeoutMillis, if (quickProbe) 5_000L else PREPARE_READ_TIMEOUT_MS),
             TimeUnit.MILLISECONDS,
         )
         .callTimeout(
-            if (transport.callTimeoutMillis > 0) {
-                minOf(transport.callTimeoutMillis.toLong(), PREPARE_CALL_TIMEOUT_MS)
-            } else {
-                PREPARE_CALL_TIMEOUT_MS
-            },
+            probeLimit(transport.callTimeoutMillis, if (quickProbe) 8_000L else PREPARE_CALL_TIMEOUT_MS),
             TimeUnit.MILLISECONDS,
         )
         .build()
@@ -183,19 +193,17 @@ class RemoteVideo @JvmOverloads constructor(
             }
             throw failure
         }
-        val match =
-            CONTENT_RANGE
-                .matchEntire(response.header("Content-Range").orEmpty())
-                ?: throw MediaRangeFormatException()
+        val header = response.headers("Content-Range").singleOrNull()
+            ?: throw MediaRangeFormatException("missing_or_multiple")
+        val match = CONTENT_RANGE.matchEntire(header.trim())
+            ?: throw MediaRangeFormatException("syntax")
         val (begin, finish, size) = match.destructured
-        val full = size.toLongOrNull() ?: throw MediaRangeFormatException()
-        if (full <= start) throw MediaRangeFormatException()
+        val full = size.toLongOrNull() ?: throw MediaRangeFormatException("size")
+        if (full <= start) throw MediaRangeFormatException("size")
         val last = minOf(end, full - 1)
-        if (begin.toLongOrNull() != start || finish.toLongOrNull() != last ||
-            (total != 0L && full != total)
-        ) {
-            throw MediaRangeFormatException()
-        }
+        if (begin.toLongOrNull() != start || finish.toLongOrNull() != last)
+            throw MediaRangeFormatException("bounds")
+        if (total != 0L && full != total) throw MediaRangeFormatException("total_changed")
         return (last - start + 1).toInt() to full
     }
 
@@ -407,7 +415,9 @@ class RemoteVideo @JvmOverloads constructor(
     }
 
     private companion object {
-        val CONTENT_RANGE = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
+        val CONTENT_RANGE = Regex("""bytes[ \t]+([0-9]+)-([0-9]+)/([0-9]+)""", RegexOption.IGNORE_CASE)
+        fun probeLimit(configuredMs: Int, ceilingMs: Long): Long =
+            if (configuredMs > 0) minOf(configuredMs.toLong(), ceilingMs) else ceilingMs
         const val PREPARE_CONNECT_TIMEOUT_MS = 6_000L
         const val PREPARE_READ_TIMEOUT_MS = 7_000L
         const val PREPARE_CALL_TIMEOUT_MS = 12_000L

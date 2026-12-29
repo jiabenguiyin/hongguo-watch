@@ -38,6 +38,14 @@
     </LinearLayout>
 
     <TextView
+        android:id="@+id/updatePhoneButton"
+        style="@style/WatchEmptyAction"
+        android:layout_width="match_parent"
+        android:layout_weight="0"
+        android:layout_marginBottom="5dp"
+        android:text="@string/update_phone_download" />
+
+    <TextView
         android:id="@+id/updateNotes"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

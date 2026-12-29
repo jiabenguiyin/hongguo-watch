@@ -30,4 +30,12 @@ class WatchPageInputTest {
         }
         assertEquals("51",ChapterGroups(51).label(1))
     }
+
+    @Test fun filteredDirectoryReportsTheActualChapterRange() {
+        val saved = (1..80).filterNot { it in listOf(1, 3, 17, 49, 50) }
+        val groups = ChapterGroups(saved.size)
+        assertEquals("2 - 55", groups.label(0) { saved[it] })
+        assertEquals("56 - 80", groups.label(1) { saved[it] })
+        assertEquals("第 1 组", groups.label(0) { null })
+    }
 }

@@ -19,6 +19,8 @@ import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.DiffUtil
 import com.hongguo.watch.data.cache.BookTask
 import com.hongguo.watch.data.cache.BookProgress
+import com.hongguo.watch.data.reader.Novel
+import com.hongguo.watch.data.reader.NovelGaps
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
@@ -36,6 +38,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal fun Context.downloadSummary(tasks: List<DownloadTask>, network: DownloadNetwork): String {
     if (tasks.isEmpty()) return getString(R.string.download_list_title)
@@ -176,10 +180,36 @@ class DownloadsActivity : WatchDisplayActivity() {
 
     private fun showBookTask(task: BookTask) {
         val queued = task.status == DownloadStatus.QUEUED
+        val activity = this
+        val saved = books.progress.value[task.id]?.done ?: task.done
         WatchPanel(this, task.label).apply {
             if (task.voice.isNotBlank()) message("音色 · ${task.voice}")
-            if (task.reason.isNotBlank()) message(task.reason)
-            option(getText(when {
+            task.reasonFor(saved).takeIf { it.isNotBlank() }?.let { reason ->
+                // 把总数和分项分行，避免小圆屏将“待核对”拆到两行。
+                message(if (!task.audio && reason.startsWith("还缺 ")) reason.replaceFirst(" · ", "\n") else reason)
+            }
+            if (task.canContinueLaterChapters) {
+                val next = task.chapters.firstOrNull { it.id == task.nextChapterId }?.index
+                option(next?.let { "从第 $it 章继续" } ?: "缓存后续章节", selected = true) {
+                    lifecycleScope.launch { books.continueLaterChapters(task) }
+                }
+            }
+            if (task.canReselect) {
+                val missing = task.chapters.size - saved
+                val action = if (task.canContinueLaterChapters) "查看未缓存" else "查看缺章"
+                if (missing > 0) option("$action · $missing") { showMissing(task) }
+                option("重新选章") {
+                    val account = (activity.application as HongguoWatchApp).container.redfruitAccount
+                    if (task.owner != account.readerOwner()) {
+                        android.widget.Toast.makeText(activity, "请先切回下载时的账号", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        activity.showNovelOfflineCachePanel(
+                            Novel(task.bookId, task.title, task.author, task.cover), selectOnly = true,
+                        )
+                    }
+                }
+            }
+            option(if (task.canReselect) "补齐全部缺章" else getText(when {
                 queued -> R.string.download_pause
                 task.status.failed -> R.string.download_retry
                 else -> R.string.download_resume
@@ -200,6 +230,45 @@ class DownloadsActivity : WatchDisplayActivity() {
             }
             show()
         }
+    }
+
+    private fun showMissing(task: BookTask) {
+        val container = (application as HongguoWatchApp).container
+        val activity = this
+        fun valid() = task.owner == container.redfruitAccount.readerOwner() &&
+            books.tasks.value.any { it.id == task.id && it.canReselect }
+        fun hint(text: String) = android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_SHORT).show()
+        if (!valid()) return hint("任务或账号已变化，请重新打开")
+        val wait = WatchPanel(this, "未缓存章节").apply { message("正在核对本机目录…"); show() }
+        val job = lifecycleScope.launch {
+            val rows = withContext(Dispatchers.IO) {
+                val cache = container.novelCache
+                NovelGaps.list(task.chapters.map { it.id }, cache.cachedChapterIds(task.bookId), cache.readDirectory(task.bookId))
+            }
+            if (!wait.isShowing || isFinishing || isDestroyed) return@launch
+            wait.dismiss()
+            if (!valid()) return@launch hint("任务或账号已变化，请重新打开")
+            if (rows.isEmpty()) return@launch hint("本批已全部缓存")
+            chapterDirectory(
+                rows.size, 0, title = "未缓存 · ${rows.size} 章",
+                label = { rows[it].label }, ordinal = { rows[it].number },
+            ) { index ->
+                val gap = rows[index]
+                WatchPanel(activity, gap.label).apply {
+                    option("只补这一章", selected = true) {
+                        lifecycleScope.launch {
+                            if (!valid() || !books.retryChapter(task, gap.id)) hint("任务已变化，请重新打开")
+                        }
+                    }
+                    if (gap.number != null) option("打开本章") {
+                        if (valid()) activity.openNovel(Novel(task.bookId, task.title, task.author, task.cover), gap.id)
+                        else hint("任务或账号已变化，请重新打开")
+                    }
+                    show()
+                }
+            }
+        }
+        wait.setOnCancelListener { job.cancel() }
     }
 
     private fun showActions() {
@@ -349,7 +418,7 @@ private class BookAdapter(
         val ctx = root.context
         val label = when {
             item.status == DownloadStatus.PAUSED -> item.reason.ifBlank { ctx.getString(R.string.download_paused) }
-            item.status.failed -> item.reason.ifBlank { "下载失败" }
+            item.status.failed -> item.reasonFor(p.done).ifBlank { "下载失败" }
             network == DownloadNetwork.OFFLINE -> ctx.getString(R.string.download_wait_network)
             !item.permits(network) -> ctx.getString(R.string.download_wait_wifi)
             !active -> ctx.getString(R.string.download_queue_waiting)

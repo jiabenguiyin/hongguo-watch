@@ -171,6 +171,18 @@ class BookapiDirectoryDetailParserTest {
     }
 
     @Test
+    fun rejectsForeignMetadataAndEpisodesEvenInsideOneValidContainer() {
+        val foreign = JSONObject().put("book_id", "123456").put("book_name", "别的剧")
+        assertEquals(null, BookapiDirectoryDetailParser.parseMeta(
+            JSONObject().put("data", JSONArray().put(foreign)), seriesId))
+        val rows = JSONArray().put(JSONObject().put("item_id", "123456").put("series_id", seriesId))
+            .put(JSONObject().put("item_id", "123457").put("series_id_str", "999999"))
+        val container = JSONObject().put("series_id", seriesId).put("item_data_list", rows)
+        assertTrue(BookapiDirectoryDetailParser.parseEpisodes(
+            JSONObject().put("data", container), seriesId, "title", "").isEmpty())
+    }
+
+    @Test
     fun rejectsDirectoryWithExplicitDifferentSeriesOrBookId() {
         for (field in listOf("series_id", "book_id")) {
             val data = JSONObject()

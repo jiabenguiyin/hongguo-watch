@@ -20,8 +20,59 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class RemoteVideoTest {
+    @Test fun distinguishServerRejectionAndRateLimitFromUnsupportedRange() {
+        assertEquals("播放请求过于频繁，请稍后重试", MediaRangeHttpException(429).message)
+        assertEquals("视频连接超时，请重试", MediaRangeHttpException(504).message)
+        assertEquals("播放请求被拒绝（HTTP 403）", MediaRangeHttpException(403).message)
+        assertEquals("视频服务器不支持分段读取（HTTP 200）", MediaRangeHttpException(200).message)
+        assertEquals("视频服务暂时不可用，请稍后重试", MediaRangeHttpException(503).message)
+    }
+
     private val media = byteArrayOf(1, 2, 3, 4)
     private val officialUrl = "https://v1.qznovelvod.com/media"
+
+    @Test fun unitCaseAndHeaderWhitespaceDoNotInvalidateOtherwiseExactRanges() {
+        for (header in listOf("Bytes 0-3/4", "BYTES   0-3/4", "bytes\t0-3/4")) {
+            RemoteVideo(fixture { response(it, 206, header) }, stream()).use { video ->
+                video.prepare()
+                assertEquals(4L, video.total)
+                assertArrayEquals(media, video.read(0, 4))
+            }
+        }
+    }
+
+    @Test fun duplicateAndMismatchedRangesAreNeverPlayed() {
+        val duplicate = fixture { req ->
+            response(req, 206, "bytes 0-3/4").newBuilder().addHeader("Content-Range", "bytes 4-7/8").build()
+        }
+        RemoteVideo(duplicate, stream()).use { video ->
+            assertEquals("missing_or_multiple", assertThrows(MediaRangeFormatException::class.java) { video.prepare() }.fault)
+        }
+        RemoteVideo(fixture { response(it, 206, "bytes 0-2/4") }, stream()).use { video ->
+            assertEquals("bounds", assertThrows(MediaRangeFormatException::class.java) { video.prepare() }.fault)
+        }
+    }
+
+    @Test fun fasterProbeOnlyAppliesToPrimaryWithAReadyBackup() {
+        fun timeouts(ready: Boolean, backup: Boolean = false, ceiling: Long = 0L): List<Int> {
+            val seen = mutableListOf<Int>()
+            val client = OkHttpClient.Builder()
+                .connectTimeout(ceiling, TimeUnit.SECONDS).readTimeout(ceiling, TimeUnit.SECONDS)
+                .callTimeout(ceiling, TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    seen += chain.connectTimeoutMillis()
+                    seen += chain.readTimeoutMillis()
+                    seen += TimeUnit.NANOSECONDS.toMillis(chain.call().timeout().timeoutNanos()).toInt()
+                    response(chain.request(), 206, "bytes 0-3/4")
+                }.build()
+            RemoteVideo(client, stream(isBackup = backup), hasReadyBackup = ready).use { it.prepare() }
+            return seen
+        }
+        assertEquals(listOf(4_000, 5_000, 8_000), timeouts(true))
+        assertEquals(listOf(6_000, 7_000, 12_000), timeouts(false))
+        assertEquals(listOf(6_000, 7_000, 12_000), timeouts(true, backup = true))
+        assertEquals(listOf(2_000, 2_000, 2_000), timeouts(true, ceiling = 2))
+    }
 
     @Test
     fun partialResponseWithMissingMalformedOrInvalidRangeHasTypedFailure() {

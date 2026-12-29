@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="interests_title">看剧偏好</string>
+    <string name="interests_reset">清空</string>
+    <string name="interests_commit">保存</string>
+    <string name="interests_commit_count">保存 · %1$d</string>
+    <string name="interests_sync">同步</string>
+    <string name="interests_sync_count">同步 · %1$d</string>
+    <string name="interests_guest">仅此设备生效</string>
+    <string name="interests_inherit">已继承云端 · 刷新</string>
+    <string name="interests_no_selection">云端未选择 · 刷新</string>
+    <string name="interests_busy">读取中，可先选</string>
+    <string name="interests_cached">使用上次云端偏好 · 重试</string>
+    <string name="interests_failed">可先选 · 重读云端</string>
+    <string name="interests_saved">已保存到本机</string>
+    <string name="interests_failed_local">云端读取失败，已保留本次选择</string>
+    <string name="interests_changed">账号已切换，请重新选择</string>
+    <string name="interests_max">最多选择 %1$d 个标签</string>
+    <string name="interests_removed">红果已下架“%1$s”，请取消这个标签后再同步</string>
+    <string name="interests_note">登录后可同步到红果账号。游客选择只保存在本机。</string>
+    <string name="interests_cloud_confirm">同步到红果官方账号？手机端的看剧偏好也会更新。</string>
+    <string name="interests_cloud_save">同步到红果</string>
+    <string name="interests_cloud_done">已与红果云端核对</string>
+    <string name="interests_cloud_failed">云端未确认，已保留本次选择，请刷新核对</string>
+    <string name="interests_cloud_busy">正在与红果核对…</string>
+    <string name="interests_channel_notice">本次还会修改红果账号的看剧频道。</string>
+    <string name="interests_refresh">刷新偏好</string>
+    <string name="interests_reload">重新读取手机端偏好？未保存的选择将被替换。</string>
+    <string name="interests_default">未选择</string>
+    <string name="interests_count">%1$d 个标签</string>
+</resources>

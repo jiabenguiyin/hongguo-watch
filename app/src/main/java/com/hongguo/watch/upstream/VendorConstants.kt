@@ -2,11 +2,7 @@
 package com.hongguo.watch.upstream
 
 internal object VendorConstants {
-    /**
-     * General content API profile (search/detail/comments): 7.4.5.32 / 74532.
-     * Playback uses its own 7.4.7.32 / 74732 profile in MobilePlayback, because
-     * the detail endpoint returns empty when queried as 74732.
-     */
+    /** Frozen account compatibility values. Content requests use ContentProfile instead. */
     const val OFFICIAL_VERSION_CODE = "74532"
     const val OFFICIAL_VERSION_NAME = "7.4.5.32"
 
@@ -15,7 +11,7 @@ internal object VendorConstants {
     const val APP_UA =
         "com.phoenix.read/$OFFICIAL_VERSION_CODE (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)"
 
-    /** ?????????????????UA??/novel/player` ??`video_tab` ?????? version code??*/
+    /** Frozen user agent for callers outside the content route layer. */
     const val PLAYER_UA =
         "com.phoenix.read/$OFFICIAL_VERSION_CODE (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)"
 
@@ -30,7 +26,7 @@ internal object VendorConstants {
         get() = "com.phoenix.read/${contentVersionCode()} (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)"
 
     private fun contentVersionCode(): String =
-        UpstreamRoutes.profileOrDefault("common", OFFICIAL_VERSION_CODE, OFFICIAL_VERSION_NAME).versionCode
+        ContentProfile.COMMON.current().versionCode
 
     val device =
         linkedMapOf(

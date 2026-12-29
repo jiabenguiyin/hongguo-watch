@@ -6,16 +6,21 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// Opt-in isolated compatibility build. It cannot overwrite an installed public APK.
+val isolated75132 = providers.gradleProperty("isolated75132").orNull == "true"
+
 android {
     namespace = "com.hongguo.watch"
     compileSdk = 34
 
     defaultConfig {
         applicationId = "com.hongguo.watch"
+        buildConfigField("boolean", "ISOLATED_75132", "false")
         minSdk = 24
         targetSdk = 34
-        versionCode = 87
-        versionName = "0.8.1"
+        // 88 is the 0.8.2 preview. Keep its route/health cohort separate from public 0.8.1 (87).
+        versionCode = 89
+        versionName = "0.8.2"
         resourceConfigurations += listOf("zh", "en")
         // 两个赞赏渠道只在「关于」主动打开。保留原先渠道构建的关闭选项。
         val showSupport = providers.gradleProperty("hongguoAfdianEnabled").orElse("true").get().toBooleanStrict()
@@ -187,6 +192,13 @@ android {
         }
         debug {
             versionNameSuffix = "-dev"
+            if (isolated75132) {
+                applicationIdSuffix = ".qa75132all"
+                buildConfigField("boolean", "ISOLATED_75132", "true")
+                // Never import g4 from production or attribute test traffic to real users.
+                listOf("UPSTREAM_CONFIG_URL", "UPSTREAM_EVENTS_URL", "ANALYTICS_URL", "NOTICE_ORIGIN")
+                    .forEach { buildConfigField("String", it, "\"\"") }
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
@@ -195,6 +207,10 @@ android {
                 "proguard-rules.pro",
             )
         }
+    }
+
+    if (isolated75132) {
+        sourceSets.getByName("debug").res.srcDir("src/qa75132/res")
     }
 
     compileOptions {

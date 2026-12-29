@@ -1,0 +1,266 @@
+{
+  "classHints": [
+    "DiggRequest",
+    "GetVideoBizParam",
+    "GetVideoModelRequest",
+    "UgcApi_novelCommentDigg"
+  ],
+  "endpoints": [
+    "novel/commentapi/comment/do_action/v1",
+    "novel/commentapi/comment/list",
+    "novel/player/multi_video_detail/preload/v1",
+    "novel/player/multi_video_model/preload/v1",
+    "novel/player/multi_video_model/v1",
+    "novel/player/video_detail/v1",
+    "novel/player/video_model/v1",
+    "passport/account/info/v2",
+    "passport/byteacctimg",
+    "passport/mobile/send_code/v1",
+    "passport/mobile/sms_login",
+    "passport/upsms/verify",
+    "passport/web/check_qrconnect",
+    "passport/web/get_qrcode",
+    "reading/ai_answer_card_stream/v",
+    "reading/bookapi/audio/detail",
+    "reading/bookapi/audio/playurl",
+    "reading/bookapi/audio/toneinfo",
+    "reading/bookapi/bookmall/cell/change/v",
+    "reading/bookapi/bookmall/cell/change/v1",
+    "reading/bookapi/bookmall/tab/v1",
+    "reading/bookapi/bookshelf/add/v1",
+    "reading/bookapi/bookshelf/chase_book/v",
+    "reading/bookapi/bookshelf/chase_book/v1",
+    "reading/bookapi/bookshelf/delete/v1",
+    "reading/bookapi/bookshelf/list/v1",
+    "reading/bookapi/bookshelf/video/info/v",
+    "reading/bookapi/bookshelf/video/info/v1",
+    "reading/bookapi/bookshelf/video/list/v",
+    "reading/bookapi/bookshelf/video/list/v1",
+    "reading/bookapi/bookshelf/video/update/v1",
+    "reading/bookapi/chase_book/list/v",
+    "reading/bookapi/chase_book/list/v1",
+    "reading/bookapi/detail/related_book/v1",
+    "reading/bookapi/directory/all_items/v",
+    "reading/bookapi/multi-detail/v",
+    "reading/bookapi/multi-detail/v1",
+    "reading/bookapi/plan/v:version",
+    "reading/bookapi/read_history/list/v",
+    "reading/bookapi/read_history/list/v1",
+    "reading/bookapi/read_history/update/v",
+    "reading/bookapi/read_history/update/v1",
+    "reading/bookapi/read_progress/list/v1",
+    "reading/bookapi/read_progress/upload/v1",
+    "reading/bookapi/search/tab/v",
+    "reading/bookapi/search/uncover_subscribe/v1",
+    "reading/bookapi/video_tab/multi_video_model/v1",
+    "reading/bookapi/video_tab/video_model/v1",
+    "reading/crypt/registerkey",
+    "reading/distribution/bookshelf_folder/detail/v1",
+    "reading/distribution/bookshelf_folder/item/update/v1",
+    "reading/distribution/bookshelf_folder/list/v1",
+    "reading/distribution/bookshelf_folder/update/v1",
+    "reading/distribution/category/landpage/v",
+    "reading/reader/audio/playinfo",
+    "reading/reader/full/v",
+    "reading/ugc/action/user/get/v",
+    "reading/ugc/action/user/get/v1",
+    "reading/ugc/novel_comment/book/v1",
+    "reading/ugc/novel_comment/digg/v",
+    "reading/ugc/novel_comment/digg/v1",
+    "reading/ugc/novel_comment/item/v1",
+    "reading/user/basic_info/get/v1",
+    "reading/user/info",
+    "reading/user/info/v1",
+    "reading/user/subscribe/delete/v1",
+    "reading/user/subscribe/list/v",
+    "reading/user/subscribe/list/v1",
+    "service/2/device_register"
+  ],
+  "hostGroups": {
+    "comment": [
+      "api5-normal-sinfonlineb.fqnovel.com"
+    ],
+    "feed": [
+      "api5-normal-sinfonlinea.fqnovel.com",
+      "api5-normal-hl.fqnovel.com",
+      "api5-normal-lf.fqnovel.com",
+      "api5-normal-sinfonlineb.fqnovel.com"
+    ],
+    "playback_model": [
+      "api5-normal-sinfonlinea.fqnovel.com",
+      "api5-normal-sinfonlineb.fqnovel.com",
+      "api5-normal-hl.fqnovel.com",
+      "api5-normal-lf.fqnovel.com"
+    ],
+    "playback_video_model": [
+      "api5-normal-sinfonlinea.fqnovel.com",
+      "api5-normal-sinfonlinec.fqnovel.com"
+    ],
+    "preload": [
+      "api5-normal-sinfonlineb.fqnovel.com"
+    ],
+    "register": [
+      "log5-applog-lf.fqnovel.com"
+    ],
+    "related": [
+      "api5-normal-sinfonlinec.fqnovel.com",
+      "api5-normal-hl.fqnovel.com",
+      "api5-normal-lf.fqnovel.com",
+      "api5-normal-sinfonlineb.fqnovel.com"
+    ],
+    "search": [
+      "api5-normal-sinfonlinea.fqnovel.com"
+    ],
+    "video_tab": [
+      "api5-normal-sinfonlineb.fqnovel.com"
+    ]
+  },
+  "hosts": [
+    "api5-normal-hl.fqnovel.com",
+    "api5-normal-lf.fqnovel.com",
+    "api5-normal-lq.fqnovel.com",
+    "api5-normal-sinfonlinea.fqnovel.com",
+    "api5-normal-sinfonlineb.fqnovel.com",
+    "api5-normal-sinfonlinec.fqnovel.com",
+    "is.snssdk.com",
+    "log5-applog-lf.fqnovel.com",
+    "novel.snssdk.com",
+    "reading.snssdk.com",
+    "vas-lf-x.snssdk.com"
+  ],
+  "kind": "official-apk-watch-baseline",
+  "lastUpdate": null,
+  "notes": [
+    "仅供 75132 独立测试包巡检。正式 0.8.1 的签名清单与旧基线保持不变。",
+    "主机和路径只保留客户端已使用的接口。静态命中不能证明线上可用。"
+  ],
+  "officialVersionName": "7.5.1.32",
+  "package": "com.phoenix.read",
+  "pathRoots": [
+    "novel",
+    "passport",
+    "reading",
+    "service"
+  ],
+  "profileWatch": {
+    "codes": [
+      "75132"
+    ],
+    "pairs": [
+      {
+        "versionCode": "75132",
+        "versionName": "7.5.1.32"
+      }
+    ],
+    "versionNames": [
+      "7.5.1.32"
+    ]
+  },
+  "profiles": {
+    "comments": {
+      "versionCode": "75132",
+      "versionName": "7.5.1.32"
+    },
+    "common": {
+      "versionCode": "75132",
+      "versionName": "7.5.1.32"
+    },
+    "feed": {
+      "versionCode": "75132",
+      "versionName": "7.5.1.32"
+    },
+    "playback": {
+      "versionCode": "75132",
+      "versionName": "7.5.1.32"
+    },
+    "search": {
+      "versionCode": "75132",
+      "versionName": "7.5.1.32"
+    }
+  },
+  "responseFieldCandidates": [],
+  "responseFields": [
+    "backup_url",
+    "book_data",
+    "book_list",
+    "book_name",
+    "chapter_number",
+    "codec_type",
+    "comment",
+    "comment_id",
+    "common_list_info",
+    "cover_url",
+    "cursor",
+    "data_list",
+    "definition",
+    "digg_count",
+    "episode_cnt",
+    "episode_total_cnt",
+    "final_score_v2",
+    "followed_cnt",
+    "has_more",
+    "is_special_series",
+    "main_url",
+    "mixed_video_directory",
+    "play_url",
+    "read_count",
+    "score",
+    "series_id",
+    "series_id_str",
+    "series_intro",
+    "series_title",
+    "special_series_type",
+    "sub_genre",
+    "user_name",
+    "vid",
+    "vid_index",
+    "video_category_sub_type",
+    "video_data",
+    "video_detail",
+    "video_duration",
+    "video_id",
+    "video_list",
+    "video_list_simplified",
+    "video_meta",
+    "video_model",
+    "video_model_data"
+  ],
+  "schemaVersion": 1,
+  "sha256": "edc5267fa41dc77887bffb08e6f78176cfac647eee8b8cbfd3562a9dc02a9fc1",
+  "sha256Scope": "file",
+  "signature": {
+    "artifacts": [
+      "libmetasec_ml.so"
+    ],
+    "headers": [
+      "x-argus",
+      "x-gorgon",
+      "x-helios",
+      "x-khronos",
+      "x-ladon",
+      "x-medusa"
+    ],
+    "tokens": [
+      "Argus",
+      "Gorgon",
+      "Helios",
+      "Khronos",
+      "Ladon",
+      "Medusa",
+      "MetaSec",
+      "Signer",
+      "Simon"
+    ]
+  },
+  "sources": [
+    {
+      "note": "五组测试默认值",
+      "ref": "app/src/main/java/com/hongguo/watch/upstream/ContentProfiles.kt"
+    },
+    {
+      "note": "仅用于隔离验证的 86 分区",
+      "ref": "app/src/test/resources/upstream-75132-isolated-five.json"
+    }
+  ],
+  "versionCode": 75132
+}

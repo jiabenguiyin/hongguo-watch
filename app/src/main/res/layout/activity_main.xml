@@ -576,6 +576,13 @@
                 android:paddingBottom="6dp" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
+        <com.hongguo.watch.ui.RecommendationPlaceholder
+            android:id="@+id/recommendationPlaceholder"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/recommend_loading"
+            android:visibility="gone" />
+
         <!-- 底部柔和渐变羽化，避免列表滚到悬浮底栏上方时生硬截断；置于 mineContent 下方 -->
         <View
             android:layout_width="match_parent"

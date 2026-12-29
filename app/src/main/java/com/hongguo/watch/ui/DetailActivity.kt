@@ -1159,7 +1159,9 @@ class DetailActivity : WatchDisplayActivity() {
      */
     private fun toggleReviewDigg(comment: com.hongguo.watch.upstream.EpisodeComment, like: Boolean) {
         if (!redfruitAccount.hasCloudSession()) {
-            Toast.makeText(this, R.string.comment_digg_need_login, Toast.LENGTH_SHORT).show()
+            val hint = if (redfruitAccount.status.value.needsInitialMergeChoice) R.string.comment_digg_need_merge
+                else R.string.comment_digg_need_login
+            Toast.makeText(this, hint, Toast.LENGTH_SHORT).show()
             return
         }
         if (seriesId.isBlank() || comment.id.isBlank()) return
@@ -1194,14 +1196,12 @@ class DetailActivity : WatchDisplayActivity() {
                 reviewDiggOverrides[snapshot.id] = remoteAgree
                 repo.clearSeriesReviewsFor(seriesId)
             } catch (error: Exception) {
-                // 回滚到请求前快照
+                val reason = CommentUiFormat.writeFailure(error)
                 reviewAdapter.patch(snapshot.id) { snapshot }
-                com.hongguo.watch.player.PlayerDiagLog.e(
-                    "review digg failed id=${snapshot.id} book=$seriesId like=$like fallback=$useVideoCommentApi",
-                    error,
-                )
-                Toast.makeText(this@DetailActivity, R.string.comment_digg_failed, Toast.LENGTH_SHORT)
-                    .show()
+                com.hongguo.watch.player.PlayerDiagLog.e("review digg failed reason=$reason fallback=$useVideoCommentApi")
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    Toast.makeText(this@DetailActivity, reason.message, Toast.LENGTH_SHORT).show()
+                }
             } finally {
                 reviewDiggInFlight.remove(comment.id)
             }
@@ -1408,6 +1408,7 @@ class DetailActivity : WatchDisplayActivity() {
                 Intent(this@DetailActivity, PlayerActivity::class.java).apply {
                     putExtra(PlayerActivity.EXTRA_SERIES_ID, seriesId)
                     putExtra(PlayerActivity.EXTRA_SERIES_TITLE, seriesTitle)
+                    putExtra(PlayerActivity.EXTRA_SERIES_TOTAL, episodeCount)
                     putExtra(PlayerActivity.EXTRA_COVER, cover)
                     putExtra(PlayerActivity.EXTRA_SOURCE, source.name)
                     putExtra(PlayerActivity.EXTRA_EPISODE_ID, episode.id)

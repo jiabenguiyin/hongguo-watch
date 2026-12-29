@@ -22,6 +22,27 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 class OfficialNovelReaderTest {
+    @Test fun permissionAndRateLimitsStopBeforeAnySecondRequest() {
+        for (error in listOf(
+            RedfruitCloudException("HTTP 429", httpStatus = 429),
+            RedfruitCloudException("HTTP 403", httpStatus = 403),
+            OfficialReaderAuthException(101009, "暂无本章阅读权限"),
+            OfficialReaderAuthException(101030, "请登录"),
+        )) {
+            var calls = 0
+            val actual = runCatching {
+                runBlocking {
+                    ContentRepository.readWithOfficialFallback(
+                        primary = { throw error },
+                        fallback = { calls++; error("unreachable") },
+                    )
+                }
+            }.exceptionOrNull()
+            assertEquals(error, actual)
+            assertEquals(0, calls)
+        }
+    }
+
     private val bookId = "7143038691944959011"
     private val chapter1 = "7173216089122439711"
     private val chapter200 = "7210342663218790964"

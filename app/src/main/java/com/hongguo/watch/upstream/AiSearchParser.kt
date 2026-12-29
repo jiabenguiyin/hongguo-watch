@@ -200,7 +200,7 @@ object AiSearchParser {
             val fallbackReason = blockReasons[tagId].orEmpty()
             val dataObj = tagInfo.optJSONObject("Data") ?: continue
             val cells = dataObj.optJSONArray("CellData")?.objects().orEmpty()
-            for (cell in cells) {
+            fun addCell(cell: JSONObject, depth: Int) {
                 val videos = cell.optJSONArray("video_data")?.objects().orEmpty()
                 for (video in videos) {
                     val item = parseVideoItem(video, fallbackReason) ?: continue
@@ -208,7 +208,10 @@ object AiSearchParser {
                         out += item
                     }
                 }
+                // Some recommendation cards wrap the video list in nested cell_data.
+                if (depth < 3) cell.optJSONArray("cell_data")?.objects()?.forEach { addCell(it, depth + 1) }
             }
+            cells.forEach { addCell(it, 0) }
         }
         return out
     }

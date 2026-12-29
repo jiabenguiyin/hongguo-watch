@@ -101,20 +101,23 @@ object DeviceRegister {
     fun payload(device: Map<String, String>, now: Long = System.currentTimeMillis()): ByteArray {
         fun value(key: String, fallback: String) =
             device[key]?.takeIf { it.isNotBlank() } ?: fallback
+        // The caller supplies a single content or account profile for the whole request.
+        val code = value("version_code", VendorConstants.OFFICIAL_VERSION_CODE).toInt()
+        val version = value("version_name", VendorConstants.OFFICIAL_VERSION_NAME)
         val json = org.json.JSONObject()
         json.put("magic_tag", "ss_app_log")
         json.put(
             "header",
             org.json.JSONObject().apply {
                 put("display_name", "红果免费短剧")
-                put("update_version_code", VendorConstants.OFFICIAL_VERSION_CODE.toInt())
-                put("manifest_version_code", VendorConstants.OFFICIAL_VERSION_CODE.toInt())
-                put("app_version_minor", VendorConstants.OFFICIAL_VERSION_NAME)
+                put("update_version_code", code)
+                put("manifest_version_code", code)
+                put("app_version_minor", version)
                 put("aid", 8662)
                 put("channel", value("channel", "69310258a"))
                 put("package", "com.phoenix.read")
-                put("app_version", VendorConstants.OFFICIAL_VERSION_NAME)
-                put("version_code", VendorConstants.OFFICIAL_VERSION_CODE.toInt())
+                put("app_version", version)
+                put("version_code", code)
                 put("sdk_version", "3.7.0-rc.34-fanqie-xiaoshuo")
                 put("sdk_target_version", 29)
                 put("git_hash", "3a88f4e")
@@ -201,6 +204,9 @@ object DeviceRegister {
         )
 
     fun url() = UpstreamEndpoints.registerBaseUrl() + PATH + QUERY
+
+    /** Account data never uses an origin selected by a content manifest. */
+    fun accountUrl() = UpstreamEndpoints.DEFAULT_REGISTER_HOST + PATH + QUERY
 
     /**
      * 解析注册响应。

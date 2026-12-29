@@ -57,6 +57,29 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/defaultSpeedButton"
+            style="@style/Widget.HongguoWatch.SettingsAction"
+            android:enabled="false">
+
+            <ImageView
+                style="@style/WatchSettingsIcon.rose"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_speed" />
+
+            <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+                <TextView
+                    style="@style/WatchSettingsTitle"
+                    android:text="@string/settings_default_speed" />
+
+                <TextView
+                    android:id="@+id/defaultSpeedStatus"
+                    style="@style/WatchSettingsValue" />
+            </com.hongguo.watch.ui.WatchSettingLabels>
+
+            <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/playbackRouteButton"
             style="@style/Widget.HongguoWatch.SettingsAction"
             android:enabled="false">

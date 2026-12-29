@@ -1,11 +1,32 @@
 package com.hongguo.watch.ui
 
+import com.hongguo.watch.R
 import com.hongguo.watch.data.ChaseUpdatePolicy
+import com.hongguo.watch.data.redfruit.SyncIssue
 import com.hongguo.watch.upstream.EpisodeComment
 import kotlin.math.roundToInt
 
 /** 剧评 / 分集评论 UI 纯逻辑：计数紧凑格式、面板自适应高度、赞/踩乐观状态转移。 */
 object CommentUiFormat {
+    /** Stable reason codes survive release obfuscation. No IDs, request text, or account data. */
+    internal enum class WriteFailure(val message: Int) {
+        SESSION(R.string.comment_digg_session_expired),
+        LIMITED(R.string.comment_digg_limited),
+        NETWORK(R.string.error_network),
+        SERVICE(R.string.comment_digg_failed),
+    }
+
+    internal fun writeFailure(error: Exception): WriteFailure {
+        if (error is kotlinx.coroutines.TimeoutCancellationException) return WriteFailure.NETWORK
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        return when (SyncIssue.classify(error)) {
+            SyncIssue.SESSION -> WriteFailure.SESSION
+            SyncIssue.RATE_LIMIT -> WriteFailure.LIMITED
+            SyncIssue.TIMEOUT, SyncIssue.DNS, SyncIssue.CONNECTION -> WriteFailure.NETWORK
+            else -> WriteFailure.SERVICE
+        }
+    }
+
     /** 评论/剧评赞数与总数紧凑展示：1 万以下原样，1 万及以上复用「1.2万」口径。 */
     fun formatCount(count: Long): String = when {
         count <= 0L -> ""

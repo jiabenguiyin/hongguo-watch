@@ -102,7 +102,7 @@ internal class DiscussionPanel(
             insetContent(safe.heading, safe.card, safe.end)
         } else if (rectangular) {
             val insets = ViewCompat.getRootWindowInsets(ui.root)
-            val reserved = WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.tappableElement()
+            val reserved = WindowInsetsCompat.Type.displayCutout()
             val sheet = CommentUiFormat.watchSheet(
                 window.x, window.y, context.resources.displayMetrics.density, inset,
                 topRadius = WatchUi.roundedCornerRadius(insets, upper = true),

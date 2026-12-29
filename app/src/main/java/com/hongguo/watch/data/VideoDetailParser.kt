@@ -8,6 +8,10 @@ import com.hongguo.watch.upstream.str
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Preserve structured failure causes even when the UI text changes. */
+internal class ContentStatusException(label: String, val code: Int?, val missing: Boolean) :
+    IllegalStateException("$label（code=${code?.toString() ?: if (missing) "missing" else "invalid"}）")
+
 /** Do not coerce absent, fractional or malformed response codes to success (or log them as 0). */
 internal fun JSONObject.requireAppSuccess(label: String) {
     val raw = opt("code")
@@ -17,8 +21,7 @@ internal fun JSONObject.requireAppSuccess(label: String) {
         else -> null
     }
     if (code == 0) return
-    val reason = code?.toString() ?: if (isNull("code")) "missing" else "invalid"
-    throw IllegalStateException("$label（code=$reason）")
+    throw ContentStatusException(label, code, isNull("code"))
 }
 
 /**
@@ -84,6 +87,10 @@ object VideoDetailParser {
         val episodes = ArrayList<Episode>(list.length())
         for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
+            val rowSeries = item.str("series_id_str").ifBlank { item.str("series_id") }
+            if (rowSeries.isNotBlank() && rowSeries != "0" && rowSeries != requestedSeriesId) {
+                throw IllegalStateException("返回剧集与请求不一致")
+            }
             val vid = item.str("vid")
             if (!SERIES_ID.matches(vid)) continue
             val number = item.optInt("vid_index", i + 1).coerceAtLeast(1)
@@ -110,6 +117,11 @@ object VideoDetailParser {
             .firstOrNull { it > 0L }
             ?: 0L
         val declared = videoData.optInt("episode_cnt", 0).coerceAtLeast(0)
+        // 7.5.1.32 declares this as a Boolean, not an alternate list. Total can include
+        // future episodes, so only use it as a reason to check the directory.
+        val total = videoData.optInt("episode_total_cnt", 0)
+        val partial = videoData.optBoolean("video_list_simplified") || episodes.size < list.length() ||
+            (total > episodes.size && (declared == 0 || episodes.first().number > 1))
         val ratingText = DetailSecondaryMeta.ratingText(*nodes.toTypedArray())
         val heatText = DetailSecondaryMeta.heatText(*nodes.toTypedArray())
         val genreTags = genreTagsFromSecondary(videoData)
@@ -127,13 +139,14 @@ object VideoDetailParser {
                 ratingText = ratingText,
                 heatText = heatText,
             ),
-            episodes = normalizeCompleteEpisodeNumbers(episodes, declared, list.length()),
+            episodes = if (partial) episodes else normalizeCompleteEpisodeNumbers(episodes, declared, list.length()),
+            partialEpisodeList = partial,
             originalNovel = com.hongguo.watch.data.reader.OriginalNovel.resolve(requestedSeriesId, nodes),
         )
     }
 
     /** secondary_infos 题材芯片（data_type=3）；季/角色等留给别处。 */
-    private fun genreTagsFromSecondary(videoData: JSONObject): List<String> {
+    internal fun genreTagsFromSecondary(videoData: JSONObject): List<String> {
         val rows = videoData.optJSONArray("secondary_infos")
             ?: videoData.optJSONArray("secondary_info_list")
             ?: return emptyList()

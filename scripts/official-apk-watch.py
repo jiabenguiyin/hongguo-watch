@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 TOOL_NAME = "official-apk-watch"
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "1.1.0"
 REPORT_SCHEMA_VERSION = 1
 DEFAULT_BASELINE = Path(__file__).resolve().parent / "official-apk-baseline.json"
 
@@ -663,6 +663,8 @@ class ScanAccumulator:
 
         self.hosts: Set[str] = set()
         self.endpoints: Set[str] = set()
+        self.rpc_methods: Dict[str, Set[str]] = {}
+        self.rpc_sources: Dict[str, Dict[str, Set[str]]] = {}
         self.profile_codes: Set[str] = set()
         self.profile_names: Set[str] = set()
         self.signature_headers: Set[str] = set()
@@ -733,7 +735,9 @@ class ScanAccumulator:
         low = s.lower()
 
         if "fqnovel" in low or "snssdk" in low:
-            for m in HOST_RE.finditer(low):
+            # Encoded URL delimiters must not become host prefixes (e.g. 2freading).
+            host_text = re.sub(r"%(?:25){0,3}(?:2f|3a)", "/", low)
+            for m in HOST_RE.finditer(host_text):
                 self.hosts.add(m.group(0))
 
         if any(probe in s for probe in self.path_probes):
@@ -790,8 +794,16 @@ class ScanAccumulator:
         if allow_candidate:
             self._maybe_candidate(s.strip())
 
-    def add_string(self, s: str) -> None:
+    def add_string(self, s: str, dex: Optional[str] = None) -> None:
         self._scan_categories(s, allow_candidate=True, exact_fields=True)
+        if dex and s.startswith(("$", "GET ", "POST ", "PUT ", "PATCH ", "DELETE ")):
+            rpc = re.fullmatch(r"[$]?(GET|POST|PUT|PATCH|DELETE) +(/[a-zA-Z0-9_:/{}.,-]{2,512})", s)
+            if rpc:
+                for part in rpc[2].split(","):
+                    path = normalize_endpoint(part)
+                    if path in self.endpoints and part.startswith("/"):
+                        self.rpc_methods.setdefault(path, set()).add(rpc[1])
+                        self.rpc_sources.setdefault(path, {}).setdefault(rpc[1], set()).add(dex)
 
     def add_text(self, text: str) -> None:
         if not text:
@@ -836,6 +848,11 @@ class ScanAccumulator:
         observed: Dict[str, Any] = {
             "hosts": hosts,
             "endpoints": endpoints,
+            "rpcMethods": {p: sorted(self.rpc_methods[p]) for p in endpoints if p in self.rpc_methods},
+            "rpcSources": {
+                p: {m: sorted(ds) for m, ds in sorted(self.rpc_sources[p].items())}
+                for p in endpoints if p in self.rpc_sources
+            },
             "profiles": {
                 "codes": sorted(self.profile_codes),
                 "versionNames": sorted(self.profile_names),
@@ -1201,7 +1218,7 @@ def _scan_zip(
                     warnings.append("解析 DEX 失败：%s（%s）" % (info.filename, exc))
                     continue
                 for s in strings:
-                    acc.add_string(s)
+                    acc.add_string(s, info.filename)
                 dex_stats.append(
                     {"name": info.filename, "bytes": len(data), "strings": len(strings)}
                 )
@@ -1431,7 +1448,7 @@ def _scan_directory(
             warnings.append("解析 DEX 失败：%s（%s）" % (rel, exc))
             continue
         for s in strings:
-            acc.add_string(s)
+            acc.add_string(s, rel)
         dex_stats.append({"name": rel, "bytes": len(data), "strings": len(strings)})
         total_dex_bytes += len(data)
 
@@ -1521,7 +1538,7 @@ def _scan_dex_file(
     except Exception as exc:
         raise WatchError("DEX 解析失败：%s（%s）" % (path.name, exc))
     for s in strings:
-        acc.add_string(s)
+        acc.add_string(s, path.name)
     for name in [path.name]:
         acc.add_artifact_name(name)
     input_info = {
@@ -1974,6 +1991,30 @@ def _apply_update_guards(
 # ---------------------------------------------------------------------------
 
 
+def endpoint_coverage(baseline: Dict[str, Any], observed: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Correlate static evidence, never infer an active version or accept a new host."""
+    paths = set(observed["endpoints"])
+    methods = observed.get("rpcMethods", {})
+    rows = []
+    for path in sorted(set(baseline["endpoints"])):
+        candidates = {path, path.replace("/preload/", "/:dr_scene/")}
+        if re.search(r"/v[0-9]*$", path):
+            candidates.update(p.rsplit("/", 1)[0] + "/v:version" for p in tuple(candidates))
+        if path.endswith("/v"):
+            candidates.add(path + "1")
+        hits = sorted(candidates & paths)
+        status = "unresolved"
+        if path in methods:
+            status = "declared"
+        elif any(hit in methods for hit in hits):
+            status = "template" if any(":" in hit and hit in methods for hit in hits) else "version_candidate"
+        elif hits:
+            status = "string_only"
+        rows.append({"path": path, "status": status,
+                     "evidence": [{"path": hit, "methods": methods.get(hit, [])} for hit in hits]})
+    return rows
+
+
 def _build_report(
     *,
     mode: str,
@@ -2001,6 +2042,7 @@ def _build_report(
         report["apk"] = scan["apk"]
         report["extraction"] = scan["extraction"]
         report["observed"] = scan["observed"]
+        report["endpointCoverage"] = endpoint_coverage(baseline, scan["observed"])
         report["diff"] = diff
     return report
 
@@ -2134,6 +2176,13 @@ def format_human_summary(
     if (diff.get("package") or {}).get("changed"):
         lines.append("注意: 包名与基线不一致：%s -> %s" % (diff["package"].get("baseline"), diff["package"].get("target")))
 
+    coverage = report.get("endpointCoverage") or []
+    if coverage:
+        labels = (("declared", "同路径声明"), ("template", "参数模板"),
+                  ("version_candidate", "版本候选"), ("string_only", "仅字符串"), ("unresolved", "未定位"))
+        totals = "，".join("%s %d" % (title, sum(row["status"] == key for row in coverage))
+                          for key, title in labels)
+        lines.append("项目路径 %d 条（静态对照），%s" % (len(coverage), totals))
     counts = diff.get("counts") or {"added": {}, "removed": {}}
     lines.append(
         "差异: 新增 %d 项，消失 %d 项%s"

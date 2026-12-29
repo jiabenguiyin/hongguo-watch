@@ -2,6 +2,8 @@
 package com.hongguo.watch.data.redfruit
 
 import com.hongguo.watch.data.CoverUrls
+import com.hongguo.watch.data.ViewingInterests
+import com.hongguo.watch.data.ViewingInterestPage
 import com.hongguo.watch.data.reader.Novel
 import com.hongguo.watch.data.reader.ReadingCursor
 import com.hongguo.watch.data.reader.ReadingSync
@@ -180,15 +182,19 @@ internal class RedfruitCloudLibrary(
         .callTimeout(18, TimeUnit.SECONDS)
         .build()
 
-    suspend fun profile(credentials: RedfruitCredentials): RedfruitCloudProfile {
-        val data = request(credentials, "/reading/user/info/v1/").requireCloudData()
-        if (data.hasExplicitGuestState()) {
+    private fun JSONObject.verifiedProfileId(): String {
+        if (hasExplicitGuestState()) {
             throw RedfruitCloudException("红果账号会话已失效，请重新登录", authenticationRejected = true)
         }
-        val businessId = data.validAccountId("biz_user_id")
-        val userId = data.validAccountId("user_id_str", "user_id", "uid")
-        val id = businessId ?: userId?.takeIf { data.confirmsLogin() }
+        return validAccountId("biz_user_id")
+            ?: validAccountId("user_id_str", "user_id", "uid")?.takeIf { confirmsLogin() }
             ?: throw RedfruitCloudException("红果尚未确认手机云端账号身份")
+    }
+
+    suspend fun profile(credentials: RedfruitCredentials): RedfruitCloudProfile {
+        val data = request(credentials, "/reading/user/info/v1/").requireCloudData()
+        val id = data.verifiedProfileId()
+        val userId = data.validAccountId("user_id_str", "user_id", "uid")
         // user/info 实测字段优先 avatar_url / expand_avatar_url；basic_info 才是 user_avatar。
         var avatar = RedfruitProfileParser.avatarUrl(data)
         if (avatar.isBlank()) {
@@ -205,6 +211,68 @@ internal class RedfruitCloudLibrary(
             userId ?: id,
             avatarUrl = avatar,
         )
+    }
+
+    /** Preference calls stay on the fixed account API, independent of the managed feed. */
+    private suspend fun preferenceSnapshot(
+        credentials: RedfruitCredentials, owner: String,
+    ): Pair<JSONObject, ViewingInterests> {
+        // The channel can change on the phone even while the watch session is still valid.
+        require(owner.isNotBlank() && owner != "guest")
+        val current = request(credentials, "/reading/user/info/v1/").requireCloudData()
+        if (current.verifiedProfileId() != owner) {
+            throw RedfruitCloudException("红果账号已变更，请重新登录")
+        }
+        val data = request(credentials, "/reading/user/preference/info/", CloudViewingInterests.query).requireCloudData()
+        if (data.hasExplicitGuestState()) throw RedfruitCloudException("请重新登录红果账号")
+        val value = CloudViewingInterests.parse(data, current.opt("gender")?.toString()?.toIntOrNull())
+            ?: throw RedfruitCloudException("偏好数据暂时无法识别")
+        return data to value
+    }
+
+    suspend fun viewingInterests(credentials: RedfruitCredentials, owner: String) =
+        preferenceSnapshot(credentials, owner).second
+
+    suspend fun viewingInterestPage(credentials: RedfruitCredentials, owner: String): ViewingInterestPage {
+        val (data, value) = preferenceSnapshot(credentials, owner)
+        return ViewingInterestPage(value, CloudViewingInterests.options(data))
+    }
+
+    suspend fun saveViewingInterests(
+        credentials: RedfruitCredentials,
+        owner: String,
+        original: ViewingInterests,
+        target: ViewingInterests,
+        stillCurrent: suspend () -> Boolean,
+    ): ViewingInterests {
+        suspend fun checkOwner() {
+            if (!stillCurrent()) throw kotlinx.coroutines.CancellationException("账号已切换")
+        }
+        checkOwner()
+        val (data, before) = preferenceSnapshot(credentials, owner)
+        if (!CloudViewingInterests.sameSelection(before, original)) {
+            throw RedfruitCloudException("手机端偏好已更新，请先重新读取")
+        }
+        val labelsChanged = target.labels.keys != before.labels.keys || target.avoided != before.avoided
+        val tags = if (labelsChanged) CloudViewingInterests.contentBody(data, target) else null
+        checkOwner()
+        // Neither operation is automatically retried. A partial write must be re-read.
+        if (before.audience != target.audience) {
+            request(credentials, "/reading/user/preference_settings/set_profile/v", emptyMap(),
+                CloudViewingInterests.channelBody(target.audience).toString().toByteArray())
+        }
+        if (tags != null) {
+            checkOwner()
+            request(credentials, "/reading/user/preference/set/", emptyMap(), tags.toString().toByteArray())
+        }
+        repeat(3) { attempt ->
+            if (attempt > 0) kotlinx.coroutines.delay(650L * attempt)
+            checkOwner()
+            val confirmed = viewingInterests(credentials, owner)
+            checkOwner()
+            if (CloudViewingInterests.sameSelection(confirmed, target)) return confirmed
+        }
+        throw RedfruitCloudException("云端尚未确认全部偏好，请重新读取")
     }
 
     suspend fun novelCatalog(credentials: RedfruitCredentials, path: String, params: Map<String, String>): JSONObject {

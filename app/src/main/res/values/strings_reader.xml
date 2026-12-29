@@ -19,7 +19,7 @@
     <string name="reader_add">导入</string>
     <string name="reader_import_title">导入红果书架</string>
     <string name="reader_empty">TXT · EPUB</string>
-    <string name="reader_try">试读一篇</string>
+    <string name="reader_try">打开示例书</string>
     <string name="reader_phone">手机传书</string>
     <string name="reader_local">本地文件</string>
     <string name="reader_remove">移出书架</string>
@@ -28,6 +28,7 @@
     <string name="reader_bookmarks">我的书签</string>
     <string name="reader_appearance">阅读设置</string>
     <string name="reader_font">字号</string>
+    <string name="reader_indent">首行缩进</string>
     <string name="reader_line">行距</string>
     <string name="reader_tint">配色</string>
     <string name="reader_actions">更多操作</string>

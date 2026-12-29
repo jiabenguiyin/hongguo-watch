@@ -27,10 +27,11 @@
         <item name="android:focusable">true</item>
     </style>
 
+    <dimen name="player_menu_row_gap">6dp</dimen>
     <style name="PlayerMenuRow">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:layout_marginTop">@dimen/player_menu_row_gap</item>
         <item name="android:baselineAligned">false</item>
         <item name="android:gravity">center_vertical</item>
         <item name="android:orientation">horizontal</item>
@@ -47,6 +48,17 @@
     <string name="quality_360" translatable="false">360p</string>
     <string name="quality_default_short" translatable="false">480p</string>
     <string name="quality_540" translatable="false">540p</string>
+    <style name="PlayerSpeedOption" parent="">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">42dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:background">@drawable/bg_quality_chip</item>
+        <item name="android:gravity">center</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
     <string name="player_speed_100" translatable="false">1.0x</string>
     <string name="player_speed_075" translatable="false">0.75x</string>
     <string name="player_speed_125" translatable="false">1.25x</string>

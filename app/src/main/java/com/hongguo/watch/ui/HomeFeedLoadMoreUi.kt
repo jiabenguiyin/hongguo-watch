@@ -14,6 +14,8 @@ object HomeFeedLoadMoreUi {
         LOADING,
         SLOW,
         FAILED,
+        RETRY_HOME,
+        CONTINUE,
     }
 
     fun afterDurationMs(elapsedMs: Long, stillLoading: Boolean): State = when {
@@ -24,5 +26,5 @@ object HomeFeedLoadMoreUi {
 
     /** 自动触底预取：失败待点重试时禁止再扫。 */
     fun allowAutoPrefetch(state: State, hasMore: Boolean, loading: Boolean): Boolean =
-        hasMore && !loading && state != State.FAILED
+        hasMore && !loading && state == State.HIDDEN
 }

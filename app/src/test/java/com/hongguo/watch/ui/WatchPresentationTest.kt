@@ -103,7 +103,8 @@ class WatchPresentationTest {
 
     @Test
     fun squareBannerLeavesRoomBelowWhileTallScreensKeepFullSize() {
-        assertEquals(125, WatchPresentation.bannerHeight(167, 104, 182))
+        assertEquals(104, WatchPresentation.bannerHeight(167, 104, 182))
+        assertEquals(116, WatchPresentation.bannerHeight(194, 93, 162))
         assertEquals(117, WatchPresentation.bannerHeight(146, 117, 204))
         assertEquals(147, WatchPresentation.bannerHeight(245, 84, 147))
     }

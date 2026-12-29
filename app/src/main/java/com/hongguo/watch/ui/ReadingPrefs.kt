@@ -13,6 +13,12 @@ internal class ReadingPrefs(context: Context) {
     var spacing: Int
         get() = prefs.getInt("spacing", 1).coerceIn(0, 2)
         set(value) { prefs.edit().putInt("spacing", value).apply() }
+    var indentCells: Int
+        get() = prefs.getInt("indent_cells", 2).coerceIn(0, 2)
+        set(value) { prefs.edit().putInt("indent_cells", value.coerceIn(0, 2)).apply() }
+    var brightness: Int
+        get() = ReaderBrightness.sanitize(prefs.getInt("reading_brightness", ReaderBrightness.SYSTEM))
+        set(value) { prefs.edit().putInt("reading_brightness", ReaderBrightness.sanitize(value)).apply() }
     var theme: Int
         get() = prefs.getInt("theme", 0).coerceIn(0, 2)
         set(value) { prefs.edit().putInt("theme", value).apply() }
@@ -78,4 +84,17 @@ internal class ReadingPrefs(context: Context) {
     fun clear(id: String) {
         prefs.edit().remove(id).remove(id + "_pct").remove(id + "_at").remove(id + "_label").remove(id + "_marks").apply()
     }
+}
+
+internal object ReaderBrightness {
+    const val SYSTEM = -1
+    const val MIN = 3
+    fun sliderValue(value: Int, system: Int): Int = when {
+        value >= 0 -> sanitize(value)
+        system in 0..255 -> sanitize((system * 100 + 127) / 255)
+        else -> 50
+    }
+    fun sanitize(value: Int): Int = if (value < 0) SYSTEM else value.coerceIn(MIN, 100)
+    fun windowValue(value: Int): Float = if (value < 0) -1f else sanitize(value) / 100f
+    fun label(value: Int) = if (value < 0) "跟随系统" else "${sanitize(value)}%"
 }

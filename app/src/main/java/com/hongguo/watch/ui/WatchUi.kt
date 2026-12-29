@@ -12,6 +12,7 @@ import android.view.Display
 import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -197,6 +198,39 @@ object WatchUi {
         controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
+    /** Restore only this focused window. Do not intercept touches, change navigation mode
+     * or fight a system gesture while the keyboard is open. */
+    internal fun restoreImmersiveOnFocus(window: Window) {
+        val decor = window.decorView
+        decor.post {
+            if (!decor.isAttachedToWindow || !decor.hasWindowFocus()) return@post
+            val insets = ViewCompat.getRootWindowInsets(decor) ?: return@post
+            if (insets.isVisible(WindowInsetsCompat.Type.ime())) return@post
+            val nav = WindowInsetsCompat.Type.navigationBars()
+            val stable = insets.getInsetsIgnoringVisibility(nav).bottom
+            val tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom
+            // Some Android 11 three-button builds drop the sticky flag on the first frame.
+            if (WatchDisplayGeometry.needsThreeButtonFallback(Build.VERSION.SDK_INT, stable, tappable)) {
+                restoreStickyFlags(decor)
+            }
+            if (insets.isVisible(nav) || insets.isVisible(WindowInsetsCompat.Type.statusBars())) {
+                WindowInsetsControllerCompat(window, decor).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    internal fun restoreStickyFlags(decor: View) {
+        val old = decor.systemUiVisibility
+        val flags = old or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        if (flags != old) decor.systemUiVisibility = flags
+    }
+
     /**
      * 手表安全边距。小屏沉浸式时**忽略** systemBars inset——
      * 系统栏已隐藏，若仍按其高度 padding，底 Tab 会被挤出可视区。
@@ -258,6 +292,8 @@ object WatchUi {
                     if (bottomChrome != null) bottom = endInset(bottom, system.bottom)
                 }
                 val clearance = dp(context, 2f)
+                val guardFixedBars = rectangular && pillHeight > 0 && fallback > 0 &&
+                    settings.verticalPercent < 0 && settings.horizontalPercent < 0
                 fun barInsets(
                     reported: Int, vertical: Int, systemInset: Int, dockHeight: Int = 0,
                 ): WatchDisplayGeometry.BarInsets {
@@ -279,7 +315,12 @@ object WatchUi {
                     val reported = roundedCornerRadius(insets, upper = true)
                     val safe = barInsets(reported, top, system.top)
                     top = safe.vertical
-                    val side = if (rectangular || settings.horizontalPercent < 0) safe.side else 0
+                    val side = when {
+                        guardFixedBars && reported == 0 -> max(safe.side,
+                            WatchDisplayGeometry.cornerSideInset(fallback, top + dp(context, 12f)) + clearance)
+                        rectangular || settings.horizontalPercent < 0 -> safe.side
+                        else -> 0
+                    }
                     applyBarSides(topChrome, left, right, side)
                     if (round && roundHomeNavigation != null) {
                         applyBarSides(roundHomeNavigation.bar, left, right, side)
@@ -287,16 +328,17 @@ object WatchUi {
                 }
                 if (bottomChrome != null) {
                     val reported = roundedCornerRadius(insets, upper = false)
-                    // 手势导航的上滑区仍能点按。只预留系统实际占用点按的部分，不整段抬高底栏。
-                    val blocked = if (rectangular && Build.VERSION.SDK_INT >= 29) {
-                        insets?.getInsets(WindowInsetsCompat.Type.tappableElement())?.bottom ?: 0
-                    } else 0
+                    // On watches the bottom follows the glass shape and cutout. A phantom
+                    // navigation strip must not shift the controls or shrink the scroll area.
                     val customRoundDock = round && roundHomeNavigation != null && !fitRoundBars
-                    val safe = if (customRoundDock) {
+                    val baseline = if (customRoundDock) {
                         WatchDisplayGeometry.roundDock(shortEdge, pillHeight, bottom, dp(context, 132f), clearance)
                     } else {
-                        barInsets(reported, bottom, max(system.bottom, blocked), dockHeight = pillHeight)
+                        barInsets(reported, bottom, system.bottom, dockHeight = pillHeight)
                     }
+                    val safe = if (guardFixedBars && reported == 0) {
+                        WatchDisplayGeometry.fixedActionInsets(shortEdge, fallback, pillHeight, clearance, baseline)
+                    } else baseline
                     bottom = safe.vertical
                     val side = if (rectangular || customRoundDock || settings.horizontalPercent < 0) safe.side else 0
                     applyBarSides(bottomChrome, left, right, side, bottomChromeContentPadding)

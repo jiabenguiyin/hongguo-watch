@@ -35,8 +35,9 @@ class ChaseUpdateStore(context: Context) {
     /** 首次收藏时种子化，避免立刻算作「有更新」。 */
     fun seedIfAbsent(seriesId: String, episodeCount: Int) {
         val id = seriesId.trim()
-        if (id.isEmpty() || prefs.contains(key(id))) return
-        prefs.edit().putInt(key(id), episodeCount.coerceAtLeast(0)).apply()
+        // An offline subset may not know the series total yet. Wait for real metadata.
+        if (id.isEmpty() || episodeCount <= 0 || lastSerialCount(id) > 0) return
+        prefs.edit().putInt(key(id), episodeCount).apply()
     }
 
     fun clear(seriesId: String) {

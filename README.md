@@ -79,11 +79,13 @@ Hongguo Watch is an unofficial, open-source client for Android watches and small
 
 在「我的 → 红果账号」中可通过扫码或手机号登录。部分账号仍需用手机红果 App 扫码确认。登录后可同步观看历史与收藏，从云端历史续播，也可查看和管理云端收藏夹。详见[账号与同步](docs/account-sync.md)。
 
+在「我的 → 设置 → 看剧偏好」选择喜欢的主题、角色和时代。登录后可同步到红果账号，游客的选择保存在本机。播放时打开「更多」即可收藏整部剧，点「倍速」可设置默认播放速度。
+
 ## 红果终端下载：安卓手表 APK 安装
 
 打开 [最新正式发布页](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)，下载 **`hongguo-watch-*-universal.apk`**（同时含 `armeabi-v7a` + `arm64-v8a`，无需区分架构）。
 
-首次安装可用手机传到手表，详见 [QQ、互传、蓝牙与 ADB 安装教程](docs/install.md)。升级时可在「我的 → 设置 → 检查更新」下载，也可手动覆盖安装。本分支的版本号为 **0.8.1**，正式构建内部版本 **87**，测试构建为 **0.8.1-dev（86）**。已发布版本以 Releases 为准。
+首次安装可用手机传到手表，详见 [QQ、互传、蓝牙与 ADB 安装教程](docs/install.md)。升级时可在「我的 → 设置 → 检查更新」下载，也可手动覆盖安装。本分支的版本号为 **0.8.2**，正式构建内部版本 **89**，测试构建为 **0.8.2-dev（88）**。已发布版本以 Releases 为准。
 
 0.4.4 起的同证书安装包通常可覆盖升级。遇到签名冲突先查看 [安装指南](docs/install.md)，卸载会清除本地数据。当前测试发行签名的私钥公开，请只从本仓库 Releases 下载；详见 [安全说明](SECURITY.md)。
 

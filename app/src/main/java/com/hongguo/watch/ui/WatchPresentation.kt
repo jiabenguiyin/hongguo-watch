@@ -28,7 +28,7 @@ internal object WatchPresentation {
         !round && tabWidth >= labelWidth + requiredSpace
 
     fun bannerHeight(viewport: Int, minimum: Int, normal: Int): Int =
-        if (viewport <= 0) normal else (viewport * 3 / 4).coerceIn(minimum, normal)
+        if (viewport <= 0) normal else (viewport * 3 / 5).coerceIn(minimum, normal)
 
     fun posterColumns(round: Boolean, widthDp: Int): Int =
         if (round || widthDp < 190) 2 else 3

@@ -323,3 +323,9 @@ SHA-256（文件与目录 tree）、路径/host/profile 提取与噪声过滤、
 - 目录输入的 SHA-256 是 tree hash，不等同于 APK 文件 SHA-256；jadx 重命名/格式变化也会改变 tree hash。
 - 上限/截断：扫描结果超限会明确 warning；更新会拒绝截断基线。大 APK 文本超预算时优先保证 DEX 扫描。
 - 本工具不是合规审查、安全扫描或官方发布证明；对外发布/分发前请遵守仓库许可、第三方声明与当地法律。
+
+## 五组兼容性测试与静态证据
+
+要核对 0.8.2 内置的 7.5.1.32 内容接口配置，请使用 `--baseline scripts/official-apk-baseline-75132-qa.json`。未指定基线时仍使用较早的参考版本。两个基线都覆盖当前项目的 69 条路径。若报告提示字段截断，可加 `--max-field-candidates 2000`。
+
+JSON 报告中，`observed.rpcMethods` 和 `observed.rpcSources` 分别记录方法及所在 DEX，`endpointCoverage` 列出每条关注路径的匹配类型。仅识别可定位的 DEX 方法字符串；普通资源文本不能升级为方法声明。带版本或场景占位符的路径属于候选，不能据此自动改写版本、请求或生产配置。

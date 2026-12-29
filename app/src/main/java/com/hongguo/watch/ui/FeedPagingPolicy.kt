@@ -23,6 +23,8 @@ object FeedPagingPolicy {
 
     /** 为首屏额外连拉的最多页数（不含已拿到的第一页）。 */
     const val FIRST_SCREEN_MAX_EXTRA_PAGES = 4
+    // Extra pages are optional. A slow continuation must never hide usable first-page items.
+    const val EXTRA_PAINT_BUDGET_MS = 900L
 
     fun mergeInitialPage(previous: CatalogPage, next: CatalogPage): CatalogPage =
         next.copy(
@@ -43,28 +45,27 @@ object FeedPagingPolicy {
         first: CatalogPage,
         targetItems: Int = FIRST_SCREEN_TARGET,
         maxExtraPages: Int = FIRST_SCREEN_MAX_EXTRA_PAGES,
+        extraBudgetMs: Long = EXTRA_PAINT_BUDGET_MS,
         fetchNext: suspend (CatalogPage) -> CatalogPage,
     ): CatalogPage {
         var merged = first
-        var pages = 0
-        while (
-            merged.hasMore &&
-            merged.items.size < targetItems &&
-            pages < maxExtraPages
-        ) {
-            pages++
-            val previous = merged
-            val next = try {
-                fetchNext(previous)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                break
+        if (!first.hasMore || first.items.size >= targetItems || maxExtraPages <= 0) return first
+        withTimeoutOrNull(extraBudgetMs) {
+            var pages = 0
+            while (merged.hasMore && merged.items.size < targetItems && pages < maxExtraPages) {
+                pages++
+                val previous = merged
+                val next = try {
+                    fetchNext(previous)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    break
+                }
+                if (next.nextOffset <= previous.nextOffset && next.items.isEmpty()) break
+                merged = mergeInitialPage(previous, next)
+                if (merged.items.size <= previous.items.size) break
             }
-            if (next.nextOffset <= previous.nextOffset && next.items.isEmpty()) break
-            val before = merged.items.size
-            merged = mergeInitialPage(merged, next)
-            if (merged.items.size <= before) break
         }
         return merged
     }

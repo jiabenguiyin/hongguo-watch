@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.Log
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.player.PlayerDiagLog
+import com.hongguo.watch.upstream.ContentProfile
 import com.hongguo.watch.upstream.UpstreamConfigVerifier
 import com.hongguo.watch.upstream.UpstreamManifest
 import com.hongguo.watch.upstream.UpstreamRollout
@@ -33,7 +34,15 @@ internal class UpstreamConfigStore(
     private val refreshMutex = Mutex()
 
     init {
-        applyCached()
+        if (BuildConfig.ISOLATED_75132) {
+            UpstreamRoutes.reset()
+            val profiles = ContentProfile.entries.joinToString(" ") {
+                "${it.key}=${it.current().versionCode}"
+            }
+            Log.i(TAG, "isolated content $profiles")
+        } else {
+            applyCached()
+        }
     }
 
     private fun applyCached(): Boolean {

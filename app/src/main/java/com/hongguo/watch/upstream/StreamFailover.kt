@@ -15,6 +15,17 @@ object StreamFailover {
     /** 首帧后卡缓冲无进度超时（毫秒）。 */
     const val STALL_TIMEOUT_MS = 12_000L
 
+    /** Reserve the shorter wait for an already-known, same-quality backup. */
+    internal const val BACKUP_STALL_MS = 8_000L
+
+    internal fun stalled(
+        anchor: Long,
+        position: Long,
+        buffering: Boolean,
+        paused: Boolean,
+        seeking: Boolean,
+    ): Boolean = buffering && !paused && !seeking && anchor >= 0 && position - anchor in 0L until 400L
+
     /** 会话内 CDN 主机短时降权记录：避免坏节点每集重复卡超时。 */
     val cdnHostCooldown = CdnHostCooldown()
 
@@ -120,8 +131,9 @@ object StreamFailover {
         allowAboveCap = allowAboveCap,
     ) != null
 
-    /** 下一档为 HEVC/bytevc1 时，优先走 IJK 软解更安全。 */
-    fun shouldPreferIjkSoft(next: Rendition): Boolean = next.isHevc
+    /** 分段读取失败与硬解能力无关。只有解码恢复可以改变下一档的解码策略。 */
+    fun shouldPreferIjkSoft(next: Rendition, reason: String): Boolean =
+        next.isHevc && shouldAttemptDecodeRecovery(reason)
 
     fun describe(rendition: Rendition): String {
         val q = if (rendition.quality > 0) "${rendition.quality}p" else "auto"

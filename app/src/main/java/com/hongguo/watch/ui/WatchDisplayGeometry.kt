@@ -5,6 +5,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 internal object WatchDisplayGeometry {
+    /** Android 11 的三键导航窗口有时在首帧丢失滑动唤出系统栏的设置。 */
+    fun needsThreeButtonFallback(api: Int, stableNavBottom: Int, tappable: Int): Boolean =
+        api == 30 && stableNavBottom > 0 && stableNavBottom == tappable
+
     data class PreferredInsets(val horizontal: Int, val vertical: Int, val topFactor: Float) {
         val top: Int get() = (vertical * topFactor).roundToInt()
     }
@@ -73,6 +77,19 @@ internal object WatchDisplayGeometry {
         val vertical = maxOf(systemInset, gap, required)
         val side = cornerSideInset(corner, vertical)
         return BarInsets(vertical, if (side > 0) side + clearance else 0)
+    }
+
+    /** A pill can sit inside a rounded display if the distance between its end centre
+     * and the screen corner centre is less than the difference of their radii. */
+    fun fixedActionInsets(
+        shortEdge: Int, radius: Int, pillHeight: Int, clearance: Int, minimum: BarInsets,
+    ): BarInsets {
+        val arc = (radius - pillHeight / 2).coerceAtLeast(0)
+        if (minimum.vertical >= arc + clearance) return minimum
+        val maxSide = (shortEdge * 0.18f).roundToInt()
+        val vertical = maxOf(minimum.vertical, clearance + cornerSideInset(arc, maxSide - clearance))
+        val side = maxOf(minimum.side, clearance + cornerSideInset(arc, vertical - clearance))
+        return BarInsets(vertical, side)
     }
 
     // Some compact watches expose square display bounds with no hardware corner data.

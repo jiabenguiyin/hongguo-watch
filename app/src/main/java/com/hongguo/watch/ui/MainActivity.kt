@@ -3,7 +3,6 @@ package com.hongguo.watch.ui
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.net.ConnectivityManager
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
@@ -15,6 +14,7 @@ import androidx.activity.addCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -31,7 +31,11 @@ import com.hongguo.watch.data.RankUnavailable
 import com.hongguo.watch.data.SearchHistoryStore
 import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpstreamTelemetry
+import com.hongguo.watch.data.ViewingInterests
 import com.hongguo.watch.data.cache.DownloadStatus
+import com.hongguo.watch.data.cache.DownloadNetwork
+import com.hongguo.watch.data.cache.downloadConnectivity
+import com.hongguo.watch.data.BookShortcuts
 import com.hongguo.watch.data.cache.VideoCacheEntry
 import com.hongguo.watch.data.cache.VideoCacheManager
 import com.hongguo.watch.data.cache.VideoCacheSeriesGroup
@@ -39,6 +43,7 @@ import com.hongguo.watch.data.db.FavoriteEntity
 import com.hongguo.watch.data.db.WatchHistoryEntity
 import com.hongguo.watch.data.model.AiSearchState
 import com.hongguo.watch.data.model.Audiobook
+import com.hongguo.watch.data.model.CatalogPage
 import com.hongguo.watch.data.model.CategorySelectorGroup
 import com.hongguo.watch.data.model.HomeCategory
 import com.hongguo.watch.data.model.RankBoard
@@ -49,6 +54,7 @@ import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.redfruit.RedfruitAccountState
 import com.hongguo.watch.databinding.ActivityMainBinding
 import com.hongguo.watch.player.WatchDecodePolicy
+import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.upstream.AiSearchPhase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +82,7 @@ class MainActivity : WatchDisplayActivity() {
     private var mode = Mode.HOME
     private var librarySegment = LibrarySegmentPolicy.Segment.FAVORITES
     private var homeNav = HomeNav.RECOMMEND
+    private var bookShortcuts = BookShortcuts.ALL
     private var lastQuery: String = ""
     private var categories: List<HomeCategory> = HomeCategory.homeTabs()
     private var rankCatalog = RankCatalog.initial
@@ -134,6 +141,12 @@ class MainActivity : WatchDisplayActivity() {
     private var feedGeneration = 0
     private var feedJob: Job? = null
     private var feedRankBase = 0
+    private var recommendation = RecommendationFeed()
+    private var interests = ViewingInterests()
+    private var discoveryPicks: List<Series> = emptyList()
+    private var genreWarmJob: Job? = null
+    private var recommendationStarting = false
+    private var recommendationAutoPages = 0
     /** 切 Tab / 底栏离开首页时保留，返回直接 restore，避免整页重刷。 */
     private val homeFeedMemory = mutableMapOf<String, HomeFeedMemory>()
     private var lastCloudFavoritesSignature: String? = null
@@ -148,6 +161,8 @@ class MainActivity : WatchDisplayActivity() {
      * 防止首页 feed 异步结果污染库（收藏/历史）adapter。
      */
     private var listGeneration = 0
+    private data class OfflinePage(val generation: Int, val tab: HomeNav)
+    private val retryOnReconnect = MutableStateFlow<OfflinePage?>(null)
     private var listJob: Job? = null
     /** 当前列表加载指示器；与 [ListLoadingPolicy] 对齐，避免双圈。 */
     private var listLoading = ListLoadingPolicy.Indicator.NONE
@@ -359,14 +374,7 @@ class MainActivity : WatchDisplayActivity() {
             if (mode != Mode.LIBRARY) showLibrary()
         }
         binding.tabSettings.setOnClickListener { if (mode != Mode.MINE) showMine() }
-        binding.networkRetry.setOnClickListener {
-            when (homeNav) {
-                HomeNav.SEARCH -> runSearch()
-                HomeNav.AUDIO -> loadAudiobookTab()
-                else -> showHome(forceReload = true)
-            }
-        }
-        binding.networkOffline.setOnClickListener { openLibraryShortcut(LibrarySegmentPolicy.Segment.OFFLINE) }
+        binding.networkRetry.setOnClickListener { retryHome() }
         binding.offlineStatus.setOnClickListener {
             if (offlineDanmakuStatusText != null) showOfflineActions() else DownloadsActivity.open(this)
         }
@@ -469,6 +477,21 @@ class MainActivity : WatchDisplayActivity() {
         binding.mineQuickSettings.setOnClickListener(openSettings)
         binding.mineSettingsButton.setOnClickListener(openSettings)
         binding.mineReaderCard.setOnClickListener { openBookshelf() }
+        container.viewingInterests.bind(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.viewingInterests.state.collect { snapshot ->
+                    if (snapshot.value != interests) {
+                        interests = snapshot.value
+                        if (mode == Mode.HOME && homeNav == HomeNav.RECOMMEND && recommendation.size > 0 &&
+                            !homeListScrolledAwayFromTop()
+                        ) {
+                            displayRecommendations(recommendation.ordered(interests, discoveryPicks), append = false)
+                        }
+                    }
+                }
+            }
+        }
         binding.mineAudiobookCard.setOnClickListener {
             if (container.audiobookPlayer.state.value.hasActiveSession) {
                 startActivity(Intent(this, AudiobookPlayerActivity::class.java))
@@ -498,8 +521,20 @@ class MainActivity : WatchDisplayActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                container.settings.reservationCardVisible.distinctUntilChanged().collectLatest { visible ->
+                retryOnReconnect.collectLatest { page ->
+                    if (page != null) retryWhenOnline(page)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.settings.shortcuts.distinctUntilChanged().collectLatest { (entries, visible) ->
+                    bookShortcuts = entries
+                    binding.mineAudiobookCard.isVisible = entries.audio
+                    binding.mineReaderCard.isVisible = entries.novels
                     binding.mineReservationCard.isVisible = visible
+                    binding.mineSecondaryShortcuts.isVisible = entries.showSecondaryRow(visible)
+                    refreshBookTabs()
                     if (visible) {
                         // 预约快照包含整个本地预约列表，随页面生命周期预读，不能在点击时解析。
                         withContext(Dispatchers.IO) { container.reservationMonitor.refreshBadgeFromStore() }
@@ -590,6 +625,7 @@ class MainActivity : WatchDisplayActivity() {
                 windowFocused.first { it }
                 showFirstRunNotice(announcement)?.await()
                 windowFocused.first { it }
+                if (com.hongguo.watch.BuildConfig.ISOLATED_75132) return@repeatOnLifecycle
                 val release = app.appUpdates.takeStartupUpdate() ?: return@repeatOnLifecycle
                 windowFocused.first { it }
                 if (!isFinishing && !isDestroyed) updateDialogs.showAvailable(release)
@@ -995,6 +1031,10 @@ class MainActivity : WatchDisplayActivity() {
     private fun showHome(forceReload: Boolean = false, fromSwipe: Boolean = false) {
         libraryRowSwipe.closeOpenRow()
         val switchingToHome = mode != Mode.HOME
+        if (switchingToHome && homeNav == HomeNav.AUDIO && !bookShortcuts.audio) {
+            homeNav = HomeNav.RECOMMEND
+            lastQuery = ""
+        }
         mode = Mode.HOME
         exitLibraryEditMode(reload = false)
         adapter.swipeActionsEnabled = false
@@ -1034,7 +1074,7 @@ class MainActivity : WatchDisplayActivity() {
 
         // 已在首页且非强制：保留当前 feed，勿 beginListLoad（会 resetFeedState）
         if (!switchingToHome && !forceReload && !fromSwipe &&
-            homeNav != HomeNav.SEARCH && feedItems.isNotEmpty() && adapter.itemCount > 0
+            homeNav != HomeNav.SEARCH && (feedItems.isNotEmpty() || recommendation.size > 0) && adapter.itemCount > 0
         ) {
             applyListLoading(ListLoadingPolicy.Indicator.NONE)
             return
@@ -1044,7 +1084,8 @@ class MainActivity : WatchDisplayActivity() {
         val hasRetain = retainKey != null && homeFeedMemory[retainKey]?.rows?.isNotEmpty() == true
         // 与旧行为一致：下拉 fromSwipe 不清空（原地整块替换）；仅强制硬刷新才 blank
         val hardReload = forceReload && !fromSwipe
-        val clear = ListTabPolicy.shouldClearHomeAdapter(
+        val retainRecommendation = !switchingToHome && homeNav == HomeNav.RECOMMEND && recommendation.size > 0
+        val clear = !retainRecommendation && ListTabPolicy.shouldClearHomeAdapter(
             switchingToHome = switchingToHome,
             forceReload = hardReload,
             hasRetainedFeed = hasRetain,
@@ -1071,7 +1112,7 @@ class MainActivity : WatchDisplayActivity() {
                 hasVisibleContent = hadContent && !clear,
             ),
         )
-        val token = beginListLoad(clearAdapter = clear)
+        val token = beginListLoad(clearAdapter = clear, retainRecommendation = retainRecommendation)
         if (clear) binding.seriesList.scrollToPosition(0)
         listJob = lifecycleScope.launch {
             try {
@@ -1099,7 +1140,10 @@ class MainActivity : WatchDisplayActivity() {
 
     /** 读取与库共用的列表/三列偏好，并套到首页 RecyclerView。 */
     private suspend fun ensureHomeLayoutPreference() {
-        val preferList = container.settings.libraryLayoutListNow()
+        // The preference observer corrects the layout when storage becomes available.
+        val preferList = kotlinx.coroutines.withTimeoutOrNull(450L) {
+            container.settings.libraryLayoutListNow()
+        } ?: preferListMode
         preferListMode = preferList
         if (mode != Mode.HOME) return
         homeLayoutList = preferList || roundLayout
@@ -1115,9 +1159,8 @@ class MainActivity : WatchDisplayActivity() {
         selectedCategoryId = HomeNavPolicy.resolveSelectedCategoryId(homeNav, selectedCategoryId, categories)
         renderSubChips()
         if (homeNav == HomeNav.CATEGORY && HomeNavPolicy.genreCategories(categories).isEmpty()) {
-            adapter.submit(emptyList())
-            binding.emptyView.visibility = View.VISIBLE
-            binding.emptyView.text = getString(R.string.empty_category)
+            // 分类面板本身没取到时需要重试入口，与一个正常分类的零结果分开。
+            showHomeError()
             return
         }
         loadSelectedCategory(token)
@@ -1128,7 +1171,8 @@ class MainActivity : WatchDisplayActivity() {
      * 让「分类」首次点击与「榜单」一样：立即出芯片 + 秒画上次缓存列表，无需先等一次网络来回。
      */
     private fun warmGenresInBackground() {
-        lifecycleScope.launch {
+        if (genreWarmJob?.isActive == true) return
+        genreWarmJob = lifecycleScope.launch {
             val cached = withContext(Dispatchers.IO) { container.homeFeedCache.readGenres() }
             if (cached.isNotEmpty() && HomeNavPolicy.genreCategories(categories).isEmpty()) {
                 categories = HomeCategory.homeTabs() + cached
@@ -1137,7 +1181,20 @@ class MainActivity : WatchDisplayActivity() {
                     renderSubChips()
                 }
             }
-            val loaded = runCatching { repo.homeCategories() }.getOrNull() ?: return@launch
+            if (isNetworkOffline()) return@launch
+            val panel = try {
+                repo.homeDiscovery()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                return@launch
+            }
+            if (panel.items.isNotEmpty()) {
+                discoveryPicks = panel.items.distinctBy { it.id }
+                offerDiscoveryPicks()
+                launch(Dispatchers.IO) { container.homeFeedCache.writePicks(panel.items) }
+            }
+            val loaded = HomeCategory.homeTabs() + panel.categories
             val freshGenres = HomeNavPolicy.genreCategories(loaded)
             if (freshGenres.isEmpty()) return@launch
             withContext(Dispatchers.IO) { container.homeFeedCache.writeGenres(freshGenres) }
@@ -1172,6 +1229,8 @@ class MainActivity : WatchDisplayActivity() {
         if (freshGenres.isNotEmpty()) {
             withContext(Dispatchers.IO) { container.homeFeedCache.writeGenres(freshGenres) }
         }
+        // 刷新失败时保留已展示过的题材，避免把上一屏及可用的离线内容清空。
+        if (freshGenres.isEmpty() && HomeNavPolicy.genreCategories(categories).isNotEmpty()) return
         categories = loaded
         categoriesReady = freshGenres.isNotEmpty()
         if (categories.none { it.id == selectedCategoryId }) {
@@ -1179,21 +1238,67 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun showHomeError() {
+    private fun retryHome() {
+        if (mode != Mode.HOME) return
+        if (homeNav == HomeNav.RECOMMEND && discoveryPicks.isEmpty() && !isNetworkOffline()) {
+            warmGenresInBackground()
+        }
+        when (homeNav) {
+            HomeNav.SEARCH -> if (binding.searchInput.text.isNullOrBlank()) showSearchDiscovery() else runSearch()
+            HomeNav.AUDIO -> loadAudiobookTab()
+            else -> showHome(forceReload = true)
+        }
+    }
+
+    private suspend fun retryWhenOnline(page: OfflinePage) {
+        // 只在当前空页等待网络稳定。换页、手动重试和退后台都会注销回调。
+        try {
+            downloadConnectivity(applicationContext, kotlinx.coroutines.flow.flowOf(false)).first {
+                if (it == DownloadNetwork.OFFLINE) return@first false
+                delay(300)
+                !isNetworkOffline()
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return // 部分手表禁用网络回调，仍可手动重试。
+        }
+        if (page.generation == listGeneration && mode == Mode.HOME && homeNav == page.tab &&
+            (binding.networkPanel.isVisible || feedLoadMoreUi == HomeFeedLoadMoreUi.State.RETRY_HOME) &&
+            retryOnReconnect.value == page
+        ) {
+            retryOnReconnect.value = null
+            retryHome()
+        }
+    }
+
+    private fun showHomeError(slow: Boolean = false) {
         adapter.submit(emptyList())
         binding.emptyView.isVisible = false
-        val offline = getSystemService(ConnectivityManager::class.java)?.activeNetwork == null
-        binding.networkMessage.setText(if (offline) R.string.watch_no_network else R.string.watch_unavailable)
+        val offline = isNetworkOffline()
+        val allowRank = !offline && homeNav == HomeNav.RECOMMEND
+        binding.networkMessage.setText(when {
+            offline -> R.string.watch_no_network
+            slow -> R.string.recommend_slow
+            else -> R.string.watch_unavailable
+        })
+        binding.networkOffline.setText(if (allowRank) R.string.recommend_open_rank else R.string.watch_open_offline)
+        binding.networkOffline.setOnClickListener {
+            if (allowRank) selectHomeNav(HomeNav.RANK) else openLibraryShortcut(LibrarySegmentPolicy.Segment.OFFLINE)
+        }
         // 在测量之前决定空态高度，避免隐藏图标后仍占着位置，把两个操作挤出圆屏。
         if (shortWatch && homeNav == HomeNav.SEARCH) binding.categoryScroll.isVisible = false
-        binding.networkIcon.isVisible = !shortWatch && binding.contentViewport.height >= WatchUi.dp(this, 116f)
+        binding.networkIcon.isVisible = offline && !shortWatch &&
+            binding.contentViewport.height >= WatchUi.dp(this, 116f)
         binding.networkPanel.isVisible = true
         binding.networkPanel.scrollTo(0, 0)
+        retryOnReconnect.value = if (offline) OfflinePage(listGeneration, homeNav) else null
     }
 
     /** 同一时刻只亮一种加载指示器（中心圈 / 下拉圈 / 无）。 */
     private fun applyListLoading(indicator: ListLoadingPolicy.Indicator) {
         listLoading = indicator
+        binding.recommendationPlaceholder.isVisible = false
         centerLoadingDelayJob?.cancel()
         centerLoadingDelayJob = null
         when (indicator) {
@@ -1212,7 +1317,13 @@ class MainActivity : WatchDisplayActivity() {
                 centerLoadingDelayJob = lifecycleScope.launch {
                     delay(ListLoadingPolicy.CENTER_DELAY_MS)
                     if (listLoading == ListLoadingPolicy.Indicator.CENTER) {
-                        binding.loading.visibility = View.VISIBLE
+                        if (mode == Mode.HOME && homeNav == HomeNav.RECOMMEND) {
+                            binding.recommendationPlaceholder.listMode = homeLayoutList
+                            binding.recommendationPlaceholder.isVisible =
+                                adapter.contentItemCount() == 0 && !binding.networkPanel.isVisible
+                        } else {
+                            binding.loading.visibility = View.VISIBLE
+                        }
                     }
                 }
             }
@@ -1289,7 +1400,7 @@ class MainActivity : WatchDisplayActivity() {
         binding.libraryDeleteBar.visibility = View.GONE
         binding.swipeRefresh.visibility = View.GONE
         binding.emptyView.visibility = View.GONE
-        binding.loading.visibility = View.GONE
+        applyListLoading(ListLoadingPolicy.Indicator.NONE)
         if (!binding.mineContent.isVisible) binding.mineContent.scrollTo(0, 0)
         binding.mineContent.visibility = View.VISIBLE
         applyCompactMineLayout()
@@ -1427,7 +1538,8 @@ class MainActivity : WatchDisplayActivity() {
         // 实际可用高度扣除了表壳圆角、顶部和底栏；有续播时设置也应留在首屏。
         val availableHeight = mineContent.height.takeIf { it > 0 } ?: contentViewport.height
         val compact = shortWatch || availableHeight in 1 until px(220)
-        val tight = roundLayout || availableHeight in 1 until px(150)
+        // The two discovery actions need a full touch row above the navigation capsule.
+        val tight = roundLayout || availableHeight in 1 until px(186)
         val dense = compact || availableHeight < px(270)
         val margin = px(when {
             roundLayout && availableHeight >= px(156) -> 6
@@ -1545,7 +1657,14 @@ class MainActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun refreshBookTabs() {
+        // 通过最近收听等入口进入时临时保留当前页签，切走后再次隐藏。
+        binding.navAudio.isVisible = bookShortcuts.audio || (mode == Mode.HOME && homeNav == HomeNav.AUDIO)
+        binding.navNovel.isVisible = bookShortcuts.novels
+    }
+
     private fun highlightHomeNav() {
+        refreshBookTabs()
         val active = ContextCompat.getColor(this, R.color.text_primary)
         val muted = ContextCompat.getColor(this, R.color.text_secondary)
         fun style(view: TextView, selected: Boolean) {
@@ -1565,10 +1684,11 @@ class MainActivity : WatchDisplayActivity() {
     }
 
     /** 切换列表内容源时调用：作废首页 feed 与进行中的列表协程。 */
-    private fun beginListLoad(clearAdapter: Boolean): Int {
+    private fun beginListLoad(clearAdapter: Boolean, retainRecommendation: Boolean = false): Int {
+        retryOnReconnect.value = null
         binding.networkPanel.isVisible = false
         listJob?.cancel()
-        resetFeedState()
+        resetFeedState(retainRecommendation)
         val token = ++listGeneration
         if (clearAdapter) {
             adapter.submit(emptyList())
@@ -1576,9 +1696,15 @@ class MainActivity : WatchDisplayActivity() {
         return token
     }
 
-    private fun resetFeedState() {
+    private fun resetFeedState(retainRecommendation: Boolean = false) {
         feedJob?.cancel()
         feedGeneration++
+        recommendationStarting = false
+        recommendationAutoPages = 0
+        feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
+        setFeedLoadingMore(false)
+        if (retainRecommendation) return
+        recommendation = RecommendationFeed()
         feedItems.clear()
         feedPage = 0
         feedOffset = 0
@@ -1586,8 +1712,6 @@ class MainActivity : WatchDisplayActivity() {
         rankVersion = ""
         feedHasMore = false
         feedRankBase = 0
-        feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
-        setFeedLoadingMore(false)
     }
 
     /** 续页 / 首屏后台凑批时底部「正在加载…」；不碰 scroll，不 clear 列表。 */
@@ -1625,6 +1749,10 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun retryFeedLoadMore() {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
+        if (homeNav == HomeNav.RECOMMEND && feedLoadMoreUi == HomeFeedLoadMoreUi.State.RETRY_HOME) {
+            if (!recommendationStarting) retryHome()
+            return
+        }
         if (!feedHasMore) return
         // 取消仍在跑的阻塞请求协程，避免迟到结果与新一轮打架
         feedJob?.cancel()
@@ -1660,6 +1788,11 @@ class MainActivity : WatchDisplayActivity() {
         val layoutList: Boolean,
         val firstVisiblePosition: Int,
         val scrollOffsetPx: Int,
+        val recommendation: RecommendationFeed,
+        val footer: HomeFeedLoadMoreUi.State,
+        val refreshing: Boolean,
+        val autoPages: Int,
+        val interests: ViewingInterests,
     )
 
     private fun activeCategoryExtraFilters(categoryId: String = selectedCategoryId): Map<String, String> =
@@ -1683,6 +1816,7 @@ class MainActivity : WatchDisplayActivity() {
         if (homeNav == HomeNav.SEARCH || homeNav == HomeNav.AUDIO) return
         val key = currentFeedMemoryKey(homeNav, selectedCategoryId) ?: return
         if (feedItems.isEmpty() && adapter.itemCount <= 0) return
+        if (homeNav == HomeNav.RECOMMEND && recommendation.size == 0) return
         val rows = adapter.snapshotRows()
         if (rows.isEmpty()) return
         if (homeNav == HomeNav.RANK) {
@@ -1711,6 +1845,11 @@ class MainActivity : WatchDisplayActivity() {
             layoutList = homeLayoutList,
             firstVisiblePosition = pos,
             scrollOffsetPx = offset,
+            recommendation = recommendation,
+            footer = feedLoadMoreUi,
+            refreshing = recommendationStarting,
+            autoPages = recommendationAutoPages,
+            interests = interests,
         )
     }
 
@@ -1731,6 +1870,7 @@ class MainActivity : WatchDisplayActivity() {
 
         listJob?.cancel()
         feedJob?.cancel()
+        retryOnReconnect.value = null
         listGeneration++
         feedGeneration++
         feedLoadMoreUi = HomeFeedLoadMoreUi.State.HIDDEN
@@ -1750,9 +1890,15 @@ class MainActivity : WatchDisplayActivity() {
         mem.rankBoard?.let { rankCatalog = rankCatalog.restoreBoard(rankQuery, it) }
         feedHasMore = mem.feedHasMore
         feedRankBase = mem.feedRankBase
+        recommendationStarting = false
+        val reorder = mem.nav == HomeNav.RECOMMEND && mem.interests != interests
+        recommendation = if (reorder) mem.recommendation.ordered(interests, discoveryPicks) else mem.recommendation
+        recommendationAutoPages = mem.autoPages
 
         useSeriesAdapter(posterGrid = LibrarySegmentPolicy.usesPosterGrid(homeLayoutList))
-        val rows = if (mem.layoutList == homeLayoutList) {
+        val rows = if (reorder) {
+            recommendationRows(recommendation)
+        } else if (mem.layoutList == homeLayoutList) {
             mem.rows
         } else {
             // 布局偏好变了：用条目重建行，并更新快照中的布局标记
@@ -1768,16 +1914,18 @@ class MainActivity : WatchDisplayActivity() {
         if (rows.isNotEmpty()) {
             val lm = binding.seriesList.layoutManager as? LinearLayoutManager
             lm?.scrollToPositionWithOffset(
-                mem.firstVisiblePosition.coerceIn(0, rows.lastIndex),
-                mem.scrollOffsetPx,
+                if (reorder) 0 else mem.firstVisiblePosition.coerceIn(0, rows.lastIndex),
+                if (reorder) 0 else mem.scrollOffsetPx,
             )
         }
         applyListLoading(ListLoadingPolicy.Indicator.NONE)
         if (homeNav == HomeNav.RANK) renderSubChips()
+        if (homeNav == HomeNav.RECOMMEND) resumeRecommendations(mem)
         return true
     }
 
     private fun buildHomeRowsForRestore(mem: HomeFeedMemory): List<HomeRow> {
+        if (mem.nav == HomeNav.RECOMMEND) return recommendationRows(mem.recommendation)
         val cat = categories.firstOrNull { it.id == mem.categoryId }
             ?: when (mem.nav) {
                 HomeNav.RANK -> HomeNavPolicy.rankCategories(categories).firstOrNull()
@@ -1785,27 +1933,233 @@ class MainActivity : WatchDisplayActivity() {
                 else -> HomeCategory.recommend()
             }
             ?: HomeCategory.recommend()
-        val fresh = mem.feedItems
-        val rows = mutableListOf<HomeRow>()
-        if (cat.isRecommend) {
-            val banners = if (roundLayout) emptyList() else HomeNavPolicy.bannerSeriesList(fresh)
-            if (banners.isNotEmpty()) {
-                rows += HomeRow.Banner(banners, pageIndex = 0)
+        return categoryRows(cat, mem.feedItems)
+    }
+
+    private fun categoryRows(cat: HomeCategory, fresh: List<Series>): List<HomeRow> = buildList {
+        categoryHeading(cat)?.let { add(it) }
+        fresh.forEachIndexed { index, series ->
+            add(if (cat.isRank) homeContentRow(series, rank = index + 1) else homeContentRow(series))
+        }
+    }
+    private fun discoveryHeader(title: Int) = HomeRow.Header(getString(title))
+
+    private fun recommendationRows(frame: RecommendationFeed): List<HomeRow> = buildList {
+        val banner = if (roundLayout) 0 else frame.bannerCount
+        if (banner > 0) add(HomeRow.Banner(frame.lead.take(banner)))
+        if (frame.lead.size > banner) {
+            if (!shortWatch) add(discoveryHeader(R.string.section_for_you))
+            frame.lead.drop(banner).forEach { add(homeContentRow(it)) }
+        }
+        if (frame.picks.isNotEmpty()) {
+            add(discoveryHeader(R.string.recommend_picks))
+            frame.picks.forEach { add(homeContentRow(it)) }
+        }
+        if (frame.tail.isNotEmpty()) {
+            add(discoveryHeader(R.string.section_for_you))
+            frame.tail.forEach { add(homeContentRow(it)) }
+        }
+    }
+
+    private fun displayRecommendations(next: RecommendationFeed, append: Boolean, scrollTop: Boolean = false) {
+        if (next.size == 0) return
+        val previous = recommendation
+        recommendation = next
+        val page = next.page
+        feedItems.clear()
+        if (page != null) feedItems.addAll(page.items)
+        feedPage = page?.page ?: 0
+        feedOffset = page?.nextOffset ?: 0
+        feedSession = page?.sessionId.orEmpty()
+        feedHasMore = next.canContinue
+        binding.emptyView.isVisible = false
+        binding.networkPanel.isVisible = false
+        retryOnReconnect.value = null
+        if (!append || previous.size == 0) {
+            adapter.submit(recommendationRows(next))
+            if (scrollTop) binding.seriesList.scrollToPosition(0)
+        } else if (next.size > previous.size) {
+            val added = buildList {
+                fun section(title: Int, before: Int, items: List<Series>, heading: Boolean = true) {
+                    if (items.size <= before) return
+                    if (heading) add(discoveryHeader(title))
+                    items.drop(before).forEach { add(homeContentRow(it)) }
+                }
+                section(R.string.section_for_you, previous.lead.size, next.lead,
+                    !shortWatch && previous.lead.size == previous.bannerCount)
+                section(R.string.recommend_picks, previous.picks.size, next.picks, previous.picks.isEmpty())
+                section(R.string.section_for_you, previous.tail.size, next.tail, previous.tail.isEmpty())
             }
-            val recommendations = if (roundLayout) fresh else HomeNavPolicy.listSeriesAfterBanner(fresh)
-            if (recommendations.isNotEmpty()) {
-                if (!shortWatch) rows += HomeRow.Header(title = getString(R.string.section_for_you))
-                rows += recommendations.map { homeContentRow(it) }
+            adapter.appendRows(added)
+        }
+        hideCenterLoadingIfContentVisible()
+        refreshFeedLoadingFooter()
+    }
+
+    /** Reuse the videos that came with the category selector. No extra request or cursor. */
+    private fun offerDiscoveryPicks() {
+        if (mode != Mode.HOME || homeNav != HomeNav.RECOMMEND || lastQuery.isNotBlank()) return
+        if (!recommendationStarting && recommendation.size == 0 && !binding.networkPanel.isVisible) return
+        val next = recommendation.supplement(interests.order(discoveryPicks))
+        if (next === recommendation) return
+        displayRecommendations(next, append = true)
+        if (!recommendationStarting && next.page == null) showRecommendationRetry()
+    }
+
+    private fun showRecommendationRetry() {
+        if (recommendation.size == 0) {
+            showHomeError()
+            return
+        }
+        feedLoadMoreUi = HomeFeedLoadMoreUi.State.RETRY_HOME
+        refreshFeedLoadingFooter()
+        if (isNetworkOffline()) retryOnReconnect.value = OfflinePage(listGeneration, homeNav)
+    }
+
+    private fun resumeRecommendations(memory: HomeFeedMemory) {
+        if (memory.refreshing) {
+            // A tab switch cancelled the first request. Restore its visible rows before resuming.
+            showHome(forceReload = true)
+            return
+        }
+        offerDiscoveryPicks()
+        when (memory.footer) {
+            HomeFeedLoadMoreUi.State.RETRY_HOME -> showRecommendationRetry()
+            HomeFeedLoadMoreUi.State.FAILED, HomeFeedLoadMoreUi.State.CONTINUE -> {
+                feedLoadMoreUi = memory.footer
+                refreshFeedLoadingFooter()
             }
-        } else {
-            categoryHeading(cat)?.let { rows += it }
-            rows += if (cat.isRank) {
-                fresh.mapIndexed { index, series -> homeContentRow(series, rank = index + 1) }
-            } else {
-                fresh.map { homeContentRow(it) }
+            else -> fillRecommendationViewport()
+        }
+    }
+
+    private suspend fun loadRecommendations(listToken: Int, feedToken: Int) {
+        val requestedAt = android.os.SystemClock.elapsedRealtime()
+        val forceTop = binding.swipeRefresh.isRefreshing
+        fun active() = canMutateHomeFeed(listToken, feedToken) && homeNav == HomeNav.RECOMMEND
+        recommendationStarting = true
+        val lookup = lifecycleScope.launch {
+            val (saved, picks) = withContext(Dispatchers.IO) {
+                container.homeFeedCache.read(HomeCategory.ID_RECOMMEND) to container.homeFeedCache.readPicks()
+            }
+            if (!active() || !recommendationStarting) return@launch
+            if (discoveryPicks.isEmpty()) discoveryPicks = picks
+            if (recommendation.page == null && saved != null) {
+                displayRecommendations(recommendation.replace(saved, discoveryPicks, false, interests), append = false)
+            }
+            offerDiscoveryPicks()
+        }
+        val slow = lifecycleScope.launch {
+            delay(RecommendationFeed.SLOW_FIRST_MS)
+            if (!active() || !recommendationStarting) return@launch
+            applyListLoading(ListLoadingPolicy.Indicator.NONE)
+            if (recommendation.size == 0) showHomeError(slow = true)
+        }
+        try {
+            if (isNetworkOffline()) throw java.net.UnknownHostException("offline")
+            val first = RecommendationFeed.fetchWithin(lifecycleScope, RecommendationFeed.FIRST_TIMEOUT_MS) {
+                fetchFeedPage(HomeCategory.recommend(), 1, 0, "")
+            }
+            if (!active()) return
+            if (first.items.isEmpty()) throw java.io.IOException("推荐未返回剧集")
+            val preserve = !forceTop && recommendation.size > 0 && homeListScrolledAwayFromTop()
+            val next = recommendation.replace(first, discoveryPicks, preserve, interests)
+            displayRecommendations(next, append = preserve, scrollTop = forceTop || recommendation.size == 0)
+            persistHomeFeedCache(HomeCategory.recommend(), first)
+            PlayerDiagLog.i("Recommend first=${first.items.size} picks=${next.picks.size} " +
+                "shown=${next.size} elapsedMs=${android.os.SystemClock.elapsedRealtime() - requestedAt}")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            if (!active()) return
+            // A fast offline failure may beat the disk read. Never throw away that snapshot.
+            kotlinx.coroutines.withTimeoutOrNull(400L) { lookup.join() }
+            if (!active()) return
+            offerDiscoveryPicks()
+            showRecommendationRetry()
+            PlayerDiagLog.w("Recommend firstFailed=${com.hongguo.watch.data.UpstreamTelemetryError.classify(error)} " +
+                "shown=${recommendation.size} elapsedMs=${android.os.SystemClock.elapsedRealtime() - requestedAt}")
+            return
+        } finally {
+            lookup.cancel()
+            slow.cancel()
+            if (active()) recommendationStarting = false
+        }
+        fillRecommendationViewport()
+    }
+
+    /** A single banner cannot generate dy > 0. Check the actual viewport after layout. */
+    private fun fillRecommendationViewport() {
+        val listToken = listGeneration
+        val feedToken = feedGeneration
+        binding.seriesList.doOnPreDraw { list ->
+            if (!canMutateHomeFeed(listToken, feedToken) || homeNav != HomeNav.RECOMMEND ||
+                recommendationStarting || feedLoadingMore || feedLoadMoreUi != HomeFeedLoadMoreUi.State.HIDDEN
+            ) return@doOnPreDraw
+            val fits = !list.canScrollVertically(1) && !list.canScrollVertically(-1)
+            val small = feedItems.size < RecommendationFeed.USEFUL_PAGE
+            when {
+                !feedHasMore -> if (recommendation.size < RecommendationFeed.USEFUL_PAGE) showRecommendationRetry()
+                !fits && (!small || recommendationAutoPages > 0) -> Unit
+                recommendationAutoPages >= RecommendationFeed.MAX_AUTOMATIC_PAGES -> {
+                    feedLoadMoreUi = HomeFeedLoadMoreUi.State.CONTINUE
+                    refreshFeedLoadingFooter()
+                }
+                else -> {
+                    recommendationAutoPages++
+                    loadMoreRecommendations()
+                }
             }
         }
-        return rows
+    }
+
+    private fun loadMoreRecommendations() {
+        if (recommendationStarting || feedLoadingMore || !recommendation.canContinue) return
+        val listToken = listGeneration
+        val feedToken = feedGeneration
+        setFeedLoadingMore(true)
+        feedJob = lifecycleScope.launch {
+            fun active() = isActive && canMutateHomeFeed(listToken, feedToken) && homeNav == HomeNav.RECOMMEND
+            try {
+                val started = android.os.SystemClock.elapsedRealtime()
+                // One advancing duplicate page is common. Skip it once, within the same deadline.
+                repeat(2) {
+                    val remaining = RecommendationFeed.MORE_TIMEOUT_MS - (android.os.SystemClock.elapsedRealtime() - started)
+                    if (remaining <= 0) throw java.net.SocketTimeoutException()
+                    val cursor = recommendation.page ?: return@launch
+                    val page = RecommendationFeed.fetchWithin(lifecycleScope, remaining) {
+                        fetchFeedPage(HomeCategory.recommend(), cursor.page + 1, cursor.nextOffset, cursor.sessionId)
+                    }
+                    if (!active()) return@launch
+                    val before = recommendation.size
+                    val next = recommendation.append(page, interests)
+                    displayRecommendations(next, append = true)
+                    if (next.size > before) {
+                        if (next.page != null && next.page.page <= 4) {
+                            persistHomeFeedCache(HomeCategory.recommend(), next.page)
+                        }
+                        setFeedLoadingMore(false)
+                        fillRecommendationViewport()
+                        return@launch
+                    }
+                    if (!next.canContinue) {
+                        setFeedLoadingMore(false)
+                        if (next.size < RecommendationFeed.USEFUL_PAGE) showRecommendationRetry()
+                        return@launch
+                    }
+                }
+                showFeedLoadMoreFailed()
+                PlayerDiagLog.w("Recommend duplicate page=$feedPage shown=${recommendation.size}")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (active()) {
+                    showFeedLoadMoreFailed()
+                    PlayerDiagLog.w("Recommend moreFailed=${com.hongguo.watch.data.UpstreamTelemetryError.classify(error)} " +
+                        "page=$feedPage shown=${recommendation.size}")
+                }
+            }
+        }
     }
 
     private suspend fun loadSelectedCategory(listToken: Int = listGeneration) {
@@ -1821,6 +2175,10 @@ class MainActivity : WatchDisplayActivity() {
         selectedCategoryId = cat.id
         highlightCategoryChips()
         scrollSelectedChipIntoView()
+        if (cat.isRecommend && homeNav == HomeNav.RECOMMEND) {
+            loadRecommendations(listToken, feedGeneration)
+            return
+        }
         resetFeedState()
         val feedToken = feedGeneration
         val requestedRank = rankQuery
@@ -1973,7 +2331,8 @@ class MainActivity : WatchDisplayActivity() {
         resetScroll: Boolean = true,
     ) {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH) return
-        if (homeNav == HomeNav.RECOMMEND && !cat.isRecommend) return
+        // Recommendations own their cursor and layout, including cached and supplemental rows.
+        if (homeNav == HomeNav.RECOMMEND || cat.isRecommend) return
         if (homeNav == HomeNav.RANK && !cat.isRank) return
         if (homeNav == HomeNav.CATEGORY && (cat.isRecommend || cat.isRank)) return
         if (cat.isRank) page.rankPage?.let { state ->
@@ -2006,14 +2365,9 @@ class MainActivity : WatchDisplayActivity() {
                     homeContentRow(series, rank = startRank + index + 1)
                 }
             } else {
-                // 推荐 Banner 已占首条：续页跟当前布局（三列海报或列表）
                 fresh.map { homeContentRow(it) }
             }
-            val needsRecommendHeader = !shortWatch && cat.isRecommend && startRank <= 1
-            adapter.appendRows(
-                if (needsRecommendHeader) listOf(HomeRow.Header(getString(R.string.section_for_you))) + rows
-                else rows,
-            )
+            adapter.appendRows(rows)
             hideCenterLoadingIfContentVisible()
         } else {
             feedItems.clear()
@@ -2023,26 +2377,7 @@ class MainActivity : WatchDisplayActivity() {
             feedPage = page.page
             feedHasMore = page.hasMore
             feedRankBase = 0
-            val rows = mutableListOf<HomeRow>()
-            if (cat.isRecommend) {
-                val banners = if (roundLayout) emptyList() else HomeNavPolicy.bannerSeriesList(fresh)
-                if (banners.isNotEmpty()) {
-                    rows += HomeRow.Banner(banners, pageIndex = 0)
-                }
-                val recommendations = if (roundLayout) fresh else HomeNavPolicy.listSeriesAfterBanner(fresh)
-                if (recommendations.isNotEmpty()) {
-                    if (!shortWatch) rows += HomeRow.Header(title = getString(R.string.section_for_you))
-                    rows += recommendations.map { homeContentRow(it) }
-                }
-            } else {
-                categoryHeading(cat)?.let { rows += it }
-                rows += if (cat.isRank) {
-                    fresh.mapIndexed { index, series -> homeContentRow(series, rank = index + 1) }
-                } else {
-                    fresh.map { homeContentRow(it) }
-                }
-            }
-            adapter.submit(rows)
+            adapter.submit(categoryRows(cat, fresh))
             if (resetScroll) {
                 binding.seriesList.scrollToPosition(0)
             }
@@ -2097,10 +2432,13 @@ class MainActivity : WatchDisplayActivity() {
 
     private fun loadMoreFeed() {
         if (mode != Mode.HOME || homeNav == HomeNav.SEARCH || !feedHasMore || feedLoadingMore) return
+        if (homeNav == HomeNav.RECOMMEND) {
+            if (!recommendationStarting) loadMoreRecommendations()
+            return
+        }
         val resolvedId = HomeNavPolicy.resolveSelectedCategoryId(homeNav, selectedCategoryId, categories)
         selectedCategoryId = resolvedId
-        val cat = categories.firstOrNull { it.id == resolvedId }
-            ?: if (homeNav == HomeNav.RECOMMEND) HomeCategory.recommend() else return
+        val cat = categories.firstOrNull { it.id == resolvedId } ?: return
         setFeedLoadingMore(true)
         val listToken = listGeneration
         val feedToken = feedGeneration
@@ -3623,6 +3961,7 @@ class MainActivity : WatchDisplayActivity() {
             Intent(this@MainActivity, PlayerActivity::class.java).apply {
                 putExtra(PlayerActivity.EXTRA_SERIES_ID, entry.seriesId)
                 putExtra(PlayerActivity.EXTRA_SERIES_TITLE, entry.seriesTitle)
+                putExtra(PlayerActivity.EXTRA_COVER, entry.cover)
                 putExtra(PlayerActivity.EXTRA_EPISODE_ID, entry.episodeId)
                 putExtra(PlayerActivity.EXTRA_EPISODE_NUMBER, entry.episodeNumber)
                 if (startPositionMs > 0L) {

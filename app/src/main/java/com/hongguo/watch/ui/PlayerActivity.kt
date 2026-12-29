@@ -21,12 +21,17 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.TouchDelegate
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.annotation.StringRes
+import androidx.core.text.bold
+import androidx.core.text.buildSpannedString
+import androidx.core.text.color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -59,6 +64,7 @@ import com.hongguo.watch.cast.CastPlaybackService
 import com.hongguo.watch.cast.CastProgress
 import com.hongguo.watch.cast.CastQueue
 import com.hongguo.watch.cast.DlnaNetwork
+import com.hongguo.watch.data.ContentRepository
 import com.hongguo.watch.data.NoPlayableRenditionException
 import com.hongguo.watch.data.SettingsStore
 import com.hongguo.watch.data.StreamSelection
@@ -67,6 +73,7 @@ import com.hongguo.watch.data.cache.CacheQualityLabel
 import com.hongguo.watch.data.cache.DownloadStatus
 import com.hongguo.watch.data.model.Episode
 import com.hongguo.watch.data.model.RelatedWork
+import com.hongguo.watch.data.model.Series
 import com.hongguo.watch.data.model.SeriesSource
 import com.hongguo.watch.data.model.StreamInfo
 import com.hongguo.watch.databinding.ActivityPlayerBinding
@@ -100,6 +107,8 @@ import com.hongguo.watch.player.PlayerPowerPolicy
 import com.hongguo.watch.player.PlayerSeekTracker
 import com.hongguo.watch.player.PlayerSleepTimer
 import com.hongguo.watch.player.PlayerSpeedBoostPolicy
+import com.hongguo.watch.player.DefaultSpeedMode
+import com.hongguo.watch.player.SpeedUsage
 import com.hongguo.watch.player.PlayerStatusHud
 import com.hongguo.watch.player.PlayerRoundControlsFit
 import com.hongguo.watch.player.PlayerTopChromeFit
@@ -115,6 +124,7 @@ import com.hongguo.watch.upstream.CodecLabels
 import com.hongguo.watch.upstream.EmptyPlaybackResponseException
 import com.hongguo.watch.upstream.MediaRangeFormatException
 import com.hongguo.watch.upstream.MediaRangeHttpException
+import com.hongguo.watch.upstream.mediaHttpHint
 import com.hongguo.watch.upstream.PlaybackSourceException
 import com.hongguo.watch.upstream.RemoteVideo
 import com.hongguo.watch.upstream.prepareForPlayback
@@ -139,6 +149,7 @@ import tv.danmaku.ijk.media.player.IMediaPlayer
 import java.io.EOFException
 import java.io.File
 import java.io.InterruptedIOException
+import java.io.IOException
 import java.net.SocketException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -252,6 +263,12 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private var seriesId = ""
     private var seriesTitle = ""
+    private var seriesTotal = 0
+    private val favoriteButton by lazy {
+        PlayerFavoriteButton(this, binding.moreFavoriteButton, appContainer) { targetId ->
+            !locked && casting == null && targetId == seriesId && binding.moreSheet.isShown
+        }
+    }
     private var cover = ""
     private var source = SeriesSource.APP
     private var offlineOnly = false
@@ -264,6 +281,8 @@ class PlayerActivity : WatchDisplayActivity() {
     private var startPositionMs = 0L
     private var currentQuality = 480
     private var currentSpeed = 1.0f
+    private var speedUsage: SpeedUsage? = null
+    private val speedOptions by lazy { VideoSpeedGrid(binding.speedGrid) }
     private var activeBoostSpeed = LONG_PRESS_BOOST_SPEED
     private var sleepTimer = PlayerSleepTimer()
     private var danmakuEnabled = true
@@ -319,6 +338,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var activeStreamKey: String? = null
     private var activeStreamInfo: StreamInfo? = null
     private var stallWatchJob: Job? = null
+    private var stallPaused = false
     private var stallAnchorPositionMs = 0L
     /**
      * 会话内软解久卡降档上限（不写 DataStore）。
@@ -427,6 +447,7 @@ class PlayerActivity : WatchDisplayActivity() {
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         seriesId = intent.getStringExtra(EXTRA_SERIES_ID).orEmpty()
         seriesTitle = intent.getStringExtra(EXTRA_SERIES_TITLE).orEmpty()
+        seriesTotal = intent.getIntExtra(EXTRA_SERIES_TOTAL, 0)
         cover = intent.getStringExtra(EXTRA_COVER).orEmpty()
         source = runCatching {
             SeriesSource.valueOf(intent.getStringExtra(EXTRA_SOURCE) ?: SeriesSource.APP.name)
@@ -495,7 +516,11 @@ class PlayerActivity : WatchDisplayActivity() {
             applyVideoTransform()
             refreshAspectUi()
             currentQuality = settings.maxQualityNow()
-            currentSpeed = settings.playbackSpeedNow()
+            val defaults = settings.videoSpeedDefaultsNow()
+            currentSpeed = settings.speedSession.start(defaults)
+            bindDefaultSpeed(binding.speedDefaultButton, binding.speedDefaultValue, settings, defaults, compact = true) {
+                speedUsage = if (it == DefaultSpeedMode.RECOMMENDED) SpeedUsage() else null
+            }
             kernelPreference = settings.playerKernelNow()
             decodePathPreference = settings.decodePathNow()
             screenOffContinue = settings.screenOffContinueNow()
@@ -539,6 +564,7 @@ class PlayerActivity : WatchDisplayActivity() {
                     episodeIds = detail.episodes.map { it.id }
                     episodeNumbers = detail.episodes.map { it.number }
                     seriesTitle = detail.series.title
+                    seriesTotal = detail.series.episodeCount
                     cover = detail.series.cover
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -558,6 +584,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 episodeIds = cachedEpisodes.map { it.episodeId }
                 episodeNumbers = cachedEpisodes.map { it.episodeNumber }
                 if (seriesTitle.isBlank()) seriesTitle = cachedEpisodes.first().seriesTitle
+                if (cover.isBlank()) cover = cachedEpisodes.first().cover
             }
             val initialEpisode = selectInitialEpisode(
                 episodeIds, episodeNumbers, initialEpisodeId, initialNumber, initialPositionMs,
@@ -705,6 +732,11 @@ class PlayerActivity : WatchDisplayActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             WatchUi.applyImmersive(this)
+            // On Android 11, even gesture navigation can consume the first menu tap
+            // after video startup. Restore sticky mode only in the focused watch player.
+            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R && WatchUi.isCompactWatch(this)) {
+                WatchUi.restoreStickyFlags(window.decorView)
+            }
             // 从桌面回前台时偶发顶栏可点区域被下层盖住；焦点恢复时重排叠层。
             restorePlayerChromeInteraction()
         } else if (::tapDetector.isInitialized) {
@@ -848,9 +880,9 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun bindControls() {
         with(binding) {
             listOf(
-                episodesButton, speedButton,
+                episodesButton, speedButton, moreFavoriteButton, castButton,
                 quality360, quality480, quality540, quality720, quality1080,
-                speed075, speed100, speed125, speed150, speed200, speed300,
+                speedDefaultTitle, speedDefaultValue, speedSheetTitle,
                 aspectFit, aspectFill, aspectStretch, aspectZoomReset,
                 danmakuAreaSingle, danmakuAreaTop, danmakuAreaFull,
                 danmakuOpacity60, danmakuOpacity85, danmakuOpacity100,
@@ -868,6 +900,9 @@ class PlayerActivity : WatchDisplayActivity() {
             if (locked) return@setOnClickListener
             openMoreSheet()
         }
+        // Use the existing header row on watches, without reducing the scrollable menu.
+        binding.moreTitle.visibility = if (WatchUi.isCompactWatch(this)) View.GONE else View.VISIBLE
+        ViewCompat.setAccessibilityPaneTitle(binding.moreSheet, binding.moreTitle.text)
         binding.moreCloseButton.setOnClickListener { closeSheets() }
         binding.castButton.setOnClickListener {
             if (!locked && casting == null) openCast()
@@ -1010,12 +1045,7 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.quality540.setOnClickListener { applyQuality(540) }
         binding.quality720.setOnClickListener { applyQuality(720) }
         binding.quality1080.setOnClickListener { applyQuality(1080) }
-        binding.speed075.setOnClickListener { applySpeed(0.75f) }
-        binding.speed100.setOnClickListener { applySpeed(1.0f) }
-        binding.speed125.setOnClickListener { applySpeed(1.25f) }
-        binding.speed150.setOnClickListener { applySpeed(1.5f) }
-        binding.speed200.setOnClickListener { applySpeed(2.0f) }
-        binding.speed300.setOnClickListener { applySpeed(3.0f) }
+        speedOptions.bind(::applySpeed)
         binding.aspectFit.setOnClickListener { applyResizeMode(VideoResizeMode.FIT) }
         binding.aspectFill.setOnClickListener { applyResizeMode(VideoResizeMode.FILL) }
         binding.aspectStretch.setOnClickListener { applyResizeMode(VideoResizeMode.STRETCH) }
@@ -1224,6 +1254,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 binding.moreSheet.layoutParams = lp
             }
         }
+        fitSpeedOptions(size.y)
         val seasonLp = binding.seasonBanner.layoutParams as? android.widget.FrameLayout.LayoutParams
         if (seasonLp != null) {
             val h = when {
@@ -1928,7 +1959,9 @@ class PlayerActivity : WatchDisplayActivity() {
         hideControlsJob?.cancel()
         hideControlsJob = lifecycleScope.launch {
             delay(3_200)
-            if (!userSeeking && touchDownTime == null && isActivelyPlaying() && !locked) {
+            if (!userSeeking && touchDownTime == null && isActivelyPlaying() && !locked &&
+                binding.retryButton.visibility != View.VISIBLE
+            ) {
                 hideControls()
             }
         }
@@ -1938,8 +1971,8 @@ class PlayerActivity : WatchDisplayActivity() {
         if (locked) return
         binding.sheetScrim.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.VISIBLE
-        binding.speedSheet.visibility = View.GONE
-        binding.moreSheet.visibility = View.GONE
+        setSpeedSheetVisible(false)
+        showMoreActions(false)
         binding.aspectSheet.visibility = View.GONE
         binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
@@ -1950,13 +1983,54 @@ class PlayerActivity : WatchDisplayActivity() {
         showControls(autoHide = false)
     }
 
+    private fun fitSpeedOptions(windowHeight: Int) {
+        val sheet = binding.speedSheet
+        val lp = sheet.layoutParams as FrameLayout.LayoutParams
+        val height = windowHeight - lp.topMargin - lp.bottomMargin -
+            sheet.paddingTop - sheet.paddingBottom - binding.speedHeader.layoutParams.height
+        // Two rate rows plus a full-width settings row. Scroll instead of shrinking touch
+        // targets further on small landscape displays or with large manual display scales.
+        val row = ((height - 3 * WatchUi.dp(this, 4f)) / 3)
+            .coerceIn(WatchUi.dp(this, 30f), WatchUi.dp(this, 42f))
+        speedOptions.setRowHeight(row)
+        val params = binding.speedDefaultButton.layoutParams
+        if (params.height != row) {
+            params.height = row
+            binding.speedDefaultButton.layoutParams = params
+        }
+    }
+
+    /** Keep keys and accessibility navigation inside the rate picker, even over a paused frame. */
+    private fun setSpeedSheetVisible(visible: Boolean) = with(binding) {
+        if ((speedSheet.visibility == View.VISIBLE) == visible) return@with
+        val restoreFocus = !visible && speedSheet.hasFocus()
+        controlsOverlay.descendantFocusability = if (visible) ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            else ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        controlsOverlay.importantForAccessibility = if (visible) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        gestureLayer.isFocusable = !visible
+        gestureLayer.importantForAccessibility = if (visible) View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        sheetScrim.isFocusable = !visible
+        sheetScrim.importantForAccessibility = if (visible) View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        speedSheet.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!speedSheet.isInTouchMode) {
+            if (visible) speedSheetBack.requestFocus()
+            else if (restoreFocus) {
+                if (moreSheet.isShown) moreSpeedButton.requestFocus() else speedButton.requestFocus()
+            }
+        }
+    }
+
     private fun openSpeedSheet() {
         if (locked) return
         endSpeedBoost()
         binding.sheetScrim.visibility = View.VISIBLE
-        binding.speedSheet.visibility = View.VISIBLE
+        setSpeedSheetVisible(true)
+        binding.speedScroll.scrollTo(0, 0)
         binding.qualitySheet.visibility = View.GONE
-        binding.moreSheet.visibility = View.GONE
+        showMoreActions(false)
         binding.aspectSheet.visibility = View.GONE
         binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
@@ -1967,10 +2041,26 @@ class PlayerActivity : WatchDisplayActivity() {
         showControls(autoHide = false)
     }
 
+    private fun favoriteSeries(): Series? {
+        if (seriesId.isBlank() || seriesTitle.isBlank()) return null
+        return Series(seriesId, seriesTitle, cover, episodeCount = knownSeriesTotal(), source = source)
+    }
+
+    private fun knownSeriesTotal() = ContentRepository.episodeTotal(seriesTotal, episodeIds.size, offlineOnly)
+
+    private fun showMoreActions(visible: Boolean) {
+        if (visible) {
+            favoriteButton.bind(favoriteSeries())
+        } else if (binding.moreSheet.visibility == View.VISIBLE) {
+            favoriteButton.bind(null)
+        }
+        binding.moreSheet.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
     private fun openMoreSheet() {
         if (locked) return
         binding.sheetScrim.visibility = View.VISIBLE
-        binding.moreSheet.visibility = View.VISIBLE
+        showMoreActions(true)
         refreshMoreActionVisibility()
         binding.morePreviousButton.isEnabled = episodeIndex > 0
         binding.morePreviousButton.alpha = if (binding.morePreviousButton.isEnabled) 1f else 0.45f
@@ -1979,7 +2069,7 @@ class PlayerActivity : WatchDisplayActivity() {
         refreshMoreDanmakuSummary()
         refreshMoreSleepTimerSummary()
         binding.qualitySheet.visibility = View.GONE
-        binding.speedSheet.visibility = View.GONE
+        setSpeedSheetVisible(false)
         binding.aspectSheet.visibility = View.GONE
         binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
@@ -1991,16 +2081,18 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun refreshMoreActionVisibility() = with(binding) {
         val extra = if (compactPlayerControls) View.VISIBLE else View.GONE
+        // Hide the whole row on rectangular screens, including its leading gap.
+        morePlaybackTools.visibility = extra
         listOf(moreQualityButton, moreSpeedButton, moreRotateButton, morePreviousButton, moreLockButton)
             .forEach { it.visibility = extra }
         moreCommentsButton.visibility =
             if (offlineOnly || !UpstreamRoutes.isEnabled("video.comments")) View.GONE else extra
         moreDanmakuRow.visibility =
             if (extra == View.VISIBLE && UpstreamRoutes.isEnabled("video.danmaku")) View.VISIBLE else View.GONE
-        // 离线播放没有评论，第二行剩下的入口均分可用宽度。
+        // Offline playback and the remote comments switch can both hide the first action.
         listOf(moreAspectRow, moreDanmakuRow, moreRotateButton, moreSleepTimerRow).forEach { button ->
             val lp = button.layoutParams as LinearLayout.LayoutParams
-            val margin = if (!compactPlayerControls || (offlineOnly && button === moreRotateButton)) {
+            val margin = if (!compactPlayerControls || (moreCommentsButton.visibility == View.GONE && button === moreRotateButton)) {
                 0
             } else WatchUi.dp(this@PlayerActivity, 4f)
             if (lp.marginStart != margin) {
@@ -2024,10 +2116,10 @@ class PlayerActivity : WatchDisplayActivity() {
         if (locked) return
         binding.sheetScrim.visibility = View.VISIBLE
         binding.aspectSheet.visibility = View.VISIBLE
-        binding.moreSheet.visibility = View.GONE
+        showMoreActions(false)
         binding.danmakuSheet.visibility = View.GONE
         binding.qualitySheet.visibility = View.GONE
-        binding.speedSheet.visibility = View.GONE
+        setSpeedSheetVisible(false)
         binding.episodesSheet.visibility = View.GONE
         binding.discussion.root.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -2042,10 +2134,10 @@ class PlayerActivity : WatchDisplayActivity() {
         updateDanmakuSheetHeight()
         binding.sheetScrim.visibility = View.VISIBLE
         binding.danmakuSheet.visibility = View.VISIBLE
-        binding.moreSheet.visibility = View.GONE
+        showMoreActions(false)
         binding.aspectSheet.visibility = View.GONE
         binding.qualitySheet.visibility = View.GONE
-        binding.speedSheet.visibility = View.GONE
+        setSpeedSheetVisible(false)
         binding.episodesSheet.visibility = View.GONE
         binding.discussion.root.visibility = View.GONE
         setCommentsSheetOpen(false)
@@ -2267,8 +2359,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.sheetScrim.visibility = View.VISIBLE
         binding.episodesSheet.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
-        binding.speedSheet.visibility = View.GONE
-        binding.moreSheet.visibility = View.GONE
+        setSpeedSheetVisible(false)
+        showMoreActions(false)
         binding.aspectSheet.visibility = View.GONE
         binding.danmakuSheet.visibility = View.GONE
         binding.discussion.root.visibility = View.GONE
@@ -2298,8 +2390,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.sheetScrim.visibility = View.VISIBLE
         binding.discussion.root.visibility = View.VISIBLE
         binding.qualitySheet.visibility = View.GONE
-        binding.speedSheet.visibility = View.GONE
-        binding.moreSheet.visibility = View.GONE
+        setSpeedSheetVisible(false)
+        showMoreActions(false)
         binding.aspectSheet.visibility = View.GONE
         binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
@@ -2361,7 +2453,9 @@ class PlayerActivity : WatchDisplayActivity() {
         like: Boolean,
     ) {
         if (!redfruitAccount.hasCloudSession()) {
-            Toast.makeText(this, R.string.comment_digg_need_login, Toast.LENGTH_SHORT).show()
+            val hint = if (redfruitAccount.status.value.needsInitialMergeChoice) R.string.comment_digg_need_merge
+                else R.string.comment_digg_need_login
+            Toast.makeText(this, hint, Toast.LENGTH_SHORT).show()
             return
         }
         if (seriesId.isBlank() || comment.id.isBlank()) return
@@ -2387,13 +2481,14 @@ class PlayerActivity : WatchDisplayActivity() {
                     repo.clearEpisodeCommentsFor(seriesId, episodeId)
                 }
             } catch (error: Exception) {
-                commentAdapter.patch(snapshot.id) { snapshot }
-                com.hongguo.watch.player.PlayerDiagLog.e(
-                    "comment digg failed id=${snapshot.id} book=$seriesId like=$like",
-                    error,
-                )
-                Toast.makeText(this@PlayerActivity, R.string.comment_digg_failed, Toast.LENGTH_SHORT)
-                    .show()
+                val reason = CommentUiFormat.writeFailure(error)
+                PlayerDiagLog.e("comment digg failed reason=$reason")
+                if (episodeId == episodeIds.getOrNull(episodeIndex).orEmpty()) {
+                    commentAdapter.patch(snapshot.id) { snapshot }
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        Toast.makeText(this@PlayerActivity, reason.message, Toast.LENGTH_SHORT).show()
+                    }
+                }
             } finally {
                 commentDiggInFlight.remove(comment.id)
             }
@@ -2464,8 +2559,8 @@ class PlayerActivity : WatchDisplayActivity() {
         discussion.closeImage()
         binding.sheetScrim.visibility = View.GONE
         binding.qualitySheet.visibility = View.GONE
-        binding.speedSheet.visibility = View.GONE
-        binding.moreSheet.visibility = View.GONE
+        setSpeedSheetVisible(false)
+        showMoreActions(false)
         binding.aspectSheet.visibility = View.GONE
         binding.danmakuSheet.visibility = View.GONE
         binding.episodesSheet.visibility = View.GONE
@@ -2566,6 +2661,42 @@ class PlayerActivity : WatchDisplayActivity() {
             }
         }
     }
+
+    /** Keep short, actionable failures visible until retry, even after a system toast would disappear. */
+    private fun showPlaybackRetry(
+        message: String,
+        status: Int? = null,
+        @StringRes cause: Int? = null,
+    ) {
+        val label = when (status) {
+            429 -> R.string.player_retry_rate
+            404, 410 -> R.string.player_retry_expired
+            408, 504 -> R.string.player_retry_timeout
+            in 500..599 -> R.string.player_retry_busy
+            null -> cause
+            else -> null
+        }
+        setLoadingIndicator(visible = false, immediate = true)
+        binding.retryButton.apply {
+            text = if (label == null) getString(R.string.retry) else buildSpannedString {
+                append(getString(label)).append('\n')
+                val wait = label == R.string.player_retry_rate || label == R.string.player_retry_busy
+                color(getColor(R.color.accent)) {
+                    bold { append(getString(if (wait) R.string.player_retry_wait else R.string.retry)) }
+                }
+            }
+            visibility = View.VISIBLE
+        }
+        if (!locked) showControls(autoHide = false)
+        // Detailed quality/codec messages still need more room than the chip.
+        if (playerForeground && (locked || label == null)) {
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @StringRes
+    private fun networkRetryReason(): Int =
+        if (isNetworkOffline()) R.string.watch_no_network else R.string.player_retry_network
 
     private fun resolveLoadingPhase(): PlayerLoadingPolicy.Phase {
         loadingPhaseOverride?.let { return it }
@@ -2775,24 +2906,27 @@ class PlayerActivity : WatchDisplayActivity() {
         currentSpeed = SettingsStore.normalizeSpeed(currentSpeed)
         val label = SettingsStore.formatSpeed(currentSpeed)
         binding.speedButton.text = label
+        binding.speedButton.contentDescription = getString(R.string.settings_speed_active, label)
+        binding.speedCurrentValue.text = label
         binding.speedLabel.text = label
-        binding.speed075.isSelected = currentSpeed == 0.75f
-        binding.speed100.isSelected = currentSpeed == 1.0f
-        binding.speed125.isSelected = currentSpeed == 1.25f
-        binding.speed150.isSelected = currentSpeed == 1.5f
-        binding.speed200.isSelected = currentSpeed == 2.0f
-        binding.speed300.isSelected = currentSpeed == 3.0f
+        speedOptions.highlight(currentSpeed)
     }
 
     private fun applySpeed(speed: Float) {
         endSpeedBoost()
+        speedUsage?.interrupt()
         currentSpeed = SettingsStore.normalizeSpeed(speed)
         refreshSpeedUi()
         setActiveSpeed(currentSpeed)
         closeSheets()
         scheduleHideControls()
+        val selected = currentSpeed
         lifecycleScope.launch {
-            settings.setPlaybackSpeed(currentSpeed)
+            try {
+                withContext(NonCancellable) { settings.setPlaybackSpeed(selected) }
+            } catch (_: IOException) {
+                Toast.makeText(this@PlayerActivity, R.string.settings_speed_save_error, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -2817,6 +2951,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (locked || !isActivelyPlaying()) return
         val target = PlayerSpeedBoostPolicy.boostTarget(currentSpeed)
         if (target <= currentSpeed + 0.01f) return
+        speedUsage?.interrupt()
         cancelTap()
         gestureMode = GestureMode.BOOST
         activeBoostSpeed = target
@@ -2883,6 +3018,7 @@ class PlayerActivity : WatchDisplayActivity() {
         val section = checkNotNull(queue.sectionAt(index))
         seriesId = current.seriesId
         seriesTitle = current.seriesTitle
+        seriesTotal = if (queue.offlineOnly) 0 else section.season.episodes.size
         cover = current.cover
         source = section.season.source
         offlineOnly = queue.offlineOnly
@@ -2936,6 +3072,7 @@ class PlayerActivity : WatchDisplayActivity() {
         ).also { casting = it }
 
     private fun refreshEpisodePicker() {
+        if (binding.moreSheet.visibility == View.VISIBLE) favoriteButton.bind(favoriteSeries())
         val episodes = playbackEpisodes()
         val currentEpisode = episodes.getOrNull(episodeIndex)
         episodeAdapter.submit(episodes, currentEpisode?.id, gridMode = compactPlayerControls || rectangularPlayerControls)
@@ -3114,6 +3251,7 @@ class PlayerActivity : WatchDisplayActivity() {
         val requestedIndex = episodeIndex
         refreshPlayerTitle()
         binding.retryButton.visibility = View.GONE
+        binding.retryButton.setText(R.string.retry)
         setLoadingIndicator(visible = true, immediate = !hasPrefix)
         when (PlayerControlsVisibilityPolicy.onEpisodeLoad(origin, locked)) {
             PlayerControlsVisibilityPolicy.Action.SHOW_CONTROLS -> showControls(autoHide = false)
@@ -3173,9 +3311,7 @@ class PlayerActivity : WatchDisplayActivity() {
             if (settings.wifiOnlyNow() && !isWifi()) {
                 if (token != playGeneration) return@launch
                 nextEpisode.clear()
-                Toast.makeText(this@PlayerActivity, R.string.error_wifi_only, Toast.LENGTH_LONG).show()
-                binding.retryButton.visibility = View.VISIBLE
-                setLoadingIndicator(visible = false, immediate = true)
+                showPlaybackRetry(getString(R.string.error_wifi_only), cause = R.string.wifi_only)
                 return@launch
             }
             var selectedStreamForRecovery: StreamInfo? = null
@@ -3266,13 +3402,6 @@ class PlayerActivity : WatchDisplayActivity() {
                 // ByteVC2 uses the measured native Media3 renderer; do not hand it to IJK.
                 if (CodecLabels.isByteVc2(stream.codec)) {
                     activeKernel = PlayerKernel.MEDIA3
-                } else if (
-                    CodecLabels.isHevc(stream.codec) &&
-                    IjkPlayerEngine.isAbiSupported() &&
-                    playbackFailoverAttempts > 0
-                ) {
-                    activeKernel = PlayerKernel.IJK
-                    softDecodePreferred = true
                 }
                 when {
                     stream.isPreview -> {
@@ -3301,11 +3430,12 @@ class PlayerActivity : WatchDisplayActivity() {
             } catch (e: Exception) {
                 if (token != playGeneration) return@launch
                 if (e is CancellationException) throw e
+                if (!isActive) return@launch
                 val sourceFailure = e as? PlaybackSourceException
                 val status = mediaHttpStatus(e)
                 PlayerDiagLog.e(
                     "fetchStream/play failed type=${e.javaClass.simpleName} " +
-                        "reason=${sourceFailure?.reason} status=${sourceFailure?.upstreamCode ?: status}",
+                        "reason=${sourceFailure?.reason ?: mediaFailureTag(e)} status=${sourceFailure?.upstreamCode ?: status}",
                 )
                 if (e is NoPlayableRenditionException &&
                     e.renditions.isNotEmpty()
@@ -3344,9 +3474,13 @@ class PlayerActivity : WatchDisplayActivity() {
                         return@launch
                     }
                 }
-                Toast.makeText(
-                    this@PlayerActivity,
-                    when (e) {
+                val cause = when (e) {
+                    is EmptyPlaybackResponseException -> R.string.player_retry_empty
+                    is InterruptedIOException, is SocketException, is UnknownHostException -> networkRetryReason()
+                    else -> null
+                }
+                showPlaybackRetry(
+                    message = when (e) {
                         is EmptyPlaybackResponseException -> getString(R.string.error_playback_empty)
                         is NoPlayableRenditionException ->
                             e.message?.takeIf { it.isNotBlank() }
@@ -3354,15 +3488,14 @@ class PlayerActivity : WatchDisplayActivity() {
                                     R.string.error_no_playable_under_cap,
                                     resolveEffectiveMaxQuality(),
                                 )
-                        is InterruptedIOException, is SocketException, is UnknownHostException ->
-                            getString(R.string.error_network)
+                        is InterruptedIOException, is SocketException, is UnknownHostException -> getString(
+                            if (cause == R.string.watch_no_network) R.string.watch_no_network else R.string.error_network,
+                        )
                         else -> e.message ?: getString(R.string.error_no_play_url)
                     },
-                    Toast.LENGTH_LONG,
-                ).show()
-                binding.retryButton.visibility = View.VISIBLE
-                setLoadingIndicator(visible = false, immediate = true)
-                if (!locked) showControls(autoHide = false)
+                    status = status,
+                    cause = cause,
+                )
             } finally {
                 prepared?.close()
             }
@@ -3467,6 +3600,7 @@ class PlayerActivity : WatchDisplayActivity() {
         if (!playerForeground || token != playGeneration) return
         releasePlayer(save = false)
         videoFrameRendered = false
+        stallPaused = false
         firstFrameWatchJob?.cancel()
         stallWatchJob?.cancel()
         activeStreamInfo = stream
@@ -3630,7 +3764,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
                 override fun onBuffering(buffering: Boolean) {
                     if (ijkEngine !== engine || token != playGeneration) return
-                    setLoadingIndicator(visible = buffering, immediate = false)
+                    if (buffering) speedUsage?.interrupt()
                     watchStall(buffering, token, stream)
                     if (!buffering && danmakuActive()) wakeDanmakuIfNeeded()
                 }
@@ -3658,18 +3792,15 @@ class PlayerActivity : WatchDisplayActivity() {
                         what == IMediaPlayer.MEDIA_ERROR_TIMED_OUT ||
                         extra == IMediaPlayer.MEDIA_ERROR_TIMED_OUT
                     if (tryPlaybackFailover(
-                            stream, activePosition(), reason = "ijk_error",
+                            stream, activePosition(), reason = if (ioFailure) "http_or_io_error" else "ijk_error",
                             trySameQualityBackup = ioFailure && remote != null,
                         )
                     ) return
-                    binding.retryButton.visibility = View.VISIBLE
-                    setLoadingIndicator(visible = false, immediate = true)
-                    if (!locked) showControls(autoHide = false)
-                    Toast.makeText(
-                        this@PlayerActivity,
+                    showPlaybackRetry(
                         message ?: "播放失败",
-                        Toast.LENGTH_LONG,
-                    ).show()
+                        status = remote?.upstreamRejection()?.statusCode,
+                        cause = if (ioFailure && remote != null) networkRetryReason() else null,
+                    )
                 }
 
                 override fun onVideoSize(width: Int, height: Int, sarNum: Int, sarDen: Int) {
@@ -3696,6 +3827,7 @@ class PlayerActivity : WatchDisplayActivity() {
         val remote = (staged ?: RemoteVideo(
             mediaHttp,
             UpstreamStreamInfo(stream.url, stream.decryptionKey, stream.quality, stream.isCdnBackup),
+            hasReadyBackup = hasHealthyStandby(stream),
         )).prepareForPlayback()
         PlayerDiagLog.i(
             "video prepare ms=" + (SystemClock.elapsedRealtime() - started) +
@@ -3858,12 +3990,10 @@ class PlayerActivity : WatchDisplayActivity() {
                 updatePlayPause()
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
-                        setLoadingIndicator(visible = true, immediate = false)
                         watchStall(buffering = true, token = token, stream = stream)
                     }
                     Player.STATE_IDLE -> Unit
                     else -> {
-                        setLoadingIndicator(visible = false, immediate = true)
                         watchStall(buffering = false, token = token, stream = stream)
                     }
                 }
@@ -3893,6 +4023,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (player !== exo || token != playGeneration) return
+                if (!isPlaying) speedUsage?.interrupt()
                 updatePlayPause()
                 syncPlaybackPower()
                 if (isPlaying) {
@@ -3930,7 +4061,8 @@ class PlayerActivity : WatchDisplayActivity() {
                 if (player !== exo || (token != playGeneration && playJob?.isActive == true)) return
                 val status = mediaHttpStatus(error)
                 PlayerDiagLog.e(
-                    "player error code=${error.errorCode} status=$status cause=${error.cause?.javaClass?.simpleName}",
+                    "player error code=${error.errorCode} status=$status cause=${error.cause?.javaClass?.simpleName} " +
+                        "kind=${mediaFailureTag(error)}",
                 )
                 val reason = when {
                     error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
@@ -3955,10 +4087,18 @@ class PlayerActivity : WatchDisplayActivity() {
                 if (tryPlaybackFailover(stream, exo.currentPosition, reason, tryBackup, status)) {
                     return
                 }
-                binding.retryButton.visibility = View.VISIBLE
-                setLoadingIndicator(visible = false, immediate = true)
-                if (!locked) showControls(autoHide = false)
-                Toast.makeText(this@PlayerActivity, error.message ?: "播放失败", Toast.LENGTH_LONG).show()
+                val networkCause = if (reason == "http_or_io_error" && !playingFromCache &&
+                    (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+                ) networkRetryReason() else null
+                val hint = when {
+                    status != null -> mediaHttpHint(status)
+                    networkCause == R.string.watch_no_network -> getString(networkCause)
+                    reason == "http_or_io_error" -> "视频读取失败，请重试"
+                    reason == "decode_error" -> "视频解码失败，请重试或调整解码设置"
+                    else -> "播放失败，请重试"
+                }
+                showPlaybackRetry(hint, status, networkCause)
             }
         })
 
@@ -3981,7 +4121,7 @@ class PlayerActivity : WatchDisplayActivity() {
      * 硬解「成功」但不吐帧时 Media3 不会走 decoder fallback。
      */
     private fun scheduleFirstFrameWatch(token: Int, stream: StreamInfo) {
-        if (videoFrameRendered || playbackFailoverAttempts >= StreamFailover.MAX_ATTEMPTS) return
+        if (stallPaused || videoFrameRendered || playbackFailoverAttempts >= StreamFailover.MAX_ATTEMPTS) return
         if (firstFrameWatchJob?.isActive == true) return
         val timeout = WatchDecodePolicy.firstFrameTimeoutMs(this)
         firstFrameWatchJob = lifecycleScope.launch {
@@ -4043,8 +4183,14 @@ class PlayerActivity : WatchDisplayActivity() {
 
     /** 首帧后长时间缓冲且进度不前进 → 软解久播先降档，再切流。 */
     private fun watchStall(buffering: Boolean, token: Int, stream: StreamInfo) {
+        if (token != playGeneration) return
+        // Both engines may still report buffering after a user pause. Do not
+        // leave the spinner or its delayed failover message over the paused frame.
+        if (loadingPhaseOverride != PlayerLoadingPolicy.Phase.NEXT_SEASON) {
+            setLoadingIndicator(visible = buffering && !stallPaused, immediate = false)
+        }
         if (buffering) playbackHealth.interrupt()
-        if (playerForeground && videoFrameRendered && !userSeeking && !seekTracker.hasPendingSeek()) {
+        if (playerForeground && !stallPaused && videoFrameRendered && !userSeeking && !seekTracker.hasPendingSeek()) {
             val elapsed = continuity.buffering(buffering, SystemClock.elapsedRealtime())
             if (elapsed > 0) {
                 reduceCompetingWork()
@@ -4053,35 +4199,49 @@ class PlayerActivity : WatchDisplayActivity() {
         } else {
             continuity.reset()
         }
-        if (!buffering || !videoFrameRendered || playingFromCache) {
+        if (!buffering || !videoFrameRendered || playingFromCache || stallPaused) {
             stallWatchJob?.cancel()
             return
         }
         stallAnchorPositionMs = activePosition()
         stallWatchJob?.cancel()
         stallWatchJob = lifecycleScope.launch {
-            delay(StreamFailover.STALL_TIMEOUT_MS)
-            if (token != playGeneration || !playerForeground) return@launch
-            if (!hasActiveEngine() || !videoFrameRendered) return@launch
-            val pos = activePosition()
-            if (pos - stallAnchorPositionMs >= 400L) return@launch
+            fun stalledPosition(): Long? {
+                if (token != playGeneration || !playerForeground || !videoFrameRendered || playingFromCache) return null
+                val pos = activePosition()
+                return pos.takeIf { StreamFailover.stalled(
+                    stallAnchorPositionMs, pos, isWaitingForMedia(),
+                    paused = stallPaused || player?.playWhenReady == false,
+                    seeking = userSeeking || seekTracker.hasPendingSeek(),
+                ) }
+            }
+            val earlierBackup = remoteVideo != null && hasHealthyStandby(stream)
+            if (earlierBackup) {
+                delay(StreamFailover.BACKUP_STALL_MS)
+                val stalledAt = stalledPosition() ?: return@launch
+                if (!isNetworkOffline() && remoteVideo?.upstreamRejection() == null &&
+                    hasHealthyStandby(stream) && tryCdnBackup(stream, stalledAt, "stall_same_quality")
+                ) return@launch
+            }
+            delay(StreamFailover.STALL_TIMEOUT_MS - if (earlierBackup) StreamFailover.BACKUP_STALL_MS else 0)
+            val pos = stalledPosition() ?: return@launch
             PlayerDiagLog.w(
                 "stall timeout ${StreamFailover.STALL_TIMEOUT_MS}ms " +
                     "pos=$pos anchor=$stallAnchorPositionMs codec=${stream.codec}",
             )
-            if (trySoftLagQualityStepDown(pos, reason = "stall_timeout")) return@launch
-            if (!tryPlaybackFailover(
+            val offline = isNetworkOffline()
+            if (!offline && remoteVideo?.upstreamRejection() == null &&
+                trySoftLagQualityStepDown(pos, reason = "stall_timeout")) return@launch
+            if (offline || !tryPlaybackFailover(
                     stream, pos, reason = "stall_timeout", trySameQualityBackup = remoteVideo != null,
                 )
             ) {
-                binding.retryButton.visibility = View.VISIBLE
-                setLoadingIndicator(visible = false, immediate = true)
-                if (!locked) showControls(autoHide = false)
-                Toast.makeText(
-                    this@PlayerActivity,
-                    R.string.player_stall_failed,
-                    Toast.LENGTH_LONG,
-                ).show()
+                if (pos > 0L) startPositionMs = pos
+                showPlaybackRetry(
+                    getString(if (offline) R.string.watch_no_network else R.string.player_stall_failed),
+                    status = remoteVideo?.upstreamRejection()?.statusCode,
+                    cause = if (offline) R.string.watch_no_network else R.string.player_retry_timeout,
+                )
             }
         }
     }
@@ -4098,7 +4258,16 @@ class PlayerActivity : WatchDisplayActivity() {
         trySameQualityBackup: Boolean = false,
         httpStatus: Int? = null,
     ): Boolean {
-        if (CodecLabels.isHevc(stream.codec)) hevcFrames.clear(afterFailure = true)
+        // A network interruption should not reset decoder evidence, force software decode
+        // or send the next manual retry back to the beginning of the episode.
+        if (positionMs > 0L) startPositionMs = positionMs
+        if (stallPaused) return false
+        val decoderRecovery = StreamFailover.shouldAttemptDecodeRecovery(reason)
+        if (decoderRecovery && CodecLabels.isHevc(stream.codec)) hevcFrames.clear(afterFailure = true)
+        if (!decoderRecovery && !playingFromCache && isNetworkOffline()) {
+            PlayerDiagLog.i("failover deferred offline reason=$reason")
+            return false
+        }
         val rejection = remoteVideo?.upstreamRejection()?.statusCode ?: httpStatus
         if (isExplicitMediaRejection(rejection)) {
             if (trySameQualityBackup &&
@@ -4152,7 +4321,7 @@ class PlayerActivity : WatchDisplayActivity() {
             if (next != null) {
                 if (stream.url.isNotBlank() && currentKey.isNotBlank()) failedStreamKeys.add(currentKey)
                 playbackFailoverAttempts++
-                if (StreamFailover.shouldPreferIjkSoft(next) && IjkPlayerEngine.isAbiSupported()) {
+                if (StreamFailover.shouldPreferIjkSoft(next, reason) && IjkPlayerEngine.isAbiSupported()) {
                     activeKernel = PlayerKernel.IJK
                     softDecodePreferred = true
                     forceAvcOnly = false
@@ -4181,15 +4350,29 @@ class PlayerActivity : WatchDisplayActivity() {
         return tryDecodeRecovery(stream, positionMs, reason)
     }
 
-    private fun tryCdnBackup(stream: StreamInfo, positionMs: Long, reason: String): Boolean {
+    private fun hasHealthyStandby(stream: StreamInfo): Boolean {
+        if (stream.isCdnBackup) return false
+        val backup = currentCdnBackup(stream)?.second ?: return false
+        if (!com.hongguo.watch.upstream.PlaybackModels.isOfficialBackup(backup.url)) return false
+        val host = StreamFailover.hostOf(backup.url) ?: return false
+        return host != StreamFailover.hostOf(stream.url) && !StreamFailover.cdnHostCooldown.isDegraded(host)
+    }
+
+    private fun currentCdnBackup(stream: StreamInfo): Pair<Rendition, Rendition>? {
         if (playingFromCache || cdnBackupAttempts >= 3 ||
             ladderEpisodeId != episodeIds.getOrNull(episodeIndex)
-        ) return false
-        val currentKey = activeStreamKey ?: return false
+        ) return null
+        val currentKey = activeStreamKey ?: return null
         val current = ladderRenditions.firstOrNull {
             it.url == stream.url && StreamFailover.key(it) == currentKey
-        } ?: return false
-        val backup = StreamFailover.pickBackup(current, failedStreamKeys) ?: return false
+        } ?: return null
+        val backup = StreamFailover.pickBackup(current, failedStreamKeys) ?: return null
+        return current to backup
+    }
+
+    private fun tryCdnBackup(stream: StreamInfo, positionMs: Long, reason: String): Boolean {
+        val (current, backup) = currentCdnBackup(stream) ?: return false
+        val currentKey = StreamFailover.key(current)
         StreamFailover.cdnHostCooldown.markDegraded(stream.url)
         // Replace this one rung so selection retains quality and the decoder policy on retry.
         ladderRenditions = ladderRenditions.map { if (it === current) backup else it }
@@ -4209,6 +4392,20 @@ class PlayerActivity : WatchDisplayActivity() {
                 else -> null
             }
         }
+
+    private fun mediaFailureTag(error: Throwable): String =
+        generateSequence(error) { it.cause }.take(8).firstNotNullOfOrNull {
+            when (it) {
+                is MediaRangeFormatException -> "range_${it.fault}"
+                is MediaRangeHttpException -> "range_http"
+                is EOFException -> "truncated"
+                is UnknownHostException -> "dns"
+                is java.net.SocketTimeoutException -> "timeout"
+                is InterruptedIOException -> "interrupted_io"
+                is SocketException -> "socket"
+                else -> null
+            }
+        } ?: "other"
 
     private fun isMediaReadFailure(error: Throwable): Boolean {
         mediaHttpStatus(error)?.let { code ->
@@ -4310,16 +4507,36 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun activeDuration(): Long =
         ijkEngine?.duration() ?: player?.duration?.coerceAtLeast(0L) ?: 0L
 
+    private fun isWaitingForMedia(): Boolean =
+        player?.playbackState == Player.STATE_BUFFERING || ijkEngine?.isBuffering() == true
+
     private fun playActive() {
+        val resumeStallWatch = stallPaused
+        stallPaused = false
         continuity.reset()
         ijkEngine?.play()
         player?.play()
+        if (resumeStallWatch && isWaitingForMedia() && stallWatchJob?.isActive != true) {
+            activeStreamInfo?.let { watchStall(true, playGeneration, it) }
+        }
+        if (resumeStallWatch && !videoFrameRendered &&
+            (player?.playbackState == Player.STATE_READY || ijkEngine?.isPlaying() == true)
+        ) {
+            activeStreamInfo?.let { scheduleFirstFrameWatch(playGeneration, it) }
+        }
         syncPlaybackPower()
         wakeProgressLoop()
         if (danmakuActive()) wakeDanmakuIfNeeded()
     }
 
     private fun pauseActive() {
+        stallPaused = true
+        stallWatchJob?.cancel()
+        firstFrameWatchJob?.cancel()
+        if (loadingWanted && loadingPhaseOverride == null && hasActiveEngine()) {
+            setLoadingIndicator(visible = false, immediate = true)
+        }
+        speedUsage?.interrupt()
         continuity.reset()
         playbackHealth.interrupt()
         nextEpisode.stopLoading()
@@ -4357,6 +4574,7 @@ class PlayerActivity : WatchDisplayActivity() {
         seekTracker.resolvePosition(activePosition(), durationMs, SystemClock.elapsedRealtime())
 
     private fun seekActive(positionMs: Long) {
+        speedUsage?.interrupt()
         continuity.reset()
         playbackHealth.interrupt()
         val duration = activeDuration().takeIf { it > 0L } ?: 0L
@@ -4439,6 +4657,23 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun sampleSpeedUsage(now: Long) {
+        val usage = speedUsage ?: return
+        if (!playerForeground || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            !videoFrameRendered || userSeeking || scrubTarget != null || seekTracker.hasPendingSeek() ||
+            gestureMode == GestureMode.BOOST || !isClockAdvancing()
+        ) {
+            usage.interrupt()
+            return
+        }
+        if (usage.sample(now, activePosition(), currentSpeed, playGeneration)) flushSpeedUsage()
+    }
+
+    private fun flushSpeedUsage() {
+        val elapsedMs = speedUsage?.drain() ?: return
+        (application as HongguoWatchApp).saveSpeedUsage(elapsedMs)
+    }
+
     private fun startProgressLoop() {
         progressJob?.cancel()
         progressJob = lifecycleScope.launch {
@@ -4489,6 +4724,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 lastLoopElapsedMs = afterElapsedMs
 
                 val stillPlaying = isActivelyPlaying()
+                sampleSpeedUsage(afterElapsedMs)
                 samplePlayback(afterElapsedMs, (deltaMs - tickDelayMs).coerceAtLeast(0L))
                 if (stillPlaying && afterElapsedMs - lastHistorySaveElapsedMs >= PlayerPowerPolicy.HISTORY_SAVE_INTERVAL_MS && isActive) {
                     lastHistorySaveElapsedMs = afterElapsedMs
@@ -5057,6 +5293,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 if (token != seasonGeneration) return@launch
                 seriesId = detail.series.id
                 seriesTitle = detail.series.title
+                seriesTotal = detail.series.episodeCount
                 cover = detail.series.cover
                 source = detail.series.source
                 episodeIds = detail.episodes.map { it.id }
@@ -5208,7 +5445,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 positionMs = position,
                 durationMs = duration,
                 source = source,
-                episodeCount = episodeIds.size,
+                episodeCount = knownSeriesTotal(),
                 forceCloudSync = force,
             )
         }
@@ -5231,6 +5468,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     private fun releasePlayer(save: Boolean = true) {
+        speedUsage?.interrupt()
         continuity.reset()
         playbackHealth.reset()
         lowerOverlayRate = false
@@ -5302,6 +5540,8 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     override fun onPause() {
+        speedUsage?.interrupt()
+        flushSpeedUsage()
         playbackHealth.interrupt()
         nextEpisode.clear()
         if (::reminderOverlay.isInitialized) reminderOverlay.pause()
@@ -5408,6 +5648,7 @@ class PlayerActivity : WatchDisplayActivity() {
 
         const val EXTRA_SERIES_ID = "series_id"
         const val EXTRA_SERIES_TITLE = "series_title"
+        const val EXTRA_SERIES_TOTAL = "series_total"
         const val EXTRA_COVER = "cover"
         const val EXTRA_SOURCE = "source"
         const val EXTRA_EPISODE_ID = "episode_id"

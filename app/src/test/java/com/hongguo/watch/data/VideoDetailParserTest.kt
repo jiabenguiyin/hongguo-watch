@@ -33,6 +33,35 @@ class VideoDetailParserTest {
     }
 
     @Test
+    fun simplifiedListIsNotRenumberedAndOnlyAnOrderedSameSeriesCanReplaceIt() {
+        fun episode(n: Int) = JSONObject().put("vid", (700000 + n).toString())
+            .put("series_id", seriesId).put("vid_index", n)
+        val primary = JSONObject().put("series_id_str", seriesId).put("episode_cnt", 2)
+            .put("video_list_simplified", true)
+            .put("video_list", JSONArray().put(episode(3)).put(episode(4)))
+        val partial = VideoDetailParser.fromVideoData(seriesId, primary)
+        assertEquals(listOf(3, 4), partial.episodes.map { it.number })
+        assertTrue(BookapiDirectoryDetailParser.needsFullDirectory(partial))
+        val full = VideoDetailParser.fromVideoData(seriesId, JSONObject().put("episode_cnt", 4)
+            .put("video_list", JSONArray((1..4).map(::episode))))
+        val merged = BookapiDirectoryDetailParser.preferFullDirectory(partial, full)
+        assertEquals(listOf(1, 2, 3, 4), merged.episodes.map { it.number })
+        assertTrue(!merged.partialEpisodeList)
+        val foreign = full.copy(episodes = full.episodes.map { it.copy(seriesId = "100001") })
+        assertEquals(partial, BookapiDirectoryDetailParser.preferFullDirectory(partial, foreign))
+        val repeated = partial.copy(episodes = List(2) { partial.episodes.last() })
+        assertEquals(repeated, BookapiDirectoryDetailParser.preferFullDirectory(repeated, full))
+        primary.put("video_list_simplified", false).put("episode_total_cnt", 4)
+        assertEquals(listOf(3, 4), VideoDetailParser.fromVideoData(seriesId, primary).episodes.map { it.number })
+        primary.put("video_list", JSONArray().put(episode(1)).put(episode(2)))
+        val ongoing = VideoDetailParser.fromVideoData(seriesId, primary)
+        assertTrue(!BookapiDirectoryDetailParser.needsFullDirectory(ongoing))
+        assertEquals(2, ongoing.series.episodeCount)
+        primary.put("video_list", JSONArray().put(episode(1)).put(episode(2).put("series_id", "100001")))
+        assertThrows(IllegalStateException::class.java) { VideoDetailParser.fromVideoData(seriesId, primary) }
+    }
+
+    @Test
     fun parsesSingleVideoDetailShape() {
         val root = JSONObject()
             .put("code", 0)

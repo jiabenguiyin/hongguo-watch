@@ -23,7 +23,13 @@ internal class ChapterGroups(val size: Int) {
         val first = group.coerceIn(0, count - 1) * STEP
         return first until minOf(first + STEP, size)
     }
-    fun label(group: Int) = range(group).let { if (it.first == it.last) (it.last + 1).toString() else "${it.first + 1} - ${it.last + 1}" }
+    fun label(group: Int, ordinal: (Int) -> Int? = { it + 1 }): String {
+        val rows = range(group)
+        val first = ordinal(rows.first)
+        val last = ordinal(rows.last)
+        if (first == null || last == null || last < first) return "第 ${group + 1} 组"
+        return if (first == last) first.toString() else "$first - $last"
+    }
     companion object { const val STEP = 50 }
 }
 
@@ -34,6 +40,7 @@ internal fun Activity.chapterDirectory(
     label: (Int) -> String,
     onCancelled: () -> Unit = {},
     batch: ChapterSelection? = null,
+    ordinal: (Int) -> Int? = { it + 1 },
     choose: (Int) -> Unit,
 ) {
     if (size == 0) return
@@ -96,7 +103,7 @@ internal fun Activity.chapterDirectory(
     }
     fun refresh() {
         updateButtons()
-        jump.text = if (selectingGroup) "返回目录" else groups.label(group) + " ▾"
+        jump.text = if (selectingGroup) "返回目录" else groups.label(group, ordinal) + " ▾"
         prev.isEnabled = !selectingGroup && group > 0
         next.isEnabled = !selectingGroup && group < groups.count - 1
         prev.alpha = if (prev.isEnabled) 1f else 0.35f
@@ -135,7 +142,7 @@ internal fun Activity.chapterDirectory(
                 isEnabled = enabled
                 alpha = if (enabled) 1f else .55f
                 text = when {
-                    groupsShown -> groups.label(position)
+                    groupsShown -> groups.label(position, ordinal)
                     batch == null -> label(index)
                     !enabled -> "已存 · ${label(index)}"
                     activeRow -> "✓  ${label(index)}"

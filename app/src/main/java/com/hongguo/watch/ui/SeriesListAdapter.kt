@@ -668,9 +668,14 @@ private inner class NovelHolder(
                     binding.root.isClickable = false
                     binding.root.setOnClickListener(null)
                 }
-                HomeFeedLoadMoreUi.State.FAILED -> {
+                HomeFeedLoadMoreUi.State.FAILED, HomeFeedLoadMoreUi.State.RETRY_HOME,
+                HomeFeedLoadMoreUi.State.CONTINUE -> {
                     binding.loadingFooterProgress.visibility = View.GONE
-                    binding.loadingFooterText.setText(R.string.home_feed_load_failed)
+                    binding.loadingFooterText.setText(when (mode) {
+                        HomeFeedLoadMoreUi.State.RETRY_HOME -> R.string.recommend_retry
+                        HomeFeedLoadMoreUi.State.CONTINUE -> R.string.recommend_continue
+                        else -> R.string.home_feed_load_failed
+                    })
                     binding.loadingFooterText.setTextColor(
                         ContextCompat.getColor(ctx, R.color.accent),
                     )

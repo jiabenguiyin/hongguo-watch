@@ -11,6 +11,19 @@ import org.junit.Test
 import kotlin.math.roundToInt
 
 class CommentUiFormatTest {
+    @Test fun classifyCommentFailuresWithoutTreatingCancellationAsAWriteFailure() {
+        val cancelled = kotlinx.coroutines.CancellationException("left")
+        org.junit.Assert.assertSame(cancelled, runCatching { CommentUiFormat.writeFailure(cancelled) }.exceptionOrNull())
+        val expired = com.hongguo.watch.data.redfruit.RedfruitCloudException("expired", httpStatus = 401)
+        val limited = com.hongguo.watch.data.redfruit.RedfruitCloudException("limited", httpStatus = 429)
+        assertEquals(CommentUiFormat.WriteFailure.SESSION, CommentUiFormat.writeFailure(expired))
+        assertEquals(CommentUiFormat.WriteFailure.LIMITED, CommentUiFormat.writeFailure(limited))
+        assertEquals(CommentUiFormat.WriteFailure.NETWORK,
+            CommentUiFormat.writeFailure(java.net.UnknownHostException()))
+        assertEquals(CommentUiFormat.WriteFailure.SERVICE,
+            CommentUiFormat.writeFailure(IllegalStateException("rejected")))
+    }
+
     @Test
     fun watchDiscussionKeepsTheListAndHeaderInsideRoundedCorners() {
         for ((width, height) in listOf(320 to 320, 372 to 430, 378 to 496, 502 to 408, 454 to 454)) {

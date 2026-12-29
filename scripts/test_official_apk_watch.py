@@ -45,6 +45,20 @@ def _load_module():
 MOD = _load_module()
 
 
+class EndpointCoverageTest(unittest.TestCase):
+    def test_declarations_and_candidates_remain_distinct(self):
+        paths = ["x/detail/v1", "x/dir/v:version", "x/dir/v2", "x/model/:dr_scene/v1", "x/raw", "x/tab/v1"]
+        observed = {"endpoints": paths, "rpcMethods": {p: ["GET"] for p in paths if p != "x/raw"}}
+        before = {"endpoints": ["x/detail/v1", "x/dir/v1", "x/model/preload/v1", "x/raw", "x/tab/v", "x/old"]}
+        rows = {r["path"]: r for r in MOD.endpoint_coverage(before, observed)}
+        self.assertEqual(rows["x/detail/v1"]["status"], "declared")
+        self.assertEqual(rows["x/dir/v1"]["evidence"], [{"path": "x/dir/v:version", "methods": ["GET"]}])
+        self.assertEqual(rows["x/model/preload/v1"]["status"], "template")
+        self.assertEqual(rows["x/tab/v"]["status"], "version_candidate")
+        self.assertEqual(rows["x/raw"]["status"], "string_only")
+        self.assertEqual(rows["x/old"]["status"], "unresolved")
+
+
 # ---------------------------------------------------------------------------
 # Synthetic fixture builders
 # ---------------------------------------------------------------------------
@@ -409,6 +423,34 @@ class ExtractorTests(TempDirTestCase):
         base = MOD.validate_baseline(baseline or small_baseline(), None)
         limits = {"hosts": 100, "endpoints": 100, "field_candidates": 100}
         return MOD.ScanAccumulator(base, limits, base["pathRoots"])
+
+    def test_method_evidence_requires_dex_and_never_includes_query(self):
+        acc = self._acc()
+        path = "reading/bookapi/search/tab/v"
+        acc.add_string("POST /" + path)
+        acc.add_text("POST /" + path)
+        acc.add_string("POST /" + path + "?dummy=sample", "classes.dex")
+        for dex in ("classes3.dex", "classes.dex", "classes3.dex"):
+            acc.add_string("$GET /" + path + "/", dex)
+        acc.add_string("$POST /novel/player/video_detail/v1/,/novel/player/video_model/v1/", "classes2.dex")
+        observed, _, _, _ = acc.finalize()
+        self.assertEqual(observed["rpcMethods"][path], ["GET"])
+        self.assertEqual(observed["rpcSources"][path], {"GET": ["classes.dex", "classes3.dex"]})
+        self.assertEqual(observed["rpcMethods"]["novel/player/video_model/v1"], ["POST"])
+        self.assertNotIn("dummy", str(observed["rpcSources"]))
+
+    def test_encoded_separators_do_not_invent_new_hosts(self):
+        acc = self._acc()
+        for s in ("https%3A%2F%2Freading.snssdk.com%2Ffoo", "https%253A%252F%252Freading.snssdk.com"):
+            acc.add_string(s)
+        observed, _, _, _ = acc.finalize()
+        self.assertEqual(observed["hosts"], ["reading.snssdk.com"])
+
+    def test_templates_cannot_turn_unknown_versions_into_exact_hits(self):
+        template = "novel/player/multi_video_detail/:dr_scene/v:version"
+        paths = {"endpoints": [template], "rpcMethods": {template: ["POST"]}}
+        base = {"endpoints": ["novel/player/multi_video_detail/preload/v1"]}
+        self.assertEqual(MOD.endpoint_coverage(base, paths)[0]["status"], "template")
 
     def test_paths_hosts_profiles_and_noise_filters(self) -> None:
         acc = self._acc()
@@ -1394,6 +1436,25 @@ class BaselineRegressionTests(TempDirTestCase):
         text = BASELINE.read_text(encoding="utf-8")
         for forbidden in ("BEGIN PRIVATE KEY", "BEGIN RSA PRIVATE KEY", "Bearer ", "password=", "cookie="):
             self.assertNotIn(forbidden, text)
+
+    def test_isolated_75132_profiles_match_the_candidate_only(self) -> None:
+        path = HERE / "official-apk-baseline-75132-qa.json"
+        baseline = MOD.validate_baseline(json.loads(path.read_text(encoding="utf-8")), path)
+        fixture = REPO / "app/src/test/resources/upstream-75132-isolated-five.json"
+        candidate = json.loads(fixture.read_text(encoding="utf-8"))
+        self.assertEqual(candidate, json.loads((REPO / "docs/upstream-75132-qa-draft.json").read_text(encoding="utf-8")))
+        variants = candidate["variants"]
+        self.assertEqual(baseline["versionCode"], 75132)
+        self.assertEqual(baseline["officialVersionName"], "7.5.1.32")
+        self.assertEqual(baseline["endpoints"], self.baseline["endpoints"])
+        self.assertEqual(baseline["hostGroups"], self.baseline["hostGroups"])
+        self.assertEqual(baseline["profiles"], variants[1]["profiles"])
+        self.assertEqual(set(baseline["profiles"]), {"common", "search", "feed", "playback", "comments"})
+        for value in baseline["profiles"].values():
+            self.assertEqual(value, {"versionCode": "75132", "versionName": "7.5.1.32"})
+        self.assertEqual((variants[1]["minVersionCode"], variants[1]["maxVersionCode"]), (86, 86))
+        self.assertEqual(variants[2]["profiles"], self.variant["profiles"])
+        self.assertEqual(variants[0]["profiles"], self.variant["profiles"])
 
     def test_repo_baseline_only_cli(self) -> None:
         report_path = self.tmp / "baseline-only.json"

@@ -1,8 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_section_library">显示与布局</string>
+    <string name="book_entry_title">书籍入口</string>
+    <string name="book_entry_all">都显示</string>
+    <string name="book_entry_audio">仅听书</string>
+    <string name="book_entry_novels">仅小说</string>
+    <string name="book_entry_hidden">都隐藏</string>
+    <string name="book_entry_explain">同时调整首页和「我的」\n保留书架、缓存和播放控制</string>
+    <string name="book_entry_save_failed">未能保存，请重试</string>
     <string name="settings_section_playback">播放与弹幕</string>
     <string name="settings_default_aspect">默认画面比例</string>
+    <string name="settings_default_speed">默认倍速</string>
+    <string name="settings_speed_fixed">固定倍速</string>
+    <string name="settings_speed_last">记住上次</string>
+    <string name="settings_speed_recommend">按习惯推荐</string>
+    <string name="settings_speed_learning">推荐学习中</string>
+    <string name="settings_speed_info">本机看满 5 分钟后，下次启动用观看时长过半的倍速。</string>
+    <string name="settings_speed_hint">暂无明显偏好时沿用上次倍速。关闭推荐会清除学习记录。</string>
+    <string name="settings_speed_save_error">倍速保存失败，请重试</string>
+    <string name="settings_speed_next">下次打开播放器生效，当前播放不变</string>
+    <string name="settings_speed_fixed_value">固定 %1$s</string>
+    <string name="settings_speed_pick">推荐 %1$s</string>
+    <string name="settings_speed_suggested">当前推荐 %1$s</string>
+    <string name="settings_speed_remember">记住上次 · %1$s</string>
+    <string name="settings_speed_learn_local">仅在本机学习</string>
+    <string name="settings_speed_active">当前倍速 %1$s</string>
     <string name="settings_default_aspect_hint">播放器内的调整仅本次有效。</string>
     <string name="settings_default_aspect_failed">画面比例保存失败，请重试。</string>
     <string name="settings_section_network">网络</string>

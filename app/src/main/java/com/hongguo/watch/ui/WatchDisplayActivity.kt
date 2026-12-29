@@ -27,6 +27,13 @@ abstract class WatchDisplayActivity : AppCompatActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isFinishing && !isDestroyed && WatchUi.isCompactWatch(this)) {
+            WatchUi.restoreImmersiveOnFocus(window)
+        }
+    }
+
     override fun attachBaseContext(newBase: Context) {
         appliedDisplay = WatchDisplaySettings.load(newBase)
         val context = when {

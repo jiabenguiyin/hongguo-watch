@@ -301,9 +301,10 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
                     val load = lifecycleScope.launch {
                         try {
                             val container = (application as HongguoWatchApp).container
-                            val dir = runCatching { container.repository.novelDirectory(novel) }.getOrNull()
-                                ?: withContext(Dispatchers.IO) { container.novelCache.readDirectory(novel.id) }
-                                ?: throw InvalidBook("目录加载失败，请检查网络")
+                            val cached = withContext(Dispatchers.IO) { container.novelCache.readDirectory(novel.id) }
+                            val dir = com.hongguo.watch.data.reader.NovelReadPlan.directory(
+                                !activity.isNetworkOffline(), cached, null, false,
+                            ) { container.repository.novelDirectory(novel) }
                             if (!wait.isShowing) return@launch
                             val cachedIds = withContext(Dispatchers.IO) {
                                 container.novelCache.cachedChapterIds(novel.id)
@@ -350,15 +351,7 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
                 }
             }
         }
-        val cache = (application as HongguoWatchApp).container.novelCache
-        val cachedCount = cache.cachedCount(novel.id)
-        val activeProg = cache.progress.value.takeIf { it.active && it.bookId == novel.id }
-        val cacheLabel = when {
-            activeProg != null -> getString(R.string.reader_offline_cache_stop, activeProg.doneCount, activeProg.totalCount)
-            cachedCount > 0 -> getString(R.string.reader_offline_cache_count, cachedCount)
-            else -> getString(R.string.reader_offline_cache)
-        }
-        option(cacheLabel) {
+        option(activity.novelCacheLabel(novel.id)) {
             showNovelOfflineCachePanel(
                 novel = novel,
                 startChapterId = recent.chapterId.takeIf { it.isNotBlank() },
@@ -502,25 +495,39 @@ internal fun WatchDisplayActivity.showNovelComments(
     wait.setOnCancelListener { load.cancel() }
 }
 
+internal fun WatchDisplayActivity.novelCacheLabel(bookId: String, knownCount: Int? = null): String {
+    val container = (application as HongguoWatchApp).container
+    container.bookDownloads.activeNovel(container.redfruitAccount.readerOwner(), bookId)?.let {
+        return getString(R.string.reader_offline_cache_stop, it.done, it.chapters.size)
+    }
+    val count = knownCount ?: container.novelCache.cachedCount(bookId)
+    return if (count > 0) getString(R.string.reader_offline_cache_count, count)
+    else getString(R.string.reader_offline_cache)
+}
+
 internal fun WatchDisplayActivity.showNovelOfflineCachePanel(
     novel: Novel,
     startChapterId: String? = null,
+    selectOnly: Boolean = false,
     onUpdated: () -> Unit = {},
 ) {
     val activity = this
     val container = (application as HongguoWatchApp).container
     val cache = container.novelCache
     val account = container.redfruitAccount
-    val cachedCount = cache.cachedCount(novel.id)
-    val active = cache.progress.value.takeIf { it.active && it.bookId == novel.id }
+    val owner = account.readerOwner()
+    val active = container.bookDownloads.activeNovel(owner, novel.id)
 
     fun startBatch(batchSize: Int, ids: Set<String>? = null, mobile: Boolean = false) {
+        if (owner != account.readerOwner()) {
+            Toast.makeText(activity, "账号已切换，请重新选章", Toast.LENGTH_SHORT).show()
+            return
+        }
         val app = application as HongguoWatchApp
-        val shelf = NovelShelf(activity, account.readerOwner())
+        val shelf = NovelShelf(activity, owner)
         val existing = shelf.entry(novel)
         if (existing.updated == 0L) shelf.save(existing.copy(updated = System.currentTimeMillis()))
         app.queueBook {
-            val owner = account.readerOwner()
             val selected = ids ?: run {
                 val dir = container.repository.novelDirectory(novel)
                 val start = dir.chapters.indexOfFirst { it.id == startChapterId }.coerceAtLeast(0)
@@ -544,6 +551,11 @@ internal fun WatchDisplayActivity.showNovelOfflineCachePanel(
         }) { ids, mobile -> startBatch(ids.size, ids, mobile) }
     }
 
+    if (selectOnly) {
+        select(false)
+        return
+    }
+    val cachedCount = cache.cachedCount(novel.id)
     WatchPanel(this, getText(R.string.reader_offline_cache)).apply {
         if (cachedCount > 0) {
             message("本书已加密缓存 $cachedCount 章，断网可直接在本机阅读。", 11f)
@@ -551,14 +563,12 @@ internal fun WatchDisplayActivity.showNovelOfflineCachePanel(
         option(getText(R.string.download_list_title)) { DownloadsActivity.open(activity) }
         if (active != null) {
             option(
-                "暂停缓存 · ${active.doneCount}/${active.totalCount}",
+                "暂停缓存 · ${active.done}/${active.chapters.size}",
                 selected = true,
             ) {
-                val batch = container.bookDownloads.tasks.value.firstOrNull {
-                    it.id == container.bookDownloads.running.value && !it.audio && it.bookId == novel.id
-                }?.id ?: return@option
+                if (container.bookDownloads.running.value != active.id) return@option
                 lifecycleScope.launch {
-                    container.bookDownloads.change(setOf(batch), com.hongguo.watch.data.cache.DownloadStatus.PAUSED)
+                    container.bookDownloads.change(setOf(active.id), com.hongguo.watch.data.cache.DownloadStatus.PAUSED)
                     onUpdated()
                 }
             }

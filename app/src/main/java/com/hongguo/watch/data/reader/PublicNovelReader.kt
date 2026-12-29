@@ -9,7 +9,16 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-internal data class PublishedChapter(val paragraphs: String, val typeface: File?, val preview: Boolean)
+internal data class ChapterParagraphCounts(val total: Int, val free: Int, val received: Int) {
+    fun diagnostic() = "declared=$total free=$free received=$received"
+}
+
+internal data class PublishedChapter(
+    val paragraphs: String,
+    val typeface: File?,
+    val preview: Boolean,
+    val counts: ChapterParagraphCounts? = null,
+)
 
 /**
  * Display the public chapter page, using the publisher's own unmodified OpenType webfont.

@@ -6,10 +6,15 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.hongguo.watch.player.DanmakuArea
 import com.hongguo.watch.player.DecodePath
+import com.hongguo.watch.player.DefaultSpeedMode
+import com.hongguo.watch.player.SpeedHabit
+import com.hongguo.watch.player.SpeedSession
+import com.hongguo.watch.player.VideoSpeedDefaults
 import com.hongguo.watch.player.NextEpisodeMode
 import com.hongguo.watch.player.NextEpisodePolicy
 import com.hongguo.watch.player.PlaybackQualityConsent
@@ -17,10 +22,22 @@ import com.hongguo.watch.player.PlayerKernel
 import com.hongguo.watch.player.ScreenOffPlaybackPolicy
 import com.hongguo.watch.player.VideoResizeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore("settings")
+
+/** 只影响常用入口的显示，播放状态、预约、下载和书架各自独立。 */
+internal enum class BookShortcuts(val audio: Boolean, val novels: Boolean) {
+    ALL(true, true), AUDIO(true, false), NOVELS(false, true), HIDDEN(false, false);
+
+    fun showSecondaryRow(reservations: Boolean) = audio || novels || reservations
+
+    companion object {
+        fun fromStorage(value: String?): BookShortcuts = entries.firstOrNull { it.name == value } ?: ALL
+    }
+}
 
 class SettingsStore(private val context: Context) {
     internal val playbackQualityConsent = PlaybackQualityConsent()
@@ -30,6 +47,10 @@ class SettingsStore(private val context: Context) {
     private val maxQualityKey = intPreferencesKey("max_quality")
     private val defaultResizeModeKey = stringPreferencesKey("default_video_resize_mode")
     private val playbackSpeedKey = floatPreferencesKey("playback_speed")
+    private val defaultSpeedModeKey = stringPreferencesKey("video_speed_mode")
+    private val fixedSpeedKey = floatPreferencesKey("video_speed_fixed")
+    private val usageKeys = SPEED_OPTIONS.map { longPreferencesKey("video_speed_ms_${(it * 100).toInt()}") }
+    internal val speedSession = SpeedSession()
     /** 0=跟随检测 · 1=强制开 · 2=强制关 */
     private val roundAdaptModeKey = intPreferencesKey("round_adapt_mode")
     private val playerKernelKey = stringPreferencesKey("player_kernel")
@@ -67,6 +88,7 @@ class SettingsStore(private val context: Context) {
     /** 预约新剧上线手表通知开关（默认开，按需授权）。 */
     private val reservationNotifyEnabledKey = booleanPreferencesKey("reservation_notify_enabled")
     private val reservationCardVisibleKey = booleanPreferencesKey("reservation_card_visible")
+    private val bookShortcutsKey = stringPreferencesKey("book_shortcuts")
 
     /** 整页只取一次 DataStore 快照。单项订阅使用相同的默认值和校验逻辑。 */
     internal inner class ScreenValues(private val prefs: Preferences) {
@@ -75,12 +97,14 @@ class SettingsStore(private val context: Context) {
             get() = NextEpisodePolicy(NextEpisodeMode.fromStorage(prefs[nextEpisodeModeKey]), wifiOnly)
         val reservationNotifyEnabled: Boolean get() = prefs[reservationNotifyEnabledKey] ?: true
         val reservationCardVisible: Boolean get() = prefs[reservationCardVisibleKey] ?: true
+        val bookShortcuts: BookShortcuts get() = BookShortcuts.fromStorage(prefs[bookShortcutsKey])
         val libraryLayoutList: Boolean get() = prefs[libraryLayoutListKey] ?: false
         val screenOffContinue: Boolean
             get() = prefs[screenOffContinueKey] ?: ScreenOffPlaybackPolicy.DEFAULT_CONTINUE_ENABLED
         val episodeWheelEnabled: Boolean get() = prefs[episodeWheelEnabledKey] ?: false
         val maxQuality: Int get() = normalizeQuality(prefs[maxQualityKey] ?: 480)
         val defaultResizeMode: VideoResizeMode get() = VideoResizeMode.fromStorage(prefs[defaultResizeModeKey])
+        val videoSpeed: VideoSpeedDefaults get() = videoSpeedDefaults(prefs)
         val playerKernel: PlayerKernel get() = PlayerKernel.fromStorage(prefs[playerKernelKey])
         val decodePath: DecodePath get() = DecodePath.fromStorage(prefs[decodePathKey])
         val playbackRoute: PlaybackRoutePreference get() = PlaybackRoutePreference.fromStorage(prefs[playbackRouteKey])
@@ -107,8 +131,8 @@ class SettingsStore(private val context: Context) {
     }
     /** 预约新剧上线通知：默认开（可随时关闭）。 */
     val reservationNotifyEnabled: Flow<Boolean> = snapshots.map { it.reservationNotifyEnabled }
-    /** 只控制「我的」入口，隐藏后仍保留预约记录和上线通知偏好。 */
-    val reservationCardVisible: Flow<Boolean> = snapshots.map { it.reservationCardVisible }
+    /** 从同一次快照决定整行布局，避免先露出一行空白再收起。 */
+    internal val shortcuts = snapshots.map { it.bookShortcuts to it.reservationCardVisible }
     /** 首页+库共用：true = 列表模式；false = 三列模式（默认）。 */
     val libraryLayoutList: Flow<Boolean> = snapshots.map { it.libraryLayoutList }
     /** 熄屏续听：关=熄屏暂停（默认）；开=熄屏继续出声。 */
@@ -176,7 +200,43 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setPlaybackSpeed(speed: Float) {
-        context.dataStore.edit { it[playbackSpeedKey] = normalizeSpeed(speed) }
+        val value = normalizeSpeed(speed)
+        speedSession.selected(value)
+        context.dataStore.edit { it[playbackSpeedKey] = value }
+    }
+
+    private fun usage(prefs: Preferences) = LongArray(usageKeys.size) { prefs[usageKeys[it]] ?: 0L }
+
+    private fun videoSpeedDefaults(prefs: Preferences): VideoSpeedDefaults {
+        val mode = DefaultSpeedMode.entries.firstOrNull { it.name == prefs[defaultSpeedModeKey] }
+            ?: DefaultSpeedMode.LAST
+        return VideoSpeedDefaults(
+            mode, normalizeSpeed(prefs[playbackSpeedKey] ?: 1f), normalizeSpeed(prefs[fixedSpeedKey] ?: 1f),
+            if (mode == DefaultSpeedMode.RECOMMENDED) SpeedHabit.recommend(usage(prefs)) else null,
+        )
+    }
+
+    internal suspend fun videoSpeedDefaultsNow() = videoSpeedDefaults(context.dataStore.data.first())
+
+    internal val videoSpeedDefaultsFlow: Flow<VideoSpeedDefaults> =
+        snapshots.map { it.videoSpeed }.distinctUntilChanged()
+
+    internal suspend fun setVideoSpeedDefaults(mode: DefaultSpeedMode, fixed: Float): VideoSpeedDefaults {
+        val prefs = context.dataStore.edit { p ->
+            p[defaultSpeedModeKey] = mode.name
+            p[fixedSpeedKey] = normalizeSpeed(fixed)
+            if (mode != DefaultSpeedMode.RECOMMENDED) usageKeys.forEach { p.remove(it) }
+        }
+        speedSession.reset()
+        return videoSpeedDefaults(prefs)
+    }
+
+    internal suspend fun addVideoSpeedUsage(elapsedMs: LongArray) {
+        context.dataStore.edit { p ->
+            if (p[defaultSpeedModeKey] != DefaultSpeedMode.RECOMMENDED.name) return@edit
+            val totals = SpeedHabit.merge(usage(p), elapsedMs)
+            usageKeys.forEachIndexed { index, key -> p[key] = totals[index] }
+        }
     }
 
     suspend fun setRoundAdaptMode(mode: Int) {
@@ -269,6 +329,10 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[reservationCardVisibleKey] = visible }
     }
 
+    internal suspend fun setBookShortcuts(value: BookShortcuts) {
+        context.dataStore.edit { it[bookShortcutsKey] = value.name }
+    }
+
     suspend fun wifiOnlyNow(): Boolean = wifiOnly.first()
     suspend fun screenOffContinueNow(): Boolean = screenOffContinue.first()
     suspend fun libraryLayoutListNow(): Boolean = libraryLayoutList.first()
@@ -345,6 +409,7 @@ class SettingsStore(private val context: Context) {
         }
 
         fun normalizeSpeed(speed: Float): Float {
+            if (!speed.isFinite()) return 1.0f
             return SPEED_OPTIONS.minByOrNull { kotlin.math.abs(it - speed) } ?: 1.0f
         }
 

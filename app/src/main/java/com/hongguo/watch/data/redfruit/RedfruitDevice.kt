@@ -29,9 +29,9 @@ internal class RedfruitDevice(context: Context, private val client: OkHttpClient
             val profile = VendorConstants.device - setOf("device_id", "iid") + seed
             val body = DeviceRegister.payload(profile)
             val request = Request.Builder()
-                .url(DeviceRegister.url())
+                .url(DeviceRegister.accountUrl())
                 .post(body.toRequestBody("application/octet-stream;tt-data=a".toMediaType()))
-                .apply { DeviceRegister.headers(body, profile).forEach { (key, value) -> header(key, value) } }
+                .apply { DeviceRegister.headers(body, profile + ("user_agent" to VendorConstants.APP_UA)).forEach { (key, value) -> header(key, value) } }
                 .build()
             val registered = client.newCall(request).execute().use { reply ->
                 if (!reply.isSuccessful) throw IOException("Redfruit device registration failed")

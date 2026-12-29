@@ -65,6 +65,13 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
 
     override fun onStart() {
         super.onStart()
+        // 阅读页的自定义亮度属于窗口。顶层弹窗若恢复系统值，夜间打开目录会突然变亮。
+        val reader = ownerActivity as? BookReaderActivity
+        if (reader != null) {
+            window?.let { dialog ->
+                dialog.attributes = dialog.attributes.apply { screenBrightness = reader.window.attributes.screenBrightness }
+            }
+        }
         lifecycle?.addObserver(closeWithPage)
         trace(PanelTouchTrace.Event.OPEN)
     }
@@ -86,6 +93,9 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         trace(PanelTouchTrace.Event.FOCUS, focused = hasFocus)
+        if (hasFocus && ownerActivity?.let(WatchUi::isCompactWatch) == true) {
+            window?.let(WatchUi::restoreImmersiveOnFocus)
+        }
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {

@@ -226,7 +226,7 @@ class UpstreamManifestTest {
         assertTrue(UpstreamRoutes.isEnabled("novel.related"))
         assertNull(UpstreamRoutes.profile("search"))
         assertEquals(UpstreamProfile("72232", "7.2.2.32"), UpstreamRoutes.profileOrDefault("search", "72232", "7.2.2.32"))
-        assertEquals("74932", MobilePlayback.PLAYBACK_VERSION_CODE)
+        assertEquals("75132", MobilePlayback.PLAYBACK_VERSION_CODE)
     }
 
     @Test
@@ -287,6 +287,7 @@ class UpstreamManifestTest {
         assertEquals("api5-normal-vt.fqnovel.com", UpstreamEndpoints.videoTabHost())
         assertEquals("reading.snssdk.com", UpstreamEndpoints.preloadHost())
         assertEquals("https://log5-applog-alt.fqnovel.com", UpstreamEndpoints.registerBaseUrl())
+        assertTrue(DeviceRegister.accountUrl().startsWith(UpstreamEndpoints.DEFAULT_REGISTER_HOST + "/"))
         assertEquals(
             "https://api5-normal-vt.fqnovel.com/reading/bookapi/v2/video_tab/multi_video_model/v1/",
             UpstreamEndpoints.videoTabBases().first(),

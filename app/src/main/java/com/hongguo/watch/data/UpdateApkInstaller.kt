@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import com.hongguo.watch.BuildConfig
+import com.hongguo.watch.upstream.RequestScope
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -39,8 +40,8 @@ object UpdateApkInstaller {
     private var startupChecked = false
 
     private val http: OkHttpClient = SharedHttpClients.newBuilder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(18, TimeUnit.SECONDS)
         .callTimeout(0, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
@@ -256,6 +257,7 @@ object UpdateApkInstaller {
         expectedSha256: String? = null,
         expectedVersionCode: Int? = null,
         headers: Map<String, String> = emptyMap(),
+        onAttempt: (number: Int, total: Int) -> Unit = { _, _ -> },
         onProgress: (percent: Int) -> Unit = {},
     ): File = synchronized(fileLock) {
         if (cancel.get()) throw InterruptedException("cancelled")
@@ -271,8 +273,9 @@ object UpdateApkInstaller {
         val candidates = urls.map { it.trim() }.filter { it.isNotEmpty() }
             .ifEmpty { listOfNotNull(url.trim().takeIf { it.isNotEmpty() }) }
         var lastError: Exception? = null
-        for (candidate in candidates) {
+        for ((index, candidate) in candidates.withIndex()) {
             if (cancel.get()) throw InterruptedException("cancelled")
+            onAttempt(index + 1, candidates.size)
             try {
                 UpdateApkPolicy.stage(target) { temp ->
                     downloadOnce(temp, candidate, cancel, expectedSize, onProgress, headers)
@@ -288,6 +291,7 @@ object UpdateApkInstaller {
             } catch (cancelled: InterruptedException) {
                 throw cancelled
             } catch (error: Exception) {
+                if (cancel.get()) throw InterruptedException("cancelled")
                 // 字节已和官方摘要一致时，系统解析/签名错误换镜像也无法解决。
                 if (error is InvalidPackage && !expectedSha256.isNullOrBlank()) throw error
                 lastError = error
@@ -297,7 +301,7 @@ object UpdateApkInstaller {
         throw lastError ?: IOException("没有可用的下载地址")
     }
 
-    private fun downloadOnce(
+    internal fun downloadOnce(
         partial: File,
         url: String,
         cancel: AtomicBoolean,
@@ -313,7 +317,7 @@ object UpdateApkInstaller {
         headers.forEach { (name, value) ->
             if (name.isNotBlank() && value.isNotBlank()) builder.header(name, value)
         }
-        http.newCall(builder.get().build()).execute().use { response ->
+        RequestScope.execute(http.newCall(builder.get().build())) { response ->
             if (response.code != 200) throw IOException("HTTP ${response.code}")
             val body = response.body ?: throw IOException("空响应")
             val declared = body.contentLength()

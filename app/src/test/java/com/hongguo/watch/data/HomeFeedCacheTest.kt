@@ -39,6 +39,23 @@ class HomeFeedCacheTest {
         assertEquals("sess-1", loaded.sessionId)
     }
 
+    @Test fun picksAreIndependentOfTheRecommendationCursorAndSurviveShortRefreshes() {
+        val folder = tmp.newFolder()
+        val cache = HomeFeedCache(folder)
+        val series = (1..20).map { Series("id$it", "剧 $it") }
+        val main = CatalogPage(series.take(8), page = 2, nextOffset = 10, sessionId = "feed")
+        cache.write(HomeCategory.ID_RECOMMEND, main)
+        cache.writePicks(series.drop(8) + series.last())
+        cache.writePicks(series.take(1))
+        cache.write(HomeCategory.ID_RECOMMEND, CatalogPage(List(8) { series[0] }))
+        val reopened = HomeFeedCache(folder)
+        assertEquals(main, reopened.read(HomeCategory.ID_RECOMMEND))
+        assertEquals(series.drop(8), reopened.readPicks())
+        // A truncated cursor cannot safely be resumed from disk.
+        cache.write(HomeCategory.ID_RECOMMEND, CatalogPage(List(50) { Series("$it","T$it") }, page = 3))
+        assertEquals(main, reopened.read(HomeCategory.ID_RECOMMEND))
+    }
+
     @Test
     fun emptyPageIsNotStored() {
         val cache = HomeFeedCache(tmp.newFolder("home_feed_empty"))

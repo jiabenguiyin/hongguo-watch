@@ -83,6 +83,51 @@
                         style="@style/Widget.HongguoWatch.SettingsArrow" />
                 </LinearLayout>
 
+                <LinearLayout
+                    android:id="@+id/viewingInterestsButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.violet"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_settings_interests" />
+
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/interests_title" />
+                        <TextView
+                            android:id="@+id/viewingInterestsStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
+
+                    <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/bookEntryButton"
+                    style="@style/Widget.HongguoWatch.SettingsAction"
+                    android:enabled="false">
+
+                    <ImageView
+                        style="@style/WatchSettingsIcon.violet"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_reader_book" />
+
+                    <com.hongguo.watch.ui.WatchSettingLabels style="@style/WatchSettingsLabels">
+
+                        <TextView
+                            style="@style/WatchSettingsTitle"
+                            android:text="@string/book_entry_title" />
+
+                        <TextView
+                            android:id="@+id/bookEntryStatus"
+                            style="@style/WatchSettingsValue" />
+                    </com.hongguo.watch.ui.WatchSettingLabels>
+
+                    <TextView style="@style/Widget.HongguoWatch.SettingsArrow" />
+                </LinearLayout>
+
                 <LinearLayout style="@style/Widget.HongguoWatch.SettingsRow">
 
                     <ImageView

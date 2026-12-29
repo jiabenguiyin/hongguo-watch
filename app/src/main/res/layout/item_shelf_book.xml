@@ -45,6 +45,7 @@
             <TextView
                 android:id="@+id/title"
                 style="@style/WatchTextSingle"
+                android:breakStrategy="balanced"
                 android:maxLines="2"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -52,6 +53,8 @@
             <TextView
                 android:id="@+id/summary"
                 style="@style/WatchTextSingle.Sub"
+                android:breakStrategy="balanced"
+                android:maxLines="2"
                 android:textSize="11sp" />
 
             <ProgressBar

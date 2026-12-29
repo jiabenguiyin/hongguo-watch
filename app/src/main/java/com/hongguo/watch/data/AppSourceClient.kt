@@ -52,6 +52,7 @@ import com.hongguo.watch.upstream.VendorConstants
 import com.hongguo.watch.upstream.objects
 import com.hongguo.watch.upstream.str
 import com.hongguo.watch.upstream.ApiHostHealth
+import com.hongguo.watch.upstream.ContentProfile
 import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -164,16 +165,17 @@ class AppSourceClient(
         val params = identity + args
         val cookies = registerCookies()
         var lastError: Exception? = null
-        for (host in FEED_HOSTS.take(2)) {
-            RequestScope.ensureActive()
+        for (host in feedHostsFor("chapter").distinct().take(2)) {
+            RequestScope.ensureWithinDeadline()
             try {
                 val signed = signer.sign(
                     upstreamUrl(host, "reading/reader/full/v"),
                     params,
                     identity = identity,
                 )
-                return execute(signed, cookies)
+                return ContentFetch.attempt(ContentFetch.CHAPTER_HOST_MS) { execute(signed, cookies) }
             } catch (error: Exception) {
+                ContentFetch.ensureRetryAllowed(error)
                 lastError = error
             }
         }
@@ -184,12 +186,14 @@ class AppSourceClient(
         val params = identityQuery() + args
         val cookies = registerCookies()
         var lastError: Exception? = null
-        for (host in FEED_HOSTS.take(2)) {
-            RequestScope.ensureActive()
+        val route = UpstreamTelemetryRoutes.forPath("/reading/bookapi/$path").second
+        for (host in feedHostsFor(route).distinct().take(2)) {
+            RequestScope.ensureWithinDeadline()
             try {
                 val signed = signer.sign(upstreamUrl(host, "reading/bookapi/$path"), params)
-                return execute(signed, cookies)
+                return ContentFetch.attempt(ContentFetch.PAGE_HOST_MS) { execute(signed, cookies) }
             } catch (error: Exception) {
+                ContentFetch.ensureRetryAllowed(error)
                 lastError = error
             }
         }
@@ -218,24 +222,7 @@ class AppSourceClient(
 
     /** 内容接口的通用身份；账号连接不使用它，账号 host/path/profile 保持冻结。 */
     private fun contentCommonIdentity(): MutableMap<String, String> =
-        VendorConstants.device.toMutableMap().also {
-            applyProfile(it, "common", "74532", "7.4.5.32")
-        }
-
-    private fun applyProfile(
-        values: MutableMap<String, String>,
-        profile: String,
-        defaultCode: String,
-        defaultName: String,
-    ) {
-        val resolved = UpstreamRoutes.profileOrDefault(profile, defaultCode, defaultName)
-        val code = resolved.versionCode
-        val name = resolved.versionName
-        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
-            values[k] = code
-        }
-        values["version_name"] = name
-    }
+        VendorConstants.device.toMutableMap().also(ContentProfile.COMMON::applyTo)
 
     fun search(query: String, page: Int = 1): SearchPage {
         val keyword = query.trim()
@@ -243,7 +230,7 @@ class AppSourceClient(
         ensureDevice()
 
         val values = contentCommonIdentity()
-        applyProfile(values, "search", "72232", "7.2.2.32")
+        ContentProfile.SEARCH.applyTo(values)
         values["device_id"] = prefs.getString(KEY_DEVICE_ID, "").orEmpty()
         values["iid"] = prefs.getString(KEY_IID, "").orEmpty()
         values["cdid"] = prefs.getString(KEY_CDID, "").orEmpty()
@@ -338,20 +325,21 @@ class AppSourceClient(
                 if (page.items.isNotEmpty()) return page
                 throw IllegalStateException("听书推荐未返回内容")
             } catch (e: Exception) {
+                if (DetailRoutePlan.mustStop(e)) throw e
                 last = e
             }
         }
         throw IllegalStateException(last?.message ?: "听书推荐暂时无法加载", last)
     }
 
-    /** 听书搜索：`GET .../reading/bookapi/search/tab/v`（`tab_type=2`, `72232`）。 */
+    /** 听书搜索：`GET .../reading/bookapi/search/tab/v`（`tab_type=2`）。 */
     fun searchAudiobooks(query: String, page: Int = 1): AudiobookPage {
         val keyword = query.trim()
         require(keyword.isNotEmpty()) { "请输入听书关键词" }
         ensureDevice()
         val offset = ((page - 1).coerceAtLeast(0)) * 12
         val values = contentCommonIdentity()
-        applyProfile(values, "search", "72232", "7.2.2.32")
+        ContentProfile.SEARCH.applyTo(values)
         values["device_id"] = prefs.getString(KEY_DEVICE_ID, "").orEmpty()
         values["iid"] = prefs.getString(KEY_IID, "").orEmpty()
         values["cdid"] = prefs.getString(KEY_CDID, "").orEmpty()
@@ -377,36 +365,38 @@ class AppSourceClient(
     }
 
     /** 听书详情 + 音色列表 + 全部章节目录（匿名零登录）。 */
-    fun fetchAudiobookDetail(bookId: String, knownBook: Audiobook? = null): AudiobookDetail {
+    fun fetchAudiobookDetail(bookId: String, knownBook: Audiobook? = null): AudiobookDetail =
+        RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(15)) {
+            loadAudiobookDetail(bookId, knownBook)
+        }
+
+    private fun loadAudiobookDetail(bookId: String, knownBook: Audiobook?): AudiobookDetail {
         val id = bookId.trim()
         require(SERIES_ID.matches(id)) { "无效有声书 ID" }
         ensureDevice()
         val cookies = registerCookies()
 
-        fun getOnFeedHost(path: String, extra: Map<String, String>): JSONObject {
+        fun getOnFeedHost(path: String, extra: Map<String, String>): JSONObject? {
             val values = audioIdentity().toMutableMap().apply { putAll(extra) }
-            var last: Exception? = null
-            for (host in FEED_HOSTS) {
+            val route = UpstreamTelemetryRoutes.forPath(path).second
+            for (host in feedHostsFor(route)) {
+                RequestScope.ensureWithinDeadline()
                 try {
                     val signed = signer.sign(upstreamUrl(host, path), values)
-                    val root = execute(signed, cookies)
-                    if (root.optInt("code", 0) == 0) return root
-                    last = IllegalStateException(root.str("message").ifBlank { "上游错误 ${root.optInt("code")}" })
-                } catch (e: Exception) {
-                    last = e
+                    val root = executeWithinBudget(signed, cookies)
+                    root.requireAppSuccess("听书数据暂不可用")
+                    if (root.optJSONObject("data") != null) return root
+                } catch (error: Exception) {
+                    if (DetailRoutePlan.mustStop(error)) throw error
                 }
             }
-            throw IllegalStateException(last?.message ?: "听书数据获取失败", last)
+            return null
         }
 
-        val detailRoot = runCatching {
-            getOnFeedHost("/reading/bookapi/audio/detail/", mapOf("book_id" to id))
-        }.getOrNull()
+        val detailRoot = getOnFeedHost("/reading/bookapi/audio/detail/", mapOf("book_id" to id))
         val detailData = detailRoot?.optJSONObject("data")
 
-        val toneRoot = runCatching {
-            getOnFeedHost("/reading/bookapi/audio/toneinfo/", mapOf("book_id" to id))
-        }.getOrNull()
+        val toneRoot = getOnFeedHost("/reading/bookapi/audio/toneinfo/", mapOf("book_id" to id))
         val toneData = toneRoot?.optJSONObject("data")
         val (tones, defaultToneId) = if (toneData != null) {
             AudiobookParser.parseTones(toneData)
@@ -414,24 +404,20 @@ class AppSourceClient(
             emptyList<com.hongguo.watch.data.model.AudiobookTone>() to 0L
         }
 
-        val dirRootPrimary = runCatching {
-            getOnFeedHost(
-                "/reading/bookapi/directory/all_items/v",
-                mapOf("book_id" to id, "need_version" to "true", "book_type" to "1"),
-            )
-        }.getOrNull()
+        val dirRootPrimary = getOnFeedHost(
+            "/reading/bookapi/directory/all_items/v",
+            mapOf("book_id" to id, "need_version" to "true", "book_type" to "1"),
+        )
         val dirDataPrimary = dirRootPrimary?.optJSONObject("data")
         var chapters: List<AudiobookChapter> =
             if (dirDataPrimary != null) AudiobookParser.parseDirectory(dirDataPrimary, id) else emptyList()
         var dirBookInfo = dirDataPrimary?.optJSONObject("book_info")
 
         if (chapters.isEmpty()) {
-            val dirRootFallback = runCatching {
-                getOnFeedHost(
-                    "/reading/bookapi/directory/all_items/v",
-                    mapOf("book_id" to id, "need_version" to "true", "book_type" to "0"),
-                )
-            }.getOrNull()
+            val dirRootFallback = getOnFeedHost(
+                "/reading/bookapi/directory/all_items/v",
+                mapOf("book_id" to id, "need_version" to "true", "book_type" to "0"),
+            )
             val dirDataFallback = dirRootFallback?.optJSONObject("data")
             if (dirDataFallback != null) {
                 chapters = AudiobookParser.parseDirectory(dirDataFallback, id)
@@ -495,8 +481,6 @@ class AppSourceClient(
         val bid = bookId.trim()
         val cid = chapterId.trim()
         require(SERIES_ID.matches(bid) && SERIES_ID.matches(cid)) { "无效章节参数" }
-        ensureDevice()
-        val cookies = registerCookies()
         val tonesToTry = buildList {
             add(toneId)
             if (toneId != 0L) add(0L)
@@ -504,64 +488,57 @@ class AppSourceClient(
             if (toneId != 74L) add(74L)
         }
 
-        var lastError: Exception? = null
-        for (candidateTone in tonesToTry) {
-            var noSuchTone = false
-            for (host in FEED_HOSTS) {
-                // 1) GET /reading/reader/audio/playinfo/
-                try {
-                    val values = audioIdentity().toMutableMap().apply {
-                        put("book_id", bid)
-                        put("item_ids", cid)
-                        put("tone_id", candidateTone.toString())
-                    }
-                    val signed = signer.sign(upstreamUrl(host, "reading/reader/audio/playinfo/"), values)
-                    val root = execute(signed, cookies)
-                    val code = root.optInt("code", 0)
-                    val msg = root.str("message")
-                    if (AudiobookParser.isNoSuchToneError(code, msg)) {
-                        noSuchTone = true
-                        break
-                    }
-                    AudiobookParser.parsePlayStream(root, candidateTone)?.let { return it }
-                } catch (e: Exception) {
-                    lastError = e
-                }
-                // 2) Fallback: POST /reading/bookapi/audio/playurl/ (numeric IDs)
-                val bidNum = bid.toLongOrNull()
-                val cidNum = cid.toLongOrNull()
+        return RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(15)) {
+            ensureDevice()
+            RequestScope.ensureWithinDeadline()
+            val cookies = registerCookies()
+            val bidNum = bid.toLongOrNull()
+            val cidNum = cid.toLongOrNull()
+            val fallback: ((String, Long) -> AudioStreamRoutePlan.Attempt<AudiobookStream>)? =
                 if (bidNum != null && cidNum != null) {
-                    try {
-                        val bodyBytes = JSONObject()
+                    { host, tone ->
+                        val body = JSONObject()
                             .put("book_id", bidNum)
                             .put("item_id", cidNum)
-                            .put("tone_id", candidateTone)
+                            .put("tone_id", tone)
                             .toString()
                             .toByteArray(Charsets.UTF_8)
                         val signed = signer.sign(
                             upstreamUrl(host, "reading/bookapi/audio/playurl/"),
                             audioIdentity(),
-                            body = bodyBytes,
+                            body = body,
                         )
-                        val root = execute(signed, cookies)
-                        val code = root.optInt("code", 0)
-                        val msg = root.str("message")
-                        if (AudiobookParser.isNoSuchToneError(code, msg)) {
-                            noSuchTone = true
-                            break
-                        }
-                        AudiobookParser.parsePlayStream(root, candidateTone)?.let { return it }
-                    } catch (e: Exception) {
-                        lastError = e
+                        parseAudioAttempt(executeWithinBudget(signed, cookies), tone)
                     }
-                }
-            }
-            if (!noSuchTone && lastError == null) {
-                // 非音色错误且未拿到流，继续试下一个备选音色
-                continue
-            }
+                } else null
+            AudioStreamRoutePlan.resolve(
+                hosts = feedHostsFor("audio_playinfo"),
+                tones = tonesToTry,
+                beforeAttempt = { RequestScope.ensureWithinDeadline() },
+                playInfo = { host, tone ->
+                    val values = audioIdentity().toMutableMap().apply {
+                        put("book_id", bid)
+                        put("item_ids", cid)
+                        put("tone_id", tone.toString())
+                    }
+                    val signed = signer.sign(upstreamUrl(host, "reading/reader/audio/playinfo/"), values)
+                    parseAudioAttempt(executeWithinBudget(signed, cookies), tone)
+                },
+                playUrl = fallback,
+            )
         }
-        throw IllegalStateException(lastError?.message ?: "本章音频暂时无法获取", lastError)
+    }
+
+    private fun parseAudioAttempt(
+        root: JSONObject, tone: Long,
+    ): AudioStreamRoutePlan.Attempt<AudiobookStream> {
+        val code = root.optInt("code", 0)
+        if (code == 401 || code == 403 || code == 429) throw IllegalStateException("HTTP $code")
+        if (AudiobookParser.isNoSuchToneError(code, root.str("message"))) {
+            return AudioStreamRoutePlan.Attempt(noSuchTone = true)
+        }
+        if (root.has("code")) root.requireAppSuccess("听书取流暂不可用")
+        return AudioStreamRoutePlan.Attempt(value = AudiobookParser.parsePlayStream(root, tone))
     }
 
     private fun audioIdentity(): Map<String, String> = identityQuery()
@@ -698,29 +675,15 @@ class AppSourceClient(
         )
         if (sessionId.isNotBlank()) values["session_id"] = sessionId
         var last: Exception? = null
-        for (host in FEED_HOSTS) {
+        for (host in feedHostsFor("bookmall_tab").distinct()) {
+            RequestScope.ensureWithinDeadline()
             try {
                 val signed = signer.sign(upstreamUrl(host, "reading/bookapi/bookmall/tab/v1/"), values)
-                val root = execute(signed)
-                root.requireAppSuccess("推荐暂不可用")
-                val tab = root.optJSONObject("data")?.optJSONArray("tab_item")?.objects()
-                    ?.firstOrNull { it.str("tab_type") == "16" || it.optInt("tab_type") == 16 }
-                    ?: throw IllegalStateException("推荐数据格式已变化")
-                val items = parseBookmallTab(root)
-                if (items.isEmpty()) throw IllegalStateException("推荐未返回可播放剧集")
-                val rawCount = rawBookmallVideoCount(root).coerceAtLeast(items.size)
-                val nextOffset = offset + maxOf(1, rawCount)
-                val nextSession = tab.str("session_id").ifBlank { sessionId }
-                // 官方 feed 的 has_more 常为 false 仍有新片；有内容且未触顶就允许续页
-                val hasMore = page < 50 && items.isNotEmpty()
-                return CatalogPage(
-                    items = items,
-                    page = page,
-                    hasMore = hasMore,
-                    nextOffset = nextOffset,
-                    sessionId = nextSession,
-                )
+                return ContentFetch.attempt(ContentFetch.PAGE_HOST_MS) {
+                    executeParsed(signed) { RecommendationPayload.parse(JSONObject(it), page, offset, sessionId) }
+                }
             } catch (e: Exception) {
+                ContentFetch.ensureRetryAllowed(e)
                 last = e
             }
         }
@@ -739,10 +702,10 @@ class AppSourceClient(
         var last: Exception? = null
         for (host in FEED_HOSTS) {
             for (path in listOf(RankFeed.PATH, RankFeed.ALTERNATE_PATH)) {
-                RequestScope.ensureActive()
+                RequestScope.ensureWithinDeadline()
                 try {
                     val signed = signer.sign(upstreamUrl(host, path), values)
-                    val root = execute(signed)
+                    val root = ContentFetch.attempt(ContentFetch.PAGE_HOST_MS) { execute(signed) }
                     root.requireAppSuccess("榜单暂不可用")
                     val data = checkNotNull(root.optJSONObject("data")) { "榜单数据缺失" }
                     return RankFeed.parse(data, query, page, offset, sessionId, rankVersion)
@@ -753,6 +716,8 @@ class AppSourceClient(
                     if (path == RankFeed.ALTERNATE_PATH) throw e
                     last = e
                 } catch (e: Exception) {
+                    // 路径失效可试备用路径，登录、限流等拒绝响应不重复请求。
+                    if (e.message != "HTTP 404" && e.message != "HTTP 405") ContentFetch.ensureRetryAllowed(e)
                     last = e
                 }
             }
@@ -792,14 +757,15 @@ class AppSourceClient(
         val body = bodyObj.toString().toByteArray(Charsets.UTF_8)
         val values = feedIdentity()
         var last: Exception? = null
-        for (host in FEED_HOSTS) {
+        for (host in feedHostsFor("category_landpage").distinct()) {
+            RequestScope.ensureWithinDeadline()
             try {
                 val signed = signer.sign(
                     upstreamUrl(host, "reading/distribution/category/landpage/v/"),
                     values,
                     body = body,
                 )
-                val root = execute(signed)
+                val root = ContentFetch.attempt(ContentFetch.PAGE_HOST_MS) { execute(signed) }
                 root.requireAppSuccess("分类暂不可用")
                 val data = root.optJSONObject("data")
                     ?: throw IllegalStateException("分类数据缺失")
@@ -821,6 +787,7 @@ class AppSourceClient(
                     sessionId = nextSession,
                 )
             } catch (e: Exception) {
+                ContentFetch.ensureRetryAllowed(e)
                 last = e
             }
         }
@@ -834,7 +801,7 @@ class AppSourceClient(
 
     // Detail hosts, fallback directory and optional metadata share a deadline.
     // In particular, a stalled first host must not use the generic 30s call timeout.
-    private fun executeDetail(signed: Signer.Request, cookies: Map<String, String> = emptyMap()): JSONObject =
+    private fun executeWithinBudget(signed: Signer.Request, cookies: Map<String, String> = emptyMap()): JSONObject =
         RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500)) {
             RequestScope.ensureWithinDeadline()
             execute(signed, cookies)
@@ -845,31 +812,20 @@ class AppSourceClient(
         require(SERIES_ID.matches(id)) { "无效剧集 ID" }
         ensureDevice()
         RequestScope.ensureWithinDeadline()
-        // 主路径：video_detail/v1（2026-12-07 探针同身份下稳定有分集体；preload 全空）
-        val detail = try {
-            fetchDetailFromVideoDetail(id)
-        } catch (primary: Exception) {
-            RequestScope.ensureWithinDeadline()
-            if (!BookapiDirectoryDetailParser.shouldUseDirectoryFallback(primary)) throw primary
-            PlayerDiagLog.w("video_detail unavailable → bookapi directory (${primary.message})")
-            return try {
-                fetchDetailFromBookapiDirectory(id)
-            } catch (directory: Exception) {
-                RequestScope.ensureWithinDeadline()
-                // 末位廉价再试旧 preload；不作为主路径
-                PlayerDiagLog.w(
-                    "bookapi directory failed → multi_video_detail/preload last try (${directory.message})",
-                )
-                try {
-                    fetchDetailFromMultiVideo(id)
-                } catch (preload: Exception) {
-                    directory.addSuppressed(primary)
-                    directory.addSuppressed(preload)
-                    throw directory
+        val result = DetailRoutePlan.resolve(
+            hosts = feedHostsFor("video_detail"),
+            beforeAttempt = { RequestScope.ensureWithinDeadline() },
+            primary = { host -> fetchDetailFromVideoDetail(id, host) },
+            directory = {
+                RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(4)) {
+                    fetchDetailFromBookapiDirectory(id)
                 }
-            }
-        }
-        val resolved = if (!BookapiDirectoryDetailParser.needsFullDirectory(detail)) {
+            },
+            lastResort = { fetchDetailFromMultiVideo(id) },
+        )
+        if (result.usedFallback) return result.value
+        val detail = result.value
+        val resolved = if (result.triedDirectory || !BookapiDirectoryDetailParser.needsFullDirectory(detail)) {
             detail
         } else {
             val directory = try {
@@ -877,7 +833,9 @@ class AppSourceClient(
                     fetchDetailFromBookapiDirectory(id, knownSeries = detail.series)
                 }
             } catch (error: Exception) {
-                if (error is java.util.concurrent.CancellationException) throw error
+                if (UpstreamTelemetryError.classify(error) == "cancelled") throw error
+                // Keep the valid primary result, but never contact another route after a denial.
+                if (DetailRoutePlan.mustStop(error)) return detail
                 PlayerDiagLog.w(
                     "episode directory unavailable " +
                         "episodes=${detail.episodes.size} expected=${detail.series.episodeCount}",
@@ -910,7 +868,7 @@ class AppSourceClient(
                 fetchBookapiMultiDetailMeta(id, registerCookies())
             }
         } catch (e: Exception) {
-            if (e is java.util.concurrent.CancellationException) throw e
+            if (UpstreamTelemetryError.classify(e) == "cancelled") throw e
             null
         } ?: return detail
         val s = detail.series
@@ -927,7 +885,7 @@ class AppSourceClient(
      * 详情主路径：`POST …/novel/player/video_detail/v1/`。
      * Body 对齐 openhongguo `SeriesBody`（series_id + biz_param.source=4）；沿用现有 Signer，不嵌 AAR。
      */
-    private fun fetchDetailFromVideoDetail(id: String): SeriesDetail {
+    private fun fetchDetailFromVideoDetail(id: String, host: String): SeriesDetail {
         val body = JSONObject()
             .put("series_id", id)
             .put(
@@ -944,32 +902,14 @@ class AppSourceClient(
             .toString()
             .toByteArray(Charsets.UTF_8)
 
-        var last: Exception? = null
-        for (host in FEED_HOSTS) {
-            RequestScope.ensureWithinDeadline()
-            try {
-                val signed = signer.sign(
-                    upstreamUrl(host, "novel/player/video_detail/v1/"),
-                    identityQuery(),
-                    body = body,
-                )
-                val detail = RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500)) {
-                    executeParsed(signed) { VideoDetailParser.parseSingle(JSONObject(it), id) }
-                }
-                PlayerDiagLog.i(
-                    "video_detail ok host=$host " +
-                        "episodes=${detail.episodes.size}",
-                )
-                return detail
-            } catch (e: Exception) {
-                last = e
-                PlayerDiagLog.w(
-                    "video_detail failed host=$host " +
-                        "store-region=${storeRegionLabel()} err=${e.message}",
-                )
-            }
-        }
-        throw IllegalStateException(last?.message ?: "分集暂时无法加载", last)
+        val signed = signer.sign(
+            upstreamUrl(host, "novel/player/video_detail/v1/"),
+            identityQuery(),
+            body = body,
+        )
+        return RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500)) {
+            executeParsed(signed) { VideoDetailParser.parseSingle(JSONObject(it), id) }
+        }.also { PlayerDiagLog.i("video_detail ok host=$host episodes=${it.episodes.size}") }
     }
 
     /**
@@ -1000,7 +940,9 @@ class AppSourceClient(
             values,
             body = body,
         )
-        return VideoDetailParser.parseKeyed(executeDetail(signed), id)
+        return RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500)) {
+            executeParsed(signed) { VideoDetailParser.parseKeyed(JSONObject(it), id) }
+        }
     }
 
     /**
@@ -1010,16 +952,19 @@ class AppSourceClient(
     private fun fetchDetailFromBookapiDirectory(id: String, knownSeries: Series? = null): SeriesDetail {
         val cookies = registerCookies()
         val meta = if (knownSeries == null) {
-            runCatching {
+            try {
                 RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500)) {
                     fetchBookapiMultiDetailMeta(id, cookies)
                 }
-            }.getOrNull()
+            } catch (error: Exception) {
+                if (DetailRoutePlan.mustStop(error)) throw error
+                null
+            }
         } else {
             null
         }
         var last: Exception? = null
-        for (host in FEED_HOSTS) {
+        for (host in feedHostsFor("directory")) {
             RequestScope.ensureWithinDeadline()
             try {
                 val values = identityQuery().toMutableMap()
@@ -1029,7 +974,7 @@ class AppSourceClient(
                     upstreamUrl(host, "reading/bookapi/directory/all_items/v/"),
                     values,
                 )
-                val root = executeDetail(signed, cookies)
+                val root = executeWithinBudget(signed, cookies)
                 val code = root.optInt("code", -1)
                 val message = root.str("message").ifBlank { root.str("msg") }
                 if (code != 0) {
@@ -1037,10 +982,8 @@ class AppSourceClient(
                         "bookapi directory failed code=$code message=${message.ifBlank { "-" }} " +
                             "host=$host store-region=${storeRegionLabel(cookies)}",
                     )
-                    throw IllegalStateException(
-                        "目录接口暂不可用（code=$code message=${message.ifBlank { "-" }}）",
-                    )
                 }
+                root.requireAppSuccess("目录接口暂不可用")
                 val title = knownSeries?.title ?: meta?.title ?: "未命名短剧"
                 val cover = knownSeries?.cover ?: meta?.cover.orEmpty()
                 val episodes = BookapiDirectoryDetailParser.parseEpisodes(
@@ -1068,6 +1011,7 @@ class AppSourceClient(
                 )
                 return if (detail.originalNovel == null) detail.copy(originalNovel = sourceBook) else detail
             } catch (e: Exception) {
+                if (DetailRoutePlan.mustStop(e)) throw e
                 if (e.message?.startsWith("目录接口暂不可用") != true &&
                     e.message != "分集列表为空"
                 ) {
@@ -1093,7 +1037,7 @@ class AppSourceClient(
     ): BookapiDirectoryDetailParser.Meta? {
         var last: Exception? = null
         val paths = listOf("/reading/bookapi/multi-detail/v", "/reading/bookapi/multi-detail/v1/")
-        for (host in FEED_HOSTS) {
+        for (host in feedHostsFor("multi_detail")) {
             for (path in paths) {
                 RequestScope.ensureWithinDeadline()
                 try {
@@ -1103,12 +1047,12 @@ class AppSourceClient(
                         upstreamUrl(host, path),
                         values,
                     )
-                    val root = executeDetail(signed, cookies)
+                    val root = executeWithinBudget(signed, cookies)
                     root.requireAppSuccess("multi-detail")
                     return BookapiDirectoryDetailParser.parseMeta(root, id)
                         ?: throw IllegalStateException("multi-detail 无匹配剧集")
                 } catch (e: Exception) {
-                    if (e is java.util.concurrent.CancellationException) throw e
+                    if (DetailRoutePlan.mustStop(e)) throw e
                     last = e
                 }
             }
@@ -1185,10 +1129,7 @@ fun fetchRelated(seriesId: String, force: Boolean = false): List<RelatedWork> {
 
     private fun planQuery(bookId: String, from: String): MutableMap<String, String> {
         val values = identityQuery().toMutableMap()
-        for (k in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) {
-            values[k] = "72232"
-        }
-        values["version_name"] = "7.2.2.32"
+        ContentProfile.SEARCH.applyTo(values)
         values.putAll(
             mapOf(
                 "scene" to "10",
@@ -1759,7 +1700,7 @@ fun readSeriesReviews(
                 if (name.isNotEmpty() && value.isNotEmpty()) cookies[name] = value
             }
         }
-        val commentProfile = UpstreamRoutes.profileOrDefault("comments", "74332", "7.4.3.32")
+        val commentProfile = ContentProfile.COMMENTS.current()
         return RegisteredCommentIdentity(
             deviceId = deviceId,
             installId = iid,
@@ -1842,73 +1783,12 @@ fun readSeriesReviews(
         }
     }
 
-/** 推荐 / 分类用 73532 版本组合（对照 hongguoTV RecommendationFeed 游客态）。 */
-private fun feedIdentity(): Map<String, String> {
-    val base = identityQuery().toMutableMap()
-    applyProfile(base, "feed", "73532", "7.3.5.32")
-    return base
-}
+    private fun feedIdentity(): Map<String, String> =
+        identityQuery().toMutableMap().also(ContentProfile.FEED::applyTo)
 
-    private fun parseBookmallTab(root: JSONObject): List<Series> {
-        val tab = root.optJSONObject("data")?.optJSONArray("tab_item")?.objects()
-            ?.firstOrNull { it.str("tab_type") == "16" || it.optInt("tab_type") == 16 }
-            ?: throw IllegalStateException("推荐数据格式已变化")
-        val rows = tab.optJSONArray("cell_data")?.objects().orEmpty().flatMap { cell ->
-            cell.optJSONArray("cell_data")?.objects().orEmpty().flatMap { card ->
-                card.optJSONArray("video_data")?.objects().orEmpty().map {
-                    it.optJSONObject("video_detail") ?: it
-                }
-            }
-        }
-        return rows.mapNotNull { row -> seriesFromFeedRow(row) }.distinctBy { it.id }
-    }
-
-    /** 推荐响应里实际视频条数，用于推进服务端按条 offset。 */
-    private fun rawBookmallVideoCount(root: JSONObject): Int {
-        val tab = root.optJSONObject("data")?.optJSONArray("tab_item")?.objects()
-            ?.firstOrNull { it.str("tab_type") == "16" || it.optInt("tab_type") == 16 }
-            ?: return 0
-        val cells = tab.optJSONArray("cell_data") ?: return 0
-        var count = 0
-        for (i in 0 until cells.length()) {
-            val inner = cells.optJSONObject(i)?.optJSONArray("cell_data") ?: continue
-            for (k in 0 until inner.length()) {
-                count += inner.optJSONObject(k)?.optJSONArray("video_data")?.length() ?: 0
-            }
-        }
-        return count
-    }
-
-
-
-    private fun parseLandpageVideos(data: JSONObject): List<Series> {
-        val rows = data.optJSONArray("video_data")?.objects().orEmpty()
-        return rows.mapNotNull { row -> seriesFromFeedRow(row) }.distinctBy { it.id }
-    }
-
-    private fun seriesFromFeedRow(row: JSONObject): Series? {
-        val id = row.str("series_id").ifBlank { row.str("book_id") }
-        if (!SERIES_ID.matches(id)) return null
-        val title = row.str("series_title")
-            .ifBlank { row.str("book_name") }
-            .ifBlank { row.str("title") }
-        if (title.isBlank()) return null
-        val count = row.optInt("episode_cnt")
-        return Series(
-            id = id,
-            title = title,
-            cover = safeCover(
-                row.str("cover")
-                    .ifBlank { row.str("series_cover") }
-                    .ifBlank { row.str("cover_url") }
-                    .ifBlank { row.str("thumb_url") },
-            ),
-            description = row.str("series_intro").ifBlank { row.str("video_desc") },
-            episodeCount = count,
-            source = SeriesSource.APP,
-        )
-    }
-
+    private fun parseLandpageVideos(data: JSONObject): List<Series> =
+        data.optJSONArray("video_data")?.objects().orEmpty()
+            .mapNotNull(RecommendationPayload::series).distinctBy { it.id }
     /** 从 selector_rows 抽出类型 + 主题，拼成手表横向分类 Tab。 */
     private fun parseSelectorCategories(data: JSONObject): List<HomeCategory> {
         val rows = data.optJSONArray("selector_rows")?.objects().orEmpty()
@@ -1962,6 +1842,8 @@ private fun feedIdentity(): Map<String, String> {
         val generation = UpstreamRoutes.generation()
         val call = client.newCall(builder.build())
         val host = call.request().url.host
+        val route = UpstreamTelemetryRoutes.forPath(call.request().url.encodedPath)
+        val healthKey = UpstreamTelemetryRoutes.contentKey(route.second, host)
         val deadline = startedAt + TimeUnit.MILLISECONDS.toNanos(UpstreamRoutes.limit("contentTimeoutMs", 30000L))
         return try {
             val text = RequestScope.execute(call, deadline) { response ->
@@ -1974,17 +1856,19 @@ private fun feedIdentity(): Map<String, String> {
             }
             val result = parse(text)
             val category = if (result is JSONObject) {
-                UpstreamTelemetryError.content(UpstreamTelemetryRoutes.forUrl(signed.url).second, result)
+                UpstreamTelemetryError.content(route.second, result)
             } else "none"
-            ApiHostHealth.content.record(host, category, generation)
-            UpstreamTelemetry.recordUrl(signed.url, startedAt, category, generation)
-            if (category != "none") UpstreamEmergencyRefresh.noteFailure()
+            ApiHostHealth.content.record(healthKey, category, generation)
+            UpstreamTelemetry.recordContent(route, host, startedAt, category, generation)
+            if (UpstreamTelemetryError.shouldRefreshContent(route.second, category, result as? JSONObject)) {
+                UpstreamEmergencyRefresh.noteFailure()
+            }
             result
         } catch (error: Exception) {
             val category = UpstreamTelemetryError.classify(error)
             if (category == "cancelled") throw error
-            ApiHostHealth.content.record(host, category, generation)
-            UpstreamTelemetry.recordUrl(signed.url, startedAt, category, generation)
+            ApiHostHealth.content.record(healthKey, category, generation)
+            UpstreamTelemetry.recordContent(route, host, startedAt, category, generation)
             UpstreamEmergencyRefresh.noteFailure()
             throw error
         }
@@ -2003,7 +1887,12 @@ private fun feedIdentity(): Map<String, String> {
         private val RELATED_HOSTS: List<String>
             get() = ApiHostHealth.content.ordered(UpstreamRoutes.hosts("related", DEFAULT_RELATED_HOSTS))
         private val FEED_HOSTS: List<String>
-            get() = ApiHostHealth.content.ordered(UpstreamRoutes.hosts("feed", DEFAULT_FEED_HOSTS))
+            get() = feedHostsFor("")
+
+        private fun feedHostsFor(route: String): List<String> =
+            ApiHostHealth.content.ordered(UpstreamRoutes.hosts("feed", DEFAULT_FEED_HOSTS)) { host ->
+                UpstreamTelemetryRoutes.contentKey(route, host)
+            }
         private val DEFAULT_RELATED_HOSTS = listOf(
             "api5-normal-sinfonlinec.fqnovel.com",
             "api5-normal-hl.fqnovel.com",

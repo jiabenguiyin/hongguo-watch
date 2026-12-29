@@ -34,9 +34,23 @@ class HomeFeedCache(dir: File) {
         }.getOrNull()?.takeIf { it.items.isNotEmpty() }
     }
 
+    fun readPicks(): List<Series> = read(PICKS_KEY)?.items.orEmpty()
+
+    fun writePicks(items: List<Series>) {
+        if (items.isNotEmpty()) write(PICKS_KEY, CatalogPage(items.distinctBy { it.id }))
+    }
+
+    @Synchronized
     fun write(categoryId: String, page: CatalogPage) {
         val id = categoryId.trim()
         if (id.isEmpty() || page.items.isEmpty()) return
+        if (id == HomeCategory.ID_RECOMMEND || id == PICKS_KEY) {
+            // Never replace a useful offline shelf with a short / duplicated response.
+            val size = page.items.distinctBy { it.id }.size
+            if (size < MIN_SHELF && read(id)?.items.orEmpty().distinctBy { it.id }.size > size) return
+            // A truncated continuation would store a cursor beyond the last saved item.
+            if (page.page > 1 && page.items.size > MAX_ITEMS) return
+        }
         val payload = JSONObject()
             .put("v", VERSION)
             .put("categoryId", id)
@@ -190,6 +204,8 @@ class HomeFeedCache(dir: File) {
         private const val DIR = "home_feed_cache"
         private const val GENRES_FILE = "_genres.json"
         private const val VERSION = 1
+        private const val PICKS_KEY = "home_discovery_picks"
+        private const val MIN_SHELF = 6
         private const val MAX_ITEMS = 48
     }
 }

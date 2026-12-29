@@ -47,6 +47,13 @@ private fun currentNetwork(manager: ConnectivityManager, wifiOnly: Boolean): Dow
     }
 }
 
+/** Unknown vendor network state is not proof that the app has no connectivity. */
+internal fun android.content.Context.isNetworkOffline(): Boolean = runCatching {
+    val manager = getSystemService(ConnectivityManager::class.java) ?: return@runCatching false
+    val network = manager.activeNetwork ?: return@runCatching true
+    manager.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == false
+}.getOrDefault(false)
+
 internal fun cacheStopReason(network: DownloadNetwork, mobileAllowed: Boolean): String? = when (network) {
     DownloadNetwork.OFFLINE -> "网络已断开，请联网后重试"
     DownloadNetwork.WAIT_WIFI -> "已开启仅 Wi-Fi，请连接 Wi-Fi"

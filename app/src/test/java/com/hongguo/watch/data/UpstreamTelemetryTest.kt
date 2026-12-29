@@ -5,10 +5,37 @@ import com.hongguo.watch.upstream.EmptyPlaybackResponseException
 import com.hongguo.watch.upstream.PlaybackSourceException
 import java.io.IOException
 import java.net.SocketTimeoutException
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UpstreamTelemetryTest {
+    @Test
+    fun unavailableNarratorIsReportedButDoesNotSpendTheEmergencyRefresh() {
+        for (route in listOf("audio_playinfo", "audio_playurl")) {
+            for (code in listOf(101019, 101139)) {
+                val item = JSONObject().put("code", code)
+                val category = UpstreamTelemetryError.content(route, item)
+                assertEquals("rejected", category)
+                assertEquals(false, UpstreamTelemetryError.shouldRefreshContent(route, category, item))
+                assertEquals(true, UpstreamTelemetryError.shouldRefreshContent("video_detail", category, item))
+            }
+        }
+    }
+
+    @Test
+    fun narrationMismatchNeverMasksAuthOrRateLimits() {
+        val route = "audio_playinfo"
+        for (code in listOf(401, 403, 429, 123)) {
+            val item = JSONObject().put("code", code).put("message", "NO_THIS_TONE")
+            val category = UpstreamTelemetryError.content(route, item)
+            assertEquals(code != 123, UpstreamTelemetryError.shouldRefreshContent(route, category, item))
+        }
+        assertEquals(true, UpstreamTelemetryError.shouldRefreshContent(route, "rejected", JSONObject().put("code", 123)))
+        assertEquals(true, UpstreamTelemetryError.shouldRefreshContent(route, "schema_missing", JSONObject()))
+        assertEquals(false, UpstreamTelemetryError.shouldRefreshContent(route, "none", JSONObject()))
+    }
+
     @Test
     fun mapsUrlsToStableModulesAndRoutes() {
         assertEquals(
@@ -20,7 +47,7 @@ class UpstreamTelemetryTest {
             UpstreamTelemetryRoutes.forUrl("https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/video_model/v1/?x=1"),
         )
         assertEquals(
-            "playback" to "video_model",
+            "playback" to "multi_video_model",
             UpstreamTelemetryRoutes.forUrl("https://api5-normal-a.fqnovel.com/novel/player/multi_video_model/v1"),
         )
         assertEquals(
@@ -37,6 +64,41 @@ class UpstreamTelemetryTest {
         )
         assertEquals("other" to "other", UpstreamTelemetryRoutes.forUrl("https://example.com/whatever"))
         assertEquals("other" to "other", UpstreamTelemetryRoutes.forUrl("not a url"))
+    }
+
+    @Test
+    fun endpointLabelsDoNotMergeDistinctPlaybackProtocols() {
+        for ((path, label) in listOf(
+            "novel/player/video_model/v1/" to "single_video_model",
+            "novel/player/multi_video_model/v1/" to "multi_video_model",
+            "novel/player/multi_video_model/preload/v1" to "preload",
+            "reading/bookapi/video_tab/multi_video_model/v1/" to "video_tab",
+        )) {
+            assertEquals("playback" to label, UpstreamTelemetryRoutes.forUrl("https://example.org/$path?x=1"))
+        }
+        for ((code, label) in listOf(401 to "auth", 403 to "auth", 429 to "rate_limit", 204 to "rejected")) {
+            val error = PlaybackSourceException(PlaybackSourceException.Reason.REJECTED, code)
+            assertEquals(label, UpstreamTelemetryError.classify(error))
+        }
+    }
+
+    @Test
+    fun separateDetailAndAudioHealthAndClassifyTypedFailures() {
+        val health = com.hongguo.watch.upstream.ApiHostHealth { 10L }
+        val hosts = listOf("a", "b")
+        fun key(route: String, host: String) = UpstreamTelemetryRoutes.contentKey(route, host)
+        repeat(2) {
+            health.record(key("video_detail", "a"), "schema_missing")
+            health.record(key("audio_playinfo", "a"), "none")
+        }
+        assertEquals(hosts.reversed(), health.ordered(hosts) { key("video_detail", it) })
+        assertEquals(hosts, health.ordered(hosts) { key("directory", it) })
+        assertEquals(hosts, health.ordered(hosts) { key("audio_playinfo", it) })
+        for ((code, expected) in listOf(403 to "auth", 429 to "rate_limit", 101000 to "rejected")) {
+            assertEquals(expected, UpstreamTelemetryError.classify(ContentStatusException("any label", code, false)))
+        }
+        assertEquals("schema_invalid", UpstreamTelemetryError.classify(ContentStatusException("x", null, false)))
+        assertEquals("schema_missing", UpstreamTelemetryError.classify(ContentStatusException("x", null, true)))
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.hongguo.watch.data.reader
 
 import android.content.Context
 import android.util.Base64
+import com.hongguo.watch.data.cache.VideoCacheBudget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -41,7 +43,25 @@ internal data class NovelDownloadProgress(
     val skippedPreviewCount: Int = 0,
     val failedCount: Int = 0,
     val stopReason: String = "",
-)
+    val firstPartialPosition: Int = 0,
+    val firstPartialCounts: ChapterParagraphCounts? = null,
+    val nextChapterId: String? = null,
+) {
+    fun incompleteReason(): String = when {
+        stopReason.isNotBlank() -> stopReason
+        skippedPreviewCount == 0 -> ""
+        failedCount > 0 -> "有 ${skippedPreviewCount + failedCount} 章未缓存"
+        skippedPreviewCount == 1 -> "第 ${firstPartialPosition} 章内容不完整"
+        else -> "有 ${skippedPreviewCount} 章内容不完整"
+    }
+
+    // 只记录计数。书名、书籍及章节 ID、正文和账号信息均不进入日志。
+    fun diagnostic(): String = buildString {
+        append("NovelCache selected=$totalCount saved=$doneCount partial=$skippedPreviewCount failed=$failedCount")
+        append(" firstPartial=$firstPartialPosition")
+        firstPartialCounts?.let { append(" ${it.diagnostic()}") }
+    }
+}
 
 /**
  * 私有离线缓存加解密原语：GZIP 压缩 + AES-256-GCM 认证加密。
@@ -73,8 +93,10 @@ internal object NovelCacheCrypto {
         }
     }
 
+    fun hasPayload(length: Long): Boolean = length > MAGIC.size + IV_BYTES + GCM_TAG_BITS / 8
+
     fun decrypt(blob: ByteArray, keyBytes: ByteArray, aad: String): ByteArray? {
-        if (keyBytes.size != 32 || blob.size <= MAGIC.size + IV_BYTES + 16) return null
+        if (keyBytes.size != 32 || !hasPayload(blob.size.toLong())) return null
         for (i in MAGIC.indices) {
             if (blob[i] != MAGIC[i]) return null
         }
@@ -141,8 +163,16 @@ internal class NovelOfflineCache(
     private val _progress = MutableStateFlow(NovelDownloadProgress())
     val progress: StateFlow<NovelDownloadProgress> = _progress.asStateFlow()
 
-    private val _revision = MutableStateFlow(0L)
-    val revision: StateFlow<Long> = _revision.asStateFlow()
+    // Shelf counts are a projection. Actual reads and retries always verify the files on disk.
+    private val counts = ConcurrentHashMap<String, Int>()
+    private val _changes = MutableStateFlow<Change?>(null)
+    val changes = _changes.asStateFlow()
+    internal data class Change(val bookId: String?, val count: Int)
+
+    private fun publishCount(bookId: String, count: Int) {
+        if (count > 0) counts[bookId] = count else counts.remove(bookId)
+        _changes.value = Change(bookId, count)
+    }
 
     init {
         rootDir.mkdirs()
@@ -163,10 +193,22 @@ internal class NovelOfflineCache(
 
     fun cachedChapterIds(bookId: String): Set<String> {
         if (!Novel.ID.matches(bookId)) return emptySet()
-        return synchronized(lock) { readIndexLocked(bookId) }
+        return synchronized(lock) {
+            readIndexLocked(bookId).also {
+                if (it.isEmpty()) counts.remove(bookId) else counts[bookId] = it.size
+            }
+        }
     }
 
-    fun cachedCount(bookId: String): Int = cachedChapterIds(bookId).size
+    fun cachedCount(bookId: String): Int = counts[bookId] ?: cachedChapterIds(bookId).size
+
+    fun knownCount(bookId: String): Int? = counts[bookId]
+
+    fun hasChapterFile(bookId: String, chapterId: String): Boolean =
+        Novel.ID.matches(bookId) && Novel.ID.matches(chapterId) && isStored(chapterFile(bookId, chapterId))
+
+    // 空文件或只写了文件头的章节必须允许补下。浏览书架时不解密整本正文。
+    private fun isStored(file: File) = file.isFile && NovelCacheCrypto.hasPayload(file.length())
 
     fun readDirectory(bookId: String): NovelDirectory? {
         if (!Novel.ID.matches(bookId)) return null
@@ -229,6 +271,14 @@ internal class NovelOfflineCache(
     fun saveChapter(bookId: String, chapterId: String, chapter: PublishedChapter): Boolean =
         saveChapter(bookId, chapterId, chapter, null, null)
 
+    fun saveRequestedChapter(bookId: String, chapterId: String, chapter: PublishedChapter): Boolean {
+        if (chapter.preview || chapter.paragraphs.isBlank() || isDownloading(bookId)) return false
+        if (!hasRoom()) return false
+        return saveChapter(bookId, chapterId, chapter)
+    }
+
+    private fun hasRoom() = rootDir.usableSpace >= VideoCacheBudget.HEADROOM_MIN_BYTES
+
     private fun saveChapter(
         bookId: String, chapterId: String, chapter: PublishedChapter,
         batchIndex: MutableSet<String>?, token: Long?,
@@ -245,11 +295,9 @@ internal class NovelOfflineCache(
             writeAtomic(chapterFile(bookId, chapterId), sealed)
             // 整本缓存沿用本批索引，避免每写一章就重新逐个检查之前所有文件。
             val ids = batchIndex ?: readIndexLocked(bookId).toMutableSet()
-            if (ids.add(chapterId)) {
-                writeIndexLocked(bookId, ids)
-            }
+            if (ids.add(chapterId)) writeIndexLocked(bookId, ids)
+            publishCount(bookId, ids.size)
         }
-        _revision.value = _revision.value + 1
         return true
     }
 
@@ -282,7 +330,11 @@ internal class NovelOfflineCache(
             var done = 0
             var skippedPreview = 0
             var failed = 0
-            var consecutiveFailures = 0
+            var firstPartialPosition = 0
+            var firstPartialCounts: ChapterParagraphCounts? = null
+            var consecutiveMisses = 0
+            var consecutivePartials = 0
+            var nextChapterId: String? = null
             var stopReason = ""
             var total = clampedBatch
             try {
@@ -330,7 +382,7 @@ internal class NovelOfflineCache(
                     }
                     if (gen != generation.get()) return@launch
                     val blocked = networkStop()
-                    if (blocked != null || rootDir.usableSpace < com.hongguo.watch.data.cache.VideoCacheBudget.HEADROOM_MIN_BYTES) {
+                    if (blocked != null || !hasRoom()) {
                         stopReason = blocked ?: "存储空间不足，已停止缓存"
                         break
                     }
@@ -338,16 +390,24 @@ internal class NovelOfflineCache(
                         val fetched = fetchChapter(novel.id, chapter.id)
                         currentCoroutineContext().ensureActive()
                         if (gen != generation.get()) return@launch
+                        val afterFetch = networkStop()
+                        if (afterFetch != null) {
+                            stopReason = afterFetch
+                            break
+                        }
                         if (fetched.preview) {
-                            skippedPreview++
-                            if (skippedPreview >= 2) {
-                                stopReason = "当前账号仅返回试读内容，已停止缓存"
-                                break
+                            if (skippedPreview == 0) {
+                                firstPartialPosition = positions.getValue(chapter.id)
+                                firstPartialCounts = fetched.counts
                             }
+                            skippedPreview++
+                            consecutiveMisses++
+                            consecutivePartials++
                         } else if (saveChapter(novel.id, chapter.id, fetched, alreadyCached, gen)) {
                             done++
                             onChapter(done, positions.getValue(chapter.id))
-                            consecutiveFailures = 0
+                            consecutiveMisses = 0
+                            consecutivePartials = 0
                         } else {
                             failed++
                             stopReason = "无法保存章节，已停止缓存"
@@ -366,10 +426,18 @@ internal class NovelOfflineCache(
                             stopReason = msg.ifBlank { "触发接口频控，已暂停缓存" }
                             break
                         }
-                        if (++consecutiveFailures >= 3) {
-                            stopReason = "连续加载失败，请检查网络后重试"
-                            break
+                        consecutiveMisses++
+                        consecutivePartials = 0
+                    }
+                    // 只有连续无法保存才暂停。混合失败也要限次，避免整本空跑。
+                    if (consecutiveMisses >= MAX_CONSECUTIVE_MISSES) {
+                        stopReason = if (consecutivePartials == consecutiveMisses) {
+                            nextChapterId = queue.getOrNull(index + 1)?.id
+                            "连续 ${consecutiveMisses} 章内容不完整"
+                        } else {
+                            "连续 ${consecutiveMisses} 章未能缓存"
                         }
+                        break
                     }
                     if (gen == generation.get()) {
                         _progress.value = NovelDownloadProgress(
@@ -398,6 +466,9 @@ internal class NovelOfflineCache(
                         skippedPreviewCount = skippedPreview,
                         failedCount = failed,
                         stopReason = stopReason,
+                        firstPartialPosition = firstPartialPosition,
+                        firstPartialCounts = firstPartialCounts,
+                        nextChapterId = nextChapterId,
                     )
                     _progress.value = finalState
                     onComplete?.invoke(finalState)
@@ -409,22 +480,21 @@ internal class NovelOfflineCache(
     fun removeBook(bookId: String): Boolean {
         if (!Novel.ID.matches(bookId)) return false
         if (isDownloading(bookId)) cancelDownload()
-        val deleted = synchronized(lock) {
+        return synchronized(lock) {
             val dir = bookDir(bookId)
-            if (dir.exists()) dir.deleteRecursively() else false
+            val removed = dir.exists() && dir.deleteRecursively()
+            if (!dir.exists()) publishCount(bookId, 0)
+            removed
         }
-        if (deleted) {
-            _revision.value = _revision.value + 1
-        }
-        return deleted
     }
 
     fun clearAll() {
         cancelDownload()
         synchronized(lock) {
             rootDir.listFiles()?.forEach { it.deleteRecursively() }
+            counts.clear()
+            _changes.value = Change(null, 0)
         }
-        _revision.value = _revision.value + 1
     }
 
     fun totalBytes(): Long = synchronized(lock) {
@@ -452,7 +522,7 @@ internal class NovelOfflineCache(
             buildSet(arr.length()) {
                 for (i in 0 until arr.length()) {
                     val id = arr.optString(i)
-                    if (Novel.ID.matches(id) && chapterFile(bookId, id).isFile) add(id)
+                    if (Novel.ID.matches(id) && isStored(chapterFile(bookId, id))) add(id)
                 }
             }
         }.getOrDefault(emptySet())
@@ -479,13 +549,17 @@ internal class NovelOfflineCache(
     companion object {
         const val DIR_NAME = "novel_vault"
         const val MAX_BATCH_CHAPTERS = 50
+        private const val MAX_CONSECUTIVE_MISSES = 3
         private const val DEFAULT_THROTTLE_MS = 650L
         private const val KEY_PREFS = "novel_vault_k"
         private const val KEY_MASTER = "k1"
+        private val STOP_HTTP = Regex("""(?i)\bHTTP\s*[:=]?\s*(?:401|403|429)\b""")
 
         internal fun isRateLimitOrSecurityError(message: String): Boolean {
             if (message.isBlank()) return false
-            return message.contains("101033") ||
+            return STOP_HTTP.containsMatchIn(message) ||
+                message.contains("101033") ||
+                message.contains("限流") ||
                 message.contains("频繁") ||
                 message.contains("安全校验") ||
                 message.contains("登录") ||

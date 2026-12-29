@@ -33,30 +33,37 @@ object BookapiDirectoryDetailParser {
     }
 
     internal fun needsFullDirectory(detail: SeriesDetail): Boolean =
-        detail.episodes.size < detail.series.episodeCount ||
-            (detail.episodes.firstOrNull()?.number ?: 1) > 1
+        detail.partialEpisodeList || detail.episodes.size < detail.series.episodeCount ||
+            detail.episodes.withIndex().any { (i, row) -> row.number != i + 1 }
 
     /** Only replace a partial list with a complete directory containing the same episodes in order. */
     internal fun preferFullDirectory(primary: SeriesDetail, directory: SeriesDetail): SeriesDetail {
         val episodes = directory.episodes
         val expectedCount = maxOf(primary.series.episodeCount, directory.series.episodeCount)
-        if (directory.series.id != primary.series.id ||
-            episodes.size <= primary.episodes.size || episodes.size < expectedCount ||
-            episodes.withIndex().any { (index, episode) -> episode.number != index + 1 }
+        if (directory.series.id != primary.series.id || directory.partialEpisodeList ||
+            episodes.size < primary.episodes.size || episodes.size < expectedCount ||
+            (episodes.size == primary.episodes.size && !needsFullDirectory(primary)) ||
+            episodes.withIndex().any { (index, episode) ->
+                episode.seriesId != primary.series.id || episode.number != index + 1
+            }
         ) {
             return primary
         }
         val primaryIds = primary.episodes.map { it.id }.distinct()
         val knownIds = primaryIds.toSet()
         val directoryIds = episodes.map { it.id }
-        if (directoryIds.toSet().size != directoryIds.size ||
+        if (primaryIds.size != primary.episodes.size || directoryIds.toSet().size != directoryIds.size ||
             directoryIds.filter { it in knownIds } != primaryIds
         ) {
             return primary
         }
+        if (episodes.size == primary.episodes.size &&
+            episodes.indices.all { primary.episodes[it].number == episodes[it].number }
+        ) return primary.copy(partialEpisodeList = false)
         return primary.copy(
             series = primary.series.copy(episodeCount = episodes.size),
             episodes = episodes,
+            partialEpisodeList = false,
             originalNovel = primary.originalNovel ?: directory.originalNovel,
         )
     }
@@ -124,6 +131,8 @@ object BookapiDirectoryDetailParser {
         val episodes = ArrayList<Episode>(list.length())
         for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
+            val rowSeriesId = item.firstText("series_id_str", "series_id")
+            if (rowSeriesId.isNotBlank() && rowSeriesId != "0" && rowSeriesId != seriesId) return emptyList()
             val vid = item.firstText("item_id", "vid", "chapter_id", "group_id")
             if (!SERIES_ID.matches(vid)) continue
             val titleRaw = item.firstText("title", "chapter_title", "item_title")
@@ -189,7 +198,7 @@ object BookapiDirectoryDetailParser {
                     val row = data.optJSONObject(i) ?: continue
                     val id = row.firstText("book_id", "book_id_str", "series_id")
                     if (id == seriesId) return row
-                    if (data.length() == 1) single = row
+                    if (data.length() == 1 && id.isBlank()) single = row
                 }
                 return single
             }

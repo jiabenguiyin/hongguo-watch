@@ -8,9 +8,11 @@ import android.os.Build
 import android.text.format.Formatter
 import android.util.Log
 import android.view.View
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -25,6 +27,8 @@ import com.hongguo.watch.data.UpdateApkInstaller
 import com.hongguo.watch.data.UpdateChecker
 import com.hongguo.watch.data.UpdateMirrorPolicy
 import com.hongguo.watch.data.UpdateMirrorSpeedTest
+import com.hongguo.watch.data.UpdatePhoneLinks
+import com.hongguo.watch.data.UpdateTransfer
 import com.hongguo.watch.databinding.DialogUpdateAvailableBinding
 import com.hongguo.watch.databinding.DialogUpdateProgressBinding
 import com.hongguo.watch.databinding.DialogUpdateReadyBinding
@@ -37,7 +41,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** The same update, download and install UI for startup and Settings. */
 internal class UpdateDialogs(
@@ -45,7 +48,7 @@ internal class UpdateDialogs(
 ) : DefaultLifecycleObserver {
     private var activeDialog: WatchPanel? = null
     private var downloadJob: Job? = null
-    private var downloadCancellation: AtomicBoolean? = null
+    private var activeTransfer: UpdateTransfer? = null
     private var checkingExport = false
     private data class ExportRequest(val file: File, val release: UpdateChecker.Result) {
         val name get() = UpdateApkInstaller.sanitizeFileName(release.apkName ?: file.name)
@@ -71,26 +74,74 @@ internal class UpdateDialogs(
 
     override fun onDestroy(owner: LifecycleOwner) {
         savePicker.unregister()
-        downloadCancellation?.set(true)
+        activeTransfer?.cancel()
         downloadJob?.cancel()
         activeDialog?.dismiss()
     }
 
-    fun showLatest() {
+    fun showLatest(result: UpdateChecker.Result) {
         val panel = WatchPanel(activity, activity.getText(R.string.update_latest_title))
         panel.message(activity.getString(R.string.update_latest, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"))
+        panel.option(activity.getText(R.string.update_phone_download)) { showPhone(result) }
         panel.confirm(activity.getText(R.string.update_ok)) {}
         show(panel)
+    }
+
+    fun showCheckFailed(retry: () -> Unit) {
+        val panel = WatchPanel(activity, activity.getText(R.string.update_check_failed_title))
+        panel.message(activity.getString(R.string.update_check_failed_hint))
+        panel.option(activity.getText(R.string.update_phone_download)) { showPhone(null) }
+        panel.actions(activity.getText(R.string.watch_try_again)) {
+            panel.dismiss()
+            retry()
+        }
+        show(panel)
+    }
+
+    private fun showPhone(result: UpdateChecker.Result?, preferShare: Boolean = true) {
+        if (activity.isDestroyed || activity.isFinishing) return
+        val share = UpdatePhoneLinks.lanzou(result?.lanzou)
+        val useShare = preferShare && share != null
+        val url = if (useShare) checkNotNull(share) else UpdatePhoneLinks.github(result?.tagName)
+        val title = if (useShare) R.string.update_phone_lanzou else R.string.update_phone_github
+        val panel = WatchPanel(activity, activity.getText(title))
+        val image = ImageView(activity).apply {
+            contentDescription = activity.getString(title)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        panel.listBody(image)
+        if (share == null) {
+            panel.confirm(activity.getText(R.string.update_phone_back)) {}
+        } else {
+            panel.actions(
+                accept = if (useShare) "GitHub" else activity.getText(R.string.update_lanzou_short),
+                decline = activity.getText(R.string.update_phone_back),
+            ) {
+                panel.dismiss()
+                showPhone(result, !useShare)
+            }
+        }
+        image.doOnLayout {
+            val size = minOf(it.width, it.height).coerceIn(96, 640)
+            activity.lifecycleScope.launch {
+                val code = withContext(Dispatchers.Default) { readerQr(url, size) }
+                if (panel.isShowing) image.setImageBitmap(code)
+            }
+        }
+        panel.show()
     }
 
     fun showAvailable(result: UpdateChecker.Result) {
         val views = DialogUpdateAvailableBinding.inflate(activity.layoutInflater)
         val hotfix = result.versionName == BuildConfig.VERSION_NAME && result.versionCode != null
-        val title = activity.getString(
-            if (hotfix) R.string.update_hotfix_title else R.string.update_available_title, result.versionName,
-        )
+        val title = when {
+            hotfix -> activity.getString(R.string.update_hotfix_title, result.versionName)
+            WatchUi.isCompactWatch(activity) -> activity.getString(R.string.update_compact_title)
+            else -> activity.getString(R.string.update_available_title, result.versionName)
+        }
         val dialog = WatchPanel(activity, title)
         dialog.body(views.root)
+        views.updatePhoneButton.setOnClickListener { showPhone(result) }
         views.updateMeta.text = if (hotfix) {
             activity.getString(R.string.update_hotfix_meta, BuildConfig.VERSION_CODE, result.versionCode)
         } else {
@@ -149,49 +200,118 @@ internal class UpdateDialogs(
         show(dialog)
     }
 
-    private fun startDownload(result: UpdateChecker.Result) {
+    private enum class Source { AUTO, SELECTED, GITHUB }
+
+    private fun chooseSource(result: UpdateChecker.Result) {
+        val panel = WatchPanel(activity, activity.getText(R.string.update_change_source))
+        panel.option(activity.getText(R.string.update_use_mirror)) { startDownload(result, Source.SELECTED) }
+        panel.option(activity.getText(R.string.update_pick_again)) {
+            showAvailable(result)
+            UpdateMirrorActivity.open(activity, result)
+        }
+        panel.option(activity.getText(R.string.update_use_github)) { startDownload(result, Source.GITHUB) }
+        result.lanzou?.let { share ->
+            panel.option(activity.getText(R.string.update_lanzou_download)) { openLanzou(share) }
+        }
+        panel.option(activity.getText(R.string.update_phone_download)) { showPhone(result) }
+        show(panel)
+    }
+
+    private fun startDownload(result: UpdateChecker.Result, source: Source = Source.AUTO) {
         val url = result.apkUrl
         if (url.isNullOrBlank()) {
             Toast.makeText(activity, R.string.update_no_apk, Toast.LENGTH_LONG).show()
             return
         }
-        downloadCancellation?.set(true)
+        activeTransfer?.cancel()
         downloadJob?.cancel()
-        val cancel = AtomicBoolean(false)
-        downloadCancellation = cancel
-
+        val transfer = UpdateTransfer()
+        activeTransfer = transfer
         val views = DialogUpdateProgressBinding.inflate(activity.layoutInflater)
-        views.progressLabel.text = activity.getString(R.string.update_downloading_body, 0)
         val dialog = WatchPanel(activity, activity.getText(R.string.update_downloading_title))
         dialog.body(views.root)
-        dialog.setOnCancelListener {
-            cancel.set(true)
-            downloadJob?.cancel()
+        fun stop() {
+            transfer.cancel()
+            if (activeTransfer === transfer) downloadJob?.cancel()
         }
-        dialog.confirm(activity.getText(R.string.update_cancel)) {
-            cancel.set(true)
-            downloadJob?.cancel()
+        dialog.setOnCancelListener { stop() }
+        dialog.actions(activity.getText(R.string.update_change_source)) {
+            stop()
+            dialog.dismiss()
+            chooseSource(result)
         }
+        fun connecting(label: String) {
+            views.progressBar.isIndeterminate = true
+            views.progressLabel.text = label
+        }
+        connecting(activity.getString(R.string.update_connecting))
         show(dialog)
+
+        suspend fun fetch(candidates: List<String>, headers: Map<String, String> = emptyMap()): File =
+            withContext(Dispatchers.IO) {
+                transfer.run {
+                    UpdateApkInstaller.download(
+                        context = activity.applicationContext,
+                        url = candidates.first(),
+                        apkName = result.apkName,
+                        versionName = result.versionName,
+                        cancel = transfer.stopped,
+                        urls = candidates,
+                        expectedSize = result.apkSize,
+                        expectedSha256 = result.apkSha256,
+                        expectedVersionCode = result.versionCode,
+                        headers = headers,
+                        onAttempt = { number, total ->
+                            activity.runOnUiThread {
+                                if (dialog.isShowing && !transfer.stopped.get()) {
+                                    connecting(if (total > 1) activity.getString(R.string.update_try_source, number, total)
+                                        else activity.getString(R.string.update_connecting))
+                                }
+                            }
+                        },
+                    ) { percent ->
+                        if (percent > 0) activity.runOnUiThread {
+                            if (!activity.isDestroyed && dialog.isShowing && !transfer.stopped.get()) {
+                                views.progressBar.isIndeterminate = false
+                                views.progressBar.progress = percent
+                                views.progressLabel.text = activity.getString(R.string.update_downloading_body, percent)
+                            }
+                        }
+                    }
+                }
+            }
 
         downloadJob = activity.lifecycleScope.launch {
             try {
-                var file: File? = if (result.lanzou != null) {
-                    downloadViaLanzou(result, cancel, views, dialog)
-                } else {
-                    null
-                }
-                if (file == null) {
-                    val preference = (activity.application as HongguoWatchApp)
-                        .container.settings.updateMirrorPreferenceNow()
+                val preference = (activity.application as HongguoWatchApp)
+                    .container.settings.updateMirrorPreferenceNow()
+                val share = result.lanzou
+                // 尊重用户明确选定的线路。自动模式才先尝试发布说明中的蓝奏云。
+                val fromShare = if (source == Source.AUTO && preference.mode == UpdateMirrorPolicy.Mode.AUTO &&
+                    share != null
+                ) {
+                    try {
+                        connecting(activity.getString(R.string.update_lanzou_resolving))
+                        val resolved = withContext(Dispatchers.IO) {
+                            transfer.resolve { LanzouResolver.resolve(share, transfer.stopped) }
+                        }
+                        fetch(listOf(resolved.url), resolved.headers)
+                    } catch (e: Exception) {
+                        if (transfer.stopped.get() || e is CancellationException || e is InterruptedException ||
+                            e is UpdateApkInstaller.InvalidPackage
+                        ) throw e
+                        Log.w("UpdateApk", "lanzou auto download failed: ${e.javaClass.simpleName}")
+                        null
+                    }
+                } else null
+                val completed = fromShare ?: if (source == Source.GITHUB) fetch(listOf(url)) else {
                     val fallback = UpdateMirrorPolicy.downloadCandidateUrls(preference, url)
                     val connection = UpdateTestNetwork.capture(activity)
                     val target = UpdateMirrorSpeedTest.targetFrom(result)
                     val probed = if (preference.mode == UpdateMirrorPolicy.Mode.AUTO &&
                         connection != null && !connection.metered && target != null
                     ) {
-                        views.progressBar.isIndeterminate = true
-                        views.progressLabel.setText(R.string.update_mirror_test_progress)
+                        connecting(activity.getString(R.string.update_mirror_test_progress))
                         val measurements = try {
                             withTimeoutOrNull(3_500) {
                                 UpdateMirrorSpeedTest.measure(connection.network, target, UpdateMirrorSpeedTest.Profile.QUICK)
@@ -202,40 +322,13 @@ internal class UpdateDialogs(
                         if (connection.isCurrent) {
                             measurements.orEmpty().filter { it.elapsedMs != null }
                                 .map { UpdateMirrorPolicy.rewrite(url, it.base) }
-                        } else {
-                            emptyList()
-                        }
-                    } else {
-                        emptyList()
-                    }
-                    val candidates = (probed + fallback).distinct()
-                    views.progressBar.isIndeterminate = false
-                    views.progressLabel.text = activity.getString(R.string.update_downloading_body, 0)
-                    file = withContext(Dispatchers.IO) {
-                        UpdateApkInstaller.download(
-                            context = activity.applicationContext,
-                            url = url,
-                            apkName = result.apkName,
-                            versionName = result.versionName,
-                            cancel = cancel,
-                            urls = candidates,
-                            expectedSize = result.apkSize,
-                            expectedSha256 = result.apkSha256,
-                            expectedVersionCode = result.versionCode,
-                        ) { percent ->
-                            activity.runOnUiThread {
-                                if (!activity.isDestroyed && dialog.isShowing) {
-                                    views.progressBar.progress = percent
-                                    views.progressLabel.text = activity.getString(R.string.update_downloading_body, percent)
-                                }
-                            }
-                        }
-                    }
+                        } else emptyList()
+                    } else emptyList()
+                    fetch((probed + fallback).distinct().ifEmpty { listOf(url) })
                 }
-                val completed = file
                 PlayerDiagLog.i("UpdateApk verified code=${result.versionCode} bytes=${completed.length()}")
                 activity.lifecycle.withResumed {
-                    if (!activity.isFinishing) {
+                    if (!activity.isFinishing && dialog.isShowing && !transfer.stopped.get()) {
                         dialog.dismiss()
                         showDownloadDone(completed, result)
                     }
@@ -243,74 +336,20 @@ internal class UpdateDialogs(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (!cancel.get() && error !is InterruptedException) {
-                    val lanzou = result.lanzou
+                if (!transfer.stopped.get() && error !is InterruptedException) {
                     PlayerDiagLog.w("UpdateApk failed reason=${error.javaClass.simpleName}")
-                    if (error is UpdateApkInstaller.InvalidPackage) {
-                        if (dialog.isShowing) dialog.dismiss()
-                        showInvalid(result, error.message)
-                    } else if (lanzou != null) {
-                        if (dialog.isShowing) dialog.dismiss()
-                        showDownloadFailed(result, lanzou, error)
-                    } else {
-                        val message = activity.getString(
-                            R.string.update_download_failed,
-                            error.message ?: activity.getString(R.string.error_network),
-                        )
-                        Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
-                    }
-                }
-            } finally {
-                if (dialog.isShowing) dialog.dismiss()
-            }
-        }
-    }
-
-    private suspend fun downloadViaLanzou(
-        result: UpdateChecker.Result,
-        cancel: AtomicBoolean,
-        views: DialogUpdateProgressBinding,
-        dialog: WatchPanel,
-    ): File? {
-        val lanzou = result.lanzou ?: return null
-        return try {
-            views.progressBar.isIndeterminate = true
-            views.progressLabel.setText(R.string.update_lanzou_resolving)
-            val resolved = withContext(Dispatchers.IO) { LanzouResolver.resolve(lanzou, cancel) }
-            if (cancel.get()) throw InterruptedException("cancelled")
-            views.progressBar.isIndeterminate = false
-            views.progressLabel.text = activity.getString(R.string.update_downloading_body, 0)
-            withContext(Dispatchers.IO) {
-                UpdateApkInstaller.download(
-                    context = activity.applicationContext,
-                    url = resolved.url,
-                    apkName = result.apkName,
-                    versionName = result.versionName,
-                    cancel = cancel,
-                    urls = listOf(resolved.url),
-                    expectedSize = result.apkSize,
-                    expectedSha256 = result.apkSha256,
-                    expectedVersionCode = result.versionCode,
-                    headers = resolved.headers,
-                ) { percent ->
-                    activity.runOnUiThread {
-                        if (!activity.isDestroyed && dialog.isShowing) {
-                            views.progressBar.progress = percent
-                            views.progressLabel.text = activity.getString(R.string.update_downloading_body, percent)
+                    activity.lifecycle.withResumed {
+                        if (!activity.isFinishing && dialog.isShowing && !transfer.stopped.get()) {
+                            dialog.dismiss()
+                            if (error is UpdateApkInstaller.InvalidPackage) showInvalid(result, error.message)
+                            else showDownloadFailed(result)
                         }
                     }
                 }
+            } finally {
+                if (activeTransfer === transfer) activeTransfer = null
+                if (dialog.isShowing) dialog.dismiss()
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (cancelled: InterruptedException) {
-            throw cancelled
-        } catch (invalid: UpdateApkInstaller.InvalidPackage) {
-            throw invalid
-        } catch (error: Exception) {
-            if (cancel.get()) throw InterruptedException("cancelled")
-            Log.w("UpdateApk", "lanzou auto download failed: ${error.javaClass.simpleName}")
-            null
         }
     }
 
@@ -347,6 +386,8 @@ internal class UpdateDialogs(
     private fun showInvalid(result: UpdateChecker.Result, reason: String? = null) {
         val dialog = WatchPanel(activity, activity.getText(R.string.update_apk_invalid))
         dialog.message(reason ?: activity.getString(R.string.update_apk_incomplete))
+        dialog.option(activity.getText(R.string.update_phone_download)) { showPhone(result) }
+        dialog.option(activity.getText(R.string.update_change_source)) { chooseSource(result) }
         dialog.actions(activity.getText(R.string.update_download_apk), activity.getText(R.string.update_later)) {
             dialog.dismiss()
             startDownload(result)
@@ -462,25 +503,15 @@ internal class UpdateDialogs(
         show(dialog)
     }
 
-    private fun showDownloadFailed(result: UpdateChecker.Result, lanzou: LanzouShare, error: Exception) {
+    private fun showDownloadFailed(result: UpdateChecker.Result) {
         val panel = WatchPanel(activity, activity.getText(R.string.update_download_failed_title))
-        panel.message(
-            activity.getString(
-                R.string.update_download_failed_body,
-                error.message ?: activity.getString(R.string.error_network),
-            ),
-        )
+        panel.message(activity.getString(R.string.update_failed_try_source))
+        panel.option(activity.getText(R.string.update_phone_download)) { showPhone(result) }
         panel.actions(
-            accept = activity.getText(R.string.update_lanzou_download),
-            decline = activity.getText(R.string.update_retry),
-            onDecline = {
-                panel.dismiss()
-                startDownload(result)
-            },
-            onAccept = {
-                panel.dismiss()
-                openLanzou(lanzou)
-            },
+            accept = activity.getText(R.string.update_retry),
+            decline = activity.getText(R.string.update_change_source),
+            onDecline = { chooseSource(result) },
+            onAccept = { startDownload(result) },
         )
         show(panel)
     }

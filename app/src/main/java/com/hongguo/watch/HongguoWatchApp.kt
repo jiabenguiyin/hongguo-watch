@@ -53,6 +53,32 @@ class HongguoWatchApp : Application(), ImageLoaderFactory {
         }
     }
 
+    internal fun fillNovelDownload(
+        owner: String, bookId: String, chapterId: String, position: Int,
+        chapter: com.hongguo.watch.data.reader.PublishedChapter,
+    ) {
+        val queue = container.bookDownloads
+        if (queue.tasks.value.none { it.needsChapterFor(owner, bookId, chapterId) }) return
+        appScope.launch(Dispatchers.IO) {
+            val saved = !chapter.preview && queue.fillMissingChapter(owner, bookId, chapterId) {
+                container.redfruitAccount.readerOwner() == owner &&
+                    container.novelCache.saveRequestedChapter(bookId, chapterId, chapter)
+            }
+            PlayerDiagLog.i("NovelRead retryCheck position=$position partial=${chapter.preview} saved=$saved " +
+                chapter.counts?.diagnostic().orEmpty())
+        }
+    }
+
+    internal fun saveSpeedUsage(elapsedMs: LongArray) {
+        appScope.launch(Dispatchers.IO) {
+            try {
+                container.settings.addVideoSpeedUsage(elapsedMs)
+            } catch (_: java.io.IOException) {
+                // Optional local recommendation data must never interrupt playback.
+            }
+        }
+    }
+
     internal fun queueBook(create: suspend () -> com.hongguo.watch.data.cache.BookTask) {
         appScope.launch {
             val text = try {

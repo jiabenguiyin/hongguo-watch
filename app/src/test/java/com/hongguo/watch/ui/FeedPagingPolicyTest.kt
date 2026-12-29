@@ -12,6 +12,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeedPagingPolicyTest {
+    @Test fun slowFollowupCannotHoldAlreadyReceivedRowsOrLoseTheirCursor() = runBlocking {
+        val first = CatalogPage(listOf(Series("a", "甲")), 1, hasMore = true, nextOffset = 1)
+        val second = CatalogPage(listOf(Series("b", "乙")), 2, hasMore = true, nextOffset = 2, sessionId = "s2")
+        var cancelled = false
+        val result = withTimeout(2000) {
+            FeedPagingPolicy.accumulateForFirstPaint(first, extraBudgetMs = 120L) {
+                if (it.page == 1) second else try {
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            }
+        }
+        assertTrue(cancelled)
+        assertEquals(listOf("a","b"), result.items.map { it.id })
+        assertEquals("s2", result.sessionId)
+        assertEquals(2, result.nextOffset)
+        assertTrue(result.hasMore)
+    }
+
+    @Test fun cancellingTabNeverPublishesAnIncompletePage() = runBlocking {
+        val first = CatalogPage(listOf(Series("a","甲")), 1, hasMore = true)
+        val result = runCatching {
+            FeedPagingPolicy.accumulateForFirstPaint(first) { throw kotlinx.coroutines.CancellationException("leave tab") }
+        }
+        assertTrue(result.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
+
     @Test
     fun slowNextPageDoesNotBlockShowingTheFirstOrStartADuplicateRequest() = runBlocking {
         val first = CatalogPage(listOf(Series("1", "one")), page = 1, hasMore = true, nextOffset = 4, sessionId = "session")

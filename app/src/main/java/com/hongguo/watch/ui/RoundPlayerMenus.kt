@@ -53,12 +53,10 @@ internal class RoundPlayerMenus(private val ui: ActivityPlayerBinding) {
                 it.setPadding(dp(5), dp(2), dp(5), dp(5))
                 it.isClickable = true
             }
-            listOf(qualityRow1, qualityRow2, aspectFit.parent as View, speed075.parent as View,
-                speed150.parent as View, aspectZoomReset).forEach { row ->
+            listOf(qualityRow1, qualityRow2, aspectFit.parent as View, aspectZoomReset).forEach { row ->
                 row.updateLayoutParams<LinearLayout.LayoutParams> { topMargin = dp(5) }
             }
             listOf(quality360, quality480, quality540, quality720, quality1080,
-                speed075, speed100, speed125, speed150, speed200, speed300,
                 aspectFit, aspectFill, aspectStretch, aspectZoomReset).forEach { chip ->
                 chip.updateLayoutParams<LinearLayout.LayoutParams> { height = dp(38) }
                 chip.setPadding(dp(3), 0, dp(3), 0)

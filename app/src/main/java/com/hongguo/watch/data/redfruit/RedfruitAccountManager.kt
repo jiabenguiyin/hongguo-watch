@@ -8,6 +8,8 @@ import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.data.db.AppDatabase
 import com.hongguo.watch.data.LocalLibrary
 import com.hongguo.watch.data.SharedHttpClients
+import com.hongguo.watch.data.ViewingInterests
+import com.hongguo.watch.data.ViewingInterestPage
 import com.hongguo.watch.data.CoverUrls
 import com.hongguo.watch.data.reader.Novel
 import com.hongguo.watch.data.reader.NovelCatalog
@@ -143,6 +145,31 @@ internal class RedfruitAccountManager(
 
     /** Scope reading history and bookmarks to the active account, independent of the video merge prompt. */
     fun readerOwner(): String = if (isLoggedIn()) profile?.id?.takeIf { it.isNotBlank() } ?: "guest" else "guest"
+
+    suspend fun readViewingInterests(owner: String): ViewingInterestPage {
+        awaitRestored()
+        val credentials = session?.takeIf { owner != "guest" && readerOwner() == owner }
+            ?: throw CancellationException("账号已切换")
+        val result = withContext(Dispatchers.IO) { cloud.viewingInterestPage(credentials, owner) }
+        if (session !== credentials || readerOwner() != owner) throw CancellationException("账号已切换")
+        return result
+    }
+
+    suspend fun saveViewingInterests(
+        owner: String,
+        original: ViewingInterests,
+        target: ViewingInterests,
+    ): ViewingInterests {
+        val credentials = session?.takeIf { owner != "guest" && readerOwner() == owner }
+            ?: throw CancellationException("账号已切换")
+        val saved = withContext(Dispatchers.IO) {
+            cloud.saveViewingInterests(credentials, owner, original, target) {
+                withContext(Dispatchers.Main.immediate) { credentials === session && readerOwner() == owner }
+            }
+        }
+        if (credentials !== session || readerOwner() != owner) throw CancellationException("账号已切换")
+        return saved
+    }
 
     suspend fun novelCatalog(): NovelCatalog? {
         awaitRestored()
@@ -1044,7 +1071,9 @@ internal class RedfruitAccountManager(
                         includeWatchOnly = userInitiated,
                         isInitialMerge = isInitialMerge,
                     )
-                    if (autoSyncEnabled) processPendingChanges(credentials, owner)
+                    if (autoSyncEnabled) processPendingChanges(
+                        credentials, owner, includeConflicts = userInitiated || isInitialMerge,
+                    )
                     if (isInitialMerge) completeInitialMergeChoice()
                     cancelAutoRetry(resetAttempts = true)
                     mutableStatus.update {
@@ -1163,6 +1192,7 @@ internal class RedfruitAccountManager(
                         }
                         pending = sending.filterNot {
                             if (it.favorite) (it.id in savedStars) == (it.localStar != null)
+                            else if (it.deletedAt != null) rows[it.id] == null && historyRead?.partial == false
                             else it.matchesProgress(rows[it.id]) ||
                                 (choice == ProgressChoice.SMART && it.smartCloudWins(rows[it.id]))
                         }
@@ -1528,6 +1558,9 @@ internal class RedfruitAccountManager(
                     replaceLocalFavorites = !needsInitialChoice,
                     preserveFavoriteIds = pendingFavorites.filterValues { it }.keys + status.value.conflicts.filter { it.favorite }.map { it.id },
                 )
+                if (session === credentials && !needsInitialChoice && writeSyncJob?.isActive != true) {
+                    settleLateChanges(current.historyRead, current.favorites)
+                }
                 mutableStatus.update {
                     it.copy(librarySyncedRevision = it.librarySyncedRevision + 1)
                 }
@@ -1733,9 +1766,62 @@ internal class RedfruitAccountManager(
         return confirmedHistoryCount to confirmedFavoritesCount
     }
 
+    /** A later read can settle a lagging replica without repeating the write. */
+    private suspend fun settleLateChanges(read: HistoryRead?, favorites: List<FavoriteEntity>?) {
+        val state = status.value
+        if (state.conflicts.isEmpty()) return
+        // Test deletion against the raw response, never the list filtered for the local screen.
+        val byId = read?.rows?.associateBy { it.seriesId }.orEmpty()
+        val starIds = favorites?.mapTo(hashSetOf()) { it.seriesId }
+        var persist = false
+        val remaining = state.conflicts.filterNot { item ->
+            val id = item.id
+            when {
+                item.favorite -> {
+                    val add = pendingFavorites[id] ?: return@filterNot false
+                    if (starIds == null || (id in starIds) != add || (item.localStar != null) != add) return@filterNot false
+                    pendingFavorites.remove(id)
+                    persist = true
+                }
+                read == null -> return@filterNot false
+                item.deletedAt != null -> {
+                    if (pendingHistoryDeletes[id] != item.deletedAt ||
+                        !PendingSyncPolicy.deletionConfirmed(byId[id], item.deletedAt, read.partial)
+                    ) return@filterNot false
+                    pendingHistoryDeletes.remove(id)
+                    dismissedHistory.remove(id)
+                    persist = true
+                }
+                id !in pendingHistoryDeletes && PendingSyncPolicy.lateProgressConfirmed(
+                    item, pendingProgress[id]?.record, byId[id],
+                ) -> pendingProgress.remove(id)
+                else -> return@filterNot false
+            }
+            true
+        }
+        if (remaining.size == state.conflicts.size) return
+        mutableStatus.update {
+            val wasUnconfirmed = it.writeSyncStatus == RedfruitWriteSyncStatus.FAILED &&
+                it.writeIssue in setOf(SyncIssue.HISTORY, SyncIssue.FAVORITES, SyncIssue.BOTH)
+            it.copy(
+                conflicts = remaining,
+                writeIssue = when {
+                    !wasUnconfirmed -> it.writeIssue
+                    remaining.isEmpty() -> null
+                    else -> SyncIssue.unconfirmed(remaining.any { !it.favorite }, remaining.any { it.favorite })
+                },
+                writeSyncStatus = if (wasUnconfirmed && remaining.isEmpty()) RedfruitWriteSyncStatus.SUCCESS
+                    else it.writeSyncStatus,
+            )
+        }
+        PlayerDiagLog.i("AccountSync op=late_readback confirmed=${state.conflicts.size - remaining.size} pending=${remaining.size}")
+        if (persist) persistCurrentSessionSafely()
+    }
+
     private suspend fun processPendingChanges(
         credentials: RedfruitCredentials,
         owner: RedfruitCloudProfile,
+        includeConflicts: Boolean = false,
     ) {
         var pass = 0
         while (pass < MAX_PENDING_PASSES &&
@@ -1745,16 +1831,14 @@ internal class RedfruitAccountManager(
             pendingProgress.entries.removeAll { (seriesId, pending) ->
                 seriesId in pendingHistoryDeletes || !RedfruitSyncPolicy.isUploadableWatchRecord(pending.record)
             }
-            val progressBatch = pendingProgress.values.toList()
-            val favoriteBatch = pendingFavorites.toMap()
-            val deleteBatch = pendingHistoryDeletes.toMap()
+            val policy = PendingSyncPolicy(if (includeConflicts) emptyList() else status.value.conflicts)
+            val progressBatch = pendingProgress.values.filter { policy.progress(it.record) }
+            val favoriteBatch = pendingFavorites.filter { (id, add) -> policy.favorite(id, add) }
+            val deleteBatch = pendingHistoryDeletes.filter { (id, time) -> policy.deletion(id, time) }
             if (progressBatch.isEmpty() && favoriteBatch.isEmpty() && deleteBatch.isEmpty()) break
             writePhase = "fetch_pending"
-            val remoteProgress = if (progressBatch.isEmpty()) {
-                emptyList()
-            } else {
-                readWithTransientRetry { cloud.history(credentials) }
-            }
+            val beforeRead = if (progressBatch.isEmpty()) null else readWithTransientRetry { cloud.historyRead(credentials) }
+            val remoteProgress = beforeRead?.rows.orEmpty()
             val remoteProgressBySeries = RedfruitSyncPolicy.latestBySeries(remoteProgress)
                 .associateBy { it.seriesId }
             val shelfOwner = if (favoriteBatch.isEmpty()) owner else resolveShelfOwner(credentials, owner)
@@ -1795,12 +1879,13 @@ internal class RedfruitAccountManager(
             }
 
             val historyChanged = progressBatch.isNotEmpty() || deleteBatch.isNotEmpty()
-            var progressRead: HistoryRead? = null
-            var confirmedProgress = emptyList<WatchHistoryEntity>()
-            var confirmedProgressBySeries = emptyMap<String, WatchHistoryEntity>()
+            // If the fresh preflight read already covers the pending progress, reuse it.
+            var progressRead = beforeRead?.takeIf { changed.isEmpty() && deleteBatch.isEmpty() }
+            var confirmedProgress = progressRead?.rows.orEmpty()
+            var confirmedProgressBySeries = if (progressRead != null) remoteProgressBySeries else emptyMap()
             var confirmedFavoriteRows = emptyList<FavoriteEntity>()
             var confirmedFavoriteIds = emptySet<String>()
-            var progressConfirmed = progressBatch.isEmpty()
+            var progressConfirmed = progressBatch.isEmpty() || progressRead != null
             var deletesConfirmed = deleteBatch.isEmpty()
             var favoritesConfirmed = favoriteBatch.isEmpty()
 
@@ -1811,19 +1896,21 @@ internal class RedfruitAccountManager(
                 }
                 if (historyChanged && (!progressConfirmed || !deletesConfirmed)) {
                     writePhase = "confirm_history"
-                    progressRead = readWithTransientRetry { fetchHistory(credentials) }
-                    confirmedProgress = progressRead.rows
+                    val readback = readWithTransientRetry { fetchHistory(credentials) }
+                    progressRead = readback
+                    confirmedProgress = readback.rows
                     confirmedProgressBySeries = RedfruitSyncPolicy.latestBySeries(confirmedProgress)
                         .associateBy { it.seriesId }
                     progressConfirmed = progressBatch.all { pending ->
-                        RedfruitSyncPolicy.confirmsAtLeastAsNew(
+                        pendingProgress[pending.record.seriesId] != pending || RedfruitSyncPolicy.confirmsAtLeastAsNew(
                             pending.record,
                             confirmedProgressBySeries[pending.record.seriesId],
                         )
                     }
                     deletesConfirmed = deleteBatch.all { (seriesId, deletedAtMs) ->
-                        val remoteRow = confirmedProgressBySeries[seriesId]
-                        remoteRow == null || remoteRow.updatedAt > deletedAtMs
+                        pendingHistoryDeletes[seriesId] != deletedAtMs || PendingSyncPolicy.deletionConfirmed(
+                            confirmedProgressBySeries[seriesId], deletedAtMs, readback.partial,
+                        )
                     }
                 }
                 if (favoriteBatch.isNotEmpty() && !favoritesConfirmed) {
@@ -1838,7 +1925,7 @@ internal class RedfruitAccountManager(
                     )
                     confirmedFavoriteIds = confirmedFavoriteRows.mapTo(mutableSetOf()) { it.seriesId }
                     favoritesConfirmed = favoriteBatch.all { (seriesId, add) ->
-                        (seriesId in confirmedFavoriteIds) == add
+                        pendingFavorites[seriesId] != add || (seriesId in confirmedFavoriteIds) == add
                     }
                 }
                 if (progressConfirmed && deletesConfirmed && favoritesConfirmed) break
@@ -1854,7 +1941,7 @@ internal class RedfruitAccountManager(
             }
             for ((seriesId, deletedAtMs) in deleteBatch) {
                 val remoteRow = confirmedProgressBySeries[seriesId]
-                val confirmedGone = remoteRow == null || remoteRow.updatedAt > deletedAtMs
+                val confirmedGone = PendingSyncPolicy.deletionConfirmed(remoteRow, deletedAtMs, progressRead?.partial != false)
                 if (pendingHistoryDeletes[seriesId] == deletedAtMs && confirmedGone) {
                     pendingHistoryDeletes.remove(seriesId)
                     dismissedHistory.remove(seriesId)
@@ -1886,13 +1973,8 @@ internal class RedfruitAccountManager(
             mutableStatus.update { state ->
                 state.copy(conflicts = state.conflicts.filterNot { it.key in batchKeys } + pendingRows)
             }
-            if (pendingRows.isNotEmpty()) {
-                writePhase = "confirm_pending"
-                throw RedfruitCloudException(
-                    "红果云端尚未确认本次进度、历史或收藏变更",
-                    issue = SyncIssue.unconfirmed(!progressConfirmed || !deletesConfirmed, !favoritesConfirmed),
-                )
-            }
+            // A lagging row must not roll back or delay acknowledgement of other titles.
+            writePhase = "save_pending"
             val visibleProgress = if (!historyChanged) {
                 emptyList()
             } else {
@@ -1900,17 +1982,23 @@ internal class RedfruitAccountManager(
             }
             activeLibrary().mergeOfficialCloud(
                 remoteHistory = visibleProgress,
-                remoteFavorites = confirmedFavoriteRows,
+                remoteFavorites = confirmedFavoriteRows.filter { pendingFavorites[it.seriesId] != false },
                 replaceLocalHistory = historyChanged,
-                keepMissingHistory = progressRead?.partial == true,
+                keepMissingHistory = progressRead?.partial == true || pendingRows.any { !it.favorite },
                 preserveHistoryIds = pendingProgress.keys + status.value.conflicts.filterNot { it.favorite }.map { it.id },
-                replaceLocalFavorites = favoriteBatch.isNotEmpty(),
+                replaceLocalFavorites = favoriteBatch.isNotEmpty() && pendingRows.none { it.favorite },
                 preserveFavoriteIds = pendingFavorites.filterValues { it }.keys + status.value.conflicts.filter { it.favorite }.map { it.id },
             )
+            if (session !== credentials) throw CancellationException("账号已切换")
+            settleLateChanges(progressRead, confirmedFavoriteRows.takeIf { favoriteBatch.isNotEmpty() })
+            val confirmedWrites = changed.count { row ->
+                RedfruitSyncPolicy.confirmsAtLeastAsNew(row, confirmedProgressBySeries[row.seriesId])
+            }
+            val confirmedStars = favoritesToChange.count { (id, add) -> (id in confirmedFavoriteIds) == add }
             mutableStatus.update {
                 it.copy(
-                    uploadedHistoryCount = it.uploadedHistoryCount + progressBatch.size,
-                    uploadedFavoriteCount = it.uploadedFavoriteCount + favoriteBatch.size,
+                    uploadedHistoryCount = it.uploadedHistoryCount + confirmedWrites,
+                    uploadedFavoriteCount = it.uploadedFavoriteCount + confirmedStars,
                 )
             }
             if (confirmedProgress.isNotEmpty() || historyChanged) {
@@ -1931,11 +2019,23 @@ internal class RedfruitAccountManager(
                     )
                 }
             }
+            if (pendingRows.isNotEmpty()) {
+                writePhase = "confirm_pending"
+                val watch = pendingRows.filter { it.local != null }
+                PlayerDiagLog.w("AccountSync op=pending_readback missing=${watch.count { it.remote == null }} " +
+                    "behind=${watch.count { it.remote != null }} deletes=${pendingRows.count { it.deletedAt != null }} " +
+                    "stars=${pendingRows.count { it.favorite }} partial=${progressRead?.partial == true}")
+                throw RedfruitCloudException(
+                    "红果云端尚未确认本次进度、历史或收藏变更",
+                    issue = SyncIssue.unconfirmed(pendingRows.any { !it.favorite }, pendingRows.any { it.favorite }),
+                )
+            }
         }
     }
 
     private fun schedulePendingChanges(waitMs: Long) {
         if (!autoSyncEnabled || session == null || writeSyncJob?.isActive == true) return
+        if (!hasPendingWrites()) return
         val credentials = session ?: return
         val owner = profile ?: return
         // A forced save on pause/exit or "sync now" must not wait behind the
@@ -1952,7 +2052,6 @@ internal class RedfruitAccountManager(
         }
         deferredWrite?.cancel()
         deferredWrite = null
-        if (!hasPendingWrites()) return
         cancelAutoRetry(resetAttempts = false)
         writeSyncJob = scope.launch {
             PlayerDiagLog.i("AccountSync op=pending result=start")
@@ -1969,8 +2068,16 @@ internal class RedfruitAccountManager(
                     processPendingChanges(credentials, owner)
                 }
                 cancelAutoRetry(resetAttempts = true)
-                mutableStatus.update { it.copy(writeSyncStatus = RedfruitWriteSyncStatus.SUCCESS) }
-                PlayerDiagLog.i("AccountSync op=pending result=confirmed")
+                mutableStatus.update { state ->
+                    if (state.conflicts.isEmpty()) state.copy(writeSyncStatus = RedfruitWriteSyncStatus.SUCCESS)
+                    else state.copy(
+                        writeSyncStatus = RedfruitWriteSyncStatus.FAILED,
+                        writeIssue = SyncIssue.unconfirmed(state.conflicts.any { !it.favorite }, state.conflicts.any { it.favorite }),
+                    )
+                }
+                val held = status.value.outstandingCount
+                if (held == 0) PlayerDiagLog.i("AccountSync op=pending result=confirmed")
+                else PlayerDiagLog.i("AccountSync op=pending result=deferred pending=$held")
             } catch (error: TimeoutCancellationException) {
                 failWrite("pending", error)
             } catch (cancelled: CancellationException) {
@@ -1984,7 +2091,10 @@ internal class RedfruitAccountManager(
             } finally {
                 writeSyncJob = null
                 ensureNotStuckRunning()
-                if (hasPendingWrites() && status.value.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS) {
+                if (hasPendingWrites() && (status.value.writeSyncStatus == RedfruitWriteSyncStatus.SUCCESS ||
+                    status.value.conflicts.isNotEmpty() && status.value.writeIssue in
+                        setOf(SyncIssue.HISTORY, SyncIssue.FAVORITES, SyncIssue.BOTH))
+                ) {
                     schedulePendingChanges(nextPendingDeferDelayMs())
                 }
                 syncNetworkRecoveryRegistration()
@@ -2032,8 +2142,12 @@ internal class RedfruitAccountManager(
         if (pendingFavorites.isNotEmpty() || pendingHistoryDeletes.isNotEmpty()) FAVORITE_UPLOAD_DELAY
         else PROGRESS_UPLOAD_DELAY
 
-    private fun hasPendingWrites(): Boolean =
-        pendingProgress.isNotEmpty() || pendingFavorites.isNotEmpty() || pendingHistoryDeletes.isNotEmpty()
+    private fun hasPendingWrites(): Boolean {
+        val policy = PendingSyncPolicy(status.value.conflicts)
+        return pendingProgress.values.any { policy.progress(it.record) } ||
+            pendingFavorites.any { (id, add) -> policy.favorite(id, add) } ||
+            pendingHistoryDeletes.any { (id, time) -> policy.deletion(id, time) }
+    }
 
     private fun cancelAutoRetry(resetAttempts: Boolean) {
         autoRetryJob?.cancel()

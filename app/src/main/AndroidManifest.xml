@@ -105,6 +105,9 @@
         </activity>
 
         <activity
+            android:name=".ui.ViewingInterestsActivity"
+            android:exported="false" />
+        <activity
             android:name=".ui.SplashActivity"
             android:exported="false"
             android:excludeFromRecents="true"

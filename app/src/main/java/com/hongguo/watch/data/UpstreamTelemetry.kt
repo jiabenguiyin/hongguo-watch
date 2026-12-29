@@ -4,8 +4,10 @@ package com.hongguo.watch.data
 import android.util.Log
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.player.PlayerDiagLog
+import com.hongguo.watch.upstream.AudiobookParser
 import com.hongguo.watch.upstream.EmptyPlaybackResponseException
 import com.hongguo.watch.upstream.PlaybackSourceException
+import com.hongguo.watch.upstream.PlaybackEndpoint
 import com.hongguo.watch.upstream.UpstreamRollout
 import com.hongguo.watch.upstream.UpstreamRoutes
 import java.io.IOException
@@ -45,8 +47,16 @@ internal data class UpstreamTelemetryEvent(
 internal object UpstreamTelemetryRoutes {
     private const val MAX_ROUTE = 40
 
-    fun forUrl(url: String): Pair<String, String> {
-        val path = url.toHttpUrlOrNull()?.encodedPath.orEmpty()
+    fun forUrl(url: String): Pair<String, String> = forPath(url.toHttpUrlOrNull()?.encodedPath.orEmpty())
+
+    // The content domain pool is shared, but its detail, audio and directory APIs fail independently.
+    fun contentKey(route: String, host: String): String = when (route) {
+        "video_detail", "directory", "multi_detail", "preload", "audio_detail", "audio_toneinfo",
+        "audio_playinfo", "audio_playurl", "chapter", "bookmall_tab", "category_landpage" -> "$route@$host"
+        else -> host
+    }
+
+    fun forPath(path: String): Pair<String, String> {
         return when {
             path.contains("/reading/bookapi/search/tab/v") -> "search" to "search"
             path.contains("/reading/bookapi/bookmall/cell/change/") -> "category_rank" to "bookmall_cell"
@@ -54,8 +64,10 @@ internal object UpstreamTelemetryRoutes {
             path.contains("/reading/distribution/category/landpage/") -> "category_rank" to "category_landpage"
             path.contains("/novel/player/video_detail/") -> "series_detail" to "video_detail"
             path.contains("/novel/player/multi_video_detail/preload/") -> "series_detail" to "preload"
-            path.contains("/novel/player/multi_video_model/") -> "playback" to "video_model"
-            path.contains("/reading/bookapi/video_tab/") -> "playback" to "video_tab"
+            path.contains("/novel/player/multi_video_model/preload/") -> "playback" to PlaybackEndpoint.PRELOAD.label
+            path.contains("/novel/player/multi_video_model/") -> "playback" to PlaybackEndpoint.MULTI_MODEL.label
+            path.contains("/novel/player/video_model/") -> "playback" to PlaybackEndpoint.SINGLE_MODEL.label
+            path.contains("/reading/bookapi/video_tab/") -> "playback" to PlaybackEndpoint.VIDEO_TAB.label
             path.contains("/reading/bookapi/multi-detail/") -> "series_detail" to "multi_detail"
             path.contains("/reading/bookapi/detail/related_book/") -> "series_detail" to "related_book"
             path.contains("/reading/bookapi/plan/") -> "series_detail" to "plan"
@@ -75,6 +87,16 @@ internal object UpstreamTelemetryRoutes {
 }
 
 internal object UpstreamTelemetryError {
+    /** A book may legitimately omit the preferred narration. Keep the rejection in
+     * telemetry, but do not spend the emergency refresh on the normal voice fallback. */
+    fun shouldRefreshContent(route: String, category: String, result: JSONObject?): Boolean {
+        if (category == "none" || category == "cancelled") return false
+        if (category != "rejected" || result == null ||
+            (route != "audio_playinfo" && route != "audio_playurl")
+        ) return true
+        return !AudiobookParser.isNoSuchToneError(result.optInt("code"), result.optString("message"))
+    }
+
     /** Only validate known response shapes. Empty search results are legitimate. */
     fun content(route: String, root: JSONObject): String {
         if (root.has("code")) {
@@ -88,6 +110,36 @@ internal object UpstreamTelemetryError {
         }
         val data = root.optJSONObject("data")
         return when (route) {
+            "audio_playurl", "audio_playinfo" -> {
+                val source = data ?: root.optJSONArray("data")?.optJSONObject(0)
+                when {
+                    !root.has("data") -> "schema_missing"
+                    source == null && root.optJSONArray("data")?.length() == 0 -> "empty"
+                    source == null -> "schema_invalid"
+                    listOf("main_url", "backup_url").none { key ->
+                        (source.opt(key) as? String)?.trim()?.isNotEmpty() == true
+                    } -> "no_source"
+                    else -> "none"
+                }
+            }
+            "multi_detail" -> when {
+                !root.has("data") -> "schema_missing"
+                data != null -> "none"
+                root.optJSONArray("data") == null -> "schema_invalid"
+                root.optJSONArray("data")?.length() == 0 -> "empty"
+                else -> "none"
+            }
+            "directory" -> {
+                val items = data?.optJSONArray("item_data_list") ?: data?.optJSONArray("item_list")
+                when {
+                    data == null && root.has("data") -> "schema_invalid"
+                    data == null -> "schema_missing"
+                    items == null && (data.has("item_data_list") || data.has("item_list")) -> "schema_invalid"
+                    items == null -> "schema_missing"
+                    items.length() == 0 -> "empty"
+                    else -> "none"
+                }
+            }
             "bookmall_tab" -> when {
                 data?.optJSONArray("tab_item") != null -> "none"
                 data?.has("tab_item") == true -> "schema_invalid"
@@ -98,7 +150,7 @@ internal object UpstreamTelemetryError {
                 root.has("search_tabs") || data?.has("search_tabs") == true -> "schema_invalid"
                 else -> "schema_missing"
             }
-            "category_landpage", "bookmall_cell" -> when {
+            "category_landpage", "bookmall_cell", "audio_detail", "audio_toneinfo" -> when {
                 data != null -> "none"
                 root.has("data") -> "schema_invalid"
                 else -> "schema_missing"
@@ -108,16 +160,37 @@ internal object UpstreamTelemetryError {
     }
 
     fun classify(error: Throwable?): String {
+        if (error is RecommendationResponseException) return error.category
         if (error == null) return "none"
+        if (error is ContentStatusException) return when (error.code) {
+            null -> if (error.missing) "schema_missing" else "schema_invalid"
+            401, 403 -> "auth"
+            429 -> "rate_limit"
+            else -> "rejected"
+        }
         val message = error.message.orEmpty()
         if (error is SocketTimeoutException) return "timeout"
         if (error is UnknownHostException) return "network"
         if (error is java.util.concurrent.CancellationException) return "cancelled"
         if (error is IOException && (message == "请求已取消" || message.equals("Canceled", true))) return "cancelled"
         if (error is EmptyPlaybackResponseException) return "empty"
-        if (error is java.io.InterruptedIOException && message.contains("timeout", true)) return "timeout"
+        if (error is java.io.InterruptedIOException &&
+            (message.contains("timeout", true) || message.contains("超时"))) return "timeout"
         if (error is org.json.JSONException) return "schema_invalid"
-        if (message.contains("数据格式已变化")) return "schema_missing"
+        if (message.contains("数据格式已变化") || message.endsWith("（code=missing）") ||
+            message == "无 video_data" || message == "分集数据为空") return "schema_missing"
+        if (message.endsWith("（code=invalid）") || message == "返回剧集与请求不一致") return "schema_invalid"
+        if (message == "分集列表为空") return "empty"
+        if (message.startsWith("App 分集接口暂不可用") ||
+            message.startsWith("目录接口暂不可用") || message.startsWith("multi-detail（code=") ||
+            message.startsWith("听书取流暂不可用（code=") || message.startsWith("听书数据暂不可用（code=")) {
+            val appCode = Regex("""（code=(\d+)(?:[）\s])""").find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            return when (appCode) {
+                429 -> "rate_limit"
+                401, 403 -> "auth"
+                else -> "rejected"
+            }
+        }
         if (error is PlaybackSourceException) {
             when (error.modelIssue) {
                 PlaybackSourceException.ModelIssue.MODEL_MISSING -> return "schema_missing"
@@ -129,7 +202,11 @@ internal object UpstreamTelemetryError {
                 PlaybackSourceException.Reason.INVALID_RESPONSE -> return "schema"
                 PlaybackSourceException.Reason.HTTP_REJECTED,
                 PlaybackSourceException.Reason.TEMPORARY_UNAVAILABLE -> return httpError(error.upstreamCode)
-                PlaybackSourceException.Reason.REJECTED -> return if (error.upstreamCode == 429) "rate_limit" else "rejected"
+                PlaybackSourceException.Reason.REJECTED -> return when (error.upstreamCode) {
+                    401, 403 -> "auth"
+                    429 -> "rate_limit"
+                    else -> "rejected"
+                }
                 PlaybackSourceException.Reason.NO_PLAYABLE_SOURCE -> return "no_source"
             }
         }
@@ -190,7 +267,13 @@ internal object UpstreamTelemetry {
         count: Int = 1,
         requestGeneration: Int = UpstreamRoutes.generation(),
     ) {
-        if (!enabled.get() || BuildConfig.UPSTREAM_EVENTS_URL.isBlank()) return
+        if (!enabled.get()) return
+        if (BuildConfig.ISOLATED_75132) {
+            // QA-only local evidence. No host, URL, title, identifiers or request bodies.
+            Log.d(TAG, "local $module/$route result=$error ms=$latencyMs")
+            return
+        }
+        if (BuildConfig.UPSTREAM_EVENTS_URL.isBlank()) return
         val (generation, revision) = UpstreamRoutes.activeVersion()
         if (generation <= 0 || generation != requestGeneration || revision.isEmpty()) return
         val event = UpstreamTelemetryEvent(
@@ -213,10 +296,11 @@ internal object UpstreamTelemetry {
         if (shouldFlush) scope?.launch(Dispatchers.IO) { flush() }
     }
 
-    fun recordUrl(url: String, startedAtNanos: Long, category: String, generation: Int) {
+    fun recordContent(
+        endpoint: Pair<String, String>, host: String, startedAtNanos: Long, category: String, generation: Int,
+    ) {
         if (!enabled.get()) return
-        val (module, route) = UpstreamTelemetryRoutes.forUrl(url)
-        val host = url.toHttpUrlOrNull()?.host.orEmpty()
+        val (module, route) = endpoint
         record(
             module = module,
             route = route,

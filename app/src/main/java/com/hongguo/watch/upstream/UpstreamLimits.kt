@@ -63,6 +63,12 @@ internal class ApiHostHealth(private val clock: () -> Long = System::nanoTime) {
     }
 
     @Synchronized
+    fun cooling(key: String): Boolean {
+        syncGeneration()
+        return failures[key]?.until?.let { clock() < it } == true
+    }
+
+    @Synchronized
     fun <T> ordered(items: List<T>, host: (T) -> String): List<T> {
         syncGeneration()
         if (failures.isEmpty() || items.size < 2) return items

@@ -90,12 +90,15 @@ internal class LocalLibrary(
         recordChange(HISTORY, id, deleted = true)
     }
 
-    suspend fun toggleFavorite(record: FavoriteEntity): Boolean = database.withTransaction {
-        val isFavorite = !favorites.exists(record.seriesId)
-        if (isFavorite) favorites.upsert(record) else favorites.delete(record.seriesId)
-        recordChange(FAVORITE, record.seriesId, deleted = !isFavorite)
-        isFavorite
-    }
+    /** Null result means a concurrent refresh has already applied the requested state. */
+    suspend fun changeFavorite(record: FavoriteEntity, desired: Boolean? = null): Boolean? =
+        database.withTransaction {
+            val current = favorites.exists(record.seriesId)
+            val added = favoriteChange(current, desired) ?: return@withTransaction null
+            if (added) favorites.upsert(record) else favorites.delete(record.seriesId)
+            recordChange(FAVORITE, record.seriesId, deleted = !added)
+            added
+        }
 
     private suspend fun recordChange(kind: String, seriesId: String, deleted: Boolean) {
         val base = changes.baseCursorFor(kind, seriesId) ?: syncState().cursor
@@ -298,6 +301,10 @@ internal class LocalLibrary(
         const val KEY_CHUNK_SIZE = 500
     }
 }
+
+/** An explicit action can become a no-op if cloud sync won the race. */
+internal fun favoriteChange(current: Boolean, desired: Boolean?): Boolean? =
+    if (desired == current) null else !current
 
 private fun WatchHistoryEntity.isOfficialRedfruitRow(): Boolean =
     source == "APP" && seriesId.isOfficialRedfruitId()

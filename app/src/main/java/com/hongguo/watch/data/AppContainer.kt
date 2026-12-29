@@ -34,6 +34,7 @@ class AppContainer(context: Context) {
     private val guestLibrary = LocalLibrary(AppDatabase.create(appContext))
     internal val accountSync = AccountSyncManager(appContext, guestLibrary, SyncTransport(BuildConfig.SYNC_URL))
     internal val redfruitAccount = RedfruitAccountManager(appContext, accountSync::library)
+    internal val viewingInterests = ViewingInterestStore(appContext, redfruitAccount)
     val settings = SettingsStore(appContext)
     /** 远程接口清单；构造时先应用磁盘缓存，App 启动后再异步拉一次。 */
     internal val upstreamConfig = UpstreamConfigStore(appContext)
@@ -147,6 +148,8 @@ class AppContainer(context: Context) {
         if (base == ids.size) return null
         report(BookProgress(base, task.chapters.first { it.id !in existing }.index))
         var reason: String? = null
+        var novelResult: com.hongguo.watch.data.reader.NovelDownloadProgress? = null
+        var nextChapterId: String? = null
         coroutineScope {
             if (task.tone != null) {
                 audiobookCache.enqueueDownload(
@@ -155,20 +158,25 @@ class AppContainer(context: Context) {
                     onBytes = { n, chapter, bytes, total -> report(BookProgress(base + n, chapter, bytes, total)) },
                 )
             } else {
+                val selected = if (task.nextChapterId == null && task.selectedIds == null) ids else task.remainingSelection()
                 novelCache.enqueueDownload(
-                    Novel(task.bookId, task.title, task.author, task.cover), null, ids.size, ids,
+                    Novel(task.bookId, task.title, task.author, task.cover), null, selected.size, selected,
                     networkStop = { ownerCheck() }, workerScope = this,
                     onChapter = { n, chapter -> report(BookProgress(base + n, chapter)) },
                 ) { result ->
-                    reason = result.stopReason.ifBlank {
-                        if (result.skippedPreviewCount > 0) "部分章节仅有试读" else ""
+                    novelResult = result
+                    nextChapterId = result.nextChapterId
+                    if (result.skippedPreviewCount > 0 || result.failedCount > 0) {
+                        com.hongguo.watch.player.PlayerDiagLog.w(result.diagnostic())
                     }
                 }
             }
         }
         val saved = cachedIds(task)
         val missing = task.chapters.firstOrNull { it.id !in saved } ?: return null
-        report(BookProgress(ids.count { it in saved }, missing.index))
+        val count = ids.count { it in saved }
+        report(BookProgress(count, missing.index, nextChapterId = nextChapterId))
+        if (!task.audio) return com.hongguo.watch.data.reader.NovelGaps.reason(ids.size - count, novelResult)
         return reason?.takeIf { it.isNotBlank() } ?: "部分章节未能缓存，请重试"
     }
 

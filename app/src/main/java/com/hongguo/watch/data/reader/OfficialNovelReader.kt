@@ -101,12 +101,7 @@ internal class OfficialNovelReader(
 
                 CRYPT_STATUS_PLAIN -> {
                     if (rawContent.isBlank()) throw InvalidBook("本章暂无可阅读的正文")
-                    val paragraphs = OfficialNovelContentParser.extractParagraphs(rawContent)
-                    return PublishedChapter(
-                        paragraphs = paragraphs,
-                        typeface = null,
-                        preview = isPartialPreview(data, countParagraphs(paragraphs)),
-                    )
+                    return publishedChapter(data, rawContent)
                 }
 
                 CRYPT_STATUS_ENCRYPTED -> {
@@ -119,12 +114,7 @@ internal class OfficialNovelReader(
                             if (attempt == 0) {
                                 val refreshed = ensureKey(forceRefresh = true)
                                 if (refreshed.noCrypt) {
-                                    val paragraphs = OfficialNovelContentParser.extractParagraphs(rawContent)
-                                    return PublishedChapter(
-                                        paragraphs = paragraphs,
-                                        typeface = null,
-                                        preview = isPartialPreview(data, countParagraphs(paragraphs)),
-                                    )
+                                    return publishedChapter(data, rawContent)
                                 }
                                 if (refreshed.keyVersion == keyVersion) {
                                     decryptKey = refreshed
@@ -142,12 +132,7 @@ internal class OfficialNovelReader(
                             compressed = compressStatus > 0,
                         )
                     }
-                    val paragraphs = OfficialNovelContentParser.extractParagraphs(decoded)
-                    return PublishedChapter(
-                        paragraphs = paragraphs,
-                        typeface = null,
-                        preview = isPartialPreview(data, countParagraphs(paragraphs)),
-                    )
+                    return publishedChapter(data, decoded)
                 }
 
                 else -> throw InvalidBook("章节内容状态异常，请稍后重试")
@@ -241,8 +226,14 @@ internal class OfficialNovelReader(
             return clean.toLongOrNull() ?: clean.toULongOrNull()?.toLong()
         }
 
-        private fun countParagraphs(paragraphs: String): Int =
-            paragraphs.lineSequence().count { it.isNotBlank() }
+        private fun publishedChapter(data: JSONObject, content: String): PublishedChapter {
+            val paragraphs = OfficialNovelContentParser.extractParagraphs(content)
+            val received = paragraphs.lineSequence().count { it.isNotBlank() }
+            return PublishedChapter(
+                paragraphs, null, isPartialPreview(data, received),
+                ChapterParagraphCounts(data.optInt("paragraphs_num"), data.optInt("free_para_nums"), received),
+            )
+        }
 
         private fun readerError(code: Int, upstreamMessage: String = ""): InvalidBook {
             val message = readerErrorMessage(code, upstreamMessage)

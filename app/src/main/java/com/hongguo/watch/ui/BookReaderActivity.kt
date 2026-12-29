@@ -20,6 +20,7 @@ import android.view.WindowManager
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.ImageView
@@ -44,6 +45,7 @@ import com.hongguo.watch.data.reader.LocalBook
 import com.hongguo.watch.data.reader.InvalidBook
 import com.hongguo.watch.data.reader.Novel
 import com.hongguo.watch.data.reader.NovelDirectory
+import com.hongguo.watch.data.reader.NovelReadPlan
 import com.hongguo.watch.data.reader.ReadingCursor
 import com.hongguo.watch.data.reader.ReadingSync
 import com.hongguo.watch.data.reader.TextChapter
@@ -126,6 +128,7 @@ class BookReaderActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityBookReaderBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        applyReadingBrightness(prefs.brightness)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchToolbarClock(this, binding.toolbarClock)
         applyTheme(ReaderThemes.of(prefs.theme))
@@ -198,25 +201,26 @@ class BookReaderActivity : WatchDisplayActivity() {
             var targetId = id
             try {
                 val local = online.entry(selected)
+                val offline = isNetworkOffline()
                 val saved = async {
-                    if (id.isNotEmpty() || owner == "guest") return@async null
+                    if (offline || id.isNotEmpty() || owner == "guest") return@async null
                     try {
                         withTimeoutOrNull(3500L) { account.readingProgress().firstOrNull { it.book.id == selected.id } }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) { null }
                 }
-                val dir = directory ?: run {
-                    val onlineDir = runCatching { repo.novelDirectory(selected) }.getOrNull()
-                    if (onlineDir != null) {
-                        if (novelCache.cachedCount(selected.id) > 0) {
-                            withContext(Dispatchers.IO) { novelCache.saveDirectory(onlineDir) }
-                        }
-                        onlineDir
-                    } else {
-                        withContext(Dispatchers.IO) { novelCache.readDirectory(selected.id) }
-                            ?: throw InvalidBook("无法加载目录，请检查网络或先缓存本章")
+                val previous = directory
+                val dir = NovelReadPlan.reusable(previous, id, !offline) ?: withContext(Dispatchers.IO) {
+                    val cached = novelCache.readDirectory(selected.id)
+                    val ready = id.isNotBlank() && cached != null && novelCache.hasChapterFile(selected.id, id)
+                    val resolved = NovelReadPlan.directory(!offline, cached, id, ready) {
+                        repo.novelDirectory(selected, refresh = previous != null)
                     }
+                    if (resolved !== cached && resolved != cached && novelCache.cachedCount(selected.id) > 0) {
+                        runCatching { novelCache.saveDirectory(resolved) }
+                    }
+                    resolved
                 }.also { directory = it }
                 val remote = saved.await()
                 if (id.isBlank()) {
@@ -229,6 +233,7 @@ class BookReaderActivity : WatchDisplayActivity() {
                 val cachedChapter = withContext(Dispatchers.IO) {
                     novelCache.readChapter(dir.book.id, targetId)
                 }
+                if (cachedChapter == null && offline) throw InvalidBook("当前离线，第 ${index + 1} 章尚未缓存")
                 val result = cachedChapter ?: repo.novelChapter(dir.book.id, targetId)
                 val font = withContext(Dispatchers.IO) {
                     result.typeface?.let(Typeface::createFromFile)
@@ -236,6 +241,9 @@ class BookReaderActivity : WatchDisplayActivity() {
                 if (owner != account.readerOwner()) {
                     finish()
                     return@launch
+                }
+                if (cachedChapter == null) {
+                    (application as HongguoWatchApp).fillNovelDownload(owner, dir.book.id, targetId, index + 1, result)
                 }
                 webText = result.paragraphs
                 webTypeface = font
@@ -270,10 +278,23 @@ class BookReaderActivity : WatchDisplayActivity() {
                     is com.hongguo.watch.data.redfruit.RedfruitCloudException -> e.message
                     else -> null
                 }
+                val offline = isNetworkOffline()
+                val canBrowse = directory != null
                 WatchPanel(this@BookReaderActivity, "未能打开本章").apply {
                     message(reason ?: "网络或红果章节接口暂不可用，请稍后重试。")
-                    option("重新加载", true) { chapter(id, offset, lastPage) }
-                    if (directory != null) option("选择其他章节") { directoryPanel(finishOnCancel = current == null) }
+                    fun savedChapters() {
+                        option("查看已缓存章节", selected = offline) {
+                            directoryPanel(finishOnCancel = current == null, savedOnly = true)
+                        }
+                    }
+                    if (offline && canBrowse) savedChapters()
+                    option(if (offline) "联网后重试" else "重新加载", selected = !offline || !canBrowse) {
+                        chapter(id, offset, lastPage)
+                    }
+                    if (!offline && canBrowse) savedChapters()
+                    if (canBrowse && !offline) option("选择其他章节") {
+                        directoryPanel(finishOnCancel = current == null)
+                    }
                     option(if (current == null) getString(R.string.reader_exit) else "回到上一页") {
                         if (current == null) exitReader()
                     }
@@ -292,6 +313,19 @@ class BookReaderActivity : WatchDisplayActivity() {
     private fun hint(label: String) {
         toast?.cancel()
         toast = Toast.makeText(this, label, Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    /** 复用标题的一行空间，避开正文和表盘底部的时间。翻页后不覆盖新章节。 */
+    private fun showFirstReadingTip() {
+        if (prefs.simple) return
+        val title = binding.chapterTitle
+        val original = title.text
+        val tip = "点中间开菜单"
+        title.text = tip
+        lifecycleScope.launch {
+            kotlinx.coroutines.delay(2100)
+            if (title.text.toString() == tip) title.text = original
+        }
     }
 
     private fun reflow() {
@@ -325,7 +359,7 @@ class BookReaderActivity : WatchDisplayActivity() {
         val theme = ReaderThemes.of(prefs.theme)
         applyTheme(theme)
         val spec = PageSpec(w, h, top + headerHeight, bottom + headerHeight, minSide, radius, font,
-            (font * floatArrayOf(.08f, .26f, .48f)[prefs.spacing]).roundToInt(), theme.bodyText)
+            (font * floatArrayOf(.08f, .26f, .48f)[prefs.spacing]).roundToInt(), theme.bodyText, prefs.indentCells)
         if (spec == typesetter?.spec) return
 
         binding.readerHeader.isVisible = !prefs.simple
@@ -441,7 +475,7 @@ class BookReaderActivity : WatchDisplayActivity() {
         }
         if (!prefs.hintsSeen) {
             prefs.hintsSeen = true
-            hint("左右翻页 · 点中间开菜单 · 点顶部可退出")
+            showFirstReadingTip()
         }
         // One local page ahead. No timers or network, no book-sized layout retained.
         if (nextPage == null && page.end < book.length) {
@@ -611,28 +645,19 @@ class BookReaderActivity : WatchDisplayActivity() {
             if (onlineBook != null) {
                 val targetBook = directory?.book ?: onlineBook
                 val targetChapterId = directory?.chapters?.getOrNull(chapterIndex)?.id
-                val cachedCount = novelCache.cachedCount(targetBook.id)
-                val activeProg = novelCache.progress.value.takeIf { it.active && it.bookId == targetBook.id }
-                val cacheLabel = when {
-                    activeProg != null -> getString(R.string.reader_offline_cache_stop, activeProg.doneCount, activeProg.totalCount)
-                    cachedCount > 0 -> getString(R.string.reader_offline_cache_count, cachedCount)
-                    else -> getString(R.string.reader_offline_cache)
+                option(novelCacheLabel(targetBook.id)) {
+                    showNovelOfflineCachePanel(targetBook, startChapterId = targetChapterId)
                 }
-        option(cacheLabel) {
-            showNovelOfflineCachePanel(targetBook, startChapterId = targetChapterId)
-        }
-        if (UpstreamRoutes.isEnabled("novel.related")) {
-            option(getString(R.string.novel_related_title)) {
-                showRelatedBooks(targetBook)
+                if (UpstreamRoutes.isEnabled("novel.related")) {
+                    option(getString(R.string.novel_related_title)) { showRelatedBooks(targetBook) }
+                }
+                if (UpstreamRoutes.isEnabled("novel.comments")) {
+                    option(getString(R.string.novel_comments_entry)) {
+                        val chapter = directory?.chapters?.getOrNull(chapterIndex)
+                        showNovelComments(targetBook, chapter?.id, chapter?.title)
+                    }
+                }
             }
-        }
-        if (UpstreamRoutes.isEnabled("novel.comments")) {
-            option(getString(R.string.novel_comments_entry)) {
-                val chapter = directory?.chapters?.getOrNull(chapterIndex)
-                showNovelComments(targetBook, chapter?.id, chapter?.title)
-            }
-        }
-    }
             if (canSync) {
                 option(getText(R.string.reader_sync)) { confirmSync() }
             }
@@ -664,7 +689,7 @@ class BookReaderActivity : WatchDisplayActivity() {
                 if (owner == "guest") {
                     "当前未登录红果账号，本章仅返回了部分试读内容。登录后可按账号权限阅读完整正文，试读不会覆盖云端进度。"
                 } else {
-                    "红果官方接口仅返回了本章部分内容，请检查当前红果账号的阅读权限。试读不会覆盖云端进度。"
+                    "这次只读取到部分内容，未保存为离线章节。你可以稍后重试或查看其他章节，云端进度会保留。"
                 },
             )
             option("章节目录", true) { directoryPanel() }
@@ -701,18 +726,34 @@ class BookReaderActivity : WatchDisplayActivity() {
         }
     }
 
-    private fun directoryPanel(finishOnCancel: Boolean = false) {
+    private fun directoryPanel(finishOnCancel: Boolean = false, savedOnly: Boolean = false) {
         val dir = directory
         val chapters = dir?.chapters
         if (chapters != null) {
-            val cachedIds = novelCache.cachedChapterIds(dir.book.id)
-            chapterDirectory(chapters.size, chapterIndex,
-                label = { index ->
-                    val ch = chapters[index]
-                    if (ch.id in cachedIds) "${ch.title} · 离线" else ch.title
-                },
-                onCancelled = { if (finishOnCancel) finish() },
-            ) { index -> chapter(chapters[index].id) }
+            val onlyLocal = savedOnly || isNetworkOffline()
+            val wait = WatchPanel(this, "章节目录").apply { message("正在核对缓存…"); show() }
+            val job = lifecycleScope.launch {
+                val cachedIds = withContext(Dispatchers.IO) { novelCache.cachedChapterIds(dir.book.id) }
+                if (!wait.isShowing || isDestroyed || isFinishing) return@launch
+                wait.dismiss()
+                val indexes = if (onlyLocal) NovelReadPlan.savedIndexes(dir, cachedIds) else null
+                if (indexes?.isEmpty() == true) {
+                    hint("本机尚未缓存这本书")
+                    if (finishOnCancel) finish()
+                    return@launch
+                }
+                chapterDirectory(indexes?.size ?: chapters.size,
+                    indexes?.indexOf(chapterIndex)?.coerceAtLeast(0) ?: chapterIndex,
+                    title = if (onlyLocal) "已缓存 · ${indexes?.size} 章" else getString(R.string.reader_chapters),
+                    ordinal = { index -> (indexes?.get(index) ?: index) + 1 },
+                    label = { index ->
+                        val ch = chapters[indexes?.get(index) ?: index]
+                        if (!onlyLocal && ch.id in cachedIds) "${ch.title} · 离线" else ch.title
+                    },
+                    onCancelled = { if (finishOnCancel) finish() },
+                ) { index -> chapter(chapters[indexes?.get(index) ?: index].id) }
+            }
+            wait.setOnCancelListener { job.cancel(); if (finishOnCancel) finish() }
         } else {
             chapterDirectory(book.chapters.size, book.chapterAt(current?.start ?: 0),
                 label = { index -> book.chapters[index].name },
@@ -795,6 +836,7 @@ class BookReaderActivity : WatchDisplayActivity() {
     private fun appearance() {
         val fonts = listOf(11, 13, 15, 17, 19, 21, 24)
         val spacing = listOf("紧凑", "标准", "宽松")
+        val indents = listOf("不缩进", "一格", "两格")
         val activeTheme = ReaderThemes.of(prefs.theme)
         WatchPanel(this, getText(R.string.reader_appearance)).apply {
             option("字号  " + prefs.font) {
@@ -803,8 +845,12 @@ class BookReaderActivity : WatchDisplayActivity() {
                     reflow()
                 }
             }
+            option("阅读亮度  " + ReaderBrightness.label(prefs.brightness)) { brightnessPanel() }
             option("行距  " + spacing[prefs.spacing]) {
                 showWatchChoice(R.string.reader_line, spacing, prefs.spacing) { prefs.spacing = it; reflow() }
+            }
+            option("首行缩进  " + indents[prefs.indentCells]) {
+                showWatchChoice(R.string.reader_indent, indents, prefs.indentCells) { prefs.indentCells = it; reflow() }
             }
             option("配色  " + activeTheme.name) { themePicker() }
             if (novel != null) {
@@ -818,6 +864,55 @@ class BookReaderActivity : WatchDisplayActivity() {
             }
             show()
         }
+    }
+
+    private fun applyReadingBrightness(value: Int) {
+        window.attributes = window.attributes.apply { screenBrightness = ReaderBrightness.windowValue(value) }
+    }
+
+    private fun brightnessPanel() {
+        val panel = WatchPanel(this, "阅读亮度")
+        var selected = prefs.brightness
+        val systemLevel = runCatching {
+            android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS)
+        }.getOrDefault(-1)
+        val label = TextView(this).apply {
+            text = ReaderBrightness.label(selected)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            textSize = 15f
+        }
+        val slider = SeekBar(this).apply {
+            max = 100 - ReaderBrightness.MIN
+            progress = ReaderBrightness.sliderValue(selected, systemLevel) - ReaderBrightness.MIN
+            contentDescription = "阅读亮度"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    selected = progress + ReaderBrightness.MIN
+                    label.text = ReaderBrightness.label(selected)
+                    // Preview on the dialog only. Pressing Back leaves the reader unchanged.
+                    panel.window?.let { dialog ->
+                        dialog.attributes = dialog.attributes.apply {
+                            screenBrightness = ReaderBrightness.windowValue(selected)
+                        }
+                    }
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+        }
+        fun save(value: Int) {
+            prefs.brightness = value
+            applyReadingBrightness(value)
+            panel.dismiss()
+        }
+        panel.body(label)
+        // Android 11 的 SeekBar 会忽略 minimumHeight，必须给轨道分配真实触摸高度。
+        panel.body(LinearLayout(this).apply { addView(slider, -1, dp(42)) })
+        panel.message("仅在阅读时生效", 11f)
+        panel.actions("保存", "跟随系统", onDecline = { save(ReaderBrightness.SYSTEM) }) { save(selected) }
+        panel.show()
     }
 
     private fun themePicker() {
@@ -998,13 +1093,13 @@ class BookReaderActivity : WatchDisplayActivity() {
         val sv = binding.scrollPage
         sv.isVisible = true
         sv.setContent(text, spec.width - 2 * side, paint, spec.gap, spec.top, spec.bottom, side,
-            theme.metaText, topHint, bottomHint)
+            theme.metaText, topHint, bottomHint, spec.indentCells)
         autoHoldUntil = SystemClock.uptimeMillis() + 1800L
         autoEndSince = 0L
         sv.scrollToOffset(offset)
         if (!prefs.scrollHintSeen) {
             prefs.scrollHintSeen = true
-            hint("上下滑动阅读 · 点中间开菜单 · 菜单里可开自动阅读")
+            showFirstReadingTip()
         } else if (beyondPreview) hint("云端进度在试读范围之外，已保留原进度")
     }
 

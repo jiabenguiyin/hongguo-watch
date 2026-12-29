@@ -1,5 +1,7 @@
 package com.hongguo.watch.data
 
+import com.hongguo.watch.upstream.RequestScope
+
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
@@ -192,7 +194,7 @@ internal object LanzouResolver {
                 .build()
             var directUrl: HttpUrl? = null
             var challenged = false
-            client.newCall(request).execute().use { response ->
+            RequestScope.execute(client.newCall(request)) { response ->
                 if (!response.isSuccessful) throw ResolveException("蓝奏 CDN 返回 HTTP ${response.code}")
                 val type = response.header("Content-Type").orEmpty().lowercase()
                 if (!type.contains("html") && !type.contains("text/plain")) {
@@ -293,9 +295,9 @@ internal object LanzouResolver {
             .header("Accept-Language", "zh-CN,zh;q=0.9")
             .header("Upgrade-Insecure-Requests", "1")
         if (referer != null) builder.header("Referer", referer)
-        client.newCall(builder.build()).execute().use { response ->
+        return RequestScope.execute(client.newCall(builder.build())) { response ->
             if (!response.isSuccessful) throw ResolveException("$stage HTTP ${response.code}")
-            return response.body?.string().orEmpty()
+            response.body?.string().orEmpty()
         }
     }
 
@@ -317,10 +319,10 @@ internal object LanzouResolver {
             .header("Referer", referer)
             .post(form)
             .build()
-        client.newCall(request).execute().use { response ->
+        return RequestScope.execute(client.newCall(request)) { response ->
             if (!response.isSuccessful) throw ResolveException("$stage HTTP ${response.code}")
             val text = response.body?.string().orEmpty()
-            return runCatching { JSONObject(text) }.getOrElse {
+            runCatching { JSONObject(text) }.getOrElse {
                 throw ResolveException("${stage}返回格式变化")
             }
         }

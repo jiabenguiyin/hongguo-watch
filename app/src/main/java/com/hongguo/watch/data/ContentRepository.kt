@@ -43,7 +43,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 class ContentRepository internal constructor(
@@ -57,12 +56,12 @@ class ContentRepository internal constructor(
     private val accountCatalog: suspend () -> NovelCatalog? = { null },
     private val accountReader: suspend () -> OfficialNovelReader? = { null },
 ) {
-    suspend fun search(query: String, page: Int = 1): SearchPage = withContext(Dispatchers.IO) {
+    suspend fun search(query: String, page: Int = 1): SearchPage = ContentFetch.run("搜索", ContentFetch.PAGE_MS) {
         appSource.search(query, page)
     }
 
     private val publicCatalog = NovelCatalog({ path, args ->
-        cancellableRequest { appSource.novelCatalogRequest(path, args) }
+        ContentFetch.run("书城", ContentFetch.PAGE_MS) { appSource.novelCatalogRequest(path, args) }
     }, { CoverUrls.normalize(it) })
 
     private val publicComments = NovelCommentsApi({ path, args ->
@@ -75,7 +74,7 @@ class ContentRepository internal constructor(
         override suspend fun registerKey(body: JSONObject): JSONObject =
             cancellableRequest { appSource.officialNovelRegisterKey(body) }
         override suspend fun fetchFullChapter(params: Map<String, String>): JSONObject =
-            cancellableRequest { appSource.officialNovelChapterFull(params) }
+            ContentFetch.run("章节", ContentFetch.CHAPTER_MS) { appSource.officialNovelChapterFull(params) }
     })
 
     // The registered guest and the signed-in account never share a directory cache.
@@ -179,7 +178,7 @@ class ContentRepository internal constructor(
         page: Int = 1,
         offset: Int = 0,
         sessionId: String = "",
-    ): CatalogPage = withContext(Dispatchers.IO) {
+    ): CatalogPage = ContentFetch.run("推荐", ContentFetch.PAGE_MS) {
         appSource.fetchRecommend(page = page, offset = offset, sessionId = sessionId)
     }
 
@@ -190,12 +189,8 @@ class ContentRepository internal constructor(
         offset: Int = 0,
         sessionId: String = "",
         rankVersion: String = "",
-    ): CatalogPage = withContext(Dispatchers.IO) {
-        // Bound the whole request, including fallbacks. Cancelling the coroutine
-        // interrupts its own HTTP call, never another tab's request.
-        withTimeoutOrNull(15_000L) {
-            cancellableRequest { appSource.fetchRank(query, page, offset, sessionId, rankVersion) }
-        } ?: throw java.io.IOException("榜单加载超时，请稍后重试")
+    ): CatalogPage = ContentFetch.run("榜单", ContentFetch.PAGE_MS) {
+        appSource.fetchRank(query, page, offset, sessionId, rankVersion)
     }
 
     /**
@@ -207,7 +202,7 @@ class ContentRepository internal constructor(
         withSelector: Boolean = true,
         offset: Int = 0,
         sessionId: String = "",
-    ): CatalogPage = withContext(Dispatchers.IO) {
+    ): CatalogPage = ContentFetch.run("分类", ContentFetch.PAGE_MS) {
         appSource.fetchCategory(
             filters = filters,
             offset = offset,
@@ -216,14 +211,16 @@ class ContentRepository internal constructor(
         )
     }
 
-    /** 组装默认分类条：推荐 + App 热播榜 + 落地页题材/类型（题材失败仍保留榜）。 */
-    suspend fun homeCategories(): List<HomeCategory> = withContext(Dispatchers.IO) {
-        val base = HomeCategory.homeTabs()
-        val panel = runCatching {
-            appSource.fetchCategory(filters = emptyMap(), withSelector = true)
-        }.getOrNull()
-        val extra = panel?.categories.orEmpty()
-        if (extra.isEmpty()) base else base + extra
+    /** 首次请求分类标签时也保留同一响应中的剧集，供推荐慢时先行展示。 */
+    suspend fun homeDiscovery(): CatalogPage =
+        category(filters = emptyMap(), withSelector = true)
+
+    suspend fun homeCategories(): List<HomeCategory> = try {
+        HomeCategory.homeTabs() + homeDiscovery().categories
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        HomeCategory.homeTabs()
     }
 
     suspend fun detail(seriesId: String): SeriesDetail = withContext(Dispatchers.IO) {
@@ -560,6 +557,24 @@ class ContentRepository internal constructor(
 
     suspend fun isFavorite(seriesId: String): Boolean = currentLibrary().favorites.exists(seriesId)
 
+    /** Bind a visible action to the exact library that supplied its state. */
+    internal data class FavoriteTarget(val seriesId: String, val library: LocalLibrary) {
+        fun observe(): Flow<Boolean> = library.favorites.observeExists(seriesId)
+    }
+
+    internal suspend fun favoriteTarget(seriesId: String) = FavoriteTarget(seriesId, currentLibrary())
+
+    internal suspend fun setPlayerFavorite(target: FavoriteTarget, series: Series, added: Boolean): Int? {
+        if (series.id.isBlank() || series.id != target.seriesId || currentLibrary() !== target.library) return null
+        val previous = if (added && (series.cover.isBlank() || series.episodeCount == 0)) {
+            target.library.history.find(series.id)
+        } else null
+        val total = episodeTotal(series.episodeCount, previous?.episodeCount ?: 0)
+        val record = favoriteRecord(series.id, series.title, series.cover.ifBlank { previous?.cover.orEmpty() },
+            series.source, total)
+        return if (applyFavorite(target.library, record, added) != null) total else null
+    }
+
     suspend fun toggleFavorite(
         seriesId: String,
         seriesTitle: String,
@@ -567,27 +582,38 @@ class ContentRepository internal constructor(
         source: SeriesSource,
         episodeCount: Int = 0,
     ): Boolean {
-        val record = FavoriteEntity(
-            seriesId = seriesId,
-            seriesTitle = seriesTitle,
-            cover = CoverUrls.normalize(cover).ifBlank { cover },
-            source = source.name,
-            episodeCount = episodeCount.coerceAtLeast(0),
-            updatedAt = System.currentTimeMillis(),
-        )
-        val added = currentLibrary().toggleFavorite(record)
-        onFavoriteChanged(record, added)
-        return added
+        val record = favoriteRecord(seriesId, seriesTitle, cover, source, episodeCount)
+        return applyFavorite(currentLibrary(), record, desired = null) ?: false
+    }
+
+    private fun favoriteRecord(
+        seriesId: String, seriesTitle: String, cover: String, source: SeriesSource, episodeCount: Int,
+    ) = FavoriteEntity(
+        seriesId = seriesId,
+        seriesTitle = seriesTitle,
+        cover = CoverUrls.normalize(cover).ifBlank { cover },
+        source = source.name,
+        episodeCount = episodeCount.coerceAtLeast(0),
+        updatedAt = System.currentTimeMillis(),
+    )
+
+    private suspend fun applyFavorite(
+        library: LocalLibrary, record: FavoriteEntity, desired: Boolean?,
+    ): Boolean? {
+        if (library !== currentLibrary()) return null
+        val changed = library.changeFavorite(record, desired)
+        if (library !== currentLibrary()) return null
+        if (changed != null) onFavoriteChanged(record, changed)
+        return changed ?: desired
     }
 
     /** 批量编辑：移除收藏（已不在收藏则忽略）。 */
     suspend fun removeFavorite(seriesId: String) {
         val id = seriesId.trim()
         if (id.isEmpty()) return
-        val current = currentLibrary().favorites.find(id) ?: return
-        // toggleFavorite：已收藏则删除并返回 false
-        val nowFavorited = currentLibrary().toggleFavorite(current)
-        if (!nowFavorited) onFavoriteChanged(current, false)
+        val library = currentLibrary()
+        val current = library.favorites.find(id) ?: return
+        applyFavorite(library, current, desired = false)
     }
 
     suspend fun refreshFavoriteMetadata(
@@ -616,9 +642,9 @@ class ContentRepository internal constructor(
         )
 
     companion object {
-        /** 取 series 声明集数与分集列表长度的较大值；禁止用历史进度集号冒充。 */
-        fun episodeTotal(seriesEpisodeCount: Int, episodeListSize: Int): Int =
-            seriesEpisodeCount.coerceAtLeast(episodeListSize).coerceAtLeast(0)
+        /** 离线选集可能只缓存了几集。没有全剧集数时保持未知，不能拿缓存条数或当前集号填充。 */
+        fun episodeTotal(seriesEpisodeCount: Int, episodeListSize: Int, offlineOnly: Boolean = false): Int =
+            maxOf(0, seriesEpisodeCount, if (offlineOnly) 0 else episodeListSize)
 
         /**
          * 登录后优先用账号态官方阅读接口；若账号会话校验/权限异常或仅返回试读，
@@ -633,6 +659,9 @@ class ContentRepository internal constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
+                // 明确的权限或频率限制要立即反馈给下载队列，避免继续请求后续章节。
+                if (error is RedfruitCloudException && error.httpStatus in setOf(403, 429)) throw error
+                if (error is OfficialReaderAuthException && error.code in setOf(101009, 101030)) throw error
                 if (error !is OfficialReaderAuthException && error !is RedfruitCloudException) {
                     throw error
                 }

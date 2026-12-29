@@ -21,11 +21,13 @@ import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
 import coil.imageLoader
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
+import com.hongguo.watch.data.BookShortcuts
 import com.hongguo.watch.data.DiagUploader
 import com.hongguo.watch.data.PlaybackRoutePreference
 import com.hongguo.watch.data.ReservationNotificationCenter
@@ -143,6 +145,25 @@ class SettingsActivity : WatchDisplayActivity() {
         binding.displaySettingsButton.setOnClickListener {
             startActivity(Intent(this, DisplaySettingsActivity::class.java))
         }
+        binding.viewingInterestsButton.setOnClickListener {
+            startActivity(Intent(this, ViewingInterestsActivity::class.java))
+        }
+        // Show the already loaded preference without making Settings start another cloud read.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val preferences = container.viewingInterests
+                preferences.state.collect { snapshot ->
+                    val value = snapshot.value
+                    binding.viewingInterestsStatus.text = when {
+                        !preferences.isCurrent(snapshot) -> ""
+                        value.labels.isNotEmpty() -> getString(R.string.interests_count, value.labels.size)
+                        value.audience != null -> value.audience.label
+                        snapshot.failed || snapshot.loading -> ""
+                        else -> getString(R.string.interests_default)
+                    }
+                }
+            }
+        }
         prepareRows(0)
         if (roundLayout) {
             binding.reservationNotifySwitch.setText(R.string.settings_reservation_notify_title_short)
@@ -244,6 +265,7 @@ class SettingsActivity : WatchDisplayActivity() {
     }
 
     private fun bindGeneral() {
+        bindBookShortcuts(values.bookShortcuts)
         binding.libraryLayoutListSwitch.isChecked = values.libraryLayoutList
         binding.reservationCardSwitch.isChecked = values.reservationCardVisible
         binding.reservationNotifySwitch.isChecked = values.reservationNotifyEnabled
@@ -278,6 +300,38 @@ class SettingsActivity : WatchDisplayActivity() {
         binding.checkReservationNowButton.setOnClickListener { checkReservationsNow() }
     }
 
+    private fun bindBookShortcuts(current: BookShortcuts) {
+        fun label(item: BookShortcuts) = getText(when (item) {
+            BookShortcuts.ALL -> R.string.book_entry_all
+            BookShortcuts.AUDIO -> R.string.book_entry_audio
+            BookShortcuts.NOVELS -> R.string.book_entry_novels
+            BookShortcuts.HIDDEN -> R.string.book_entry_hidden
+        })
+        binding.bookEntryStatus.text = label(current)
+        binding.bookEntryButton.isEnabled = true
+        binding.bookEntryButton.setOnClickListener {
+            WatchPanel(this, getText(R.string.book_entry_title)).apply {
+                val items = BookShortcuts.entries
+                choices(items.map(::label), items.indexOf(current), allowPairs = true) { index ->
+                    val choice = items[index]
+                    if (choice == current) return@choices
+                    binding.bookEntryButton.isEnabled = false
+                    lifecycleScope.launch {
+                        try {
+                            withContext(NonCancellable) { container.settings.setBookShortcuts(choice) }
+                            bindBookShortcuts(choice)
+                        } catch (_: java.io.IOException) {
+                            binding.bookEntryButton.isEnabled = true
+                            Toast.makeText(this@SettingsActivity, R.string.book_entry_save_failed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                message(getString(R.string.book_entry_explain), 11f)
+                show()
+            }
+        }
+    }
+
     private fun bindPlayback() {
         playback.danmakuSettingsButton.setOnClickListener { displayDanmakuSettings(true) }
         playback.timeLockButton.setOnClickListener {
@@ -299,6 +353,9 @@ class SettingsActivity : WatchDisplayActivity() {
         }
         currentQuality = values.maxQuality
         defaultAspect = values.defaultResizeMode
+        bindDefaultSpeed(
+            playback.defaultSpeedButton, playback.defaultSpeedStatus, container.settings, values.videoSpeed,
+        )
         currentKernel = values.playerKernel
         currentDecode = values.decodePath
         currentRoute = values.playbackRoute
@@ -384,7 +441,11 @@ class SettingsActivity : WatchDisplayActivity() {
         helpSettings.aboutButton.setOnClickListener {
             startActivity(Intent(this, AboutActivity::class.java))
         }
-        helpSettings.checkUpdateButton.setOnClickListener { checkForUpdate() }
+        if (com.hongguo.watch.BuildConfig.ISOLATED_75132) {
+            helpSettings.checkUpdateButton.visibility = android.view.View.GONE
+        } else {
+            helpSettings.checkUpdateButton.setOnClickListener { checkForUpdate() }
+        }
         helpSettings.uploadDiagButton.setOnClickListener { confirmUploadDiagnostics() }
         val hasMetaSec = MetaSecPlayback.isNativePresent()
         helpSettings.metasecExperimentalRow.isVisible = hasMetaSec
@@ -667,11 +728,9 @@ class SettingsActivity : WatchDisplayActivity() {
                     if (!isFinishing) {
                         outcome.onSuccess { result ->
                             updates.markManualResultShown()
-                            if (result.isNewer) updateDialogs.showAvailable(result) else updateDialogs.showLatest()
+                            if (result.isNewer) updateDialogs.showAvailable(result) else updateDialogs.showLatest(result)
                         }.onFailure {
-                            confirmWatchAction(
-                                R.string.menu_check_failed, getText(R.string.error_network), R.string.watch_try_again,
-                            ) { checkForUpdate() }
+                            updateDialogs.showCheckFailed { checkForUpdate() }
                         }
                     }
                 }

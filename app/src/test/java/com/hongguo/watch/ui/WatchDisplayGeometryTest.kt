@@ -6,6 +6,41 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WatchDisplayGeometryTest {
+    @Test fun fixedActionsClearLargeCornersWithoutOverridingNavigationClearance() {
+        for (size in listOf(240, 280, 320, 360, 384, 410, 454, 480)) {
+            val radius = WatchDisplayGeometry.fallbackCornerRadius(size, size, false, true)
+            for (button in listOf(36, 46, 54, 64)) for (blocked in listOf(0, 12, 72, 84)) {
+                val base = WatchDisplayGeometry.rectangularBar(size, 0, 3, blocked, null, button)
+                val fixed = WatchDisplayGeometry.fixedActionInsets(size, radius, button, 3, base)
+                val arc = radius - button / 2
+                val dx = (arc - fixed.side + 3).coerceAtLeast(0)
+                val dy = (arc - fixed.vertical + 3).coerceAtLeast(0)
+                if (dy > 0) assertTrue(dx * dx + dy * dy <= arc * arc)
+                assertTrue(fixed.vertical >= blocked)
+                assertTrue(size - 2 * fixed.side >= size * 0.62)
+            }
+        }
+    }
+
+    @Test fun immersiveCompatibilityIsLimitedToAndroid11WithVirtualButtonInsets() {
+        assertTrue(WatchDisplayGeometry.needsThreeButtonFallback(30, 72, 72))
+        assertFalse(WatchDisplayGeometry.needsThreeButtonFallback(30, 0, 0))
+        assertFalse(WatchDisplayGeometry.needsThreeButtonFallback(30, 72, 0))
+        assertFalse(WatchDisplayGeometry.needsThreeButtonFallback(30, 72, 24))
+        for (api in listOf(24, 29, 31, 34, 36)) {
+            assertFalse(WatchDisplayGeometry.needsThreeButtonFallback(api, 72, 72))
+        }
+        // A genuine display cutout must still be respected.
+        assertTrue(WatchDisplayGeometry.rectangularBar(360, 0, 3, 72, null, dockHeight = 52).vertical >= 72)
+    }
+
+    @Test fun gestureWatchUsesTheBottomOfTheDisplayForFixedActions() {
+        val bar = WatchDisplayGeometry.rectangularBar(360, 0, 3, 0, null, 52)
+        val safe = WatchDisplayGeometry.fixedActionInsets(360, 162, 52, 3, bar)
+        assertTrue(safe.vertical in 12..28)
+        assertTrue(438 - safe.vertical - 26 > 438 - 72)
+    }
+
     @Test
     fun roundDockProtectsBothPillEndsWithManualMarginsAndStillFitsThreeTabs() {
         for (edge in listOf(240, 320, 384, 410, 454, 480)) {

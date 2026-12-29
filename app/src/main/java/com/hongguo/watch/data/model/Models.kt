@@ -81,6 +81,8 @@ data class SeriesDetail(
     val series: Series,
     val episodes: List<Episode>,
     val originalNovel: com.hongguo.watch.data.reader.Novel? = null,
+    /** A partial upstream list must not be treated as a complete, misnumbered season. */
+    val partialEpisodeList: Boolean = false,
 )
 
 data class StreamInfo(

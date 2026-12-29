@@ -77,6 +77,7 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
         hintColor: Int,
         topHint: String?,
         bottomHint: String?,
+        indentCells: Int,
     ) {
         this.clipTop = clipTop
         this.clipBottom = clipBottom
@@ -86,7 +87,8 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
         hintPaint.color = hintColor
         hintPaint.textSize = paint.textSize * .78f
         hintPaint.typeface = paint.typeface ?: Typeface.DEFAULT
-        layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(1))
+        val body = ReaderParagraphs.style(text, ReaderParagraphs.marginPx(indentCells, paint.textSize, width))
+        layout = StaticLayout.Builder.obtain(body, 0, body.length, paint, width.coerceAtLeast(1))
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
             .setIncludePad(false)

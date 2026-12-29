@@ -360,7 +360,7 @@
     <string name="sleep_timer_set_minutes">将在 %1$d 分钟后暂停</string>
     <string name="sleep_timer_triggered">定时已到，已暂停播放</string>
     <string name="empty_history">暂无观看历史\n看过的剧会显示在这里</string>
-    <string name="empty_favorites">暂无收藏\n在详情页点「收藏」即可加入</string>
+    <string name="empty_favorites">暂无收藏\n可在详情页或播放器的\n「更多」菜单中收藏</string>
     <string name="favorites_filter_all">全部</string>
     <string name="favorites_folders_title">收藏夹</string>
     <string name="favorites_folders_empty">暂无收藏夹</string>
@@ -524,12 +524,25 @@
     <string name="home_feed_loading_more">正在加载…</string>
     <string name="home_feed_loading_slow">加载缓慢，请稍候…</string>
     <string name="home_feed_load_failed">加载失败，点此重试</string>
+    <string name="recommend_retry">重新加载推荐</string>
+    <string name="recommend_continue">加载更多推荐</string>
+    <string name="recommend_slow">加载较慢，可等待或重试</string>
+    <string name="recommend_loading">正在加载推荐</string>
+    <string name="recommend_open_rank">看榜单</string>
+    <string name="recommend_picks">分类精选</string>
     <string name="cover_load_failed_hint">封面加载失败</string>
     <!-- 首帧后弱网缓冲；手表小屏宜短 -->
     <string name="player_buffering">网络较慢…</string>
     <!-- 久卡静默提示（非 Toast），对应自动切流前 -->
     <string name="player_buffering_failover_hint">网络较慢，即将切线…</string>
     <string name="retry">重试</string>
+    <string name="player_retry_rate">请求过于频繁</string>
+    <string name="player_retry_busy">服务暂不可用</string>
+    <string name="player_retry_expired">播放地址失效</string>
+    <string name="player_retry_network">网络异常</string>
+    <string name="player_retry_timeout">连接超时</string>
+    <string name="player_retry_empty">暂无播放地址</string>
+    <string name="player_retry_wait">稍后重试</string>
     <string name="play">播放</string>
     <string name="pause">暂停</string>
     <string name="prev_ep">上一集</string>
@@ -629,6 +642,9 @@
     <string name="comment_like">点赞</string>
     <string name="comment_dislike">点踩</string>
     <string name="comment_digg_need_login">登录红果账号后可点赞</string>
+    <string name="comment_digg_need_merge">请先在红果账号页选择合并方式</string>
+    <string name="comment_digg_session_expired">登录已过期，请重新登录</string>
+    <string name="comment_digg_limited">操作过于频繁，请稍后重试</string>
     <string name="comment_digg_failed">操作失败，请稍后重试</string>
     <!-- 只读赞数（无写入时挂在日期旁，不画可点赞/踩） -->
     <string name="comment_meta_with_digg">%1$s · %2$d赞</string>
@@ -647,6 +663,9 @@
     <string name="next_season_failed">下一季暂时无法加载</string>
     <string name="next_season_banner">本季结束后将播放：%1$s</string>
     <string name="favorite_added">已收藏</string>
+    <string name="player_favorite_failed">收藏状态未更新，请重试</string>
+    <string name="player_favorite_add">收藏这部剧</string>
+    <string name="player_favorite_remove">已收藏，点按取消收藏</string>
     <string name="favorite_removed">已取消收藏</string>
     <string name="favorite_remove_confirm_title">取消收藏？</string>
     <string name="favorite_remove_confirm_body">将从收藏移除「%1$s」，观看历史和离线缓存不会删除。</string>
@@ -691,6 +710,17 @@
     <string name="update_mirror_selected_mark">✓</string>
     <string name="update_mirror_selected_a11y">当前选中</string>
     <string name="update_mirror_pick_short">选源</string>
+    <string name="update_phone_download">手机扫码下载</string>
+    <string name="update_phone_lanzou">扫码 · 蓝奏云</string>
+    <string name="update_phone_github">扫码 · GitHub</string>
+    <string name="update_phone_back">返回</string>
+    <string name="update_change_source">换源</string>
+    <string name="update_connecting">连接下载源…</string>
+    <string name="update_try_source">正在尝试线路 %1$d/%2$d</string>
+    <string name="update_use_mirror">使用已选线路</string>
+    <string name="update_use_github">GitHub 直连</string>
+    <string name="update_pick_again">重新选择镜像</string>
+    <string name="update_failed_try_source">请重试、切换线路，或用手机扫码下载后传到手表。</string>
     <string name="update_release_page_short">发布页</string>
     <string name="update_lanzou_short">蓝奏云</string>
     <string name="update_mirror_test_metered_title">测速会消耗流量</string>
@@ -712,6 +742,9 @@
     <string name="update_latest_title">已是最新</string>
     <string name="update_latest">当前已是最新版本（%1$s）</string>
     <string name="update_available_title">发现新版本 %1$s</string>
+    <string name="update_compact_title">发现新版本</string>
+    <string name="update_check_failed_title">检查更新失败</string>
+    <string name="update_check_failed_hint">请重试或用手机扫码。</string>
     <string name="update_hotfix_title">%1$s 热修复</string>
     <string name="update_hotfix_meta">内部版本 %1$d → %2$d</string>
     <string name="update_available_meta">当前 %1$s · 最新 %2$s</string>
@@ -738,9 +771,7 @@
     <string name="update_apk_saved_changed">副本不完整或已移走，请重新另存。</string>
     <string name="update_apk_saved_document">请在文件管理器中打开刚保存的 APK。</string>
     <string name="update_apk_save_failed">未能另存。请检查剩余空间，或用手机传包安装。</string>
-    <string name="update_download_failed">下载失败：%1$s</string>
     <string name="update_download_failed_title">下载失败</string>
-    <string name="update_download_failed_body">%1$s\n\n可以重试，或改用蓝奏云下载。</string>
     <string name="update_retry">重试</string>
     <string name="update_lanzou_download">蓝奏云下载</string>
     <string name="update_lanzou_resolving">正在解析蓝奏云链接…</string>
@@ -768,7 +799,7 @@
     <string name="error_wifi_only">已开启仅 Wi‑Fi，当前非 Wi‑Fi</string>
     <string name="error_no_play_url">暂无可用播放地址</string>
     <string name="error_no_playable_under_cap">当前线路无可用 ≤%1$dp 片源（低清档编码不支持），请换线路或稍后重试</string>
-    <string name="error_playback_empty">官方接口限流，暂未返回播放地址，请稍后重试</string>
+    <string name="error_playback_empty">暂未返回播放地址，请稍后重试</string>
     <string name="progress_meta">第 %1$d 集 · %2$d%%</string>
     <string name="display_settings_title">显示设置</string>
     <string name="display_preview_title">界面预览</string>

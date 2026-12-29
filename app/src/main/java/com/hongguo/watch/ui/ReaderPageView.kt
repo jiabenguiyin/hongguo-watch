@@ -23,6 +23,7 @@ internal data class PageSpec(
     val textSize: Float,
     val gap: Int,
     val color: Int,
+    val indentCells: Int = 2,
 ) {
     fun inset(y: Int, lower: Int): Int {
         val edge = minOf(y, height - lower)
@@ -56,18 +57,26 @@ internal class BookTypesetter(
         spec.inset(line, line + fontHeight)
     }
 
+    private val margin = ReaderParagraphs.marginPx(
+        spec.indentCells, spec.textSize, spec.width - 2 * (indents.take(lines).maxOrNull() ?: spec.minSide),
+    )
+
     fun forward(offset: Int, until: Int = book.length): PrintedPage {
-        val raw = offset.coerceIn(0, book.length - 1)
-        val at = if (webText == null) shelf.alignedOffset(book, raw)
-            else if (raw > 0 && webText[raw].isLowSurrogate()) raw - 1 else raw
-        val limit = minOf(book.chapterEnd(book.chapterAt(at)), at + BookShelf.MAX_WINDOW, until)
-        val text = (webText?.substring(at, limit) ?: shelf.read(book, at, limit)).dropLastWhile { it.isHighSurrogate() }
-        return layout(text, at)
+        val at = offset.coerceIn(0, book.length - 1)
+        val index = book.chapterAt(at)
+        val chapter = book.chapters[index]
+        // Include the previous character in the same disk read to distinguish a page cut from a real newline.
+        val start = maxOf(chapter.start, at - 1)
+        val limit = minOf(book.chapterEnd(index), start + BookShelf.MAX_WINDOW, until)
+        val raw = (webText?.substring(start, limit) ?: shelf.read(book, start, limit)).dropLastWhile { it.isHighSurrogate() }
+        val from = if (at == start || raw.first().isHighSurrogate()) 0 else 1
+        return layout(raw, start, from, index)
     }
 
     /** After a cold start, find a page that ends exactly at the saved character, even after reflow. */
     fun before(offset: Int): PrintedPage {
-        val chapter = book.chapters[book.chapterAt(offset - 1)]
+        val index = book.chapterAt(offset - 1)
+        val chapter = book.chapters[index]
         val windowStart = maxOf(chapter.start, offset - BookShelf.MAX_WINDOW)
         val raw = webText?.substring(windowStart, offset) ?: shelf.read(book, windowStart, offset)
         var lo = if (raw.first().isLowSurrogate()) 1 else 0
@@ -75,14 +84,19 @@ internal class BookTypesetter(
         while (lo < hi) {
             val mid = (lo + hi) ushr 1
             val from = if (mid > 0 && raw[mid].isLowSurrogate()) mid - 1 else mid
-            val trial = layout(raw.substring(from), windowStart + from)
+            val trial = layout(raw, windowStart, from, index)
             if (trial.end == offset) hi = mid else lo = mid + 1
         }
         if (lo > 0 && raw[lo].isLowSurrogate()) lo--
-        return layout(raw.substring(lo), windowStart + lo)
+        return layout(raw, windowStart, lo, index)
     }
 
-    private fun layout(text: String, at: Int): PrintedPage {
+    private fun layout(raw: String, start: Int, from: Int, chapterIndex: Int): PrintedPage {
+        val at = start + from
+        val chapter = book.chapters[chapterIndex]
+        val startsParagraph = at == chapter.start || (from > 0 && raw[from - 1] == '\n')
+        val heading = chapter.name.takeIf { webText == null && at == chapter.start }
+        val text = ReaderParagraphs.style(raw.substring(from), margin, startsParagraph, heading)
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, TextPaint(prototype), spec.width)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)

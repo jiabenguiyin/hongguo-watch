@@ -168,9 +168,8 @@ data class RegisteredCommentIdentity(
     val deviceId: String,
     val installId: String,
     val cookies: Map<String, String> = emptyMap(),
-    /** 写入签名 query 的版本字段；对齐 TV 时间轴弹幕实测轮廓。 */
-    val versionCode: String = "74332",
-    val versionName: String = "7.4.3.32",
+    val versionCode: String = ContentProfile.COMMENTS.current().versionCode,
+    val versionName: String = ContentProfile.COMMENTS.current().versionName,
 )
 
 fun interface CommentListTransport {

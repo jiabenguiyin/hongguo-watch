@@ -8,6 +8,25 @@ import org.junit.Test
 
 class PlayerLoadingPolicyTest {
     @Test
+    fun preparationCanTimeOutBeforeTheFirstFrame() {
+        assertEquals(
+            PlayerLoadingPolicy.StartFailure.TIMEOUT,
+            PlayerLoadingPolicy.stalledStart(true, true, false, false),
+        )
+        assertEquals(
+            PlayerLoadingPolicy.StartFailure.AUDIO_OUTPUT,
+            PlayerLoadingPolicy.stalledStart(true, true, false, true),
+        )
+    }
+
+    @Test
+    fun successfulRecoveryOrDeliberatePauseNeverTripsStartupRetry() {
+        assertEquals(null, PlayerLoadingPolicy.stalledStart(false, true, false, true))
+        assertEquals(null, PlayerLoadingPolicy.stalledStart(true, false, false, true))
+        assertEquals(null, PlayerLoadingPolicy.stalledStart(true, true, true, false))
+    }
+
+    @Test
     fun initial_beforeFirstFrame() {
         assertEquals(
             PlayerLoadingPolicy.Phase.INITIAL,

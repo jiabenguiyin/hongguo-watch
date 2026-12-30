@@ -26,6 +26,24 @@ object PlayerLoadingPolicy {
      */
     const val PROLONGED_HINT_MS = 5_000L
 
+    // A Media3 AudioTrack can block before STATE_READY. The READY-to-first-frame watchdog
+    // has not started yet, and switching CDN cannot repair a failed system audio service.
+    const val START_TIMEOUT_MS = 18_000L
+
+    enum class StartFailure { AUDIO_OUTPUT, TIMEOUT }
+
+    fun stalledStart(
+        buffering: Boolean,
+        playRequested: Boolean,
+        rendered: Boolean,
+        audioOutputFailed: Boolean,
+    ): StartFailure? = when {
+        !buffering || !playRequested -> null
+        audioOutputFailed -> StartFailure.AUDIO_OUTPUT
+        rendered -> null
+        else -> StartFailure.TIMEOUT
+    }
+
     fun phase(
         firstFrameRendered: Boolean,
         bufferingElapsedMs: Long,

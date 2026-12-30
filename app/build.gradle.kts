@@ -18,9 +18,9 @@ android {
         buildConfigField("boolean", "ISOLATED_75132", "false")
         minSdk = 24
         targetSdk = 34
-        // 88 is the 0.8.2 preview. Keep its route/health cohort separate from public 0.8.1 (87).
-        versionCode = 89
-        versionName = "0.8.2"
+        // Keep the public build above 0.8.3-dev (90) for in-place upgrades.
+        versionCode = 91
+        versionName = "0.8.3"
         resourceConfigurations += listOf("zh", "en")
         // 两个赞赏渠道只在「关于」主动打开。保留原先渠道构建的关闭选项。
         val showSupport = providers.gradleProperty("hongguoAfdianEnabled").orElse("true").get().toBooleanStrict()
@@ -191,7 +191,7 @@ android {
             )
         }
         debug {
-            versionNameSuffix = "-dev"
+            versionNameSuffix = if (defaultConfig.versionName?.endsWith("-dev") == true) "" else "-dev"
             if (isolated75132) {
                 applicationIdSuffix = ".qa75132all"
                 buildConfigField("boolean", "ISOLATED_75132", "true")

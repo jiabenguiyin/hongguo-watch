@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+    <LinearLayout
+        android:id="@+id/toolbar"
+        style="@style/WatchPageToolbar">
+        <ImageButton
+            android:id="@+id/back"
+            style="@style/WatchToolbarBack"
+            android:contentDescription="@string/settings_back" />
+        <TextView
+            android:id="@+id/title"
+            style="@style/WatchToolbarTitle"
+            android:text="@string/xiaoguo_title" />
+        <ImageButton
+            android:id="@+id/history"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/bg_icon_borderless"
+            android:contentDescription="@string/xiaoguo_history"
+            android:padding="7dp"
+            android:src="@drawable/ic_watch_history" />
+        <TextView
+            android:id="@+id/toolbarClock"
+            style="@style/WatchToolbarClock" />
+    </LinearLayout>
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+        <ScrollView
+            android:id="@+id/welcome"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+            <LinearLayout
+                android:id="@+id/welcomeBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:id="@+id/greeting"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp">
+                    <ImageView
+                        android:id="@+id/mark"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_xiaoguo" />
+                    <TextView
+                        android:id="@+id/greetingTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:paddingStart="5dp"
+                        android:paddingEnd="5dp"
+                        android:text="@string/xiaoguo_hello"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/guideMessage"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:paddingBottom="5dp"
+                    android:textColor="@color/watch_label"
+                    android:textSize="11sp" />
+                <LinearLayout
+                    android:id="@+id/shortcuts"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:id="@+id/daily"
+                            style="@style/XiaoguoAction"
+                            android:text="@string/xiaoguo_daily"
+                            android:textColor="@color/watch_rose" />
+                        <TextView
+                            android:id="@+id/notify"
+                            style="@style/XiaoguoAction"
+                            android:text="@string/xiaoguo_notify" />
+                    </LinearLayout>
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:id="@+id/recent"
+                            style="@style/XiaoguoAction"
+                            android:text="@string/xiaoguo_recent" />
+                        <TextView
+                            android:id="@+id/preferences"
+                            style="@style/XiaoguoAction"
+                            android:text="@string/xiaoguo_preferences" />
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/guideCards"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:padding="7dp"
+                    android:text="@string/xiaoguo_privacy"
+                    android:textColor="@color/watch_label"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </ScrollView>
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/messages"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            android:visibility="gone" />
+    </FrameLayout>
+    <LinearLayout
+        android:id="@+id/composer"
+        android:background="@android:color/black"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingTop="4dp">
+        <EditText
+            android:id="@+id/question"
+            android:gravity="center_vertical"
+            android:includeFontPadding="false"
+            android:paddingTop="0dp"
+            android:paddingBottom="0dp"
+            android:importantForAutofill="no"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_watch_surface"
+            android:hint="@string/xiaoguo_hint"
+            android:imeOptions="actionSend"
+            android:inputType="textShortMessage"
+            android:maxLength="300"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:saveEnabled="false"
+            android:singleLine="true"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/watch_label"
+            android:textSize="13sp" />
+        <TextView
+            android:id="@+id/send"
+            android:layout_width="52dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_watch_primary"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/xiaoguo_send"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

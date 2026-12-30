@@ -5,7 +5,7 @@
     android:layout_marginTop="2dp"
     android:layout_marginBottom="6dp"
     android:background="@drawable/bg_banner"
-    android:foreground="?attr/selectableItemBackground">
+    android:foreground="@drawable/fg_watch_card_press">
 
     <com.hongguo.watch.ui.BannerCoverView
         android:id="@+id/bannerCover"

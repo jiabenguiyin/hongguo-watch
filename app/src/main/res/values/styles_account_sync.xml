@@ -6,7 +6,7 @@
         <item name="android:layout_weight">1</item>
         <item name="android:minHeight">@dimen/watch_control_h</item>
         <item name="android:background">@drawable/bg_watch_surface</item>
-        <item name="android:foreground">?attr/selectableItemBackground</item>
+        <item name="android:foreground">@drawable/fg_watch_card_press</item>
         <item name="android:focusable">true</item>
         <item name="android:gravity">center</item>
         <item name="android:paddingStart">4dp</item>

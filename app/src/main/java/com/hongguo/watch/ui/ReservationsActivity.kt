@@ -1154,5 +1154,9 @@ class ReservationsActivity : WatchDisplayActivity() {
         private const val CACHE_MAX_AGE_MS = 180_000L
         private var cachedAccountKey: String = ""
         private val cachedTabs = EnumMap<Tab, TabSnapshot>(Tab::class.java)
+
+        internal fun invalidateCache() {
+            cachedTabs.clear()
+        }
     }
 }

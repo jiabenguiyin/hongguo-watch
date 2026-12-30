@@ -10,6 +10,27 @@ class ContentProfilesTest {
 
     private fun fixture(name: String) = javaClass.classLoader!!.getResource(name)!!.readText()
 
+    @Test fun signedG9AppliesAllFiveProfilesWithoutChangingRoutesOrAccountIdentity() {
+        fun verified(generation: Int): UpstreamManifest {
+            val signed = fixture("upstream-envelope-production-g$generation.json")
+            val payload = requireNotNull(UpstreamConfigVerifier.verify(signed, UpstreamTrust.keys))
+            return requireNotNull(UpstreamManifest.parse(payload))
+        }
+        val previous = verified(4)
+        val full = verified(9)
+        val expected = ContentProfile.entries.associate { it.key to UpstreamProfile("75132", "7.5.1.32") }
+        assertEquals(9, full.generation)
+        assertEquals("20261230.9", full.revision)
+        for (version in listOf(86, 87, 88, 89, 90, 91, 999999)) {
+            val old = requireNotNull(previous.select(version, previous.issuedAt + 1))
+            assertEquals(old.copy(profiles = expected), full.select(version, full.issuedAt + 1))
+            assertTrue(UpstreamRoutes.install(full, version, { full.issuedAt + 1 }))
+            for (part in ContentProfile.entries) assertEquals(expected.getValue(part.key), part.current())
+            assertEquals("74532", VendorConstants.device["version_code"])
+        }
+        assertNull(full.select(91, full.expiresAt))
+    }
+
     @Test fun actualRollbackAndIsolatedFiveWayUpgradeDoNotChangePublicUsers() {
         val raw = fixture("upstream-envelope-production-g4.json")
         val payload = requireNotNull(UpstreamConfigVerifier.verify(raw, UpstreamTrust.keys))

@@ -399,6 +399,7 @@ internal class RedfruitPhoneLogin(
         val ACCOUNT_COOKIES = SESSION_COOKIES + setOf(
             "sid_tt", "uid_tt", "uid_tt_ss", "sid_guard", "sid_ucp_v1", "ssid_ucp_v1",
             "passport_auth_status", "passport_auth_status_ss",
+            "odin_tt", "session_tlb_tag", "has_biz_token",
         )
         val HEX = "0123456789abcdef"
 

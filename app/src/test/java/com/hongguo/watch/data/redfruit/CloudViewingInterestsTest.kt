@@ -5,6 +5,7 @@ import com.hongguo.watch.data.Audience
 import com.hongguo.watch.data.InterestGroup
 import com.hongguo.watch.data.ViewingInterests
 import com.hongguo.watch.upstream.VendorConstants
+import com.hongguo.watch.upstream.XiaoguoRoute
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -110,6 +111,25 @@ class CloudViewingInterestsTest {
         }.exceptionOrNull()
         assertTrue(missing is RedfruitCloudException)
         assertTrue(calls.none { it.method == "POST" })
+    }
+
+    @Test fun assistantRequestsStayOnTheAccountOriginAndOnlyUseDeclaredMethods() = runBlocking {
+        val cloud = library()
+        for (route in XiaoguoRoute.entries) {
+            val body = if (route.post) "{}".toByteArray() else null
+            val request = cloud.assistantRequest(credentials, route, emptyMap(), body)
+            assertEquals("https", request.url.scheme)
+            assertEquals(RedfruitCloudLibrary.API_HOST, request.url.host)
+            assertEquals(route.path, request.url.encodedPath)
+            assertEquals("75132", request.url.queryParameter("version_code"))
+            assertEquals("7.5.1.32", request.url.queryParameter("version_name"))
+            assertEquals("8662", request.header("X-SS-DP"))
+            assertEquals(if (route.post) "POST" else "GET", request.method)
+            assertTrue(request.header("Cookie").orEmpty().contains("sessionid=fixture"))
+            val bad = if (route.post) null else "{}".toByteArray()
+            assertTrue(runCatching { cloud.assistantRequest(credentials, route, emptyMap(), bad) }.isFailure)
+        }
+        assertTrue(calls.isEmpty())
     }
 
     @Test fun clearKeepsDislikesAndNeverInfersLikesFromAudienceAlone() {

@@ -146,6 +146,47 @@ internal class RedfruitAccountManager(
     /** Scope reading history and bookmarks to the active account, independent of the video merge prompt. */
     fun readerOwner(): String = if (isLoggedIn()) profile?.id?.takeIf { it.isNotBlank() } ?: "guest" else "guest"
 
+    suspend fun assistantRequest(
+        owner: String,
+        route: com.hongguo.watch.upstream.XiaoguoRoute,
+        params: Map<String, String>,
+        body: ByteArray?,
+    ): okhttp3.Request {
+        val active = withContext(Dispatchers.Main.immediate) {
+            session?.takeIf { owner != "guest" && readerOwner() == owner }
+                ?: throw CancellationException("账号已切换")
+        }
+        val signed = withContext(Dispatchers.IO) { cloud.assistantRequest(active, route, params, body) }
+        return withContext(Dispatchers.Main.immediate) {
+            if (session !== active || readerOwner() != owner) throw CancellationException("账号已切换")
+            signed
+        }
+    }
+
+    /** User-initiated read only. Do not run a sync or discard pending local deletes. */
+    suspend fun assistantRecent(owner: String): List<WatchHistoryEntity> {
+        awaitRestored()
+        val credentials = session?.takeIf { owner != "guest" && readerOwner() == owner }
+            ?: throw CancellationException("账号已切换")
+        val rows = withContext(Dispatchers.IO) {
+            val fromProgress = try {
+                cloud.recentProgress(credentials)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                emptyList()
+            }
+            fromProgress.ifEmpty { cloud.recentHistoryPage(credentials) }
+        }
+        if (session !== credentials || readerOwner() != owner) throw CancellationException("账号已切换")
+        return RedfruitSyncPolicy.filterDismissedHistory(
+            remote = rows.filterNot { it.seriesId in pendingHistoryDeletes },
+            dismissed = dismissedHistory,
+            clearedAtMs = historyClearedAtMs,
+            restoredIds = pendingProgress.keys,
+        ).sortedByDescending { it.updatedAt }.distinctBy { it.seriesId }
+    }
+
     suspend fun readViewingInterests(owner: String): ViewingInterestPage {
         awaitRestored()
         val credentials = session?.takeIf { owner != "guest" && readerOwner() == owner }

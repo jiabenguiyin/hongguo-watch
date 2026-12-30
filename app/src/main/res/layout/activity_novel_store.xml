@@ -8,7 +8,7 @@
         <TextView android:id="@+id/storeTitle" style="@style/WatchToolbarTitle" android:text="@string/reader_store" />
         <TextView android:id="@+id/shelfButton" android:gravity="center" android:minWidth="33dp"
             android:layout_width="wrap_content" android:layout_height="@dimen/watch_top_h"
-            android:background="@drawable/bg_icon_borderless" android:text="@string/reader_shelf_short"
+            android:background="@drawable/bg_watch_action_press" android:text="@string/reader_shelf_short"
             android:textColor="@color/watch_rose" android:textStyle="bold" android:textSize="12sp" />
         <TextView android:id="@+id/toolbarClock" style="@style/WatchToolbarClock" />
     </LinearLayout>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Center the icon feedback without shrinking the surrounding touch target. -->
+    <item android:width="28dp" android:height="28dp" android:gravity="center"
+        android:drawable="@drawable/bg_icon_borderless" />
+</layer-list>

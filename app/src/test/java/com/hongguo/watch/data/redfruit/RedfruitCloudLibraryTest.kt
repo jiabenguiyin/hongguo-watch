@@ -807,6 +807,23 @@ class RedfruitCloudLibraryTest {
     }
 
     @Test
+    fun pendingLookupDistinguishesAnEmptyListFromAnIncompletePage() = runBlocking {
+        suspend fun read(data: String) = cloud(
+            mutableListOf(), responseBody = """{"code":0,"data":$data}""",
+        ).reservationsPage(credentials, RedfruitReservationTab.COMING)
+
+        assertTrue(read("""{"subscribe_items":[],"has_more":false}""").reliableForLookup)
+        assertTrue(read("""{"offline_total_count":0}""").reliableForLookup)
+        assertFalse(read("""{"has_more":false}""").reliableForLookup)
+        assertFalse(read("""{"subscribe_items":[],"has_more":true,"next_offset":20}""").reliableForLookup)
+        assertFalse(read("""{"subscribe_items":[{}],"has_more":false}""").reliableForLookup)
+        val stalled = read("""{"subscribe_items":[{"item_id":"7401112223334445556","name":"测试剧","cover":"https://example.com/test.jpg"}],"has_more":true,"next_offset":0}""")
+        assertEquals(1, stalled.items.size)
+        assertFalse(stalled.hasMore)
+        assertFalse(stalled.reliableForLookup)
+    }
+
+    @Test
     fun reservationUnreadSummaryUsesTabType11() = runBlocking {
         val requests = mutableListOf<okhttp3.Request>()
         val cloud = cloud(

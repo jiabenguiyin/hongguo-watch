@@ -108,6 +108,10 @@
             android:name=".ui.ViewingInterestsActivity"
             android:exported="false" />
         <activity
+            android:name=".ui.XiaoguoActivity"
+            android:exported="false"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize" />
+        <activity
             android:name=".ui.SplashActivity"
             android:exported="false"
             android:excludeFromRecents="true"

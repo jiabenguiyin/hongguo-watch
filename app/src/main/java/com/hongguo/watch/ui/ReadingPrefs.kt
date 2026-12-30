@@ -29,6 +29,10 @@ internal class ReadingPrefs(context: Context) {
     var scroll: Boolean
         get() = prefs.getBoolean("scroll_mode", false)
         set(value) { prefs.edit().putBoolean("scroll_mode", value).apply() }
+    /** 点击全屏任意位置向下翻页（长按或点底部进度开菜单，右滑上翻）。 */
+    var fullScreenTap: Boolean
+        get() = prefs.getBoolean("full_screen_tap", false)
+        set(value) { prefs.edit().putBoolean("full_screen_tap", value).apply() }
     /** 自动阅读速度档位 0..4。 */
     var autoSpeed: Int
         get() = prefs.getInt("auto_speed", 2).coerceIn(0, 4)

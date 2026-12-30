@@ -626,29 +626,73 @@ class AppSourceClient(
         throw IllegalStateException(lastError?.message ?: "AI 搜剧暂时不可用", lastError)
     }
 
-    private fun mapAiSnapshot(snapshot: AiSearchSnapshot): AiSearchState = AiSearchState(
-        query = snapshot.query,
-        phase = snapshot.phase,
-        summary = snapshot.summary,
-        items = snapshot.items.map { item ->
-            AiRecommendedSeries(
-                series = Series(
-                    id = item.seriesId,
-                    title = item.title,
-                    cover = safeCover(item.cover),
-                    description = item.description,
-                    episodeCount = item.episodeCount,
-                    tags = item.tags,
-                    source = SeriesSource.APP,
-                    collectCount = item.collectCount,
-                    ratingText = item.ratingText,
-                    heatText = item.heatText,
-                ),
-                reason = item.reason,
-            )
-        },
-        errorMessage = snapshot.errorMessage,
-    )
+    /** Guest assistant uses only the visitor identity and a fixed official host. */
+    internal fun visitorAssistantRequest(
+        route: com.hongguo.watch.upstream.XiaoguoRoute,
+        params: Map<String, String>,
+        body: ByteArray?,
+    ): Request {
+        require(route.post == (body != null))
+        ensureDevice()
+        val signed = signer.sign(
+            "https://${DEFAULT_FEED_HOSTS.first()}${route.path}", feedIdentity() + params, body = body,
+        )
+        val request = Request.Builder().url(signed.url)
+            .header("User-Agent", VendorConstants.contentVideoUa)
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
+        signed.headers.forEach { (name, value) -> request.header(name, value) }
+        val cookies = registerCookies().entries.joinToString("; ") { "${it.key}=${it.value}" }
+        if (cookies.isNotEmpty()) request.header("Cookie", cookies)
+        if (body != null) request.post(requireNotNull(signed.body)
+            .toRequestBody("application/json; charset=utf-8".toMediaType()))
+        return request.build()
+    }
+
+    internal fun mapAiSnapshot(snapshot: AiSearchSnapshot): AiSearchState {
+        fun mapItem(item: com.hongguo.watch.upstream.AiSearchItem) = AiRecommendedSeries(
+            series = Series(
+                id = item.seriesId,
+                title = item.title,
+                cover = safeCover(item.cover),
+                description = item.description,
+                episodeCount = item.episodeCount,
+                tags = item.tags,
+                source = SeriesSource.APP,
+                collectCount = item.collectCount,
+                ratingText = item.ratingText,
+                heatText = item.heatText,
+                rankReservation = if (item.upcoming) {
+                    com.hongguo.watch.data.model.RankReservation(
+                        itemId = item.seriesId,
+                        itemType = item.subscribeItemType.takeIf { it > 0 },
+                        hint = item.upcomingHint,
+                    )
+                } else null,
+            ),
+            reason = item.reason,
+            upcoming = item.upcoming,
+            subscribed = item.subscribed,
+        )
+        return AiSearchState(
+            query = snapshot.query,
+            phase = snapshot.phase,
+            summary = snapshot.summary,
+            items = snapshot.items.map(::mapItem),
+            errorMessage = snapshot.errorMessage,
+            suggestions = snapshot.suggestions,
+            toolActions = snapshot.toolActions.map { action ->
+                action.copy(cover = safeCover(action.cover))
+            },
+            segments = snapshot.segments.map { seg ->
+                when (seg) {
+                    is com.hongguo.watch.upstream.XiaoguoSegment.Text ->
+                        com.hongguo.watch.data.model.AiAnswerSegment.Text(seg.text)
+                    is com.hongguo.watch.upstream.XiaoguoSegment.Cards ->
+                        com.hongguo.watch.data.model.AiAnswerSegment.Cards(seg.heading, seg.items.map(::mapItem))
+                }
+            },
+        )
+    }
 
     /**
      * 书城推荐流。对照 hongguoTV `RecommendationFeed`：
@@ -1061,6 +1105,44 @@ class AppSourceClient(
             PlayerDiagLog.w("bookapi multi-detail meta skipped (${last.message})")
         }
         return null
+    }
+
+    /**
+     * 官方 7.5.1.32 详情原著扩展字段接口（`ShortVideoRelateBookMigrateToExpandDataV717`）：
+     * `POST .../reading/distribution/book_pack_fields/series_detail_info/v1/` (`req_fields: ["video_origin_book"]`)。
+     * 用于兜底目录回落、待上线漫剧或服务端已迁移出 `video_detail/v1` 的剧集原著查询。
+     */
+    internal fun fetchOriginalNovel(seriesId: String): com.hongguo.watch.data.reader.Novel? {
+        val id = seriesId.trim()
+        val idLong = id.toLongOrNull()?.takeIf { SERIES_ID.matches(id) } ?: return null
+        return RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(4)) {
+            ensureDevice()
+            val identity = identityQuery()
+            val cookies = registerCookies()
+            val body = JSONObject()
+                .put("book_pack_channel", "series_detail_info")
+                .put("req_ids", JSONArray().put(idLong))
+                .put("req_fields", JSONArray().put("video_origin_book"))
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+            for (host in feedHostsFor("book_pack_fields").distinct().take(2)) {
+                RequestScope.ensureWithinDeadline()
+                try {
+                    val signed = signer.sign(
+                        upstreamUrl(host, "reading/distribution/book_pack_fields/series_detail_info/v1/"),
+                        identity,
+                        body = body,
+                        identity = identity,
+                    )
+                    val root = executeWithinBudget(signed, cookies)
+                    root.requireAppSuccess("原著关联查询失败")
+                    return@withDeadline com.hongguo.watch.data.reader.OriginalNovel.resolveFromBookPackFields(id, root)
+                } catch (e: Exception) {
+                    if (DetailRoutePlan.mustStop(e)) return@withDeadline null
+                }
+            }
+            null
+        }
     }
 
     /**

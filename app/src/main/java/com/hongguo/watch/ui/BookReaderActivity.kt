@@ -18,6 +18,7 @@ import android.text.TextPaint
 import android.view.Choreographer
 import android.view.WindowManager
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -58,6 +59,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class BookReaderActivity : WatchDisplayActivity() {
@@ -100,27 +102,20 @@ class BookReaderActivity : WatchDisplayActivity() {
     private var scrollActive = false
     private var lastScrollSave = 0L
     private var lastCrownMove = 0L
-    private var autoOn = false
-    private var autoHoldUntil = 0L
-    private var autoLastFrame = 0L
-    private var autoEndSince = 0L
+    private var pendingPageLongPress: Runnable? = null
+    private val autoScroll = ReaderAutoScroll()
     private val autoFrame = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            if (!autoOn) return
             val now = SystemClock.uptimeMillis()
-            val dt = ((frameTimeNanos - autoLastFrame) / 1_000_000_000f).coerceIn(0f, .1f)
-            autoLastFrame = frameTimeNanos
-            if (scrollActive && now >= autoHoldUntil && chapterLoad?.isActive != true) {
-                val px = AUTO_SPEEDS_DP[prefs.autoSpeed] * resources.displayMetrics.density * dt
-                if (binding.scrollPage.scrollByPx(px)) {
-                    if (autoEndSince == 0L) autoEndSince = now
-                    else if (now - autoEndSince >= 1200L) {
-                        autoEndSince = 0L
-                        scrollEdge(1)
-                    }
-                } else autoEndSince = 0L
+            val canScroll = scrollActive && hasWindowFocus() && !isFinishing && !isDestroyed &&
+                chapterLoad?.isActive != true
+            val speedPx = AUTO_SPEEDS_DP[prefs.autoSpeed] * resources.displayMetrics.density
+            val result = autoScroll.step(now, frameTimeNanos, canScroll, speedPx) { px ->
+                binding.scrollPage.scrollByPx(px)
             }
-            Choreographer.getInstance().postFrameCallback(this)
+            if (result == ReaderAutoScroll.Step.STOPPED) return
+            if (result == ReaderAutoScroll.Step.NEXT_CHAPTER) scrollEdge(1)
+            if (autoScroll.active) Choreographer.getInstance().postFrameCallback(this)
         }
     }
 
@@ -133,16 +128,22 @@ class BookReaderActivity : WatchDisplayActivity() {
         WatchToolbarClock(this, binding.toolbarClock)
         applyTheme(ReaderThemes.of(prefs.theme))
         binding.readerHeader.setOnClickListener { exitReader() }
+        binding.readerFoot.setOnClickListener { turn(0) }
         binding.readerExitButton.setOnClickListener { exitReader() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = exitReader()
         })
         configureTouches()
         configureScrollPage()
-        binding.root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reflow() }
+        // Child text and drawable updates can request another layout at exactly the same size.
+        binding.root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) reflow()
+        }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
-            latestInsets = insets
-            reflow()
+            if (insets != latestInsets) {
+                latestInsets = insets
+                reflow()
+            }
             insets
         }
         novel = intent.getStringExtra(ONLINE)?.let(Novel::restore)
@@ -173,6 +174,8 @@ class BookReaderActivity : WatchDisplayActivity() {
     }
 
     override fun onPause() {
+        cancelPageLongPress()
+        stopAuto()
         flushReadingSession()
         super.onPause()
     }
@@ -195,7 +198,6 @@ class BookReaderActivity : WatchDisplayActivity() {
         preparing?.cancel()
         warming?.cancel()
         binding.readerStatus.text = "正在加载章节…"
-        applyTheme(ReaderThemes.of(prefs.theme))
         binding.readerStatusBox.isVisible = true
         chapterLoad = lifecycleScope.launch {
             var targetId = id
@@ -271,6 +273,7 @@ class BookReaderActivity : WatchDisplayActivity() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
+                stopAuto()
                 binding.readerStatusBox.isVisible = false
                 if (isFinishing || isDestroyed) return@launch
                 val reason = when (e) {
@@ -320,7 +323,7 @@ class BookReaderActivity : WatchDisplayActivity() {
         if (prefs.simple) return
         val title = binding.chapterTitle
         val original = title.text
-        val tip = "点中间开菜单"
+        val tip = if (prefs.fullScreenTap) "点任意处翻页 · 长按菜单" else "点中间开菜单"
         title.text = tip
         lifecycleScope.launch {
             kotlinx.coroutines.delay(2100)
@@ -357,7 +360,8 @@ class BookReaderActivity : WatchDisplayActivity() {
         val font = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, prefs.font.toFloat(), resources.displayMetrics)
             .coerceIn(edge * .038f, edge * .109f)
         val theme = ReaderThemes.of(prefs.theme)
-        applyTheme(theme)
+        // The window theme is applied on creation and theme selection only. Reapplying it
+        // during layout can invalidate the decor and keep a stationary page drawing forever.
         val spec = PageSpec(w, h, top + headerHeight, bottom + headerHeight, minSide, radius, font,
             (font * floatArrayOf(.08f, .26f, .48f)[prefs.spacing]).roundToInt(), theme.bodyText, prefs.indentCells)
         if (spec == typesetter?.spec) return
@@ -512,12 +516,28 @@ class BookReaderActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun cancelPageLongPress() {
+        pendingPageLongPress?.let { binding.page.removeCallbacks(it) }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun configureTouches() {
         var downX = 0f
         var downY = 0f
         var single = false
+        var longPressed = false
         val slop = ViewConfiguration.get(this).scaledTouchSlop
+        val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
+        val longPressTask = Runnable {
+            if (single && current != null && hasWindowFocus() && !isFinishing && !isDestroyed) {
+                longPressed = true
+                single = false
+                binding.page.parent?.requestDisallowInterceptTouchEvent(false)
+                binding.page.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                turn(0)
+            }
+        }
+        pendingPageLongPress = longPressTask
         // Wear OS 和全面屏方表的左边缘返回区放宽到 22dp，戴壳也不卡手；正文区保留给左右翻页。
         val isWatch = WatchUi.isCompactWatch(this) || WatchUi.useRoundLayout(this)
         val edge = if (isWatch) dp(22) else 0
@@ -539,23 +559,43 @@ class BookReaderActivity : WatchDisplayActivity() {
         binding.page.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    view.removeCallbacks(longPressTask)
                     if (isWatch && current != null && event.x >= edge) {
                         view.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     single = true
+                    longPressed = false
                     downX = event.x
                     downY = event.y
+                    if (current != null) view.postDelayed(longPressTask, longPressTimeout)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) {
+                        view.removeCallbacks(longPressTask)
+                    }
                 }
                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                    view.removeCallbacks(longPressTask)
                     single = false
+                    longPressed = false
                     view.parent?.requestDisallowInterceptTouchEvent(false)
                 }
-                MotionEvent.ACTION_UP -> if (single) {
-                    single = false
-                    view.parent?.requestDisallowInterceptTouchEvent(false)
-                    val action = WatchPageInput.action(view.width, view.height, downX,
-                        event.x - downX, event.y - downY, slop)
-                    if (action == 0) view.performClick() else if (action != null) turn(action)
+                MotionEvent.ACTION_UP -> {
+                    view.removeCallbacks(longPressTask)
+                    if (single && !longPressed) {
+                        single = false
+                        view.parent?.requestDisallowInterceptTouchEvent(false)
+                        val action = WatchPageInput.action(
+                            view.width, view.height, downX,
+                            event.x - downX, event.y - downY, slop,
+                            fullScreenTap = prefs.fullScreenTap,
+                        )
+                        if (action == 0) view.performClick() else if (action != null) turn(action)
+                    } else {
+                        single = false
+                        longPressed = false
+                        view.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
                 }
             }
             true
@@ -567,7 +607,7 @@ class BookReaderActivity : WatchDisplayActivity() {
         if (step != null && hasWindowFocus() && scrollActive && current != null) {
             val sv = binding.scrollPage
             val now = SystemClock.uptimeMillis()
-            if (autoOn) autoHoldUntil = now + 1200L
+            autoScroll.onCrown(now)
             if ((step > 0 && sv.atEnd) || (step < 0 && sv.atStart)) {
                 if (now - lastCrownMove > 350L && chapterLoad?.isActive != true) scrollEdge(step)
             } else {
@@ -634,6 +674,10 @@ class BookReaderActivity : WatchDisplayActivity() {
                     }
                 }
             }
+            option(
+                getString(R.string.reader_full_screen_tap) + " · " + if (prefs.fullScreenTap) "已开" else "已关",
+                selected = prefs.fullScreenTap,
+            ) { toggleFullScreenTap() }
             if (onlineBook != null && directory != null) {
                 option(if (prefs.scroll) "切换为翻页阅读" else "切换为上下滚动阅读") {
                     prefs.scroll = !prefs.scroll
@@ -661,7 +705,15 @@ class BookReaderActivity : WatchDisplayActivity() {
             if (canSync) {
                 option(getText(R.string.reader_sync)) { confirmSync() }
             }
-            message(if (scrollActive) "上下滑动阅读 · 顶部或左边缘右滑可退出" else "左右翻页 · 顶部或左边缘右滑可退出", 11f)
+            message(
+                when {
+                    prefs.fullScreenTap && scrollActive -> "点任意处下翻 · 上下滑动 · 长按或点底部开菜单"
+                    prefs.fullScreenTap -> "点任意处下翻 · 右滑上翻 · 长按或点底部开菜单"
+                    scrollActive -> "上下滑动阅读 · 顶部或左边缘右滑可退出"
+                    else -> "左右翻页 · 顶部或左边缘右滑可退出"
+                },
+                11f,
+            )
             if (fromStore) {
                 actions(
                     accept = getText(R.string.reader_exit_store),
@@ -858,6 +910,9 @@ class BookReaderActivity : WatchDisplayActivity() {
                     showWatchChoice(R.string.reader_auto_speed, AUTO_LABELS, prefs.autoSpeed, true) { prefs.autoSpeed = it }
                 }
             }
+            option(getString(R.string.reader_full_screen_tap) + "  " + if (prefs.fullScreenTap) "开" else "关") {
+                toggleFullScreenTap()
+            }
             option(if (prefs.simple) "显示标题和时间" else "隐藏标题和时间") {
                 prefs.simple = !prefs.simple
                 reflow()
@@ -1030,6 +1085,7 @@ class BookReaderActivity : WatchDisplayActivity() {
 
     private fun exitReader(goShelf: Boolean = false) {
         if (isFinishing) return
+        stopAuto()
         chapterLoad?.cancel()
         preparing?.cancel()
         warming?.cancel()
@@ -1051,13 +1107,25 @@ class BookReaderActivity : WatchDisplayActivity() {
         super.onStop()
     }
 
+    private fun toggleFullScreenTap() {
+        prefs.fullScreenTap = !prefs.fullScreenTap
+        binding.scrollPage.fullScreenTap = prefs.fullScreenTap
+        hint(
+            getString(
+                if (prefs.fullScreenTap) R.string.reader_full_screen_tap_on_hint
+                else R.string.reader_full_screen_tap_off_hint,
+            ),
+        )
+    }
+
     private fun configureScrollPage() {
         val sv = binding.scrollPage
+        sv.fullScreenTap = prefs.fullScreenTap
         sv.onScrolled = { offset, percent -> onScrollMoved(offset, percent) }
         sv.onEdge = { scrollEdge(it) }
         sv.onMenu = { turn(0) }
-        sv.onTouchDown = { autoHoldUntil = Long.MAX_VALUE }
-        sv.onTouchUp = { autoHoldUntil = SystemClock.uptimeMillis() + 1200L }
+        sv.onTouchDown = { autoScroll.onTouchDown() }
+        sv.onTouchUp = { autoScroll.onTouchUp(SystemClock.uptimeMillis()) }
     }
 
     private fun leaveScroll() {
@@ -1094,8 +1162,7 @@ class BookReaderActivity : WatchDisplayActivity() {
         sv.isVisible = true
         sv.setContent(text, spec.width - 2 * side, paint, spec.gap, spec.top, spec.bottom, side,
             theme.metaText, topHint, bottomHint, spec.indentCells)
-        autoHoldUntil = SystemClock.uptimeMillis() + 1800L
-        autoEndSince = 0L
+        autoScroll.onChapterShown(SystemClock.uptimeMillis())
         sv.scrollToOffset(offset)
         if (!prefs.scrollHintSeen) {
             prefs.scrollHintSeen = true
@@ -1108,9 +1175,11 @@ class BookReaderActivity : WatchDisplayActivity() {
         val layout = binding.scrollPage.currentLayout ?: return
         if (chapterIndex !in dir.chapters.indices) return
         current = PrintedPage(offset, (offset + 1).coerceAtMost(book.length), layout, 0, 0)
-        binding.chapterTitle.text = dir.chapters[chapterIndex].title
+        val title = dir.chapters[chapterIndex].title
+        if (binding.chapterTitle.text.toString() != title) binding.chapterTitle.text = title
         val location = "${chapterIndex + 1}/${dir.chapters.size}"
-        binding.percent.text = if (preview) "试读 · $location" else "$location · $percent%"
+        val progress = if (preview) "试读 · $location" else "$location · $percent%"
+        if (binding.percent.text.toString() != progress) binding.percent.text = progress
         recordScrollProgress(offset, false)
     }
 
@@ -1158,19 +1227,16 @@ class BookReaderActivity : WatchDisplayActivity() {
             reflow()
         }
         if (!scrollActive) return
-        autoOn = true
-        autoEndSince = 0L
-        autoHoldUntil = SystemClock.uptimeMillis() + 1200L
-        autoLastFrame = System.nanoTime()
+        autoScroll.start(SystemClock.uptimeMillis(), System.nanoTime())
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Choreographer.getInstance().removeFrameCallback(autoFrame)
         Choreographer.getInstance().postFrameCallback(autoFrame)
-        hint("自动阅读 · " + AUTO_LABELS[prefs.autoSpeed] + " · 点屏幕中间暂停并打开菜单")
+        val pauseTip = if (prefs.fullScreenTap) "长按或点底部进度暂停并打开菜单" else "点屏幕中间暂停并打开菜单"
+        hint("自动阅读 · " + AUTO_LABELS[prefs.autoSpeed] + " · " + pauseTip)
     }
 
     private fun stopAuto() {
-        if (!autoOn) return
-        autoOn = false
+        if (!autoScroll.stop()) return
         Choreographer.getInstance().removeFrameCallback(autoFrame)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }

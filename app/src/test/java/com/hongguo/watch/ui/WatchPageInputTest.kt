@@ -22,6 +22,18 @@ class WatchPageInputTest {
         assertNull(action(300f,24f))
         assertNull(action(0f,Float.NaN))
     }
+
+    @Test fun fullScreenTapTurnsForwardAnywhereWhileSwipesStillNavigateBack() {
+        fun tapOrSwipe(x: Float, dx: Float = 0f, dy: Float = 0f) =
+            WatchPageInput.action(400, 460, x, dx, dy, 10, fullScreenTap = true)
+        assertEquals(1, tapOrSwipe(40f))
+        assertEquals(1, tapOrSwipe(200f))
+        assertEquals(1, tapOrSwipe(360f))
+        assertEquals(-1, tapOrSwipe(120f, dx = 70f))
+        assertEquals(-1, tapOrSwipe(200f, dy = 90f))
+        assertEquals(1, tapOrSwipe(200f, dx = -70f))
+        assertNull(tapOrSwipe(200f, dx = 22f))
+    }
     @Test fun coversEveryChapterWithoutOverlap() {
         for (n in listOf(1,49,50,51,60,61,1000,1001,12000)) {
             val groups=ChapterGroups(n)

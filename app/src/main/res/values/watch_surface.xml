@@ -1,5 +1,6 @@
 <resources>
     <color name="watch_surface">#18181C</color>
+    <color name="watch_press">#14FFFFFF</color>
     <color name="watch_label">#B2B2BE</color>
     <color name="watch_line">#28282F</color>
     <color name="watch_rose">#FF637B</color>

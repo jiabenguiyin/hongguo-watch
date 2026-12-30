@@ -173,6 +173,9 @@ class ContentRepository internal constructor(
         }
     }.buffer(Channel.UNLIMITED)
 
+    internal fun assistant(account: com.hongguo.watch.data.redfruit.RedfruitAccountManager) =
+        XiaoguoService(appSource, account)
+
     /** 首页推荐流（书城 tab_type=16）；传 offset/sessionId 续页。 */
     suspend fun recommend(
         page: Int = 1,
@@ -226,6 +229,11 @@ class ContentRepository internal constructor(
     suspend fun detail(seriesId: String): SeriesDetail = withContext(Dispatchers.IO) {
         cancellableRequest { appSource.fetchDetail(seriesId) }
     }
+
+    internal suspend fun originalNovel(seriesId: String): com.hongguo.watch.data.reader.Novel? =
+        withContext(Dispatchers.IO) {
+            cancellableRequest { appSource.fetchOriginalNovel(seriesId) }
+        }
 
     /** Abort only this screen's in-flight call, including blocked response reads. */
     private suspend fun <T> cancellableRequest(block: () -> T): T =
@@ -584,6 +592,19 @@ class ContentRepository internal constructor(
     ): Boolean {
         val record = favoriteRecord(seriesId, seriesTitle, cover, source, episodeCount)
         return applyFavorite(currentLibrary(), record, desired = null) ?: false
+    }
+
+    /** Explicitly add or remove a favorite without toggling off an existing one. */
+    suspend fun setFavorite(
+        seriesId: String,
+        seriesTitle: String,
+        cover: String,
+        source: SeriesSource,
+        episodeCount: Int = 0,
+        added: Boolean,
+    ): Boolean {
+        val record = favoriteRecord(seriesId, seriesTitle, cover, source, episodeCount)
+        return applyFavorite(currentLibrary(), record, desired = added) ?: added
     }
 
     private fun favoriteRecord(

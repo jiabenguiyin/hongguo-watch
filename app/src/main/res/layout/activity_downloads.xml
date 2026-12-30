@@ -22,7 +22,7 @@
             android:id="@+id/downloadOptions"
             android:layout_width="34dp"
             android:layout_height="36dp"
-            android:background="@drawable/bg_icon_borderless"
+            android:background="@drawable/bg_compact_icon_press"
             android:contentDescription="@string/download_list_options"
             android:padding="7dp"
             android:src="@drawable/ic_more_vert" />

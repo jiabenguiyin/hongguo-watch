@@ -42,9 +42,10 @@ class ViewingInterestsActivity : WatchDisplayActivity() {
         WatchUi.applySafePadding(ui.root, topChrome = ui.toolbar, bottomChrome = ui.actions,
             pillHeight = ui.save.minimumHeight)
         WatchToolbarClock(this, ui.toolbarClock)
-        listOf(ui.title, ui.clear, ui.save).forEach(WatchUi::fitButtonLabel)
+        listOf(ui.title, ui.clear, ui.save, ui.askXiaoguo).forEach(WatchUi::fitButtonLabel)
         ui.scroll.useWatchScroll(ui.root)
         ui.back.setOnClickListener { finish() }
+        ui.askXiaoguo.setOnClickListener { XiaoguoActivity.suggest(this) }
         ui.clear.setOnClickListener {
             // Clearing visible likes must not erase hidden phone-side dislikes.
             draft = ViewingInterests(avoided = state.value.avoided)
@@ -186,7 +187,7 @@ class ViewingInterestsActivity : WatchDisplayActivity() {
                 }
             }
             chip.contentDescription = section.title
-            chip.setBackgroundResource(R.drawable.bg_icon_borderless)
+            chip.setBackgroundResource(R.drawable.bg_watch_action_press)
             chip.setTextColor(getColor(if (section == group) R.color.watch_rose else R.color.watch_label))
             if (section == group) chip.typeface = Typeface.DEFAULT_BOLD
         }
@@ -225,6 +226,8 @@ class ViewingInterestsActivity : WatchDisplayActivity() {
     }
 
     private fun refreshActions() {
+        // Keep the grid fixed while selecting. A disappearing shortcut moves the next chip under a finger.
+        ui.askXiaoguo.isEnabled = !saving
         ui.clear.isEnabled = (draft.labels.isNotEmpty() || draft.audience != null) && !saving
         ui.save.isEnabled = !saving && dirty && state.canSubmit(draft)
         ui.clear.alpha = if (ui.clear.isEnabled) 1f else .46f

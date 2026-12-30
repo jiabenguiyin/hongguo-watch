@@ -35,6 +35,8 @@ class AppContainer(context: Context) {
     internal val accountSync = AccountSyncManager(appContext, guestLibrary, SyncTransport(BuildConfig.SYNC_URL))
     internal val redfruitAccount = RedfruitAccountManager(appContext, accountSync::library)
     internal val viewingInterests = ViewingInterestStore(appContext, redfruitAccount)
+    internal val xiaoguoHistory by lazy { XiaoguoHistory(appContext) }
+    internal val xiaoguo by lazy { repository.assistant(redfruitAccount) }
     val settings = SettingsStore(appContext)
     /** 远程接口清单；构造时先应用磁盘缓存，App 启动后再异步拉一次。 */
     internal val upstreamConfig = UpstreamConfigStore(appContext)

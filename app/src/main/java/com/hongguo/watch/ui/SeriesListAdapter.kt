@@ -197,6 +197,8 @@ sealed class HomeRow {
         val loading: Boolean = false,
         val actionLabel: String = "",
         val onAction: (() -> Unit)? = null,
+        val expanded: Boolean = false,
+        val question: Boolean = false,
     ) : HomeRow()
 
     /** AI 搜剧单部推荐卡（封面 + 评分/集数 + AI 推荐理由，通栏）。 */
@@ -292,6 +294,21 @@ class SeriesListAdapter(
     fun snapshotRows(): List<HomeRow> = rows.filterNot { it is HomeRow.LoadingFooter }
 
     fun itemAt(position: Int): HomeRow? = rows.getOrNull(position)
+
+    /** Only used by an explicit retry in the assistant. Keep earlier turns and their scroll anchors. */
+    fun removeAnswerTail(from: Int) {
+        if (from !in rows.indices || rows[from] !is HomeRow.AiSummary && rows[from] !is HomeRow.AiPrompt) return
+        val count = rows.size - from
+        rows.subList(from, rows.size).clear()
+        notifyItemRangeRemoved(from, count)
+    }
+
+    /** Update only the current answer. Rebinding previous cards on each token reloads their covers. */
+    fun updateAnswer(index: Int, row: HomeRow.AiSummary) {
+        if (rows.getOrNull(index) !is HomeRow.AiSummary || rows[index] == row) return
+        rows[index] = row
+        notifyItemChanged(index)
+    }
 
     /** 不含 LoadingFooter 的内容行数（预取距离用）。 */
     fun contentItemCount(): Int = rows.count { it !is HomeRow.LoadingFooter }
@@ -446,7 +463,18 @@ class SeriesListAdapter(
     private inner class AiSummaryHolder(
         private val binding: ItemAiSearchSummaryBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
+        private val compact = WatchUi.isCompactWatch(binding.root.context)
+
         fun bind(row: HomeRow.AiSummary) {
+            val continuation = !row.question && row.title.isBlank() && !row.loading && row.actionLabel.isBlank()
+            binding.aiBadge.isVisible = !row.question && !continuation
+            // Reclaim the one-word heading on watches so a short question and both actions fit.
+            val compactQuestion = row.question && compact
+            binding.aiSummaryTitle.isVisible = !compactQuestion && !continuation
+            binding.aiSummaryBody.contentDescription = if (compactQuestion) "${row.title}，${row.summary}" else null
+            binding.root.setBackgroundResource(if (row.question) R.drawable.bg_watch_surface else R.drawable.bg_ai_summary_card)
+            binding.aiSummaryBody.maxLines = if (row.expanded) Int.MAX_VALUE else 3
+            binding.aiSummaryBody.ellipsize = if (row.expanded) null else android.text.TextUtils.TruncateAt.END
             binding.aiSummaryTitle.text = row.title
             binding.aiSummaryProgress.isVisible = row.loading
             if (row.summary.isBlank()) {

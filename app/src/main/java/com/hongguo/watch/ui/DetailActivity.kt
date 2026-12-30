@@ -113,6 +113,7 @@ class DetailActivity : WatchDisplayActivity() {
     private var reviewsJob: Job? = null
     private var relatedJob: Job? = null
     private var originalJob: Job? = null
+    private var originalLookupJob: Job? = null
     private var reviewsNextCursor: String = ""
     private var reviewsHasMore: Boolean = false
     private var reviewsLoading: Boolean = false
@@ -195,6 +196,9 @@ class DetailActivity : WatchDisplayActivity() {
             renderReserveAction()
             binding.reserveAction.setOnClickListener { toggleUpcomingReservation() }
             binding.detailScroll.useRectangularScroll(fixed = setOf(binding.seriesIntro))
+            if (seriesId.isNotBlank()) {
+                launchOriginalNovelLookup(null)
+            }
             return
         }
         binding.favoriteAction.setOnClickListener { toggleFavorite() }
@@ -385,6 +389,7 @@ class DetailActivity : WatchDisplayActivity() {
     private fun loadDetail() {
         relatedJob?.cancel()
         originalJob?.cancel()
+        originalLookupJob?.cancel()
         binding.originalNovelCard.isVisible = false
         binding.relatedLabel.isVisible = false
         binding.relatedList.isVisible = false
@@ -462,6 +467,7 @@ class DetailActivity : WatchDisplayActivity() {
                     )
                 }
                 bindOriginalNovel(detail.originalNovel)
+                launchOriginalNovelLookup(detail.originalNovel)
                 relatedJob = lifecycleScope.launch { loadRelated() }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -1300,9 +1306,28 @@ class DetailActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun launchOriginalNovelLookup(current: com.hongguo.watch.data.reader.Novel?) {
+        if (seriesId.isBlank()) return
+        if (current != null && current.cover.isNotBlank() && current.title != "查看原著") return
+        originalLookupJob?.cancel()
+        val targetSeriesId = seriesId
+        originalLookupJob = lifecycleScope.launch {
+            val resolved = try {
+                repo.originalNovel(targetSeriesId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (resolved != null && targetSeriesId == seriesId && !isFinishing && !isDestroyed) {
+                bindOriginalNovel(resolved)
+            }
+        }
+    }
+
     private suspend fun loadRelated() {
         if (!UpstreamRoutes.isEnabled("video.related")) {
-            binding.relatedLabel.isVisible = false
+            binding.relatedLabel.isVisible = binding.originalNovelCard.isVisible
             binding.relatedList.isVisible = false
             return
         }
@@ -1489,6 +1514,7 @@ class DetailActivity : WatchDisplayActivity() {
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
+                ReservationsActivity.invalidateCache()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (err: Exception) {

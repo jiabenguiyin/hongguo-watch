@@ -101,6 +101,7 @@ internal class RoundPlayerMenus(private val ui: ActivityPlayerBinding) {
 
     private fun fitGrid(heightPx: Int) {
         val spec = WatchPresentation.roundMenuRow(heightPx, context.resources.displayMetrics.density)
+        ui.moreXiaoguo.updateLayoutParams<LinearLayout.LayoutParams> { topMargin = spec.gap }
         ui.moreActions.children.filterIsInstance<LinearLayout>().forEach { row ->
             row.updateLayoutParams<LinearLayout.LayoutParams> {
                 height = spec.height

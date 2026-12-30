@@ -541,6 +541,8 @@
     <string name="player_retry_expired">播放地址失效</string>
     <string name="player_retry_network">网络异常</string>
     <string name="player_retry_timeout">连接超时</string>
+    <string name="player_retry_audio_output">系统音频不可用</string>
+    <string name="player_retry_start">起播超时</string>
     <string name="player_retry_empty">暂无播放地址</string>
     <string name="player_retry_wait">稍后重试</string>
     <string name="play">播放</string>

@@ -18,6 +18,7 @@ import android.util.Log
 import android.graphics.Rect
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.TouchDelegate
 import android.view.View
@@ -112,7 +113,7 @@ import com.hongguo.watch.player.SpeedUsage
 import com.hongguo.watch.player.PlayerStatusHud
 import com.hongguo.watch.player.PlayerRoundControlsFit
 import com.hongguo.watch.player.PlayerTopChromeFit
-import com.hongguo.watch.player.PlayerVolumeControl
+import com.hongguo.watch.player.PlayerVolumeSession
 import com.hongguo.watch.player.ScreenOffPlaybackPolicy
 import com.hongguo.watch.player.VideoAspectHelper
 import com.hongguo.watch.player.VideoDataSource
@@ -269,6 +270,7 @@ class PlayerActivity : WatchDisplayActivity() {
             !locked && casting == null && targetId == seriesId && binding.moreSheet.isShown
         }
     }
+    private var resumeAfterXiaoguo = false
     private var cover = ""
     private var source = SeriesSource.APP
     private var offlineOnly = false
@@ -338,6 +340,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var activeStreamKey: String? = null
     private var activeStreamInfo: StreamInfo? = null
     private var stallWatchJob: Job? = null
+    private var audioOutputFailed = false
     private var stallPaused = false
     private var stallAnchorPositionMs = 0L
     /**
@@ -363,7 +366,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var commentsLoading: Boolean = false
     private var commentsLoadedOnce: Boolean = false
     private var commentsTotalCount: Long = 0L
-    private lateinit var audioManager: AudioManager
+    private lateinit var volumeSession: PlayerVolumeSession
     /** 单击显隐 / 双击播停（内置长按已关；长按加速自管）。 */
     private lateinit var tapDetector: GestureDetector
     private val gestureHandler = Handler(Looper.getMainLooper())
@@ -378,11 +381,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private var scrubStartPos = 0L
     private var scrubTarget: Long? = null
     private var brightnessStart = 0f
-    private var volumeStart = 0f
-    /** 手势细调后的目标比例；null 表示尚未细调，跟系统档。 */
-    private var volumeFraction: Float? = null
     private var playerVolumeGain = 1f
-    private var lastAppliedStreamIndex: Int? = null
     private var previousTouchX = 0f
     private var previousTouchY = 0f
     private var pinchSpan = 0f
@@ -444,7 +443,25 @@ class PlayerActivity : WatchDisplayActivity() {
                 if (nextEpisode.hasAttempt && currentPreloadNetwork() != preloadNetwork) nextEpisode.clear()
             },
         )
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val audio by lazy { checkNotNull(applicationContext.getSystemService(AudioManager::class.java)) }
+        val music = AudioManager.STREAM_MUSIC
+        volumeSession = PlayerVolumeSession(
+            scope = lifecycleScope,
+            read = { PlayerVolumeSession.Level(audio.getStreamVolume(music), audio.getStreamMaxVolume(music)) },
+            write = { audio.setStreamVolume(music, it, 0) },
+            setGain = { gain ->
+                if (gain != playerVolumeGain) {
+                    playerVolumeGain = gain
+                    applyPlayerVolumeGain(gain)
+                }
+            },
+            showPercent = { percent ->
+                binding.volumeBar.progress = percent
+                binding.volumePercent.text = getString(R.string.gesture_value_percent, percent)
+                binding.volumeMeter.visibility = View.VISIBLE
+            },
+            unavailable = { showGestureHint(getString(R.string.audiobook_volume_fixed)) },
+        )
         seriesId = intent.getStringExtra(EXTRA_SERIES_ID).orEmpty()
         seriesTitle = intent.getStringExtra(EXTRA_SERIES_TITLE).orEmpty()
         seriesTotal = intent.getIntExtra(EXTRA_SERIES_TOTAL, 0)
@@ -749,6 +766,14 @@ class PlayerActivity : WatchDisplayActivity() {
         super.onResume()
         WatchUi.applyImmersive(this)
         restorePlayerChromeInteraction()
+        if (::volumeSession.isInitialized && playerVolumeGain != 1f) volumeSession.refresh()
+        if (resumeAfterXiaoguo) {
+            resumeAfterXiaoguo = false
+            if (!locked && hasActiveEngine() && casting == null) {
+                playActive()
+                updatePlayPause()
+            }
+        }
     }
 
     /**
@@ -914,6 +939,15 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.moreQualityButton.setOnClickListener { openQualitySheet() }
         binding.moreCommentsButton.setOnClickListener { openCommentsSheet() }
         binding.moreSpeedButton.setOnClickListener { openSpeedSheet() }
+        WatchUi.fitButtonLabel(binding.moreXiaoguo)
+        binding.moreXiaoguo.setOnClickListener {
+            if (locked || casting != null) return@setOnClickListener
+            endSpeedBoost()
+            closeSheets()
+            resumeAfterXiaoguo = isActivelyPlaying()
+            if (resumeAfterXiaoguo) pauseActive()
+            XiaoguoActivity.open(this, seriesTitle, episodeNumbers.getOrNull(episodeIndex) ?: (episodeIndex + 1))
+        }
         binding.moreRotateButton.setOnClickListener {
             closeSheets()
             rotatePlayer()
@@ -1350,7 +1384,8 @@ class PlayerActivity : WatchDisplayActivity() {
             button.setPadding(pad, pad, pad, pad)
         }
         if (compactPlayerControls) {
-            applyBorderlessCompactBackground(binding.episodesButton)
+            // 圆屏下沿的整块触摸区超出可见弦长。只给文字着色，保留原有点击范围。
+            binding.episodesButton.setBackgroundResource(android.R.color.transparent)
             binding.episodesButton.setShadowLayer(2f * density, 0f, density, 0xCC000000.toInt())
         } else {
             binding.episodesButton.setBackgroundResource(R.drawable.bg_player_pill)
@@ -1359,11 +1394,6 @@ class PlayerActivity : WatchDisplayActivity() {
 
         // 中区侧控（锁/倍速）+ 解锁：偏小正方形，不抢画面
         applyMidSideControlsFit()
-    }
-
-    /** 圆屏精简播放器去掉按钮底框，保留圆形无边界点击反馈。 */
-    private fun applyBorderlessCompactBackground(view: View) {
-        view.setBackgroundResource(R.drawable.bg_icon_borderless)
     }
 
     /** 左锁 / 右倍速 / 解锁：紧凑 34dp 方控（低于旧 48dp）。 */
@@ -1424,8 +1454,6 @@ class PlayerActivity : WatchDisplayActivity() {
             val iconPad = WatchUi.dp(this, 7f)
             sizeSquare(binding.backButton, size)
             sizeSquare(binding.moreButton, size)
-            applyBorderlessCompactBackground(binding.backButton)
-            applyBorderlessCompactBackground(binding.moreButton)
             binding.backButton.setPadding(iconPad, iconPad, iconPad, iconPad)
             binding.moreButton.setPadding(WatchUi.dp(this, 8f), WatchUi.dp(this, 8f), WatchUi.dp(this, 8f), WatchUi.dp(this, 8f))
             binding.playerTitle.minimumWidth = 0
@@ -1440,8 +1468,6 @@ class PlayerActivity : WatchDisplayActivity() {
             return
         }
 
-        binding.backButton.setBackgroundResource(R.drawable.bg_icon_borderless)
-        binding.moreButton.setBackgroundResource(R.drawable.bg_icon_borderless)
         binding.topBar.setPadding(topSidePad, WatchUi.dp(this, 2f), topSidePad, WatchUi.dp(this, 8f))
         binding.statusClock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.watch_meta))
         binding.statusBatteryText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.watch_meta))
@@ -1623,9 +1649,6 @@ class PlayerActivity : WatchDisplayActivity() {
             if (!locked) {
                 hideControlsJob?.cancel()
                 scrubStartPos = activePosition()
-                brightnessStart = currentBrightness()
-                syncVolumeFromSystemIfChanged()
-                volumeStart = currentVolumeFraction()
                 tapDetector.onTouchEvent(event)
                 armLongPress()
             }
@@ -1664,6 +1687,7 @@ class PlayerActivity : WatchDisplayActivity() {
             if (gestureMode != GestureMode.PINCH) {
                 cancelLongPressArm()
                 cancelTap()
+                if (gestureMode == GestureMode.VOLUME) volumeSession.cancelGesture()
                 clearSwipeFeedback()
                 gestureMode = GestureMode.PINCH
                 hideControls()
@@ -1702,6 +1726,8 @@ class PlayerActivity : WatchDisplayActivity() {
             }
             if (!PlayerGestureArbiter.shouldClaimSwipe(dx, dy, slop)) return
             gestureMode = classifyGesture(downContentX, dx, dy)
+            if (gestureMode == GestureMode.VOLUME) volumeSession.begin()
+            if (gestureMode == GestureMode.BRIGHTNESS) brightnessStart = currentBrightness()
             if (gestureMode == GestureMode.PAN) {
                 previousTouchX = downX
                 previousTouchY = downY
@@ -1744,16 +1770,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 binding.brightnessPercent.text = getString(R.string.gesture_value_percent, percent)
                 binding.brightnessMeter.visibility = View.VISIBLE
             }
-            GestureMode.VOLUME -> {
-                // 下限 0% 静音：系统 STREAM 一档常约 6–7%，用手势拆增益可细调到静音。
-                val next = PlayerVolumeControl.clampFraction(
-                    volumeStart - dy / playerContentHeight(),
-                )
-                val percent = applyVolumeFraction(next)
-                binding.volumeBar.progress = percent
-                binding.volumePercent.text = getString(R.string.gesture_value_percent, percent)
-                binding.volumeMeter.visibility = View.VISIBLE
-            }
+            GestureMode.VOLUME -> volumeSession.move(-dy / playerContentHeight())
             else -> Unit
         }
     }
@@ -1790,6 +1807,9 @@ class PlayerActivity : WatchDisplayActivity() {
 
     private fun finishGesture(commitSeek: Boolean) {
         cancelLongPressArm()
+        if (gestureMode == GestureMode.VOLUME) {
+            if (commitSeek) volumeSession.finish() else volumeSession.cancelGesture()
+        }
         val target = scrubTarget
         endSpeedBoost()
         gestureMode = GestureMode.NONE
@@ -1887,35 +1907,16 @@ class PlayerActivity : WatchDisplayActivity() {
         syncPlaybackPower()
     }
 
-    private fun currentVolumeFraction(): Float {
-        volumeFraction?.let { return it }
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val stream = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        return PlayerVolumeControl.fractionFromStream(stream, max)
-    }
-
-    /** 硬键改过系统档则丢弃细调增益，避免档位跳了增益还卡在低值。 */
-    private fun syncVolumeFromSystemIfChanged() {
-        val stream = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val last = lastAppliedStreamIndex
-        if (volumeFraction != null && last != null && stream != last) {
-            volumeFraction = null
-            playerVolumeGain = 1f
-            lastAppliedStreamIndex = null
-            applyPlayerVolumeGain(1f)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val handled = super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_UP && ::volumeSession.isInitialized &&
+            (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE)
+        ) {
+            // System keys own the new stream level. Drop any old fractional gain after the change.
+            volumeSession.refresh()
         }
-    }
-
-    /** @return UI 百分比 0…100（0 = 静音） */
-    private fun applyVolumeFraction(fraction: Float): Int {
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val applied = PlayerVolumeControl.resolve(fraction, max)
-        volumeFraction = applied.fraction
-        playerVolumeGain = applied.playerGain
-        lastAppliedStreamIndex = applied.streamIndex
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, applied.streamIndex, 0)
-        applyPlayerVolumeGain(applied.playerGain)
-        return applied.percent
+        return handled
     }
 
     private fun applyPlayerVolumeGain(gain: Float) {
@@ -3653,6 +3654,7 @@ class PlayerActivity : WatchDisplayActivity() {
         activeStreamInfo = local
         refreshQualityUi()
         videoFrameRendered = false
+        stallPaused = false
         firstFrameWatchJob?.cancel()
         binding.playerNotice.visibility = View.GONE
         PlayerDiagLog.markPlayStart(
@@ -3694,6 +3696,9 @@ class PlayerActivity : WatchDisplayActivity() {
         if (loadingWanted) {
             applyLoadingText()
             ensureProlongedHintScheduled()
+        }
+        if (player?.playbackState == Player.STATE_BUFFERING && !audioOutputFailed) {
+            activeStreamInfo?.let { watchStall(true, playGeneration, it) }
         }
     }
 
@@ -3933,8 +3938,15 @@ class PlayerActivity : WatchDisplayActivity() {
             return
         }
 
+        audioOutputFailed = false
         exo.addAnalyticsListener(object : AnalyticsListener {
             private var lastDropLog = 0L
+
+            override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+                if (player !== exo || token != playGeneration) return
+                audioOutputFailed = true
+                PlayerDiagLog.w("Audio output failed type=${audioSinkError.javaClass.simpleName}")
+            }
 
             override fun onDroppedVideoFrames(
                 eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long,
@@ -4027,6 +4039,7 @@ class PlayerActivity : WatchDisplayActivity() {
                 updatePlayPause()
                 syncPlaybackPower()
                 if (isPlaying) {
+                    audioOutputFailed = false
                     PlayerDiagLog.markPlaying()
                     if (danmakuActive()) wakeDanmakuIfNeeded()
                     if (PlayerControlsVisibilityPolicy.shouldScheduleAutoHide(locked, controlsVisible)) {
@@ -4064,6 +4077,12 @@ class PlayerActivity : WatchDisplayActivity() {
                     "player error code=${error.errorCode} status=$status cause=${error.cause?.javaClass?.simpleName} " +
                         "kind=${mediaFailureTag(error)}",
                 )
+                if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+                ) {
+                    if (token == playGeneration) showStartFailure(PlayerLoadingPolicy.StartFailure.AUDIO_OUTPUT)
+                    return
+                }
                 val reason = when {
                     error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
                         error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
@@ -4181,6 +4200,18 @@ class PlayerActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun showStartFailure(failure: PlayerLoadingPolicy.StartFailure) {
+        val position = activePosition()
+        if (position > 0) startPositionMs = position
+        pauseActive()
+        updatePlayPause()
+        val reason = when (failure) {
+            PlayerLoadingPolicy.StartFailure.AUDIO_OUTPUT -> R.string.player_retry_audio_output
+            PlayerLoadingPolicy.StartFailure.TIMEOUT -> R.string.player_retry_start
+        }
+        showPlaybackRetry(getString(reason), cause = reason)
+    }
+
     /** 首帧后长时间缓冲且进度不前进 → 软解久播先降档，再切流。 */
     private fun watchStall(buffering: Boolean, token: Int, stream: StreamInfo) {
         if (token != playGeneration) return
@@ -4199,7 +4230,30 @@ class PlayerActivity : WatchDisplayActivity() {
         } else {
             continuity.reset()
         }
-        if (!buffering || !videoFrameRendered || playingFromCache || stallPaused) {
+        if (!buffering || stallPaused) {
+            stallWatchJob?.cancel()
+            return
+        }
+        if (!videoFrameRendered) {
+            stallWatchJob?.cancel()
+            val preparing = player ?: return
+            stallWatchJob = lifecycleScope.launch {
+                delay(PlayerLoadingPolicy.START_TIMEOUT_MS)
+                if (token != playGeneration || player !== preparing || !playerForeground ||
+                    isFinishing || isDestroyed || binding.retryButton.isShown
+                ) return@launch
+                val failure = PlayerLoadingPolicy.stalledStart(
+                    buffering = preparing.playbackState == Player.STATE_BUFFERING,
+                    playRequested = preparing.playWhenReady && !stallPaused,
+                    rendered = videoFrameRendered,
+                    audioOutputFailed = audioOutputFailed,
+                ) ?: return@launch
+                PlayerDiagLog.w("Media3 start timeout reason=$failure local=$playingFromCache")
+                showStartFailure(failure)
+            }
+            return
+        }
+        if (playingFromCache) {
             stallWatchJob?.cancel()
             return
         }
@@ -5521,6 +5575,9 @@ class PlayerActivity : WatchDisplayActivity() {
             return
         }
         if (hasActiveEngine()) {
+            if (isWaitingForMedia() && !stallPaused && stallWatchJob?.isActive != true) {
+                activeStreamInfo?.let { watchStall(true, playGeneration, it) }
+            }
             if (resumeDanmakuAtPlayback) {
                 resumeDanmakuAtPlayback = false
                 val position = effectivePositionMs()
@@ -5540,6 +5597,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
 
     override fun onPause() {
+        if (::volumeSession.isInitialized) volumeSession.cancelGesture()
         speedUsage?.interrupt()
         flushSpeedUsage()
         playbackHealth.interrupt()

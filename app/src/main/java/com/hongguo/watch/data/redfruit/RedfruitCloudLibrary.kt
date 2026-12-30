@@ -118,6 +118,8 @@ internal data class RedfruitReservationPage(
     val onlineTotalCount: Int,
     val offlineTotalCount: Int,
     val onlineUnreadCountText: String,
+    /** A page can be displayed even if a skipped row or broken cursor prevents proving absence. */
+    val reliableForLookup: Boolean = true,
 )
 
 /**
@@ -631,7 +633,7 @@ internal class RedfruitCloudLibrary(
                 onlineUnreadCountText = unreadText,
             )
         }
-        val rows = firstPresentArray(
+        val payloadRows = firstPresentArray(
             data,
             "subscribe_items",
             "subscribe_item",
@@ -639,7 +641,8 @@ internal class RedfruitCloudLibrary(
             "data_list",
             "item_list",
             "video_data",
-        ) ?: JSONArray()
+        )
+        val rows = payloadRows ?: JSONArray()
         if (rows.length() > MAX_RESERVATION_ROWS) {
             throw RedfruitCloudException("云端预约超出本次读取范围")
         }
@@ -673,6 +676,8 @@ internal class RedfruitCloudLibrary(
             }
         }
         val effectiveHasMore = hasMore && enriched.isNotEmpty() && nextOffset > safeOffset
+        val totalKey = if (tab.isOnline) "online_total_count" else "offline_total_count"
+        val reportedTotal = data.optInt(totalKey, -1)
         return RedfruitReservationPage(
             items = enriched,
             hasMore = effectiveHasMore,
@@ -681,6 +686,9 @@ internal class RedfruitCloudLibrary(
             onlineTotalCount = onlineTotal,
             offlineTotalCount = offlineTotal,
             onlineUnreadCountText = unreadText,
+            reliableForLookup = (payloadRows != null || reportedTotal == 0) &&
+                enriched.size == rows.length() && (!hasMore || effectiveHasMore) &&
+                (data.explicitBoolean("has_more") != null || reportedTotal >= 0),
         )
     }
 
@@ -786,6 +794,28 @@ internal class RedfruitCloudLibrary(
         return parseHistory(
             data.requiredArray("video_data", "云端观看进度", RECENT_PROGRESS_LIMIT, nullMeansEmpty = true),
         )
+    }
+
+    /** Single-page cloud read of recent watch history for assistant / quick-resume views. */
+    suspend fun recentHistoryPage(credentials: RedfruitCredentials): List<WatchHistoryEntity> {
+        val data = requestVariants(
+            credentials,
+            listOf(
+                "/reading/bookapi/read_history/list/v1/",
+                "/reading/bookapi/read_history/list/v",
+            ),
+            mapOf(
+                "limit" to "0",
+                "offset" to "0",
+                "book_type" to "2",
+                "full_field" to "true",
+                "query_soft_deleted" to "false",
+                "last_min_read_timestamp_ms" to "0",
+                "is_first_load" to "true",
+            ),
+        ).requireCloudData()
+        val page = data.requiredArray("data_list", "云端观看历史", PAGE_ROWS_LIMIT, nullMeansEmpty = true)
+        return parseHistory(page)
     }
 
     /**
@@ -1448,7 +1478,51 @@ internal class RedfruitCloudLibrary(
         acceptedCodes: Set<String> = setOf("0"),
         extraHeaders: Map<String, String> = emptyMap(),
         validateCode: Boolean = true,
-    ): JSONObject {
+    ): JSONObject = read(
+        accountRequest(credentials, origin, host, path, params, body, extraHeaders),
+        acceptedCodes, validateCode,
+    )
+
+    suspend fun assistantRequest(
+        credentials: RedfruitCredentials,
+        route: com.hongguo.watch.upstream.XiaoguoRoute,
+        params: Map<String, String>,
+        body: ByteArray?,
+    ): Request {
+        require(route.post == (body != null))
+        val headers = linkedMapOf(
+            "X-SS-DP" to VendorConstants.device.getValue("aid"),
+            "Accept-Language" to "zh-CN,zh;q=0.9",
+            "passport-sdk-version" to "5051452",
+            "User-Agent" to ASSISTANT_UA,
+        )
+        if (route == com.hongguo.watch.upstream.XiaoguoRoute.MESSAGE) {
+            headers["Cache-Control"] = "no-cache"
+        }
+        return accountRequest(
+            credentials = credentials,
+            origin = API_ORIGIN,
+            host = API_HOST,
+            path = route.path,
+            params = params,
+            body = body,
+            extraHeaders = headers,
+            version = ASSISTANT_VERSION,
+            omitEmptyRequestTag = credentials.token.isNotBlank(),
+        )
+    }
+
+    private suspend fun accountRequest(
+        credentials: RedfruitCredentials,
+        origin: String,
+        host: String,
+        path: String,
+        params: Map<String, String>,
+        body: ByteArray?,
+        extraHeaders: Map<String, String>,
+        version: Map<String, String> = ACCOUNT_VERSION,
+        omitEmptyRequestTag: Boolean = false,
+    ): Request {
         val cookie = credentials.cookie
         val token = credentials.token
         if ((!cookie.isSafeHeader() || !token.isSafeHeader()) || (cookie.isBlank() && token.isBlank())) {
@@ -1459,7 +1533,7 @@ internal class RedfruitCloudLibrary(
             throw RedfruitCloudException("红果账号设备尚未注册")
         }
         val signingDevice = registered.filterKeys { it in SIGNING_DEVICE_KEYS }
-        val identity = VendorConstants.device + signingDevice + ACCOUNT_VERSION
+        val identity = VendorConstants.device + signingDevice + version
         val signer = Signer(device = identity, profileAware = false)
         val signed = signer.sign(
             "${origin}${path}",
@@ -1471,7 +1545,11 @@ internal class RedfruitCloudLibrary(
             ?.takeIf { it.isHttps && it.host == host && it.port == 443 && it.encodedPath == path }
             ?: throw RedfruitCloudException("红果账号请求地址无效")
         val request = Request.Builder().url(url).apply {
-            signed.headers.forEach { (name, value) -> header(name, value) }
+            signed.headers.forEach { (name, value) ->
+                if (!omitEmptyRequestTag || !name.equals("x-tt-request-tag", ignoreCase = true)) {
+                    header(name, value)
+                }
+            }
             extraHeaders.forEach { (name, value) -> header(name, value) }
             val deviceCookies = registered.entries
                 .filter { it.key.startsWith("cookie_") }
@@ -1490,7 +1568,7 @@ internal class RedfruitCloudLibrary(
             if (body == null) get()
             else post(body.toRequestBody(JSON_MEDIA_TYPE))
         }.build()
-        return read(request, acceptedCodes, validateCode)
+        return request
     }
 
     private suspend fun requestVariants(
@@ -1591,6 +1669,16 @@ internal class RedfruitCloudLibrary(
             "pv_player" to "72232",
             "version_name" to "7.2.2.32",
         )
+        // Assistant requests stay on the fixed first-party origin and the APK's built-in
+        // content version. Never forward account credentials based on a remote manifest.
+        private val ASSISTANT_VERSION = ACCOUNT_VERSION.mapValues { (key, _) ->
+            if (key == "version_name") com.hongguo.watch.upstream.ContentProfile.VERSION_NAME
+            else com.hongguo.watch.upstream.ContentProfile.VERSION_CODE
+        }
+        private val ASSISTANT_UA =
+            "com.phoenix.read/${com.hongguo.watch.upstream.ContentProfile.VERSION_CODE} " +
+                "(Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; " +
+                "Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
         const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
         const val MAX_HISTORY_PAGES = 24
         private const val UPLOAD_CONCURRENCY = 4

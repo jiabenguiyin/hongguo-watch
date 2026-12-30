@@ -3,7 +3,7 @@
     <string name="reader_summary">在线小说 · 本地书架</string>
     <string name="reader_store">小说书城</string>
     <string name="reader_original">原著小说</string>
-    <string name="reader_related">相关作品</string>
+    <string name="reader_related">原著与相关</string>
     <string name="reader_original_loading">正在打开…</string>
     <string name="reader_sync">同步本章进度</string>
     <string name="reader_sync_send">同步一次</string>
@@ -68,6 +68,9 @@
         <item name="android:clickable">true</item>
     </style>
     <string name="reader_auto_speed">自动阅读速度</string>
+    <string name="reader_full_screen_tap">点击全屏翻页</string>
+    <string name="reader_full_screen_tap_on_hint">已开启点击全屏翻页 · 点任意处下翻，长按或点底部开菜单，右滑上翻</string>
+    <string name="reader_full_screen_tap_off_hint">已关闭点击全屏翻页 · 点中间开菜单，左右点击翻页</string>
     <string name="novel_remove_shelf">移出云书架</string>
     <string name="novel_remove_history">删除阅读历史</string>
     <string name="novel_remove_all">全部移除</string>

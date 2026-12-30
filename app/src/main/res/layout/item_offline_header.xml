@@ -6,7 +6,7 @@
     android:background="@drawable/bg_watch_primary"
     android:clickable="true"
     android:focusable="true"
-    android:foreground="?attr/selectableItemBackground"
+    android:foreground="@drawable/fg_watch_pill_press"
     android:gravity="center"
     android:minHeight="36dp"
     android:orientation="horizontal"

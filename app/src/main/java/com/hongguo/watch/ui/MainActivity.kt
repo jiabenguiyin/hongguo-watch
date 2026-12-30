@@ -477,6 +477,12 @@ class MainActivity : WatchDisplayActivity() {
         binding.mineQuickSettings.setOnClickListener(openSettings)
         binding.mineSettingsButton.setOnClickListener(openSettings)
         binding.mineReaderCard.setOnClickListener { openBookshelf() }
+        WatchUi.fitButtonLabel(binding.mineInterests)
+        WatchUi.fitButtonLabel(binding.mineXiaoguo)
+        binding.mineInterests.setOnClickListener {
+            startActivity(Intent(this, ViewingInterestsActivity::class.java))
+        }
+        binding.mineXiaoguo.setOnClickListener { XiaoguoActivity.open(this) }
         container.viewingInterests.bind(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -1575,6 +1581,10 @@ class MainActivity : WatchDisplayActivity() {
             topMargin = if (tight) 0 else px(3)
             bottomMargin = shortcutMargin
         }
+        mineDiscoveryActions.updateLayoutParams<android.widget.LinearLayout.LayoutParams> {
+            topMargin = if (tight) 0 else px(4)
+            bottomMargin = if (tight) px(2) else px(4)
+        }
         val quickLinks = listOf(
             mineQuickFavorites,
             mineQuickHistory,
@@ -1942,7 +1952,11 @@ class MainActivity : WatchDisplayActivity() {
             add(if (cat.isRank) homeContentRow(series, rank = index + 1) else homeContentRow(series))
         }
     }
-    private fun discoveryHeader(title: Int) = HomeRow.Header(getString(title))
+    private fun discoveryHeader(title: Int) = HomeRow.Header(
+        getString(title),
+        actionLabel = getString(R.string.xiaoguo_title),
+        onAction = { XiaoguoActivity.open(this) },
+    )
 
     private fun recommendationRows(frame: RecommendationFeed): List<HomeRow> = buildList {
         val banner = if (roundLayout) 0 else frame.bannerCount
@@ -3545,6 +3559,7 @@ class MainActivity : WatchDisplayActivity() {
     private fun renderSearchChips() {
         syncSearchChrome()
         val chips = listOf(
+            SEARCH_CHIP_XIAOGUO to getString(R.string.xiaoguo_title),
             SEARCH_CHIP_AI to getString(R.string.chip_ai_search),
             SEARCH_CHIP_ALL to getString(R.string.chip_all),
             SEARCH_CHIP_SHORT to getString(R.string.chip_short),
@@ -3583,6 +3598,10 @@ class MainActivity : WatchDisplayActivity() {
                 gravity = android.view.Gravity.CENTER
                 includeFontPadding = false
                 setOnClickListener {
+                    if (id == SEARCH_CHIP_XIAOGUO) {
+                        XiaoguoActivity.open(this@MainActivity)
+                        return@setOnClickListener
+                    }
                     if (id == SEARCH_CHIP_AI) {
                         val currentInput = binding.searchInput.text?.toString().orEmpty().trim()
                         if (aiSearchMode && currentInput.isEmpty() && lastQuery.isBlank()) {
@@ -5235,6 +5254,7 @@ class MainActivity : WatchDisplayActivity() {
         private const val STATE_LIBRARY_SEGMENT = "librarySegment"
         private const val STATE_SEARCH = "searchQuery"
         private const val SEARCH_CHIP_AI = "ai_search"
+        private const val SEARCH_CHIP_XIAOGUO = "xiaoguo"
         private const val SEARCH_CHIP_ALL = "all"
         private const val SEARCH_CHIP_SHORT = "short"
         private const val SEARCH_CHIP_COMIC = "comic"

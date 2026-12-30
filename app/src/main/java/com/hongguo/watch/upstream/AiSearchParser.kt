@@ -10,6 +10,35 @@ enum class AiSearchPhase {
     FAILED,
 }
 
+enum class XiaoguoToolKind {
+    RESERVE_SERIES,
+    UNRESERVE_SERIES,
+    COLLECT_SERIES,
+    UNCOLLECT_SERIES,
+    ADJUST_PREFERENCE,
+    FOLLOW_ACTOR,
+    LIKE_EPISODE,
+    OTHER,
+}
+
+data class XiaoguoToolAction(
+    val kind: XiaoguoToolKind,
+    val toolName: String,
+    /** True when the server auto-executed (`tool_exec_state`); false when the server offers a button (`tool_info`). */
+    val autoExecuted: Boolean,
+    /** For auto-executed actions: true when `exec_state == 1` (SUCCESS). */
+    val serverSucceeded: Boolean,
+    val seriesId: String = "",
+    val title: String = "",
+    val cover: String = "",
+    val subtitle: String = "",
+    val buttonText: String = "",
+    /** Official `SubscribeTypeEnum` when known (`1`=ShortPlay, `14`=MotionComic, `0`=unknown). */
+    val subscribeItemType: Int = 0,
+) {
+    val dedupeKey: String get() = "$kind:$autoExecuted:$seriesId:$toolName"
+}
+
 data class AiSearchItem(
     val seriesId: String,
     val title: String,
@@ -21,7 +50,22 @@ data class AiSearchItem(
     val ratingText: String,
     val heatText: String,
     val reason: String,
+    val upcoming: Boolean = false,
+    val subscribed: Boolean = false,
+    val subscribeItemType: Int = 0,
+    val upcomingHint: String = "",
 )
+
+data class XiaoguoTagBlock(
+    val tagId: String,
+    val heading: String,
+    val items: List<AiSearchItem>,
+)
+
+sealed interface XiaoguoSegment {
+    data class Text(val text: String) : XiaoguoSegment
+    data class Cards(val heading: String, val items: List<AiSearchItem>) : XiaoguoSegment
+}
 
 data class AiSearchSnapshot(
     val query: String,
@@ -29,6 +73,9 @@ data class AiSearchSnapshot(
     val summary: String = "",
     val items: List<AiSearchItem> = emptyList(),
     val errorMessage: String = "",
+    val suggestions: List<String> = emptyList(),
+    val toolActions: List<XiaoguoToolAction> = emptyList(),
+    val segments: List<XiaoguoSegment> = emptyList(),
 )
 
 /**
@@ -37,7 +84,7 @@ data class AiSearchSnapshot(
  */
 object AiSearchParser {
     private val SERIES_ID = Regex("^[1-9][0-9]{5,29}$")
-    private val DATA_BLOCK_REGEX = Regex("""<data-block\s+[^>]*id="([^"]+)"[^>]*>\s*</data-block>""")
+    internal val DATA_BLOCK_REGEX = Regex("""<data-block\s+[^>]*id=["']?([^"'\s>]+)["']?[^>]*>\s*</data-block>""")
     private val ANY_DATA_BLOCK_REGEX = Regex("""<data-block[^>]*>.*?</data-block>""", RegexOption.DOT_MATCHES_ALL)
     private val EPISODE_TAG_REGEX = Regex("^全?\\d+集$")
 
@@ -186,6 +233,48 @@ object AiSearchParser {
     }
 
     /**
+     * 按 `TagID` 分组解析 `msg_data.text_tags` 中的剧集卡块，保留顺序与分组标题（如「相关推荐」），
+     * 供小果聊天气泡按 `<data-block id=N>` 穿插展示正文与剧集卡片。
+     */
+    fun parseTaggedBlocks(
+        textTags: JSONArray,
+        blockReasons: Map<String, String> = emptyMap(),
+    ): List<XiaoguoTagBlock> {
+        val blocks = mutableListOf<XiaoguoTagBlock>()
+        for (tag in textTags.objects()) {
+            val tagInfo = tag.optJSONObject("TagInfo") ?: continue
+            val tagId = tagInfo.opt("TagID")?.toString()?.trim().orEmpty()
+            val fallbackReason = blockReasons[tagId].orEmpty()
+            val dataObj = tagInfo.optJSONObject("Data") ?: continue
+            val cells = dataObj.optJSONArray("CellData")?.objects().orEmpty()
+            val blockItems = mutableListOf<AiSearchItem>()
+            val blockSeen = HashSet<String>()
+            var heading = ""
+            fun addCell(cell: JSONObject, depth: Int) {
+                if (heading.isBlank()) {
+                    val cellName = cell.str("cell_name").trim()
+                    if (cellName.isNotBlank() && cellName != "已自动执行") {
+                        heading = cellName.take(24)
+                    }
+                }
+                val videos = cell.optJSONArray("video_data")?.objects().orEmpty()
+                for (video in videos) {
+                    val item = parseVideoItem(video, fallbackReason) ?: continue
+                    if (blockSeen.add(item.seriesId)) {
+                        blockItems += item
+                    }
+                }
+                if (depth < 3) cell.optJSONArray("cell_data")?.objects()?.forEach { addCell(it, depth + 1) }
+            }
+            cells.forEach { addCell(it, 0) }
+            if (blockItems.isNotEmpty()) {
+                blocks += XiaoguoTagBlock(tagId = tagId, heading = heading, items = blockItems)
+            }
+        }
+        return blocks
+    }
+
+    /**
      * 解析 `msg_data.text_tags` 中的剧集推荐卡，并关联 `<data-block id="...">` 对应的推荐理由。
      */
     fun parseTextTags(
@@ -194,24 +283,12 @@ object AiSearchParser {
     ): List<AiSearchItem> {
         val out = mutableListOf<AiSearchItem>()
         val seen = HashSet<String>()
-        for (tag in textTags.objects()) {
-            val tagInfo = tag.optJSONObject("TagInfo") ?: continue
-            val tagId = tagInfo.opt("TagID")?.toString()?.trim().orEmpty()
-            val fallbackReason = blockReasons[tagId].orEmpty()
-            val dataObj = tagInfo.optJSONObject("Data") ?: continue
-            val cells = dataObj.optJSONArray("CellData")?.objects().orEmpty()
-            fun addCell(cell: JSONObject, depth: Int) {
-                val videos = cell.optJSONArray("video_data")?.objects().orEmpty()
-                for (video in videos) {
-                    val item = parseVideoItem(video, fallbackReason) ?: continue
-                    if (seen.add(item.seriesId)) {
-                        out += item
-                    }
+        for (block in parseTaggedBlocks(textTags, blockReasons)) {
+            for (item in block.items) {
+                if (seen.add(item.seriesId)) {
+                    out += item
                 }
-                // Some recommendation cards wrap the video list in nested cell_data.
-                if (depth < 3) cell.optJSONArray("cell_data")?.objects()?.forEach { addCell(it, depth + 1) }
             }
-            cells.forEach { addCell(it, 0) }
         }
         return out
     }
@@ -252,12 +329,39 @@ object AiSearchParser {
         val recText = video.str("rec_text").trim()
         val heatText = recText.removeSuffix("热度").trim()
         val collectCount = detail?.optLong("followed_cnt", 0L)?.coerceAtLeast(0L) ?: 0L
+        val contentType = video.optInt("content_type", detail?.optInt("content_type", 0) ?: 0)
+        val hasOnlineSub = video.has("online_subscribed") || video.has("has_subscribed")
+        val subscribed = video.optBoolean("online_subscribed", video.optBoolean("has_subscribed", false))
+
+        val subTitles = video.optJSONArray("sub_title_list")?.objects().orEmpty()
+            .map { it.str("content").trim() }
+            .filter { it.isNotBlank() }
+        val secondaryTexts = video.optJSONArray("secondary_info_list")?.objects().orEmpty()
+            .map { it.str("content").trim() }
+            .filter { it.isNotBlank() }
+        val allHints = (subTitles + secondaryTexts).distinct()
+        val upcoming = contentType == 1002 || contentType == 1007 || hasOnlineSub ||
+            (episodeCount == 0 && allHints.any { it.contains("预约") || it.contains("预告") || it.contains("上线") })
+        val subscribeItemType = when {
+            contentType == 1007 -> 14
+            contentType == 1002 -> 1
+            video.optInt("item_type", 0) > 0 -> video.optInt("item_type", 0)
+            else -> 0
+        }
+        val recItemText = video.optJSONObject("rec_text_item")?.let {
+            it.str("RecommendText").ifBlank { it.str("recommend_text") }
+        }.orEmpty().trim()
+        val upcomingHint = if (upcoming) {
+            allHints.filter { it.contains("预约") || it.contains("上线") || it.contains("期待") }
+                .ifEmpty { listOfNotNull(recItemText.takeIf { it.isNotBlank() }) }
+                .take(2)
+                .joinToString(" · ")
+        } else ""
 
         val tags = mutableListOf<String>()
         val tagSeen = HashSet<String>()
-        for (sub in video.optJSONArray("sub_title_list")?.objects().orEmpty()) {
-            val content = sub.str("content").trim()
-            if (content.isBlank() || EPISODE_TAG_REGEX.matches(content)) continue
+        for (content in subTitles) {
+            if (EPISODE_TAG_REGEX.matches(content)) continue
             if (tagSeen.add(content)) tags += content
             if (tags.size >= 3) break
         }
@@ -280,8 +384,162 @@ object AiSearchParser {
             ratingText = ratingText,
             heatText = heatText,
             reason = reason,
+            upcoming = upcoming,
+            subscribed = subscribed,
+            subscribeItemType = subscribeItemType,
+            upcomingHint = upcomingHint,
         )
     }
+
+    /**
+     * 解析 `msg_data.text_tags` 中的小果自动执行结果（`tool_exec_state`）与交互按钮（`tool_info`）。
+     * 用于在网页扫码降级本机对话时把预约/收藏等操作桥接到用户真实红果账号，或呈现可操作按钮。
+     */
+    fun parseToolActions(textTags: JSONArray): List<XiaoguoToolAction> {
+        val out = mutableListOf<XiaoguoToolAction>()
+        val seen = HashSet<String>()
+        for (tag in textTags.objects()) {
+            val dataObj = tag.optJSONObject("TagInfo")?.optJSONObject("Data") ?: continue
+            val cells = dataObj.optJSONArray("CellData")?.objects().orEmpty()
+            fun scanCell(cell: JSONObject, depth: Int) {
+                val cellName = cell.str("cell_name").trim().take(40)
+                val pictures = cell.optJSONArray("picture_data")?.objects().orEmpty()
+                for (pic in pictures) {
+                    if (out.size >= 10) return
+                    val exec = pic.optJSONObject("tool_exec_state")
+                    if (exec != null) {
+                        parseExecState(exec)?.let { action ->
+                            if (seen.add(action.dedupeKey)) out += action
+                        }
+                    }
+                    val info = pic.optJSONObject("tool_info")
+                    if (info != null) {
+                        parseToolInfo(info, pic, cellName)?.let { action ->
+                            if (seen.add(action.dedupeKey)) out += action
+                        }
+                    }
+                }
+                if (depth < 3) {
+                    cell.optJSONArray("cell_data")?.objects()?.forEach { scanCell(it, depth + 1) }
+                }
+            }
+            cells.forEach { scanCell(it, 0) }
+        }
+        return out
+    }
+
+    private fun parseExecState(exec: JSONObject): XiaoguoToolAction? {
+        val toolName = exec.str("tool_name").trim()
+        val report = exec.optJSONObject("report_params")
+        val setContent = report?.str("set_content").orEmpty().trim()
+        if (toolName.isBlank() && setContent.isBlank()) return null
+        val kind = classifyToolKind(toolName, setContent)
+        val execState = exec.optInt("exec_state", 0)
+        val throughRaw = exec.str("through_info")
+        val through = runCatching { if (throughRaw.isNotBlank()) JSONObject(throughRaw) else null }.getOrNull()
+        val payload = exec.optJSONArray("payload_list")?.optJSONObject(0)
+        val seriesId = extractSeriesId(
+            through?.exactDecimalString("book_id"),
+            through?.exactDecimalString("series_id"),
+            through?.exactDecimalString("item_id"),
+            report?.str("virtual_book_id"),
+            report?.str("material_id"),
+            report?.str("src_material_id"),
+            extractBookIdFromRaw(throughRaw),
+        )
+        val title = listOf(
+            payload?.str("title").orEmpty(),
+            through?.str("film_name").orEmpty(),
+            through?.str("material_name").orEmpty(),
+            through?.str("actor_name").orEmpty(),
+        ).firstOrNull { it.isNotBlank() }.orEmpty().trim().take(80)
+        val cover = payload?.str("head_img").orEmpty().trim()
+        val subtitle = payload?.str("sub_title").orEmpty()
+            .ifBlank { through?.str("sub_title").orEmpty() }
+            .trim()
+            .take(60)
+        val cardType = report?.str("reserve_card_type").orEmpty().trim().lowercase()
+        val subscribeItemType = when (cardType) {
+            "motion_comic" -> 14
+            "playlet", "series" -> 1
+            else -> 0
+        }
+        return XiaoguoToolAction(
+            kind = kind,
+            toolName = toolName.ifBlank { setContent },
+            autoExecuted = true,
+            serverSucceeded = execState == 1,
+            seriesId = seriesId,
+            title = title,
+            cover = cover,
+            subtitle = subtitle,
+            subscribeItemType = subscribeItemType,
+        )
+    }
+
+    private fun parseToolInfo(info: JSONObject, pic: JSONObject, cellName: String): XiaoguoToolAction? {
+        val toolName = info.str("tool_name").trim()
+        if (toolName.isBlank()) return null
+        val kind = classifyToolKind(toolName, "")
+        val throughRaw = info.str("through_info")
+        val through = runCatching { if (throughRaw.isNotBlank()) JSONObject(throughRaw) else null }.getOrNull()
+        val seriesId = extractSeriesId(
+            through?.exactDecimalString("book_id"),
+            through?.exactDecimalString("series_id"),
+            through?.exactDecimalString("item_id"),
+            extractBookIdFromRaw(throughRaw),
+        )
+        val title = listOf(
+            through?.str("film_name").orEmpty(),
+            through?.str("material_name").orEmpty(),
+            through?.str("title").orEmpty(),
+            cellName,
+        ).firstOrNull { it.isNotBlank() }.orEmpty().trim().take(80)
+        val buttonText = pic.str("button_text").trim().ifBlank { cellName }.take(24)
+        return XiaoguoToolAction(
+            kind = kind,
+            toolName = toolName,
+            autoExecuted = false,
+            serverSucceeded = false,
+            seriesId = seriesId,
+            title = title,
+            buttonText = buttonText,
+        )
+    }
+
+    private fun classifyToolKind(toolName: String, setContent: String): XiaoguoToolKind = when {
+        toolName in setOf("tool_reserve_series", "tool_reserve_unreleased_series") ||
+            setContent == "auto_reserve" -> XiaoguoToolKind.RESERVE_SERIES
+        toolName in setOf("tool_unreserve_series", "tool_unreserve_unreleased_series") ||
+            setContent == "auto_cancel_reserve" -> XiaoguoToolKind.UNRESERVE_SERIES
+        toolName == "tool_collect_film" || setContent == "auto_follow_video" -> XiaoguoToolKind.COLLECT_SERIES
+        toolName == "tool_uncollect_film" || setContent == "auto_cancel_follow_video" -> XiaoguoToolKind.UNCOLLECT_SERIES
+        toolName == "tool_adjust_preference" || setContent == "set_recommend" -> XiaoguoToolKind.ADJUST_PREFERENCE
+        toolName == "tool_follow_actor" ||
+            setContent in setOf("auto_follow_user", "auto_cancel_follow_user") -> XiaoguoToolKind.FOLLOW_ACTOR
+        toolName == "tool_star_episode" ||
+            setContent in setOf("auto_dig_video", "auto_cancel_like") -> XiaoguoToolKind.LIKE_EPISODE
+        else -> XiaoguoToolKind.OTHER
+    }
+
+    private fun extractSeriesId(vararg candidates: String?): String =
+        candidates.firstNotNullOfOrNull { raw ->
+            raw?.trim()?.takeIf { SERIES_ID.matches(it) }
+        }.orEmpty()
+
+    private fun JSONObject.exactDecimalString(key: String): String? = when (val value = opt(key)) {
+        is Int, is Long, is java.math.BigInteger -> value.toString()
+        is String -> value.trim().takeIf { SERIES_ID.matches(it) }
+        else -> null
+    }
+
+    private fun extractBookIdFromRaw(raw: String): String? {
+        if (raw.isBlank()) return null
+        return THROUGH_BOOK_ID_REGEX.find(raw)?.groupValues?.getOrNull(1)
+            ?.takeIf { SERIES_ID.matches(it) }
+    }
+
+    private val THROUGH_BOOK_ID_REGEX = Regex(""""(?:book_id|series_id|item_id)"\s*:\s*"?([1-9][0-9]{5,29})"?""")
 
     /** 从带 `<data-block id="...">` 占位的文本中提取每个 block 前紧邻的一条推荐理由。 */
     fun extractBlockReasons(message: String): Map<String, String> {

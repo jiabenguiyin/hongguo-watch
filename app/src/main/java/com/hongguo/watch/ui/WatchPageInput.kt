@@ -26,14 +26,29 @@ internal object WatchPageInput {
         else -> null
     }
 
-    /** A tap in the middle opens controls. Ambiguous moves don't trigger a tap. */
-    fun action(width: Int, height: Int, x: Float, dx: Float, dy: Float, slop: Int): Int? {
+    /**
+     * A tap in the middle opens controls by default; when [fullScreenTap] is enabled,
+     * tapping anywhere turns forward while swipe/crown/long-press still go back or open menu.
+     * Ambiguous moves don't trigger a tap.
+     */
+    fun action(
+        width: Int,
+        height: Int,
+        x: Float,
+        dx: Float,
+        dy: Float,
+        slop: Int,
+        fullScreenTap: Boolean = false,
+    ): Int? {
         if (min(width, height) <= 0 || !x.isFinite() || !dx.isFinite() || !dy.isFinite()) return null
         val distance = max(abs(dx), abs(dy))
-        if (distance <= slop) return when {
-            x < width * .32f -> -1
-            x > width * .68f -> 1
-            else -> 0
+        if (distance <= slop) {
+            if (fullScreenTap) return 1
+            return when {
+                x < width * .32f -> -1
+                x > width * .68f -> 1
+                else -> 0
+            }
         }
         if (distance < max(slop * 1.5f, min(width, height) * .095f)) return null
         val move = if (abs(dx) > abs(dy)) dx else dy

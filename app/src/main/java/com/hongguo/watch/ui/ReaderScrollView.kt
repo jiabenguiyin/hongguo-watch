@@ -9,6 +9,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.AttributeSet
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -44,6 +45,20 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
     private var lastY = 0f
     private var dragging = false
     private var active = false
+    private var longPressed = false
+    private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
+    private val longPressRunnable = Runnable {
+        if (active && !dragging) {
+            longPressed = true
+            active = false
+            parent?.requestDisallowInterceptTouchEvent(false)
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            onMenu?.invoke()
+        }
+    }
+
+    /** 点击屏幕任意处均向下翻一屏（长按或点底部开菜单）。 */
+    var fullScreenTap: Boolean = false
 
     /** (字符偏移, 本章百分比) —— 仅在所在行变化时回调。 */
     var onScrolled: ((Int, Int) -> Unit)? = null
@@ -101,9 +116,15 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
     }
 
     fun clear() {
+        removeCallbacks(longPressRunnable)
         scroller.forceFinished(true)
         layout = null
         lastLine = -1
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(longPressRunnable)
+        super.onDetachedFromWindow()
     }
 
     fun scrollToOffset(offset: Int) {
@@ -175,6 +196,7 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
         if (layout == null) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                removeCallbacks(longPressRunnable)
                 scroller.forceFinished(true)
                 tracker?.recycle()
                 tracker = VelocityTracker.obtain()
@@ -182,12 +204,20 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
                 downY = event.y
                 lastY = event.y
                 dragging = false
+                longPressed = false
                 active = true
                 parent?.requestDisallowInterceptTouchEvent(true)
                 onTouchDown?.invoke()
+                postDelayed(longPressRunnable, longPressTimeout)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                removeCallbacks(longPressRunnable)
             }
             MotionEvent.ACTION_MOVE -> if (active) {
                 tracker?.addMovement(event)
+                if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) {
+                    removeCallbacks(longPressRunnable)
+                }
                 if (!dragging && abs(event.y - downY) > slop) dragging = true
                 if (dragging) {
                     val dy = lastY - event.y
@@ -200,31 +230,39 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
                 }
                 lastY = event.y
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (active) {
-                active = false
-                parent?.requestDisallowInterceptTouchEvent(false)
-                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
-                tracker?.addMovement(event)
-                tracker?.computeCurrentVelocity(1000, maxFling.toFloat())
-                val vy = tracker?.yVelocity ?: 0f
-                tracker?.recycle()
-                tracker = null
-                onTouchUp?.invoke()
-                if (!dragging) {
-                    if (!cancelled) tap(downX)
-                } else if (scrollPos < -dp(56) && !cancelled) {
-                    settle()
-                    onEdge?.invoke(-1)
-                } else if (scrollPos > maxScroll + dp(56) && !cancelled) {
-                    settle()
-                    onEdge?.invoke(1)
-                } else if (scrollPos < 0f || scrollPos > maxScroll) {
-                    settle()
-                } else if (!cancelled && abs(vy) > minFling) {
-                    scroller.fling(0, scrollPos.toInt(), 0, -vy.toInt(), 0, 0, 0, maxScroll.toInt())
-                    postInvalidateOnAnimation()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+                if (active) {
+                    active = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+                    tracker?.addMovement(event)
+                    tracker?.computeCurrentVelocity(1000, maxFling.toFloat())
+                    val vy = tracker?.yVelocity ?: 0f
+                    tracker?.recycle()
+                    tracker = null
+                    onTouchUp?.invoke()
+                    if (!dragging) {
+                        if (!cancelled && !longPressed) tap(downX)
+                    } else if (scrollPos < -dp(56) && !cancelled) {
+                        settle()
+                        onEdge?.invoke(-1)
+                    } else if (scrollPos > maxScroll + dp(56) && !cancelled) {
+                        settle()
+                        onEdge?.invoke(1)
+                    } else if (scrollPos < 0f || scrollPos > maxScroll) {
+                        settle()
+                    } else if (!cancelled && abs(vy) > minFling) {
+                        scroller.fling(0, scrollPos.toInt(), 0, -vy.toInt(), 0, 0, 0, maxScroll.toInt())
+                        postInvalidateOnAnimation()
+                    }
+                    dragging = false
+                } else if (longPressed) {
+                    longPressed = false
+                    tracker?.recycle()
+                    tracker = null
+                    onTouchUp?.invoke()
                 }
-                dragging = false
             }
         }
         return true
@@ -237,6 +275,10 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
     }
 
     private fun tap(x: Float) {
+        if (fullScreenTap) {
+            if (!smoothPage(1)) onEdge?.invoke(1)
+            return
+        }
         when {
             x < width * .32f -> if (!smoothPage(-1)) onEdge?.invoke(-1)
             x > width * .68f -> if (!smoothPage(1)) onEdge?.invoke(1)

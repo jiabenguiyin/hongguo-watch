@@ -28,6 +28,11 @@
     <string name="reader_bookmarks">我的书签</string>
     <string name="reader_appearance">阅读设置</string>
     <string name="reader_font">字号</string>
+    <string name="reader_typeface">字体</string>
+    <string name="reader_phone_font">手机传字体</string>
+    <string name="reader_font_sample">一页书，一盏灯</string>
+    <string name="reader_font_manage">点按预览或移除</string>
+    <string name="reader_font_preview">窗外是点点星光，\n手里是一本好书。</string>
     <string name="reader_indent">首行缩进</string>
     <string name="reader_line">行距</string>
     <string name="reader_tint">配色</string>

@@ -86,7 +86,7 @@ Hongguo Watch is an unofficial, open-source client for Android watches and small
 
 打开 [最新正式发布页](https://github.com/jiabenguiyin/hongguo-watch/releases/latest)，下载 **`hongguo-watch-*-universal.apk`**（同时含 `armeabi-v7a` + `arm64-v8a`，无需区分架构）。
 
-首次安装可用手机传到手表，详见 [QQ、互传、蓝牙与 ADB 安装教程](docs/install.md)。升级时可在「我的 → 设置 → 检查更新」下载，也可手动覆盖安装。本分支的版本号为 **0.8.3**，正式构建内部版本 **91**，测试构建为 **0.8.3-dev（90）**。已发布版本以 Releases 为准。
+首次安装可用手机传到手表，详见 [QQ、互传、蓝牙与 ADB 安装教程](docs/install.md)。升级时可在「我的 → 设置 → 检查更新」下载，也可手动覆盖安装。本分支的版本号为 **0.8.4**，正式构建内部版本 **93**，测试构建为 **0.8.4-dev（92）**。已发布版本以 Releases 为准。
 
 0.4.4 起的同证书安装包通常可覆盖升级。遇到签名冲突先查看 [安装指南](docs/install.md)，卸载会清除本地数据。当前测试发行签名的私钥公开，请只从本仓库 Releases 下载；详见 [安全说明](SECURITY.md)。
 

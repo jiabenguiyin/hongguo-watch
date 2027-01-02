@@ -4,7 +4,10 @@ package com.hongguo.watch.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -25,8 +28,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
+import com.hongguo.watch.data.ContentFetch
 import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.data.ReadingStatsStore
+import com.hongguo.watch.data.cache.DownloadNetwork
 import com.hongguo.watch.data.reader.ImportResult
 import com.hongguo.watch.data.reader.InvalidBook
 import com.hongguo.watch.data.reader.ShelfSummary
@@ -35,6 +40,8 @@ import com.hongguo.watch.data.redfruit.NovelRecordKind
 import com.hongguo.watch.data.redfruit.RemovalIssue
 import com.hongguo.watch.data.redfruit.SyncIssue
 import com.hongguo.watch.data.reader.NovelOfflineCache
+import com.hongguo.watch.data.reader.Novel
+import com.hongguo.watch.data.reader.novelCoverBitmap
 import com.hongguo.watch.databinding.ActivityBookshelfBinding
 import com.hongguo.watch.databinding.ItemShelfBookBinding
 import kotlinx.coroutines.CancellationException
@@ -61,6 +68,7 @@ class BookshelfActivity : WatchDisplayActivity() {
     private var transfer: WatchPanel? = null
     private var work: Job? = null
     private var syncing: Job? = null
+    private var verifying: Job? = null
     private var editMode = false
     private var recent = false
     private var allRows = emptyList<ShelfBook>()
@@ -85,7 +93,9 @@ class BookshelfActivity : WatchDisplayActivity() {
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchToolbarClock(this, binding.toolbarClock)
+        WatchUi.fitBookToolbar(binding.shelfTitle, binding.toolbarClock, binding.storeButton, binding.addButton)
         applyShelfChrome()
+        if (WatchUi.useRoundLayout(this)) binding.intro.useWatchScroll(binding.root, cards = true)
         binding.shelfList.layoutManager = watchListLayout(binding.root)
         binding.shelfList.enableRectangularMotion()
         binding.shelfList.itemAnimator = null
@@ -298,6 +308,7 @@ class BookshelfActivity : WatchDisplayActivity() {
 
     override fun onStop() {
         syncing?.cancel()
+        verifying?.cancel()
         transfer?.dismiss()
         transfer = null
         super.onStop()
@@ -305,6 +316,7 @@ class BookshelfActivity : WatchDisplayActivity() {
 
     private fun busy(text: String) {
         syncing?.cancel()
+        verifying?.cancel()
         rowSwipe.closeOpenRow(animate = false)
         binding.shelfSubBar.isVisible = false
         binding.shelfSearchRow.isVisible = false
@@ -381,6 +393,7 @@ class BookshelfActivity : WatchDisplayActivity() {
 
     internal fun refresh() {
         syncing?.cancel()
+        verifying?.cancel()
         rowSwipe.closeOpenRow(animate = false)
         work = lifecycleScope.launch {
             account.awaitRestored()
@@ -403,7 +416,7 @@ class BookshelfActivity : WatchDisplayActivity() {
                             remote = it,
                             localRecent = personal.inRecent(it),
                             removable = true,
-                            cachedChapters = novelCache.cachedCount(it.book.id),
+                            cachedChapters = novelCache.indexedCount(it.book.id),
                         )
                     })
                     .sortedWith(compareByDescending<ShelfBook> { it.remote?.pinned == true }.thenByDescending { it.updated })
@@ -414,6 +427,22 @@ class BookshelfActivity : WatchDisplayActivity() {
             showItems(items)
             updateSubBarVisibility()
             if (owner != "guest") syncCloud(owner, items)
+            verifyCacheCounts(items, owner)
+        }
+    }
+
+    // Verification must not keep the shelf busy and disable the tabs or editing actions.
+    private fun verifyCacheCounts(rows: List<ShelfBook>, owner: String) {
+        verifying?.cancel()
+        verifying = lifecycleScope.launch {
+            for (row in rows) {
+                val id = row.remote?.book?.id ?: continue
+                if (row.cachedChapters == 0) continue
+                val verified = novelCache.knownCount(id) ?: withContext(Dispatchers.IO) { novelCache.cachedCount(id) }
+                if (shownOwner != owner || owner != account.readerOwner()) return@launch
+                val latest = novelCache.knownCount(id) ?: verified
+                if (latest != row.cachedChapters) updateCacheCount(NovelOfflineCache.Change(id, latest))
+            }
         }
     }
 
@@ -876,7 +905,7 @@ class BookshelfActivity : WatchDisplayActivity() {
             val cached = withContext(Dispatchers.IO) {
                 accountBooks.associate { book ->
                     ensureActive()
-                    book.id to (combined[book.id]?.cachedChapters ?: novelCache.cachedCount(book.id))
+                    book.id to (combined[book.id]?.cachedChapters ?: novelCache.indexedCount(book.id))
                 }
             }
             for (book in accountBooks) {
@@ -884,9 +913,13 @@ class BookshelfActivity : WatchDisplayActivity() {
                 val cursor = newest[book.id]
                 val hasLocalRecord = local != null
                 val cachedCount = novelCache.knownCount(book.id) ?: cached.getValue(book.id)
-                val r = if (local != null && local.updated >= (cursor?.timestamp ?: 0L)) local
+                val meta = local?.book ?: cursor?.book?.takeUnless { it.title == "在线小说" } ?: book
+                val artwork = book.cover.ifBlank { records[book.id]?.book?.cover.orEmpty() }
+                    .ifBlank { cursor?.book?.cover.orEmpty() }.ifBlank { meta.cover }
+                val merged = if (meta.cover == artwork) meta else meta.copy(cover = artwork)
+                val r = if (local != null && local.updated >= (cursor?.timestamp ?: 0L)) local.copy(book = merged)
                 else NovelShelf.Entry(
-                    local?.book ?: cursor?.book?.takeUnless { it.title == "在线小说" } ?: book,
+                    merged,
                     cursor?.itemId.orEmpty(),
                     cursor?.chapterTitle.orEmpty(),
                     0,
@@ -911,6 +944,7 @@ class BookshelfActivity : WatchDisplayActivity() {
             })
                 .sortedWith(compareByDescending<ShelfBook> { it.remote?.pinned == true }.thenByDescending { it.updated })
             showItems(sorted, preserveScroll = true)
+            verifyCacheCounts(sorted, owner)
             if (!shelfReady) binding.cloudStatus.text = "书架 ↻"
             if (!historyReady) {
                 binding.recentTab.text = "最近 ↻"
@@ -952,7 +986,29 @@ class BookshelfActivity : WatchDisplayActivity() {
         }
     }
 
-    private class Row(val views: ItemShelfBookBinding) : RecyclerView.ViewHolder(views.root)
+    private class Row(val views: ItemShelfBookBinding) : RecyclerView.ViewHolder(views.root) {
+        var coverJob: Job? = null
+        var coverBook: Novel? = null
+        var offline = false
+
+        init {
+            views.shelfCover.apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = WatchUi.dp(context, 4f).toFloat()
+                    setColor(0xff17171c.toInt())
+                }
+                clipToOutline = true
+            }
+        }
+
+        fun resetCover() {
+            coverJob?.cancel()
+            coverJob = null
+            coverBook = null
+            views.shelfCover.isVisible = false
+            views.shelfCover.setImageDrawable(null)
+        }
+    }
 
     private fun options(entry: ShelfBook, remote: NovelShelf.Entry) {
         WatchPanel(this, remote.book.title).apply {
@@ -968,6 +1024,7 @@ class BookshelfActivity : WatchDisplayActivity() {
                 showNovelOfflineCachePanel(
                     novel = remote.book,
                     startChapterId = remote.chapterId.takeIf { it.isNotBlank() },
+                    countHint = entry.cachedChapters,
                 ) {
                     refresh()
                 }
@@ -997,6 +1054,56 @@ class BookshelfActivity : WatchDisplayActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
             Row(ItemShelfBookBinding.inflate(LayoutInflater.from(parent.context), parent, false))
 
+        override fun onViewRecycled(holder: Row) {
+            holder.resetCover()
+            super.onViewRecycled(holder)
+        }
+
+        private fun canBackfill(owner: String): Boolean {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+            return owner == account.readerOwner() && currentNetwork(cm, wifiOnly = true) == DownloadNetwork.READY
+        }
+
+        private suspend fun onlineCover(book: Novel, owner: String): Bitmap? {
+            if (book.cover.isNotBlank()) return applicationContext.novelCoverBitmap(book.cover)
+            if (!canBackfill(owner)) return null
+            val repo = (application as HongguoWatchApp).container.repository
+            val resolved = withTimeoutOrNull(ContentFetch.PAGE_MS) { repo.novelDirectory(book).book }
+                ?.takeIf { it.id == book.id && canBackfill(owner) } ?: return null
+            val image = applicationContext.novelCoverBitmap(resolved.cover) ?: return null
+            withContext(Dispatchers.Main.immediate) {
+                if (owner == account.readerOwner()) online.rememberCover(resolved)
+            }
+            return image
+        }
+
+        private fun bindCover(holder: Row, book: Novel, offline: Boolean) {
+            // A count update for every downloaded chapter must not restart the same image request.
+            if (holder.coverBook?.id == book.id && holder.coverBook?.cover == book.cover &&
+                holder.offline == offline && (holder.coverJob?.isActive == true || holder.views.shelfCover.isVisible)) return
+            holder.resetCover()
+            holder.coverBook = book
+            holder.offline = offline
+            val owner = shownOwner
+            holder.coverJob = lifecycleScope.launch {
+                val bitmap = try {
+                    withContext(Dispatchers.IO) {
+                        if (!offline) return@withContext onlineCover(book, owner)
+                        val data = novelCache.ensureCover(book, backfill = true) { canBackfill(owner) }
+                            ?: return@withContext null
+                        BitmapFactory.decodeByteArray(data, 0, data.size)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null // Keep the text badge when a poster is unavailable.
+                }
+                if (owner != shownOwner || owner != account.readerOwner() || bitmap == null) return@launch
+                holder.views.shelfCover.setImageBitmap(bitmap)
+                holder.views.shelfCover.isVisible = true
+            }
+        }
+
         override fun onBindViewHolder(holder: Row, position: Int) = with(holder.views) {
             val entry = rows[position]
             val selected = editMode && entry.key in selectedKeys
@@ -1022,6 +1129,7 @@ class BookshelfActivity : WatchDisplayActivity() {
             entry.remote?.let { item ->
                 title.text = item.book.title
                 val hasOffline = entry.cachedChapters > 0
+                bindCover(holder, item.book, hasOffline)
                 format.text = when {
                     item.pinned -> "置顶"
                     hasOffline -> "离线"
@@ -1046,7 +1154,11 @@ class BookshelfActivity : WatchDisplayActivity() {
                         else -> "在线阅读 · 尚未阅读"
                     }
                 }
-                summary.text = if (hasOffline) "已存${entry.cachedChapters}章　$baseSummary" else baseSummary
+                summary.text = buildString {
+                    if (item.pinned) append("置顶 · ")
+                    if (hasOffline) append("已存${entry.cachedChapters}章　")
+                    append(baseSummary)
+                }
                 progress.isVisible = false
                 actions.setOnClickListener {
                     if (root.dismissAction()) return@setOnClickListener
@@ -1072,6 +1184,7 @@ class BookshelfActivity : WatchDisplayActivity() {
             }
 
             val book = requireNotNull(entry.local)
+            holder.resetCover()
             title.text = book.title
             format.text = book.format
             format.background = GradientDrawable().apply {

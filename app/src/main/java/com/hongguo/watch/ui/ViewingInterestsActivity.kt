@@ -43,7 +43,8 @@ class ViewingInterestsActivity : WatchDisplayActivity() {
             pillHeight = ui.save.minimumHeight)
         WatchToolbarClock(this, ui.toolbarClock)
         listOf(ui.title, ui.clear, ui.save, ui.askXiaoguo).forEach(WatchUi::fitButtonLabel)
-        ui.scroll.useWatchScroll(ui.root)
+        ui.scroll.useWatchScroll(ui.root, cards = WatchUi.useRoundLayout(this),
+            roundGroups = listOf(ui.choices))
         ui.back.setOnClickListener { finish() }
         ui.askXiaoguo.setOnClickListener { XiaoguoActivity.suggest(this) }
         ui.clear.setOnClickListener {

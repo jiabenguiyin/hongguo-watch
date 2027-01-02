@@ -67,7 +67,8 @@ class AudiobookDetailActivity : WatchDisplayActivity() {
             topChrome = binding.audioDetailToolbar,
             scrollBodies = listOf(binding.audioDetailScroll),
         )
-        binding.audioDetailScroll.useWatchScroll(binding.audioDetailRoot)
+        binding.audioDetailScroll.useWatchScroll(binding.audioDetailRoot, cards = WatchUi.useRoundLayout(this),
+            roundGroups = listOf(binding.chapterListContainer), fixed = setOf(binding.chapterRangeScroll))
         binding.audioDetailScroll.useRectangularScroll()
 
         bookId = intent.getStringExtra(EXTRA_BOOK_ID).orEmpty().trim()

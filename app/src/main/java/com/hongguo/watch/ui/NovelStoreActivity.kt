@@ -18,6 +18,7 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -26,6 +27,7 @@ import com.hongguo.watch.R
 import com.hongguo.watch.data.reader.InvalidBook
 import com.hongguo.watch.data.reader.Novel
 import com.hongguo.watch.data.reader.NovelList
+import com.hongguo.watch.data.reader.NovelReadPlan
 import com.hongguo.watch.databinding.ActivityNovelStoreBinding
 import com.hongguo.watch.databinding.ItemNovelBinding
 import com.hongguo.watch.databinding.ItemNovelPosterBinding
@@ -54,6 +56,7 @@ class NovelStoreActivity : WatchDisplayActivity() {
         setContentView(binding.root)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchToolbarClock(this, binding.toolbarClock)
+        WatchUi.fitBookToolbar(binding.storeTitle, binding.toolbarClock, binding.shelfButton)
         WatchUi.applySafePadding(binding.root, topChrome = binding.storeBar, scrollBodies = listOf(binding.books))
         binding.backButton.setOnClickListener { if (query.isBlank()) finish() else load("") }
         binding.shelfButton.setOnClickListener {
@@ -105,7 +108,7 @@ class NovelStoreActivity : WatchDisplayActivity() {
         binding.books.layoutManager = if (useList) {
             watchListLayout(binding.root)
         } else {
-            GridLayoutManager(this, nextColumns).apply {
+            watchPosterLayout(binding.root, nextColumns).apply {
                 spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                     override fun getSpanSize(position: Int): Int = adapter.spanSizeFor(position, nextColumns)
                 }
@@ -253,7 +256,9 @@ class NovelStoreActivity : WatchDisplayActivity() {
         }
     }
     private class BookRow(val ui: ItemNovelBinding) : RecyclerView.ViewHolder(ui.root)
-    private class PosterRow(val ui: ItemNovelPosterBinding) : RecyclerView.ViewHolder(ui.root)
+    private class PosterRow(val ui: ItemNovelPosterBinding) : RecyclerView.ViewHolder(ui.root) {
+        init { ui.fitRoundPoster() }
+    }
 }
 
 internal fun WatchDisplayActivity.openNovel(novel: Novel, chapter: String? = null) {
@@ -302,12 +307,12 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
                         try {
                             val container = (application as HongguoWatchApp).container
                             val cached = withContext(Dispatchers.IO) { container.novelCache.readDirectory(novel.id) }
-                            val dir = com.hongguo.watch.data.reader.NovelReadPlan.directory(
+                            val dir = NovelReadPlan.directory(
                                 !activity.isNetworkOffline(), cached, null, false,
                             ) { container.repository.novelDirectory(novel) }
                             if (!wait.isShowing) return@launch
                             val cachedIds = withContext(Dispatchers.IO) {
-                                container.novelCache.cachedChapterIds(novel.id)
+                                container.novelCache.chapterIdsForDisplay(novel.id)
                             }
                             wait.dismiss()
                             val current = dir.chapters.indexOfFirst { c -> c.id == recent.chapterId }
@@ -351,7 +356,7 @@ internal fun WatchDisplayActivity.showNovel(novel: Novel) {
                 }
             }
         }
-        option(activity.novelCacheLabel(novel.id)) {
+        novelCacheOption(activity, novel.id) {
             showNovelOfflineCachePanel(
                 novel = novel,
                 startChapterId = recent.chapterId.takeIf { it.isNotBlank() },
@@ -500,15 +505,31 @@ internal fun WatchDisplayActivity.novelCacheLabel(bookId: String, knownCount: In
     container.bookDownloads.activeNovel(container.redfruitAccount.readerOwner(), bookId)?.let {
         return getString(R.string.reader_offline_cache_stop, it.done, it.chapters.size)
     }
-    val count = knownCount ?: container.novelCache.cachedCount(bookId)
+    val count = knownCount ?: container.novelCache.knownCount(bookId) ?: 0
     return if (count > 0) getString(R.string.reader_offline_cache_count, count)
     else getString(R.string.reader_offline_cache)
+}
+
+/** Draw the button immediately on a cold start, and fill in the count without blocking a tap. */
+internal fun WatchPanel.novelCacheOption(activity: WatchDisplayActivity, bookId: String, onClick: () -> Unit) {
+    val container = (activity.application as HongguoWatchApp).container
+    val cache = container.novelCache
+    val owner = container.redfruitAccount.readerOwner()
+    val button = optionView(activity.novelCacheLabel(bookId), onClick = onClick)
+    if (cache.knownCount(bookId) != null) return
+    activity.lifecycleScope.launch {
+        val count = withContext(Dispatchers.IO) { cache.indexedCount(bookId) }
+        if (isShowing && owner == container.redfruitAccount.readerOwner()) {
+            button.text = activity.novelCacheLabel(bookId, cache.knownCount(bookId) ?: count)
+        }
+    }
 }
 
 internal fun WatchDisplayActivity.showNovelOfflineCachePanel(
     novel: Novel,
     startChapterId: String? = null,
     selectOnly: Boolean = false,
+    countHint: Int? = null,
     onUpdated: () -> Unit = {},
 ) {
     val activity = this
@@ -516,7 +537,6 @@ internal fun WatchDisplayActivity.showNovelOfflineCachePanel(
     val cache = container.novelCache
     val account = container.redfruitAccount
     val owner = account.readerOwner()
-    val active = container.bookDownloads.activeNovel(owner, novel.id)
 
     fun startBatch(batchSize: Int, ids: Set<String>? = null, mobile: Boolean = false) {
         if (owner != account.readerOwner()) {
@@ -543,10 +563,13 @@ internal fun WatchDisplayActivity.showNovelOfflineCachePanel(
         }
     }
 
-    fun select(whole: Boolean) {
+    fun select(whole: Boolean, refresh: Boolean = false) {
         activity.selectCacheChapters(whole, novel.title, startChapterId, load = {
-            val directory = container.repository.novelDirectory(novel)
-            val stored = cache.cachedChapterIds(novel.id)
+            val stored = cache.chapterIdsForDisplay(novel.id)
+            val snapshot = if (whole || selectOnly || refresh || stored.isEmpty()) null else {
+                NovelReadPlan.selectionSnapshot(novel, cache.readDirectory(novel.id), startChapterId, stored)
+            }
+            val directory = snapshot ?: container.repository.novelDirectory(novel, refresh = refresh)
             directory.chapters.map { CacheChapter(it.id, it.title, it.id in stored) }
         }) { ids, mobile -> startBatch(ids.size, ids, mobile) }
     }
@@ -555,8 +578,8 @@ internal fun WatchDisplayActivity.showNovelOfflineCachePanel(
         select(false)
         return
     }
-    val cachedCount = cache.cachedCount(novel.id)
-    WatchPanel(this, getText(R.string.reader_offline_cache)).apply {
+    fun showOptions(cachedCount: Int) = WatchPanel(activity, getText(R.string.reader_offline_cache)).apply {
+        val active = container.bookDownloads.activeNovel(owner, novel.id)
         if (cachedCount > 0) {
             message("本书已加密缓存 $cachedCount 章，断网可直接在本机阅读。", 11f)
         }
@@ -578,6 +601,7 @@ internal fun WatchDisplayActivity.showNovelOfflineCachePanel(
             option(getText(R.string.reader_offline_cache_next_10)) { startBatch(10) }
             option(getText(R.string.reader_offline_cache_next_30)) { startBatch(30) }
             option(getText(R.string.reader_offline_cache_next_50)) { startBatch(50) }
+            if (cachedCount > 0) option("刷新目录再选章") { select(whole = false, refresh = true) }
         }
         if (cachedCount > 0) {
             option(getText(R.string.reader_offline_cache_clear)) {
@@ -597,5 +621,16 @@ internal fun WatchDisplayActivity.showNovelOfflineCachePanel(
         }
         message(getText(R.string.reader_offline_cache_note), 11f)
         show()
+    }
+    val known = cache.knownCount(novel.id) ?: countHint
+    if (known != null) {
+        showOptions(known)
+    } else {
+        lifecycleScope.launch {
+            val count = withContext(Dispatchers.IO) { cache.indexedCount(novel.id) }
+            lifecycle.withResumed {
+                if (!isFinishing && owner == account.readerOwner()) showOptions(count)
+            }
+        }
     }
 }

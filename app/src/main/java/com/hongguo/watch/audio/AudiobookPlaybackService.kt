@@ -26,6 +26,7 @@ import coil.request.SuccessResult
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
 import com.hongguo.watch.data.CoverUrls
+import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.ui.AudiobookPlayerActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +47,6 @@ class AudiobookPlaybackService : Service() {
     private var mediaSession: MediaSession? = null
     private var observeJob: Job? = null
     private var coverJob: Job? = null
-    private var foregroundStarted = false
     private var loadedCoverUrl = ""
     private var loadedCoverBitmap: Bitmap? = null
 
@@ -99,6 +99,10 @@ class AudiobookPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        if (controller.state.value.playbackRequested) {
+            PlayerDiagLog.w("Audiobook service destroyed while active")
+        }
+        foregroundStarted = false
         observeJob?.cancel()
         coverJob?.cancel()
         scope.cancel()
@@ -157,6 +161,7 @@ class AudiobookPlaybackService : Service() {
                         toneLabel = s.currentToneLabel,
                         isPlaying = s.isPlaying,
                         isLoading = s.isLoading,
+                        waitingForFocus = s.waitingForFocus,
                         durationMs = s.durationMs,
                         speed = s.speed,
                         mediaSyncRevision = s.mediaSyncRevision,
@@ -282,7 +287,7 @@ class AudiobookPlaybackService : Service() {
         // 保留原生 MediaStyle 的前景/背景搭配，避免厂商深色面板沿用浅色封面的深色按钮。
         val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         fun actionIcon(id: Int) = Icon.createWithResource(this, id).setTint(if (dark) Color.WHITE else Color.BLACK)
-        val activePlayback = state.isPlaying || state.isLoading
+        val activePlayback = state.playbackRequested
         builder.setSmallIcon(R.drawable.ic_watch_play)
             .setContentTitle(chapter.title)
             .setContentText(book.title)
@@ -303,8 +308,8 @@ class AudiobookPlaybackService : Service() {
             )
             .addAction(
                 Notification.Action.Builder(
-                    actionIcon(if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                    getString(if (state.isPlaying) R.string.audiobook_action_pause else R.string.audiobook_action_play),
+                    actionIcon(if (activePlayback) R.drawable.ic_pause else R.drawable.ic_play),
+                    getString(if (activePlayback) R.string.audiobook_action_pause else R.string.audiobook_action_play),
                     serviceAction(ACTION_TOGGLE, 10),
                 ).build(),
             )
@@ -342,31 +347,23 @@ class AudiobookPlaybackService : Service() {
             0
         }
         val nm = getSystemService(NotificationManager::class.java)
-        if (activePlayback) {
-            if (!foregroundStarted) {
-                runCatching {
-                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
-                    foregroundStarted = true
-                }
-            } else {
-                nm.notify(NOTIFICATION_ID, notification)
-            }
-        } else {
-            // 若通过 startForegroundService 触发且当前已暂停，先满足 5s 前台契约再安全转为可滑动清除的音乐卡片
-            if (!foregroundStarted && fromStartCommand) {
-                runCatching {
-                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
-                    foregroundStarted = true
-                }
-            }
+        // 即使启动命令到达前已暂停，也先满足前台服务的启动契约。
+        if (!foregroundStarted && (activePlayback || fromStartCommand)) {
+            runCatching {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+                foregroundStarted = true
+            }.onFailure { PlayerDiagLog.w("Audiobook foreground failed=${it.javaClass.simpleName}") }
+            if (activePlayback && foregroundStarted) return
+        }
+        if (!activePlayback) {
             if (foregroundStarted) {
                 runCatching {
                     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
                 }
                 foregroundStarted = false
             }
-            nm.notify(NOTIFICATION_ID, notification)
         }
+        nm.notify(NOTIFICATION_ID, notification)
     }
 
     private data class NotificationSignature(
@@ -378,6 +375,7 @@ class AudiobookPlaybackService : Service() {
         val toneLabel: String,
         val isPlaying: Boolean,
         val isLoading: Boolean,
+        val waitingForFocus: Boolean,
         val durationMs: Long,
         val speed: Float,
         val mediaSyncRevision: Long,
@@ -385,6 +383,8 @@ class AudiobookPlaybackService : Service() {
     )
 
     companion object {
+        // 生命周期和播放控制都在主线程。状态由收集器更新，换章或恢复缓冲无需再启动服务。
+        private var foregroundStarted = false
         private const val CHANNEL_ID = "audiobook_playback"
         private const val NOTIFICATION_ID = 4208
         private const val ACTION_TOGGLE = "com.hongguo.watch.audio.TOGGLE"
@@ -394,11 +394,15 @@ class AudiobookPlaybackService : Service() {
         private const val ACTION_FORWARD = "com.hongguo.watch.audio.FORWARD"
         private const val ACTION_STOP = "com.hongguo.watch.audio.STOP"
 
+        internal fun ensureForeground(context: Context) {
+            if (!foregroundStarted) startOrUpdate(context)
+        }
+
         fun startOrUpdate(context: Context) {
             val intent = Intent(context, AudiobookPlaybackService::class.java)
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
-            }
+            }.onFailure { PlayerDiagLog.w("Audiobook start failed=${it.javaClass.simpleName}") }
         }
 
         fun stop(context: Context) {

@@ -196,7 +196,7 @@ class AppContainer(context: Context) {
     }
 
     internal val parallelDownloadsAllowed = combine(
-        cacheStorage.smartDownloads, videoOwner, audiobookPlayer.state.map { it.isPlaying }.distinctUntilChanged(),
+        cacheStorage.smartDownloads, videoOwner, audiobookPlayer.state.map { it.playbackRequested }.distinctUntilChanged(),
         bookDownloads.running,
     ) { smart, video, listening, book -> smart && video == null && !listening && book == null }
 

@@ -4,6 +4,7 @@ package com.hongguo.watch.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
@@ -18,6 +19,7 @@ import android.widget.OverScroller
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 在线小说「上下滚动」阅读视图：整章只排一次版，手指/表冠/自动阅读都只是改变滚动位置。
@@ -34,11 +36,14 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
     private var layout: StaticLayout? = null
     private var clipTop = 0
     private var clipBottom = 0
+    private var firstScreenBottom = 0
+    private var lastScreenTop = 0
     private var side = 0
     private var topHint: String? = null
     private var bottomHint: String? = null
     private var scrollPos = 0f
     private var lastLine = -1
+    private var lastAtEnd = false
     private var tracker: VelocityTracker? = null
     private var downX = 0f
     private var downY = 0f
@@ -60,7 +65,7 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
     /** 点击屏幕任意处均向下翻一屏（长按或点底部开菜单）。 */
     var fullScreenTap: Boolean = false
 
-    /** (字符偏移, 本章百分比) —— 仅在所在行变化时回调。 */
+    /** (字符偏移, 本章百分比) —— 仅在所在行改变或进出章末时回调。 */
     var onScrolled: ((Int, Int) -> Unit)? = null
     /** -1：已拉到章首继续下拉；1：已到章尾继续上滑 / 点右侧。 */
     var onEdge: ((Int) -> Unit)? = null
@@ -68,7 +73,7 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
     var onTouchDown: (() -> Unit)? = null
     var onTouchUp: (() -> Unit)? = null
 
-    val viewport: Int get() = (height - clipTop - clipBottom).coerceAtLeast(1)
+    val viewport: Int get() = (clipBottom - clipTop).coerceAtLeast(1)
     val textLength: Int get() = layout?.text?.length ?: 0
     val currentLayout: StaticLayout? get() = layout
 
@@ -83,36 +88,58 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
 
     fun setContent(
         text: String,
-        width: Int,
-        paint: TextPaint,
-        gap: Int,
-        clipTop: Int,
-        clipBottom: Int,
-        side: Int,
+        spec: PageSpec,
         hintColor: Int,
         topHint: String?,
         bottomHint: String?,
-        indentCells: Int,
     ) {
-        this.clipTop = clipTop
-        this.clipBottom = clipBottom
-        this.side = side
+        val insets = spec.scrollInsets(dp(4).roundToInt())
+        val paint = spec.textPaint()
+        val gap = spec.scrollGap(paint.fontMetricsInt.let { it.descent - it.ascent })
+        val columnWidth = (spec.width - 2 * insets.side).coerceAtLeast(1)
+        // 从翻页切换过来时视图刚变为可见，尚未完成测量。用排版尺寸计算滚动范围。
+        clipTop = insets.top
+        clipBottom = spec.height - insets.bottom
+        side = insets.side
         this.topHint = topHint
         this.bottomHint = bottomHint
         hintPaint.color = hintColor
         hintPaint.textSize = paint.textSize * .78f
-        hintPaint.typeface = paint.typeface ?: Typeface.DEFAULT
-        val body = ReaderParagraphs.style(text, ReaderParagraphs.marginPx(indentCells, paint.textSize, width))
-        layout = StaticLayout.Builder.obtain(body, 0, body.length, paint, width.coerceAtLeast(1))
+        hintPaint.typeface = Typeface.DEFAULT
+        val body = ReaderParagraphs.style(text, ReaderParagraphs.marginPx(spec.indentCells, paint.textSize, columnWidth))
+        val chapter = StaticLayout.Builder.obtain(body, 0, body.length, paint, columnWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
             .setIncludePad(false)
             .setLineSpacing(gap.toFloat(), 1f)
             .build()
+        layout = chapter
+        // 只在排版时检查首屏下沿、末屏上沿。滑动途中仍可停在任意像素。
+        firstScreenBottom = clipBottom
+        lastScreenTop = clipTop
+        val end = maxScroll.roundToInt()
+        if (end > 0) {
+            chapter.cutLine(text, viewport)?.let { line ->
+                if (line > 0) firstScreenBottom = clipTop + chapter.getLineTop(line)
+            }
+            chapter.cutLine(text, end)?.let { line ->
+                if (line < chapter.lineCount - 1) lastScreenTop = clipTop + chapter.getLineBottom(line) - end
+            }
+        }
         scroller.forceFinished(true)
         scrollPos = 0f
         lastLine = -1
         invalidate()
+    }
+
+    /** 边界穿过行距时整行仍然可见，只在切到实际字形时避让。 */
+    private fun StaticLayout.cutLine(source: String, y: Int): Int? {
+        if (y <= 0 || y >= height) return null
+        val line = getLineForVertical(y)
+        val ink = Rect()
+        paint.getTextBounds(source, getLineStart(line), getLineVisibleEnd(line), ink)
+        val relative = y - getLineBaseline(line)
+        return line.takeIf { relative > ink.top && relative < ink.bottom }
     }
 
     fun clear() {
@@ -127,13 +154,26 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
         super.onDetachedFromWindow()
     }
 
-    fun scrollToOffset(offset: Int) {
+    /** 滚动可停在半行，重新排版时按新行高还原被裁掉的比例。 */
+    fun firstLineFraction(): Float {
+        val l = layout ?: return 0f
+        val y = scrollPos.coerceIn(0f, maxScroll)
+        val line = l.getLineForVertical(y.toInt())
+        val top = l.getLineTop(line)
+        return ((y - top) / (l.getLineBottom(line) - top).coerceAtLeast(1)).coerceIn(0f, .999f)
+    }
+
+    fun scrollToOffset(offset: Int, lineFraction: Float = 0f) {
         val l = layout ?: return
         scroller.forceFinished(true)
-        scrollPos = if (offset >= l.text.length) maxScroll
-        else min(l.getLineTop(l.getLineForOffset(offset.coerceAtLeast(0))).toFloat(), maxScroll)
+        scrollPos = if (offset >= l.text.length) maxScroll else {
+            val line = l.getLineForOffset(offset.coerceAtLeast(0))
+            val top = l.getLineTop(line)
+            min(top + (l.getLineBottom(line) - top) * lineFraction, maxScroll)
+        }
         lastLine = -1
-        notifyScrolled()
+        // 换字体后原字符可能落到新行中间。保留该锚点，直到实际滚到另一行。
+        notifyScrolled(offset.takeIf { it in 0 until l.text.length })
         invalidate()
     }
 
@@ -169,21 +209,24 @@ internal class ReaderScrollView(context: Context, attrs: AttributeSet) : View(co
         }
     }
 
-    private fun notifyScrolled() {
+    private fun notifyScrolled(anchor: Int? = null) {
         val l = layout ?: return
         val y = scrollPos.coerceIn(0f, max(0f, l.height.toFloat())).toInt()
         val line = l.getLineForVertical(y)
-        if (line == lastLine) return
+        val end = atEnd
+        if (line == lastLine && lastAtEnd == end) return
         lastLine = line
-        val max = maxScroll
-        val pct = if (max <= 0f) 100 else (scrollPos / max * 100f).toInt().coerceIn(0, 100)
-        onScrolled?.invoke(l.getLineStart(line), pct)
+        lastAtEnd = end
+        val offset = anchor ?: l.getLineStart(line)
+        onScrolled?.invoke(offset, readerScrollPercent(offset, l.text.length, end))
     }
 
     override fun onDraw(canvas: Canvas) {
         val l = layout ?: return
         val saved = canvas.save()
-        canvas.clipRect(0f, clipTop.toFloat(), width.toFloat(), (height - clipBottom).toFloat())
+        val top = if (abs(scrollPos - maxScroll) < 1f) lastScreenTop else clipTop
+        val bottom = if (abs(scrollPos) < 1f) firstScreenBottom else clipBottom
+        canvas.clipRect(0, top, width, bottom)
         canvas.translate(side.toFloat(), clipTop - scrollPos)
         l.draw(canvas)
         val cx = l.width / 2f

@@ -14,13 +14,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.TypedValue
-import android.text.TextPaint
 import android.view.Choreographer
 import android.view.WindowManager
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -81,6 +81,12 @@ class BookReaderActivity : WatchDisplayActivity() {
     private var chapterLoad: Job? = null
     private var webText: String? = null
     private var webTypeface: Typeface? = null
+    private val readerFonts by lazy {
+        ReaderFonts(this, prefs, ::hint) {
+            if (webTypeface != null) hint("本章需使用原文字体，所选字体将用于其他章节")
+            reflow()
+        }
+    }
     private var preview = false
     private var fullLength = 0
     private var beyondPreview = false
@@ -135,6 +141,10 @@ class BookReaderActivity : WatchDisplayActivity() {
         })
         configureTouches()
         configureScrollPage()
+        lifecycleScope.launch {
+            readerFonts.restore()
+            reflow()
+        }
         // Child text and drawable updates can request another layout at exactly the same size.
         binding.root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if (r - l != oldR - oldL || b - t != oldB - oldT) reflow()
@@ -331,43 +341,71 @@ class BookReaderActivity : WatchDisplayActivity() {
         }
     }
 
+    private fun rectangularCorners(edge: Int): ReaderCorners {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val window = latestInsets?.toWindowInsets()
+            fun radius(position: Int) = (window?.getRoundedCorner(position)?.radius ?: 0).coerceIn(0, edge / 2)
+            val reported = ReaderCorners(
+                radius(RoundedCorner.POSITION_TOP_LEFT), radius(RoundedCorner.POSITION_TOP_RIGHT),
+                radius(RoundedCorner.POSITION_BOTTOM_LEFT), radius(RoundedCorner.POSITION_BOTTOM_RIGHT),
+            )
+            if (reported.largest > 0) return reported
+        }
+        return ReaderCorners(WatchDisplayGeometry.rectangularRadius(edge, 0))
+    }
+
     private fun reflow() {
-        if (!::book.isInitialized || binding.root.width <= 0 || binding.root.height <= 0) return
+        if (!::book.isInitialized || !readerFonts.ready || binding.root.width <= 0 || binding.root.height <= 0) return
         val w = binding.root.width
         val h = binding.root.height
         val edge = minOf(w, h)
         val round = WatchUi.useRoundLayout(this)
+        val rectangularWatch = !round && WatchUi.isRectangularWatch(this)
+        // 拿即将显示的视图决定边距，不能用切换前的 scrollActive 或「点击全屏翻页」。
+        val simple = prefs.simple
+        val mode = ReaderLayoutMode.resolve(
+            round, rectangularWatch, simple, prefs.scroll,
+            hasNovelChapter = novel != null && directory != null && webText != null,
+        )
+        val fullScroll = mode == ReaderLayoutMode.FULL_SCREEN_SCROLL
+        val watchPage = mode == ReaderLayoutMode.WATCH_PAGE
         val settings = WatchDisplaySettings.load(this)
         val preferred = WatchUi.preferredInsets(this)
         val bars = latestInsets?.getInsets(WindowInsetsCompat.Type.displayCutout() or
             if (WatchUi.isCompactWatch(this)) 0 else WindowInsetsCompat.Type.systemBars())
-        val radius = when {
-            round -> edge / 2
-            WatchUi.isRectangularWatch(this) -> WatchDisplayGeometry.rectangularRadius(
-                edge, maxOf(WatchUi.roundedCornerRadius(latestInsets, true), WatchUi.roundedCornerRadius(latestInsets, false)),
-            )
-            else -> 0
+        val corners = when {
+            round -> ReaderCorners(edge / 2)
+            rectangularWatch -> rectangularCorners(edge)
+            else -> null
         }
-        val margin = if (settings.horizontalPercent < 0) (edge * .053f).roundToInt() else preferred.horizontal
-        val minSide = maxOf(margin, bars?.left ?: 0, bars?.right ?: 0, dp(3))
+        val radius = corners?.largest ?: 0
+        val margin = when {
+            fullScroll || (watchPage && (simple || settings.horizontalPercent < 0)) -> 0
+            watchPage -> preferred.horizontal
+            settings.horizontalPercent < 0 -> maxOf(dp(3), (edge * .053f).roundToInt())
+            else -> maxOf(dp(3), preferred.horizontal)
+        }
+        val minSide = maxOf(margin, bars?.left ?: 0, bars?.right ?: 0)
         val vertical = if (settings.verticalPercent < 0) (edge * (if (round) .045f else .032f)).roundToInt()
             else preferred.vertical
         val clearance = if (round) (edge * .043f).roundToInt() else dp(3)
-        val top = maxOf(bars?.top ?: 0, vertical, clearance)
-        val bottom = maxOf(bars?.bottom ?: 0, vertical, clearance)
+        val verticalPadding = if (fullScroll || (watchPage && simple)) 0 else maxOf(vertical, clearance)
+        val top = maxOf(bars?.top ?: 0, verticalPadding)
+        val bottom = maxOf(bars?.bottom ?: 0, verticalPadding)
         val small = minOf(dp(11), (edge * .047f).roundToInt()).coerceAtLeast(9)
-        val headerHeight = if (prefs.simple) 0 else small * 2 + dp(2)
+        val headerHeight = if (simple) 0 else small * 2 + dp(2)
         val font = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, prefs.font.toFloat(), resources.displayMetrics)
             .coerceIn(edge * .038f, edge * .109f)
         val theme = ReaderThemes.of(prefs.theme)
         // The window theme is applied on creation and theme selection only. Reapplying it
         // during layout can invalidate the decor and keep a stationary page drawing forever.
         val spec = PageSpec(w, h, top + headerHeight, bottom + headerHeight, minSide, radius, font,
-            (font * floatArrayOf(.08f, .26f, .48f)[prefs.spacing]).roundToInt(), theme.bodyText, prefs.indentCells)
+            (font * floatArrayOf(.08f, .26f, .48f)[prefs.spacing]).roundToInt(), theme.bodyText, prefs.indentCells,
+            webTypeface ?: readerFonts.current.typeface, mode = mode, corners = corners)
         if (spec == typesetter?.spec) return
 
-        binding.readerHeader.isVisible = !prefs.simple
-        binding.readerFoot.isVisible = !prefs.simple
+        binding.readerHeader.isVisible = !simple
+        binding.readerFoot.isVisible = !simple
         listOf(binding.toolbarClock, binding.chapterTitle, binding.percent).forEach {
             it.setTextSize(TypedValue.COMPLEX_UNIT_PX, small.toFloat())
         }
@@ -380,17 +418,21 @@ class BookReaderActivity : WatchDisplayActivity() {
         binding.readerHeader.setPadding(headerSide, top, headerSide, dp(4))
         binding.readerHeader.minimumHeight = top + headerHeight
         binding.readerFoot.updateLayoutParams<ViewGroup.MarginLayoutParams> { bottomMargin = bottom }
-        typesetter = BookTypesetter(shelf, book, spec, webText, webTypeface)
+        preparing?.cancel()
+        warming?.cancel()
+        typesetter = BookTypesetter(shelf, book, spec, webText)
         val offset = current?.start ?: if (novel == null) prefs.position(book) else webStart
+        val sameScroll = scrollActive && mode.scrolling && current != null
         current = null
         previousPage = null
         nextPage = null
         pageStarts.clear()
         pageEnds.clear()
-        if (prefs.scroll && novel != null && directory != null && webText != null) {
-            val toEnd = lastPageFirst
+        if (mode.scrolling) {
+            val toEnd = lastPageFirst || (sameScroll && binding.scrollPage.atEnd && !binding.scrollPage.atStart)
+            val fraction = if (sameScroll) binding.scrollPage.firstLineFraction() else 0f
             lastPageFirst = false
-            showScroll(spec, if (toEnd) book.length else offset)
+            showScroll(spec, if (toEnd) book.length else offset, fraction)
             return
         }
         leaveScroll()
@@ -689,7 +731,7 @@ class BookReaderActivity : WatchDisplayActivity() {
             if (onlineBook != null) {
                 val targetBook = directory?.book ?: onlineBook
                 val targetChapterId = directory?.chapters?.getOrNull(chapterIndex)?.id
-                option(novelCacheLabel(targetBook.id)) {
+                novelCacheOption(this@BookReaderActivity, targetBook.id) {
                     showNovelOfflineCachePanel(targetBook, startChapterId = targetChapterId)
                 }
                 if (UpstreamRoutes.isEnabled("novel.related")) {
@@ -785,7 +827,7 @@ class BookReaderActivity : WatchDisplayActivity() {
             val onlyLocal = savedOnly || isNetworkOffline()
             val wait = WatchPanel(this, "章节目录").apply { message("正在核对缓存…"); show() }
             val job = lifecycleScope.launch {
-                val cachedIds = withContext(Dispatchers.IO) { novelCache.cachedChapterIds(dir.book.id) }
+                val cachedIds = withContext(Dispatchers.IO) { novelCache.chapterIdsForDisplay(dir.book.id) }
                 if (!wait.isShowing || isDestroyed || isFinishing) return@launch
                 wait.dismiss()
                 val indexes = if (onlyLocal) NovelReadPlan.savedIndexes(dir, cachedIds) else null
@@ -891,6 +933,7 @@ class BookReaderActivity : WatchDisplayActivity() {
         val indents = listOf("不缩进", "一格", "两格")
         val activeTheme = ReaderThemes.of(prefs.theme)
         WatchPanel(this, getText(R.string.reader_appearance)).apply {
+            option("字体  " + readerFonts.shortName) { readerFonts.show() }
             option("字号  " + prefs.font) {
                 showWatchChoice(R.string.reader_font, fonts.map(Int::toString), fonts.indexOf(prefs.font), true) {
                     prefs.font = fonts[it]
@@ -1102,6 +1145,7 @@ class BookReaderActivity : WatchDisplayActivity() {
     }
 
     override fun onStop() {
+        readerFonts.closeTransfer()
         stopAuto()
         flushProgressOnExit()
         super.onStop()
@@ -1137,7 +1181,7 @@ class BookReaderActivity : WatchDisplayActivity() {
         binding.page.isVisible = true
     }
 
-    private fun showScroll(spec: PageSpec, offset: Int) {
+    private fun showScroll(spec: PageSpec, offset: Int, lineFraction: Float) {
         val text = webText ?: return
         val dir = directory ?: return
         val theme = ReaderThemes.of(prefs.theme)
@@ -1145,12 +1189,6 @@ class BookReaderActivity : WatchDisplayActivity() {
         binding.page.page = null
         binding.page.isVisible = false
         binding.readerStatusBox.isVisible = false
-        val side = spec.inset(spec.top, spec.height - spec.top).coerceAtLeast(dp(4))
-        val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.SUBPIXEL_TEXT_FLAG).apply {
-            textSize = spec.textSize
-            color = spec.color
-            webTypeface?.let { typeface = it }
-        }
         val last = chapterIndex >= dir.chapters.lastIndex
         val topHint = if (chapterIndex > 0) "下拉回到上一章" else null
         val bottomHint = when {
@@ -1160,10 +1198,9 @@ class BookReaderActivity : WatchDisplayActivity() {
         }
         val sv = binding.scrollPage
         sv.isVisible = true
-        sv.setContent(text, spec.width - 2 * side, paint, spec.gap, spec.top, spec.bottom, side,
-            theme.metaText, topHint, bottomHint, spec.indentCells)
+        sv.setContent(text, spec, theme.metaText, topHint, bottomHint)
         autoScroll.onChapterShown(SystemClock.uptimeMillis())
-        sv.scrollToOffset(offset)
+        sv.scrollToOffset(offset, lineFraction)
         if (!prefs.scrollHintSeen) {
             prefs.scrollHintSeen = true
             showFirstReadingTip()

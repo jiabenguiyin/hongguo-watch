@@ -3,6 +3,7 @@ package com.hongguo.watch.data.reader
 
 import android.content.Context
 import android.util.Base64
+import com.hongguo.watch.data.ContentFetch
 import com.hongguo.watch.data.cache.VideoCacheBudget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -25,7 +29,6 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
@@ -117,9 +120,12 @@ internal object NovelCacheCrypto {
 
     fun opaqueId(raw: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        val hex = "0123456789abcdef"
         return buildString(16) {
             for (i in 0 until 8) {
-                append("%02x".format(Locale.ROOT, digest[i].toInt() and 0xFF))
+                val byte = digest[i].toInt() and 0xff
+                append(hex[byte ushr 4])
+                append(hex[byte and 15])
             }
         }
     }
@@ -154,17 +160,23 @@ internal class NovelOfflineCache(
     private val fetchDirectory: suspend (Novel) -> NovelDirectory,
     private val fetchChapter: suspend (bookId: String, chapterId: String) -> PublishedChapter,
     private val throttleDelayMs: Long = DEFAULT_THROTTLE_MS,
+    private val fetchCover: suspend (String) -> ByteArray? = { null },
 ) {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var downloadJob: Job? = null
     private val generation = AtomicLong()
+    private val coverLocks = mutableMapOf<String, Mutex>()
 
     private val _progress = MutableStateFlow(NovelDownloadProgress())
     val progress: StateFlow<NovelDownloadProgress> = _progress.asStateFlow()
 
     // Shelf counts are a projection. Actual reads and retries always verify the files on disk.
     private val counts = ConcurrentHashMap<String, Int>()
+    // 仅供展示。读取正文、实际下载和补缺仍以磁盘为准。下载中的索引只在 lock 内访问。
+    private val displayIndexes = object : LinkedHashMap<String, Set<String>>(4, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Set<String>>) = size > 3
+    }
     private val _changes = MutableStateFlow<Change?>(null)
     val changes = _changes.asStateFlow()
     internal data class Change(val bookId: String?, val count: Int)
@@ -195,12 +207,32 @@ internal class NovelOfflineCache(
         if (!Novel.ID.matches(bookId)) return emptySet()
         return synchronized(lock) {
             readIndexLocked(bookId).also {
-                if (it.isEmpty()) counts.remove(bookId) else counts[bookId] = it.size
+                if (it.isEmpty()) {
+                    displayIndexes.remove(bookId)
+                    // An existing index can point only to truncated or deleted files.
+                    if (indexFile(bookId).isFile) counts[bookId] = 0 else counts.remove(bookId)
+                } else {
+                    displayIndexes[bookId] = it
+                    counts[bookId] = it.size
+                }
             }
         }
     }
 
+    fun chapterIdsForDisplay(bookId: String): Set<String> = synchronized(lock) {
+        displayIndexes[bookId]?.toSet() ?: cachedChapterIds(bookId)
+    }
+
     fun cachedCount(bookId: String): Int = counts[bookId] ?: cachedChapterIds(bookId).size
+
+    // The private index is written atomically. Use its count for first paint, then check
+    // the actual files in the background. Never use the estimate to skip a download.
+    fun indexedCount(bookId: String): Int {
+        if (!Novel.ID.matches(bookId)) return 0
+        return knownCount(bookId) ?: synchronized(lock) {
+            knownCount(bookId) ?: indexEntriesLocked(bookId, bookDir(bookId))?.length() ?: 0
+        }
+    }
 
     fun knownCount(bookId: String): Int? = counts[bookId]
 
@@ -209,6 +241,64 @@ internal class NovelOfflineCache(
 
     // 空文件或只写了文件头的章节必须允许补下。浏览书架时不解密整本正文。
     private fun isStored(file: File) = file.isFile && NovelCacheCrypto.hasPayload(file.length())
+
+    fun readCover(bookId: String): ByteArray? {
+        if (!Novel.ID.matches(bookId)) return null
+        val file = File(bookDir(bookId), "cover.vlt")
+        return runCatching {
+            if (file.length() !in 1L..(MAX_COVER_BYTES + 512L)) return null
+            NovelCacheCrypto.decrypt(file.readBytes(), keyBytes, "cover:$bookId")
+                ?.takeIf { it.size in 1..MAX_COVER_BYTES }
+        }.getOrNull()
+    }
+
+    /** 下载和书架补图共用。同一本只取一次，等网络时不占用章节锁。 */
+    suspend fun ensureCover(
+        book: Novel,
+        backfill: Boolean = false,
+        mayFetch: suspend () -> Boolean = { true },
+    ): ByteArray? {
+        val id = book.id
+        if (!Novel.ID.matches(id)) return null
+        readCover(id)?.let { return it }
+        val writer = synchronized(lock) {
+            if (!indexFile(id).isFile) return null
+            coverLocks.getOrPut(id) { Mutex() }
+        }
+        return writer.withLock {
+            readCover(id)?.let { return@withLock it }
+            try {
+                if (!indexFile(id).isFile || !hasRoom() || !mayFetch()) return@withLock null
+                // Older books may need both a directory request and an image request.
+                // These run in the background. Keep the active download's optional image bounded.
+                val timeout = if (backfill) ContentFetch.PAGE_MS + COVER_TIMEOUT_MS else COVER_TIMEOUT_MS
+                withTimeoutOrNull(timeout) {
+                    val url = book.cover.ifBlank { readDirectory(id)?.book?.cover.orEmpty() }
+                    var bytes = url.takeIf { it.isNotBlank() }?.let { fetchCover(it) }
+                    if (bytes == null && backfill && mayFetch()) {
+                        val refreshed = fetchDirectory(book).book
+                        if (refreshed.id == id && refreshed.cover.isNotBlank() && refreshed.cover != url && mayFetch()) {
+                            bytes = fetchCover(refreshed.cover)
+                        }
+                    }
+                    val thumbnail = bytes?.takeIf { it.size in 1..MAX_COVER_BYTES } ?: return@withTimeoutOrNull null
+                    val sealed = NovelCacheCrypto.encrypt(thumbnail, keyBytes, "cover:$id")
+                    currentCoroutineContext().ensureActive()
+                    if (!mayFetch()) return@withTimeoutOrNull null
+                    synchronized(lock) {
+                        // A slow image must not recreate a book after the user clears it.
+                        if (coverLocks[id] !== writer || !indexFile(id).isFile || !hasRoom()) return@synchronized null
+                        writeAtomic(File(bookDir(id), "cover.vlt"), sealed)
+                        thumbnail
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
 
     fun readDirectory(bookId: String): NovelDirectory? {
         if (!Novel.ID.matches(bookId)) return null
@@ -296,6 +386,7 @@ internal class NovelOfflineCache(
             // 整本缓存沿用本批索引，避免每写一章就重新逐个检查之前所有文件。
             val ids = batchIndex ?: readIndexLocked(bookId).toMutableSet()
             if (ids.add(chapterId)) writeIndexLocked(bookId, ids)
+            displayIndexes[bookId] = ids
             publishCount(bookId, ids.size)
         }
         return true
@@ -374,6 +465,7 @@ internal class NovelOfflineCache(
                 )
 
                 val positions = directory.chapters.mapIndexed { i, ch -> ch.id to (i + 1) }.toMap()
+                var coverJob: Job? = null
                 for ((index, chapter) in queue.withIndex()) {
                     onChapter(done, positions.getValue(chapter.id))
                     if (gen != generation.get()) return@launch
@@ -405,6 +497,11 @@ internal class NovelOfflineCache(
                             consecutivePartials++
                         } else if (saveChapter(novel.id, chapter.id, fetched, alreadyCached, gen)) {
                             done++
+                            if (done == 1) {
+                                coverJob = launch(Dispatchers.IO) {
+                                    ensureCover(directory.book) { gen == generation.get() && networkStop() == null }
+                                }
+                            }
                             onChapter(done, positions.getValue(chapter.id))
                             consecutiveMisses = 0
                             consecutivePartials = 0
@@ -451,6 +548,10 @@ internal class NovelOfflineCache(
                         )
                     }
                 }
+                coverJob?.let { image ->
+                    // A slow poster gets the duration of the batch, but cannot hold up the next book.
+                    withTimeoutOrNull(5_000L) { image.join() } ?: image.cancel()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
@@ -481,6 +582,8 @@ internal class NovelOfflineCache(
         if (!Novel.ID.matches(bookId)) return false
         if (isDownloading(bookId)) cancelDownload()
         return synchronized(lock) {
+            coverLocks.remove(bookId)
+            displayIndexes.remove(bookId)
             val dir = bookDir(bookId)
             val removed = dir.exists() && dir.deleteRecursively()
             if (!dir.exists()) publishCount(bookId, 0)
@@ -491,6 +594,8 @@ internal class NovelOfflineCache(
     fun clearAll() {
         cancelDownload()
         synchronized(lock) {
+            coverLocks.clear()
+            displayIndexes.clear()
             rootDir.listFiles()?.forEach { it.deleteRecursively() }
             counts.clear()
             _changes.value = Change(null, 0)
@@ -508,24 +613,29 @@ internal class NovelOfflineCache(
 
     private fun indexFile(bookId: String): File = File(bookDir(bookId), "idx.vlt")
 
-    private fun chapterFile(bookId: String, chapterId: String): File =
-        File(bookDir(bookId), NovelCacheCrypto.opaqueId(chapterId) + ".vlt")
+    private fun chapterFile(bookId: String, chapterId: String) = chapterFile(bookDir(bookId), chapterId)
+
+    private fun chapterFile(dir: File, chapterId: String) =
+        File(dir, NovelCacheCrypto.opaqueId(chapterId) + ".vlt")
+
+    private fun indexEntriesLocked(bookId: String, dir: File): JSONArray? {
+        val file = File(dir, "idx.vlt")
+        if (!file.isFile) return null
+        return runCatching {
+            val plain = NovelCacheCrypto.decrypt(file.readBytes(), keyBytes, "idx:$bookId") ?: return null
+            JSONArray(String(plain, Charsets.UTF_8))
+        }.getOrNull()
+    }
 
     private fun readIndexLocked(bookId: String): Set<String> {
-        val file = indexFile(bookId)
-        if (!file.isFile) return emptySet()
-        val plain = runCatching {
-            NovelCacheCrypto.decrypt(file.readBytes(), keyBytes, "idx:$bookId")
-        }.getOrNull() ?: return emptySet()
-        return runCatching {
-            val arr = JSONArray(String(plain, Charsets.UTF_8))
-            buildSet(arr.length()) {
-                for (i in 0 until arr.length()) {
-                    val id = arr.optString(i)
-                    if (Novel.ID.matches(id) && isStored(chapterFile(bookId, id))) add(id)
-                }
+        val dir = bookDir(bookId)
+        val arr = indexEntriesLocked(bookId, dir) ?: return emptySet()
+        return buildSet(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val id = arr.optString(i)
+                if (Novel.ID.matches(id) && isStored(chapterFile(dir, id))) add(id)
             }
-        }.getOrDefault(emptySet())
+        }
     }
 
     private fun writeIndexLocked(bookId: String, ids: Set<String>) {
@@ -548,6 +658,8 @@ internal class NovelOfflineCache(
 
     companion object {
         const val DIR_NAME = "novel_vault"
+        private const val MAX_COVER_BYTES = 128 * 1024
+        private const val COVER_TIMEOUT_MS = 15_000L
         const val MAX_BATCH_CHAPTERS = 50
         private const val MAX_CONSECUTIVE_MISSES = 3
         private const val DEFAULT_THROTTLE_MS = 650L
@@ -578,6 +690,7 @@ internal class NovelOfflineCache(
                 keyBytes = key,
                 fetchDirectory = fetchDirectory,
                 fetchChapter = fetchChapter,
+                fetchCover = { app.novelCoverImage(it) },
             )
         }
 

@@ -2,9 +2,10 @@
 package com.hongguo.watch.data.reader
 
 import com.hongguo.watch.data.requireAppSuccess
-import com.hongguo.watch.upstream.AudiobookParser
+import com.hongguo.watch.data.CoverUrls
 import com.hongguo.watch.upstream.RequestScope
 import com.hongguo.watch.upstream.objects
+import com.hongguo.watch.upstream.str
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
@@ -17,12 +18,15 @@ data class Novel(
     val count: Int = 0,
 ) {
     fun json() = JSONObject().put("id", id).put("title", title).put("author", author)
-        .put("cover", cover).put("summary", summary.take(1200)).put("count", count).toString()
+        .put("cover", cover).put("textCover", true).put("summary", summary.take(1200)).put("count", count).toString()
     companion object {
         val ID = Regex("[1-9][0-9]{5,29}")
         fun restore(raw: String): Novel? = runCatching {
             val o = JSONObject(raw)
-            Novel(o.getString("id"), o.getString("title"), o.optString("author"), o.optString("cover"),
+            // Older records preferred audio_thumb_uri, which can even name another book.
+            // Preserve progress and metadata, but resolve unverified artwork by book ID again.
+            val art = if (o.optBoolean("textCover")) o.str("cover") else ""
+            Novel(o.getString("id"), o.getString("title"), o.optString("author"), art,
                 o.optString("summary"), o.optInt("count")).takeIf { ID.matches(it.id) && it.title.isNotBlank() }
         }.getOrNull()
     }
@@ -32,6 +36,20 @@ internal data class NovelChapter(val id: String, val title: String, val wordCoun
 internal data class NovelDirectory(val book: Novel, val chapters: List<NovelChapter>)
 internal data class NovelList(val books: List<Novel>, val next: Int, val session: String, val more: Boolean)
 internal enum class NovelRelatedSource { OFFICIAL, AUTHOR, STORE }
+
+/** Mixed catalogue rows can contain separate artwork for the text and audio editions. */
+internal fun novelCover(row: JSONObject?, normalize: (String) -> String): String {
+    if (row == null) return ""
+    var original = ""
+    for (field in listOf("thumb_url", "reputation_thumb_url", "detail_page_thumb_url", "expand_thumb_url", "cover_url")) {
+        val value = (row.opt(field) as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+        normalize(value).takeIf { it.isNotBlank() }?.let { return it }
+        // Some titles only have signed HEIC artwork. Keep the original URL unchanged
+        // for devices with a decoder, after checking all compatible text thumbnails.
+        if (original.isEmpty()) original = CoverUrls.candidates(value).firstOrNull().orEmpty()
+    }
+    return original
+}
 
 internal data class NovelRelated(
     val title: String,
@@ -44,8 +62,10 @@ internal class NovelCatalog(
     private val get: suspend (String, Map<String, String>) -> JSONObject,
     private val cover: (String) -> String,
 ) {
-    private data class Recent(val value: NovelDirectory, val nanos: Long)
-    @Volatile private var recent: Recent? = null
+    private data class Recent(val value: NovelDirectory, val knownSize: Int, val nanos: Long)
+    private val recent = object : LinkedHashMap<String, Recent>(4, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Recent>) = size > 3
+    }
 
     suspend fun list(keyword: String, offset: Int, session: String): NovelList {
         require(offset in 0..100_000)
@@ -84,14 +104,24 @@ internal class NovelCatalog(
 
     private fun parse(row: JSONObject): Novel? {
         if (row.optInt("genre", -1) !in listOf(0, 6) || row.optInt("book_type", 0) != 0) return null
-        val info = AudiobookParser.parseBook(row, cover) ?: return null
-        return Novel(info.id, info.title, info.author, info.cover, info.abstractText, info.chapterCount)
+        return textBook(row)
+    }
+
+    private fun textBook(row: JSONObject): Novel? {
+        val id = row.str("book_id")
+        val title = row.str("book_name").ifBlank { row.str("original_book_name") }.ifBlank { row.str("title") }
+        if (!Novel.ID.matches(id) || title.isBlank()) return null
+        return Novel(
+            id, title, row.str("author"), novelCover(row, cover),
+            row.str("book_abstract_v2").ifBlank { row.str("abstract") },
+            row.optInt("serial_count").takeIf { it > 0 } ?: row.optInt("chapter_number").coerceAtLeast(0),
+        )
     }
 
     suspend fun directory(novel: Novel, refresh: Boolean = false): NovelDirectory {
         require(Novel.ID.matches(novel.id))
-        recent?.let {
-            if (!refresh && it.value.book.id == novel.id && System.nanoTime() - it.nanos in 0L..600_000_000_000L) {
+        synchronized(recent) { recent[novel.id] }?.let {
+            if (!refresh && novel.count <= it.knownSize && System.nanoTime() - it.nanos in 0L..600_000_000_000L) {
                 return it.value
             }
         }
@@ -114,13 +144,15 @@ internal class NovelCatalog(
         val book = novel.copy(
             title = info?.optString("book_name")?.trim()?.takeIf { it.isNotEmpty() } ?: novel.title,
             author = info?.optString("author")?.trim()?.takeIf { it.isNotEmpty() } ?: novel.author,
-            cover = novel.cover.ifBlank { cover(info?.optString("thumb_url").orEmpty()) },
+            cover = novelCover(info, cover).ifBlank { novel.cover },
             summary = info?.optString("abstract")?.takeIf { it.isNotBlank() } ?: novel.summary,
             count = chapters.size,
         )
         val result = NovelDirectory(book, chapters)
         RequestScope.ensureActive()
-        recent = Recent(result, System.nanoTime())
+        synchronized(recent) {
+            recent[novel.id] = Recent(result, maxOf(chapters.size, novel.count), System.nanoTime())
+        }
         return result
     }
 
@@ -184,7 +216,7 @@ internal class NovelCatalog(
                 val rawList = data.optJSONArray("related_book_list")
                 val show = data.optBoolean("show", true)
                 val books = rawList?.objects().orEmpty()
-                    .mapNotNull(::parseRelated)
+                    .mapNotNull(::textBook)
                     .distinctBy { it.id }
                     .take(5)
                 if (!show) return NovelRelated(title, emptyList())
@@ -196,22 +228,6 @@ internal class NovelCatalog(
             }
         }
         throw lastError ?: IllegalStateException("相关推荐暂时不可用")
-    }
-
-    private fun parseRelated(row: JSONObject): Novel? {
-        val id = row.optString("book_id").trim()
-        val title = row.optString("book_name").trim()
-        if (!Novel.ID.matches(id) || title.isEmpty()) return null
-        val summary = row.optString("abstract").trim()
-            .ifBlank { row.optString("book_abstract_v2").trim() }
-        return Novel(
-            id = id,
-            title = title,
-            author = row.optString("author").trim(),
-            cover = cover(row.optString("thumb_url").trim()),
-            summary = summary,
-            count = row.optString("serial_count").toIntOrNull()?.coerceAtLeast(0) ?: 0,
-        )
     }
 
     private companion object {

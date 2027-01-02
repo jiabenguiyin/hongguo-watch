@@ -26,6 +26,9 @@ class TimeLockActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityTimeLockBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        if (WatchUi.useRoundLayout(this)) {
+            (binding.timeLockScroll.getChildAt(0) as android.widget.LinearLayout).splitRoundSettingsGroups()
+        }
         binding.timeLockScroll.useWatchScroll(binding.root, cards = true)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(

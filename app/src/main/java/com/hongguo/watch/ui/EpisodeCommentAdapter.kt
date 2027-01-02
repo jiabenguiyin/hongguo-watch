@@ -219,6 +219,7 @@ class EpisodeCommentAdapter(
         private val binding: ItemEpisodeCommentBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
         init {
+            binding.root.protectRoundReadingColumn()
             binding.commentBottom.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitActions() }
         }
 

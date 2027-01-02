@@ -93,7 +93,7 @@ object CategoryFilterSheet {
             dialog.dismiss()
         }
 
-        binding.categoryFilterScroll.useWatchScroll(binding.categoryFilterRoot)
+        binding.categoryFilterScroll.useWatchScroll(binding.categoryFilterRoot, cards = WatchUi.useRoundLayout(context))
         binding.categoryFilterScroll.useRectangularScroll()
         dialog.setOnShowListener {
             dialog.window?.apply {

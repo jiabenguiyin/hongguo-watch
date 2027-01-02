@@ -72,10 +72,11 @@ object PlayerChromeInsets {
 
     /** 播放区和弹幕仍用原始边距；这里只计算可见控制栏各行的位置。 */
     internal data class WatchRows(
-        val top: Int, val bottom: Int, val headerSide: Int, val buttonSide: Int, val seekSide: Int,
+        val top: Int, val bottom: Int, val side: Int, val headerSide: Int, val buttonSide: Int, val seekSide: Int,
         val seekShift: Int,
         val roundButtonSize: Int? = null,
         val roundClockSize: Float? = null,
+        val rectangularButtons: PlayerRoundControlsFit.Spec? = null,
     )
 
     internal fun watchRows(
@@ -88,9 +89,10 @@ object PlayerChromeInsets {
         automaticEnds: Boolean,
         topRadius: Int = 0,
         bottomRadius: Int = 0,
+        rowWidth: Int = diameter,
     ): WatchRows {
         fun dp(value: Int) = (value * density).roundToInt()
-        val side = max(pad.left, pad.right)
+        val side = maxOf(pad.left, pad.right, if (round) 0 else (diameter * .05f).roundToInt())
         val obstruction = max(pad.system.left, pad.system.right)
         fun clear(radius: Int, distance: Int): Int =
             max(obstruction, WatchDisplayGeometry.cornerSideInset(radius, distance) + dp(2))
@@ -115,16 +117,31 @@ object PlayerChromeInsets {
             )
             // 34dp 的拖动区域保持不变，手动放大界面时也给拇指圆点留出空间。
             val shift = (dp(17) - (diameter * .035f).roundToInt()).coerceIn(dp(8), dp(10))
-            return WatchRows(top, bottom, header, buttons, seek, shift, buttonSize, clockSize)
+            return WatchRows(top, bottom, side, header, buttons, seek, shift, buttonSize, clockSize)
         }
-        val top = max(pad.system.top, if (automaticEnds) (diameter * .04f).roundToInt() else pad.top)
-        val bottom = max(pad.system.bottom, if (automaticEnds) (diameter * .04f).roundToInt() else pad.bottom)
+        // 方表控件始终以当前窗口的自动边距为下限。系统遮挡和更大的手动边距优先。
+        val minimumEnd = (diameter * .04f).roundToInt()
+        val top = maxOf(pad.system.top, minimumEnd, if (automaticEnds) 0 else pad.top)
+        val bottom = maxOf(pad.system.bottom, minimumEnd, if (automaticEnds) 0 else pad.bottom)
         val upper = WatchDisplayGeometry.rectangularRadius(diameter, topRadius)
         val lower = WatchDisplayGeometry.rectangularRadius(diameter, bottomRadius)
         val header = max(side, clear(upper, top + dp(12)))
         // 两端圆钮高 36dp，居中于 52dp 播放键所在行。
         val buttons = max(side, clear((lower - dp(18)).coerceAtLeast(0), bottom + dp(8)))
-        return WatchRows(top, bottom, header, buttons, side, seekShift = dp(5))
+        val fit = PlayerRoundControlsFit.fit(rowWidth - 2 * buttons, density)
+        val shift = dp(5)
+        // 时间行在按钮上方并向下平移。小屏播放键会缩小，按其实际高度避让底部圆角。
+        val seek = max(side, clear(lower, bottom + fit.playSizePx - shift))
+        return WatchRows(top, bottom, side, header, buttons, seek, shift, rectangularButtons = fit)
+    }
+
+    /** 仅当下黑边足够容纳整行时间时撤去衬底。无需采样视频帧。 */
+    internal fun timeOverPicture(
+        viewport: VideoAspectHelper.Viewport?, transform: VideoAspectHelper.Transform, distanceFromBottom: Int,
+    ): Boolean {
+        if (viewport == null || distanceFromBottom <= 0) return true
+        val blackBar = (viewport.height - viewport.videoHeight * transform.zoom) * .5f - transform.y
+        return blackBar < distanceFromBottom
     }
 
     fun topFactor(roundLayout: Boolean, cornerSafe: Boolean): Float = when {

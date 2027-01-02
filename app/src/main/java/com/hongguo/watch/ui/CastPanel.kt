@@ -11,7 +11,6 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
@@ -264,7 +263,7 @@ internal class CastPanel(
         cast?.choosingEpisode = true
         val list = RecyclerView(host)
         val columns = WatchUi.episodeColumns(host)
-        list.layoutManager = GridLayoutManager(host, columns)
+        list.layoutManager = watchPosterLayout(sheet.surface, columns)
         list.adapter = EpisodeAdapter { item ->
             sheet.dismiss()
             val index = localEpisodes.indexOfFirst { it.id == item.id }

@@ -65,7 +65,11 @@ class AccountSyncActivity : WatchDisplayActivity() {
         }
         binding.accountScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitLoginBrand() }
 
-        binding.accountScroll.useWatchScroll(binding.root)
+        binding.accountScroll.useWatchScroll(
+            binding.root, cards = WatchUi.useRoundLayout(this),
+            roundGroups = listOf(binding.loginMethods, binding.accountDashboard, binding.manageAccountPanel),
+            allowCards = { !binding.pairingPanel.isVisible && !binding.phonePanel.isVisible },
+        )
         binding.accountScroll.useRectangularScroll(
             groups = listOf(binding.accountDashboard, binding.manageAccountPanel), includeDirectRows = false,
         )

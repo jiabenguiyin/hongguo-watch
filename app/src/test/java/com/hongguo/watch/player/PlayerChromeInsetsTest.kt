@@ -116,6 +116,76 @@ class PlayerChromeInsetsTest {
     }
 
     @Test
+    fun rectangularPlayerKeepsAutomaticSpacingEvenIfTheReportedPaddingIsZero() {
+        val density = 201f / 160
+        val zero = PlayerChromeInsets.compute(0, 1f, Insets.NONE, 0)
+        val rows = PlayerChromeInsets.watchRows(412, density, 10 * density, false, zero, false, false)
+        val reportedZero = PlayerChromeInsets.watchRows(412, density, 10 * density, false, zero, true, true)
+        assertEquals(21, rows.side)
+        assertEquals(21, rows.seekSide)
+        assertEquals(16, rows.top)
+        assertEquals(16, rows.bottom)
+        assertEquals(65, requireNotNull(rows.rectangularButtons).playSizePx)
+        // 两端时间仍在同一行，留给进度条的宽度不被底栏按钮的较大边距挤占。
+        assertTrue(rows.seekSide < rows.buttonSide)
+        assertTrue(412 - 2 * (rows.seekSide + (28 * density).roundToInt()) >= 290)
+        val auto = PlayerChromeInsets.compute(21, .95f, Insets.NONE, 21)
+        val automatic = PlayerChromeInsets.watchRows(412, density, 10 * density, false, auto, true, true)
+        assertEquals(automatic, reportedZero)
+        assertEquals(automatic, rows)
+    }
+
+    @Test
+    fun overlayBackingOnlyAppearsWhenThePictureReachesTheTimeline() {
+        val letterbox = VideoAspectHelper.Viewport(412f, 502f, 412f, 232f)
+        val original = VideoAspectHelper.Transform()
+        // 下黑边 135px，参考布局的按钮行和进度条总共占 124px。
+        assertTrue(!PlayerChromeInsets.timeOverPicture(letterbox, original, 124))
+        assertTrue(!PlayerChromeInsets.timeOverPicture(letterbox, original, 135))
+        assertTrue(PlayerChromeInsets.timeOverPicture(letterbox, original, 136))
+        assertTrue(PlayerChromeInsets.timeOverPicture(letterbox.copy(videoHeight = 502f), original, 124))
+        assertTrue(PlayerChromeInsets.timeOverPicture(letterbox, original.copy(zoom = 1.2f), 124))
+        assertTrue(PlayerChromeInsets.timeOverPicture(letterbox, original.copy(y = 15f), 124))
+        assertTrue(PlayerChromeInsets.timeOverPicture(null, original, 124))
+    }
+
+    @Test
+    fun largerDisplayMarginsAreStillHonouredOnRectangles() {
+        val manual = PlayerChromeInsets.compute(41, 1f, Insets.NONE, 30)
+        val rows = PlayerChromeInsets.watchRows(412, 1.25625f, 12.56f, false, manual, false, false)
+        assertEquals(41, rows.side)
+        assertEquals(41, rows.seekSide)
+        assertEquals(30, rows.top)
+        assertEquals(30, rows.bottom)
+    }
+
+    @Test
+    fun timestampsClearBothLowerCornersAfterButtonScalingAndRotation() {
+        for (edge in listOf(192, 240, 320, 372, 412, 454, 502)) {
+            for (width in listOf(edge, edge * 5 / 4)) {
+                for (dpWidth in listOf(192, 248, 280, 328)) {
+                    val density = edge.toFloat() / dpWidth
+                    for (reported in listOf(0, edge / 8, edge / 3, edge * 2 / 5, edge / 2)) {
+                        val rows = PlayerChromeInsets.watchRows(
+                            edge, density, 10 * density, false, PlayerChromeInsets.compute(0, 1f, Insets.NONE),
+                            false, false, bottomRadius = reported, rowWidth = width,
+                        )
+                        val actual = PlayerRoundControlsFit.fit(width - 2 * rows.buttonSide, density)
+                        assertEquals(actual, rows.rectangularButtons)
+                        val radius = WatchDisplayGeometry.rectangularRadius(edge, reported)
+                        val lowest = rows.bottom + actual.playSizePx - rows.seekShift
+                        val arc = WatchDisplayGeometry.cornerSideInset(radius, lowest)
+                        assertTrue(rows.seekSide >= arc + (2 * density).roundToInt())
+                        assertTrue(rows.seekSide >= (edge * .05f).roundToInt())
+                        val label = minOf((28 * density).roundToInt(), edge * 11 / 100)
+                        assertTrue(width - (rows.seekSide + label) * 2 >= (56 * density).roundToInt())
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun top_clearsStatusBarWhenLargerThanEdge() {
         val pad = PlayerChromeInsets.compute(
             edgeInsetPx = 16,

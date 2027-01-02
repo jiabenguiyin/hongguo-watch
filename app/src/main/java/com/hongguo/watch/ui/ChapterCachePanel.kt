@@ -37,7 +37,7 @@ internal class ChapterSelection(
 }
 
 // 视频队列空闲时不监听网络，不能用它的上次状态判断书籍是否能下载。
-private fun currentNetwork(manager: ConnectivityManager, wifiOnly: Boolean): DownloadNetwork {
+internal fun currentNetwork(manager: ConnectivityManager, wifiOnly: Boolean): DownloadNetwork {
     val caps = runCatching { manager.getNetworkCapabilities(manager.activeNetwork) }.getOrNull()
     return when {
         caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> DownloadNetwork.OFFLINE

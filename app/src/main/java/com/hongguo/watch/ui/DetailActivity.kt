@@ -195,7 +195,9 @@ class DetailActivity : WatchDisplayActivity() {
             binding.reserveAction.isVisible = seriesId.isNotBlank()
             renderReserveAction()
             binding.reserveAction.setOnClickListener { toggleUpcomingReservation() }
-            binding.detailScroll.useRectangularScroll(fixed = setOf(binding.seriesIntro))
+            if (WatchUi.useRoundLayout(this)) {
+                binding.detailScroll.useWatchScroll(binding.detailRoot, cards = true, fixed = setOf(binding.seriesIntro))
+            } else binding.detailScroll.useRectangularScroll(fixed = setOf(binding.seriesIntro))
             if (seriesId.isNotBlank()) {
                 launchOriginalNovelLookup(null)
             }
@@ -277,10 +279,11 @@ class DetailActivity : WatchDisplayActivity() {
         binding.relatedList.layoutManager = LinearLayoutManager(this)
         binding.relatedList.adapter = relatedAdapter
         binding.relatedList.itemAnimator = null
-        binding.detailScroll.useRectangularScroll(
-            groups = listOf(binding.relatedList),
-            fixed = setOf(binding.seriesIntro, binding.episodeRangeScroll, binding.episodeGrid.parent as View),
-        )
+        val groups = listOf(binding.relatedList)
+        val fixed = setOf(binding.seriesIntro, binding.episodeRangeScroll, binding.episodeGrid.parent as View)
+        if (WatchUi.useRoundLayout(this)) {
+            binding.detailScroll.useWatchScroll(binding.detailRoot, cards = true, roundGroups = groups, fixed = fixed)
+        } else binding.detailScroll.useRectangularScroll(groups = groups, fixed = fixed)
 
         reviewAdapter = EpisodeCommentAdapter(
             onImageClick = discussion::openImage,

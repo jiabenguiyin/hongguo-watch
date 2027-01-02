@@ -11,7 +11,8 @@ import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.Locale
 
-internal open class InvalidBook(message: String) : IOException(message)
+internal open class InvalidReaderFile(message: String) : IOException(message)
+internal open class InvalidBook(message: String) : InvalidReaderFile(message)
 
 internal data class TextChapter(val name: String, val start: Int)
 

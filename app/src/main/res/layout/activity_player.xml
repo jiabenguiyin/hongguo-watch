@@ -559,16 +559,7 @@
 
                 <TextView
                     android:id="@+id/timeCurrent"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minWidth="28dp"
-                    android:shadowColor="#CC000000"
-                    android:shadowDx="0"
-                    android:shadowDy="1"
-                    android:shadowRadius="2"
-                    android:text="@string/player_time_start"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/watch_meta" />
+                    style="@style/PlayerTimeLabel" />
 
                 <SeekBar
                     android:id="@+id/seekBar"
@@ -587,17 +578,9 @@
 
                 <TextView
                     android:id="@+id/timeTotal"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    style="@style/PlayerTimeLabel"
                     android:gravity="end"
-                    android:minWidth="28dp"
-                    android:shadowColor="#CC000000"
-                    android:shadowDx="0"
-                    android:shadowDy="1"
-                    android:shadowRadius="2"
-                    android:text="@string/player_time_start"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="@dimen/watch_meta" />
+                    android:textColor="@color/text_secondary" />
             </LinearLayout>
 
             <!-- 两种屏形都保留选集、播放/暂停和下集，方屏另有上集和横屏。 -->

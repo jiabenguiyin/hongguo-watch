@@ -6,6 +6,20 @@ import org.junit.Test
 
 class NovelOfflineReadTest {
     private val cached = NovelDirectory(Novel("7100001", "测试"), (1..2084).map { NovelChapter("8100$it", "第 $it 章") })
+    @Test fun manualPickerCanOpenAPartialLocalBookWithoutHidingNewOrMissingChapters() {
+        val ids = cached.chapters.map { it.id }
+        val stored = ids.take(2074).toSet()
+        val book = cached.book.copy(count = cached.chapters.size)
+        assertSame(cached, NovelReadPlan.selectionSnapshot(book, cached, ids.last(), stored))
+        assertSame(cached, NovelReadPlan.selectionSnapshot(book, cached, null, stored))
+        assertNull(NovelReadPlan.selectionSnapshot(book.copy(count = book.count + 1), cached, null, stored))
+        assertNull(NovelReadPlan.selectionSnapshot(book.copy(id = "7100002"), cached, null, stored))
+        assertNull(NovelReadPlan.selectionSnapshot(book, cached, "99977788", stored))
+        assertNull(NovelReadPlan.selectionSnapshot(book, cached, null, ids.toSet()))
+        assertNull(NovelReadPlan.selectionSnapshot(book, cached, null, emptySet()))
+        assertNull(NovelReadPlan.selectionSnapshot(book, cached, null, setOf("99977788")))
+    }
+
     @Test fun offlineDoesNotStartNetworkAndExplicitHitsDoNotWait() = runBlocking {
         val id = cached.chapters[1023].id
         var calls = 0

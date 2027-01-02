@@ -176,7 +176,7 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
         binding.playLoadingSpinner.isVisible = state.isLoading
         val playIconRes = when {
             state.isLoading -> 0
-            state.isPlaying -> R.drawable.ic_pause
+            state.playbackRequested -> R.drawable.ic_pause
             else -> R.drawable.ic_play
         }
         if (playIconRes != lastPlayIconRes) {
@@ -184,7 +184,7 @@ class AudiobookPlayerActivity : WatchDisplayActivity() {
             binding.playPauseButton.setImageResource(playIconRes)
         }
         binding.playPauseButton.contentDescription = getString(
-            if (state.isPlaying) R.string.audiobook_action_pause else R.string.audiobook_action_play,
+            if (state.playbackRequested) R.string.audiobook_action_pause else R.string.audiobook_action_play,
         )
 
         binding.prevChapterButton.alpha = if (state.currentIndex > 0) 1f else 0.4f

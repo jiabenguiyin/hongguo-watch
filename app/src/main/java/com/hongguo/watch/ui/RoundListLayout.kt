@@ -10,12 +10,15 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.R
@@ -26,15 +29,105 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** 圆表用圆盘排布与弧形滚动条；方表保留原列表/网格布局并挂接灵动垂直胶囊滚动条。 */
-internal fun watchListLayout(surface: View, pages: WatchListPages? = null): LinearLayoutManager = when {
-    WatchUi.useRoundLayout(surface.context) -> RoundListLayout(surface, pages)
+internal fun watchListLayout(
+    surface: View, pages: WatchListPages? = null, conversation: Boolean = false,
+): LinearLayoutManager = when {
+    WatchUi.useRoundLayout(surface.context) -> RoundListLayout(surface, pages, conversation)
     WatchUi.isRectangularWatch(surface.context) -> RectangularListLayout(surface, pages)
     else -> LinearLayoutManager(surface.context)
 }
 
+/** 海报保持原列数，圆表按行共享缩放中心。 */
+internal fun watchPosterLayout(surface: View, columns: Int): GridLayoutManager =
+    if (WatchUi.useRoundLayout(surface.context)) RoundPosterLayout(surface, columns)
+    else GridLayoutManager(surface.context, columns)
+
 internal class WatchListPages(val contentRows: () -> Int, val lookAhead: () -> Int)
 
 private fun motionEnabled() = Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()
+
+/** 逐行贴弧的列表与自行计算弦宽的对话都要保留圆屏容器展开后的宽度。 */
+internal fun View.hasRoundCards(): Boolean = when (this) {
+    is RecyclerView -> (layoutManager as? RoundCardList)?.cards?.expands == true
+    is ScrollView -> motionEnabled() && WatchUi.useRoundLayout(context)
+    else -> false
+}
+
+/** 窗口边距可能早于或晚于列表挂载，返回设置页时也会更新。 */
+private class CardWidths {
+    var expansion: Int? = null
+    val listeners = mutableListOf<() -> Unit>()
+}
+
+private fun View.cardWidths(): CardWidths =
+    getTag(R.id.tag_round_card_expansion) as? CardWidths
+        ?: CardWidths().also { setTag(R.id.tag_round_card_expansion, it) }
+
+internal fun View.applyRoundCardWidth(extra: Int) {
+    val widths = cardWidths()
+    if (widths.expansion == extra) return
+    widths.expansion = extra
+    // 在测量前同步调整，避免 Android 8.1 在布局回调中忽略第二次 requestLayout。
+    for (listener in widths.listeners) listener()
+}
+
+/**
+ * 拉宽根布局中承载列表的那一层，嵌套的下拉刷新容器也能接收两侧触摸。
+ * 列表卸载时撤回借用的边距。时钟、固定栏和滚动条始终以原根布局为准。
+ */
+private fun View.fitRoundCards(surface: View, active: Boolean = true, fixed: Set<View> = emptySet()) {
+    val reserved = surface.cardWidths().expansion ?: return
+    val extra = if (active) reserved else 0
+    var slot = this
+    var body: View? = null
+    while (slot.parent !== surface) {
+        body = slot
+        slot = slot.parent as? View ?: return
+    }
+    val params = slot.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+    if (params.leftMargin == -extra && params.rightMargin == -extra) return
+    if (params.leftMargin > 0 || params.rightMargin > 0) return
+    (surface as? ViewGroup)?.clipToPadding = false
+    val delta = extra + params.leftMargin
+    fun keepWidth(view: View) {
+        val p = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        p.leftMargin += delta
+        p.rightMargin += delta
+        view.layoutParams = p
+    }
+    for (row in fixed) keepWidth(row)
+    // 章节目录分组、账号云库标签等与列表共用一个纵列，保持其他行原有的可触宽度。
+    if (slot is LinearLayout && body != null && slot.orientation == LinearLayout.VERTICAL) {
+        for (i in 0 until slot.childCount) {
+            val sibling = slot.getChildAt(i)
+            if (sibling !== body) keepWidth(sibling)
+        }
+    }
+    params.leftMargin = -extra
+    params.rightMargin = -extra
+    slot.layoutParams = params
+    // 同一页面的登录按钮和二维码可以互换，旧系统会丢弃布局期间发出的重测请求。
+    if (surface.isInLayout) slot.post { if (slot.isAttachedToWindow) slot.requestLayout() }
+}
+
+/** 高过视口的正文不缩小，内文沿用页面原有阅读宽度。短卡片回收复用时撤销额外内边距。 */
+internal fun View.protectRoundReadingColumn() {
+    if (!WatchUi.useRoundLayout(context) || !motionEnabled()) return
+    val left = paddingLeft
+    val right = paddingRight
+    val side = WatchUi.edgeInsetPx(context)
+    addOnLayoutChangeListener { card, _, _, _, _, _, _, _, _ ->
+        val list = card.parent as? RecyclerView ?: return@addOnLayoutChangeListener
+        // 小果已在列表层按可见圆弧留边，不能再给超长回复叠加一次页面边距。
+        val conversation = (list.layoutManager as? RoundCardList)?.cards?.conversation == true
+        val extra = if (conversation) 0 else
+            RoundListMotion.readingInset(card.rootView.width, card.width, side, card.height, list.height)
+        if (card.paddingLeft != left + extra || card.paddingRight != right + extra) {
+            card.setPadding(left + extra, card.paddingTop, right + extra, card.paddingBottom)
+            card.post { if (card.isAttachedToWindow) card.requestLayout() }
+        }
+    }
+}
 
 private fun resolveRectangularSurface(view: View): View {
     (view.getTag(R.id.tag_watch_indicator_surface) as? View)?.let { return it }
@@ -374,14 +467,27 @@ internal fun ViewGroup.useRectangularScroll(
     addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> update(fromScroll = false) }
 }
 
-/** 简单选项列表沿用同一套缩放；表单和长文只加位置提示，输入和选区不跟着动。 */
-internal fun ScrollView.useWatchScroll(surface: View, cards: Boolean = false) {
+/** ScrollView 与 NestedScrollView 共用。分组逐行贴弧，固定的表单、长文与网格保留原宽。 */
+internal fun ViewGroup.useWatchScroll(
+    surface: View,
+    cards: Boolean = false,
+    roundGroups: List<ViewGroup> = emptyList(),
+    fixed: Set<View> = emptySet(),
+    allowCards: () -> Boolean = { true },
+) {
     val round = WatchUi.useRoundLayout(context)
     val rectangular = !round && WatchUi.isRectangularWatch(context)
     if (!round && !rectangular) return
 
-    val scaleRound = round && cards && motionEnabled()
+    val roundMotion = if (round && cards && motionEnabled()) RoundCardMotion(roundGroups, fixed) else null
     val content = getChildAt(0) ?: return
+    fun fitCards() {
+        if (roundMotion != null) fitRoundCards(surface, allowCards(), fixed)
+    }
+    if (roundMotion != null) {
+        surface.cardWidths().listeners.add(::fitCards)
+        fitCards()
+    }
     val indicator: BaseWatchIndicator = if (round) {
         ArcIndicator(surface, this)
     } else {
@@ -407,10 +513,10 @@ internal fun ScrollView.useWatchScroll(surface: View, cards: Boolean = false) {
         if (!isShown || viewport <= 0) return indicator.hide()
         val range = (content.height - viewport).coerceAtLeast(0)
         val position = scrollY.coerceIn(0, range)
-        if (scaleRound && content is ViewGroup) {
+        if (roundMotion != null && content is ViewGroup && allowCards()) {
             val upper = RoundListMotion.edgeStrength(position, height)
             val lower = RoundListMotion.edgeStrength(range - position, height)
-            scaleRows(content, height, position, upper, lower)
+            roundMotion.apply(content, height, scrollY - content.top, upper, lower)
         }
         if (range == 0) {
             indicator.hide()
@@ -435,23 +541,78 @@ internal fun ScrollView.useWatchScroll(surface: View, cards: Boolean = false) {
     setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
         update(fromScroll = scrollY != oldScrollY)
     }
-    // 设置分组可能在首帧后追加。外框大小不变时也要更新滚动条和末行缩放。
-    if (cards) content.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-        if (oldBottom > oldTop && bottom - top != oldBottom - oldTop) update(fromScroll = false)
+    // 异步追加、等高分组切换或从隐藏恢复时，外框尺寸不一定变化。
+    if (cards) content.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        fitCards()
+        update(fromScroll = false)
     }
-    surface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> update(fromScroll = false) }
+    surface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        fitCards()
+        update(fromScroll = false)
+    }
     if (rectangular && cards) {
         // 已经标记 tag_watch_indicator_attached，此处仅挂载方屏灵动行缩放，不会重复画滚动条。
         useRectangularScroll()
     }
 }
 
-private class RoundListLayout(
+private interface RoundCardList {
+    val cards: RoundListCards
+}
+
+private class RoundListLayout(surface: View, pages: WatchListPages?, conversation: Boolean) :
+    LinearLayoutManager(surface.context), RoundCardList {
+    override val cards = RoundListCards(this, surface, pages, conversation)
+
+    override fun onAttachedToWindow(view: RecyclerView) {
+        super.onAttachedToWindow(view)
+        cards.attach(view)
+    }
+
+    override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) {
+        cards.detach(view)
+        super.onDetachedFromWindow(view, recycler)
+    }
+
+    override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
+        super.calculateExtraLayoutSpace(state, extraLayoutSpace)
+        cards.extend(height, extraLayoutSpace)
+    }
+}
+
+private class RoundPosterLayout(surface: View, columns: Int) :
+    GridLayoutManager(surface.context, columns), RoundCardList {
+    override val cards = RoundListCards(this, surface, null)
+
+    override fun onAttachedToWindow(view: RecyclerView) {
+        super.onAttachedToWindow(view)
+        cards.attach(view)
+    }
+
+    override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) {
+        cards.detach(view)
+        super.onDetachedFromWindow(view, recycler)
+    }
+
+    override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
+        super.calculateExtraLayoutSpace(state, extraLayoutSpace)
+        cards.extend(height, extraLayoutSpace)
+    }
+}
+
+/** 列表、网格切换时一并装卸触摸变换和弧形滚动条，避免遗留监听或重复绘制。 */
+private class RoundListCards(
+    private val manager: LinearLayoutManager,
     private val surface: View,
     private val pages: WatchListPages?,
-) : LinearLayoutManager(surface.context) {
+    val conversation: Boolean = false,
+) {
     private var indicator: ArcIndicator? = null
-    private val motion = motionEnabled()
+    val expands = motionEnabled()
+    private val motion = if (expands && !conversation) RoundCardMotion() else null
+    private val location = if (conversation) IntArray(2) else null
+    private var baseLeft = 0
+    private var baseRight = 0
     private var list: RecyclerView? = null
     private var cachedTotalRows = -1
     private var cachedViewportHeight = -1
@@ -464,7 +625,15 @@ private class RoundListLayout(
             alpha = 1f
         }
     }
+    private val onLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        if (conversation) list?.fitConversation()
+        manager.update(fromScroll = false)
+    }
     private val scrollStateListener = object : RecyclerView.OnScrollListener() {
+        override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+            if (dy != 0) manager.update(fromScroll = true)
+        }
+
         override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
             if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                 indicator?.onScrollIdle()
@@ -474,12 +643,38 @@ private class RoundListLayout(
         }
     }
     private val surfaceLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-        update(fromScroll = false)
+        if (conversation) list?.fitConversation()
+        manager.update(fromScroll = false)
+    }
+    private val fitWidth: () -> Unit = { list?.fitRoundCards(surface) }
+
+    private fun RecyclerView.fitConversation() {
+        val xy = location ?: return
+        val window = rootView
+        val diameter = minOf(window.width, window.height)
+        if (diameter <= 0 || width <= 0 || height <= 0 || !isShown) return
+        getLocationInWindow(xy)
+        val top = xy[1] - (window.height - diameter) / 2
+        val side = RoundListMotion.conversationSide(
+            diameter, top, diameter - top - height, resources.displayMetrics.density,
+        ) + (window.width - diameter) / 2
+        // 只补足父容器尚未留出的宽度，保留手调边距和屏幕缺口。
+        val left = maxOf(baseLeft, side - xy[0])
+        val right = maxOf(baseRight, side - (window.width - xy[0] - width))
+        if (left == paddingLeft && right == paddingRight) return
+        setPadding(left, paddingTop, right, paddingBottom)
+        if (isInLayout) post { if (isAttachedToWindow) requestLayout() }
     }
 
-    override fun onAttachedToWindow(view: RecyclerView) {
-        super.onAttachedToWindow(view)
+    fun attach(view: RecyclerView) {
+        view.addOnLayoutChangeListener(onLayout)
         list = view
+        baseLeft = view.paddingLeft
+        baseRight = view.paddingRight
+        if (expands) {
+            surface.cardWidths().listeners.add(fitWidth)
+            fitWidth()
+        }
         val created = ArcIndicator(surface, view)
         indicator = created
         view.addRecyclerListener(recycled)
@@ -488,8 +683,14 @@ private class RoundListLayout(
         surface.addOnLayoutChangeListener(surfaceLayout)
     }
 
-    override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) {
+    fun detach(view: RecyclerView) {
+        view.removeOnLayoutChangeListener(onLayout)
         surface.removeOnLayoutChangeListener(surfaceLayout)
+        if (conversation) view.setPadding(baseLeft, view.paddingTop, baseRight, view.paddingBottom)
+        if (expands) {
+            surface.cardWidths().listeners.remove(fitWidth)
+            view.fitRoundCards(surface, active = false)
+        }
         indicator?.let {
             it.detach()
             surface.overlay.remove(it)
@@ -500,29 +701,16 @@ private class RoundListLayout(
         cachedTotalRows = -1
         cachedViewportHeight = -1
         list = null
-        super.onDetachedFromWindow(view, recycler)
     }
 
-    override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
-        super.calculateExtraLayoutSpace(state, extraLayoutSpace)
-        if (!motion) return
+    fun extend(height: Int, extraLayoutSpace: IntArray) {
+        if (motion == null) return
         // 缩短可见卡片后，相邻项需要在进入原始视口前就能绘制。
         extraLayoutSpace[0] = maxOf(extraLayoutSpace[0], height / 4)
         extraLayoutSpace[1] = maxOf(extraLayoutSpace[1], height / 3)
     }
 
-    override fun onLayoutCompleted(state: RecyclerView.State?) {
-        super.onLayoutCompleted(state)
-        update(fromScroll = false)
-    }
-
-    override fun scrollVerticallyBy(dy: Int, recycler: RecyclerView.Recycler, state: RecyclerView.State): Int {
-        val consumed = super.scrollVerticallyBy(dy, recycler, state)
-        if (consumed != 0) update(fromScroll = true)
-        return consumed
-    }
-
-    private fun update(fromScroll: Boolean) {
+    private fun LinearLayoutManager.update(fromScroll: Boolean) {
         val view = list ?: return
         val ind = indicator ?: return
         val h = height
@@ -541,7 +729,7 @@ private class RoundListLayout(
             val margin = (last.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
             RoundListMotion.edgeStrength(getDecoratedBottom(last) + margin + paddingBottom - h, h)
         } else 1f
-        if (motion) scaleRows(view, h, 0, upper, lower)
+        motion?.apply(view, h, 0, upper, lower)
         if (upper <= 0f && lower <= 0f) {
             cachedTotalRows = -1
             ind.hide()
@@ -574,7 +762,7 @@ private class RoundListLayout(
         )
     }
 
-    private fun rowAt(child: View, y: Int, count: Int): Float {
+    private fun LinearLayoutManager.rowAt(child: View, y: Int, count: Int): Float {
         val lp = child.layoutParams as ViewGroup.MarginLayoutParams
         return RoundListMotion.rowAt(
             getPosition(child), y, getDecoratedTop(child) - lp.topMargin,
@@ -583,42 +771,123 @@ private class RoundListLayout(
     }
 }
 
-/** 从阅读区向两个方向排，收回缩短的高度。只修改现有视图的绘制属性，不启动动画或重新测量。 */
-private fun scaleRows(rows: ViewGroup, h: Int, scroll: Int, upper: Float, lower: Float) {
-    val line = scroll + h * RoundListMotion.READING_LINE
-    var split = 0
-    while (split < rows.childCount) {
-        val child = rows.getChildAt(split)
-        if (child.visibility != View.GONE && child.top >= line) break
-        split++
-    }
-    var offset = 0f
-    for (i in split until rows.childCount) {
-        val child = rows.getChildAt(i)
-        if (child.visibility == View.GONE) continue
-        val strength = if (child is TextView && !child.isClickable) lower * 0.35f else lower
-        val scale = RoundListMotion.scale(h + scroll - child.top - offset, h, true, strength)
-        transform(child, scale, offset, true)
-        offset -= child.height * (1f - scale)
-    }
-    offset = 0f
-    for (i in split - 1 downTo 0) {
-        val child = rows.getChildAt(i)
-        if (child.visibility == View.GONE) continue
-        val strength = if (child is TextView && !child.isClickable) upper * 0.35f else upper
-        val scale = RoundListMotion.scale(child.bottom - scroll + offset, h, false, strength)
-        transform(child, scale, offset, false)
-        offset += child.height * (1f - scale)
-    }
-}
+/** 从表盘圆心排向两端，按实际缩短的高度把相邻行收回来。滚动时不改 LayoutParams。 */
+private class RoundCardMotion(
+    private val groups: List<ViewGroup> = emptyList(),
+    private val fixed: Set<View> = emptySet(),
+) {
+    private val location = IntArray(2)
+    private var center = 0f
+    private var radius = 0f
+    private var viewport = 0
+    private var upperClip = 0f
+    private var lowerClip = 0f
+    private var gridWidth = 0
+    private var gridCenter = 0f
+    private var up = 0f
+    private var down = 0f
 
-private fun transform(child: View, scale: Float, offset: Float, bottom: Boolean) {
-    child.pivotX = child.width * 0.5f
-    child.pivotY = if (bottom) 0f else child.height.toFloat()
-    child.scaleX = scale
-    child.scaleY = scale
-    child.translationY = offset
-    child.alpha = scale
+    fun apply(rows: ViewGroup, height: Int, scroll: Int, upper: Float, lower: Float) {
+        val window = rows.rootView
+        val diameter = minOf(window.width, window.height)
+        if (diameter <= 0 || height <= 0) return
+        rows.getLocationInWindow(location)
+        viewport = height
+        center = window.height * .5f - location[1]
+        radius = diameter * .5f - RoundListMotion.dialInset(diameter, rows.resources.displayMetrics.density)
+        upperClip = center - scroll
+        lowerClip = scroll + height - center
+        gridWidth = if (rows is RecyclerView && rows.layoutManager is GridLayoutManager) {
+            rows.width - rows.paddingLeft - rows.paddingRight
+        } else 0
+        gridCenter = rows.paddingLeft + gridWidth * .5f
+        up = 0f
+        down = 0f
+        placeRows(rows, center, 0f, upper, lower)
+    }
+
+    private fun placeRows(rows: ViewGroup, line: Float, parentShift: Float, upper: Float, lower: Float) {
+        var split = 0
+        while (split < rows.childCount) {
+            val child = rows.getChildAt(split)
+            if (child.visibility != View.GONE && child.bottom > line) break
+            split++
+        }
+        // A row crossing the centre gives space back on both sides. Keeping its pivot on
+        // the centre line avoids a jump when it changes from a lower row to an upper row.
+        if (split < rows.childCount) {
+            val middle = rows.getChildAt(split)
+            if (middle.top < line) {
+                if (middle is ViewGroup && middle in groups) {
+                    middle.translationY = 0f
+                    placeRows(middle, line - middle.top, 0f, upper, lower)
+                } else {
+                    val pivot = line - middle.top
+                    val shrink = 1f - place(middle, line, pivot, 0f, 0f)
+                    up = pivot * shrink
+                    down = -(middle.height - pivot) * shrink
+                }
+                split++
+            }
+        }
+        for (i in split until rows.childCount) {
+            val child = rows.getChildAt(i)
+            if (child.visibility == View.GONE) continue
+            if (gridWidth > 0 && i > 0 && copyRow(rows.getChildAt(i - 1), child)) continue
+            if (child is ViewGroup && child in groups) {
+                child.translationY = down - parentShift
+                placeRows(child, line - child.top, down, upper, lower)
+            } else {
+                val scale = place(child, line - parentShift, 0f, down - parentShift, lower)
+                down -= child.height * (1f - scale)
+            }
+        }
+        for (i in split - 1 downTo 0) {
+            val child = rows.getChildAt(i)
+            if (child.visibility == View.GONE || child.bottom > line) continue
+            if (gridWidth > 0 && i + 1 < rows.childCount && copyRow(rows.getChildAt(i + 1), child)) continue
+            if (child is ViewGroup && child in groups) {
+                child.translationY = up - parentShift
+                placeRows(child, line - child.top, up, upper, lower)
+            } else {
+                val scale = place(child, line - parentShift, child.height.toFloat(), up - parentShift, upper)
+                up += child.height * (1f - scale)
+            }
+        }
+    }
+
+    /** 同排各列只回收一次高度，以整排的中点缩放，不改变各列间的相对距离。 */
+    private fun copyRow(previous: View, child: View): Boolean {
+        if (child.top != previous.top || child.bottom != previous.bottom) return false
+        child.pivotX = gridCenter - child.left
+        child.pivotY = previous.pivotY
+        child.scaleX = previous.scaleX
+        child.scaleY = previous.scaleY
+        child.translationY = previous.translationY
+        child.alpha = previous.alpha
+        return true
+    }
+
+    private fun place(child: View, line: Float, pivot: Float, offset: Float, strength: Float): Float {
+        if (child in fixed) {
+            child.translationY = offset
+            return 1f
+        }
+        val mid = (child.top + child.bottom) * .5f + offset - line
+        val corner = (child.background as? GradientDrawable)?.cornerRadius ?: 0f
+        val amount = if (child is TextView && !child.isClickable) strength * .35f else strength
+        val scale = if (child.height >= viewport && gridWidth == 0) 1f else RoundListMotion.rowScale(
+            radius, if (gridWidth > 0) gridWidth else child.width, child.height, corner,
+            mid, upperClip, lowerClip, amount,
+        )
+        child.pivotX = if (gridWidth > 0) gridCenter - child.left else child.width * .5f
+        child.pivotY = pivot
+        child.scaleX = scale
+        child.scaleY = scale
+        child.translationY = offset
+        child.alpha = RoundListMotion.cardAlpha(scale)
+        return scale
+    }
 }
 
 /**

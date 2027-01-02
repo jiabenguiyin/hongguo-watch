@@ -54,6 +54,25 @@ import kotlin.math.abs
 private const val COVER_RETRY_MAX = 2
 private const val COVER_RETRY_DELAY_MS = 400L
 
+/** 圆表将书名与章节数放在封面下沿，避免封面和标题相加高过表盘可读区。 */
+internal fun ItemNovelPosterBinding.fitRoundPoster() {
+    if (!WatchUi.useRoundLayout(root.context)) return
+    posterCover.updateLayoutParams<ConstraintLayout.LayoutParams> { dimensionRatio = "H,5:6" }
+    posterTitle.minLines = 1
+    posterLabels.onRoundCover(posterCover)
+}
+
+private fun LinearLayout.onRoundCover(cover: ImageView) {
+    val inset = WatchUi.dp(context, 4f)
+    updateLayoutParams<ConstraintLayout.LayoutParams> {
+        topToBottom = ConstraintLayout.LayoutParams.UNSET
+        bottomToBottom = cover.id
+        topMargin = 0
+    }
+    setPadding(inset, inset * 3, inset, inset)
+    setBackgroundResource(R.drawable.bg_round_poster_caption)
+}
+
 internal fun ImageView.loadCoverFast(
     url: String?,
     width: Int,
@@ -464,6 +483,7 @@ class SeriesListAdapter(
         private val binding: ItemAiSearchSummaryBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
         private val compact = WatchUi.isCompactWatch(binding.root.context)
+        init { binding.root.protectRoundReadingColumn() }
 
         fun bind(row: HomeRow.AiSummary) {
             val continuation = !row.question && row.title.isBlank() && !row.loading && row.actionLabel.isBlank()
@@ -580,6 +600,13 @@ private inner class AudiobookHolder(
 private inner class AudiobookPosterHolder(
     private val binding: ItemAudiobookPosterBinding,
 ) : RecyclerView.ViewHolder(binding.root) {
+    init {
+        if (WatchUi.useRoundLayout(binding.root.context)) {
+            binding.audioPosterTitle.minLines = 1
+            binding.audioPosterLabels.onRoundCover(binding.audioPosterCover)
+        }
+    }
+
     fun bind(row: HomeRow.AudiobookRow) {
         val book = row.book
         binding.audioPosterCover.loadCoverFast(book.cover, width = 180, height = 180, radiusDp = 8f)
@@ -629,6 +656,8 @@ private fun audiobookPosterMeta(row: HomeRow.AudiobookRow): String {
 private inner class NovelPosterHolder(
     private val binding: ItemNovelPosterBinding,
 ) : RecyclerView.ViewHolder(binding.root) {
+    init { binding.fitRoundPoster() }
+
     fun bind(row: HomeRow.NovelRow) {
         val novel = row.novel
         binding.posterTitle.text = novel.title
@@ -977,16 +1006,7 @@ private inner class PosterHolder(
             if (WatchUi.useRoundLayout(context)) {
                 // 圆屏的两列海报在图内显示标题，勾选标记让到右上角。
                 binding.posterCover.updateLayoutParams<ConstraintLayout.LayoutParams> { dimensionRatio = "H,5:6" }
-                val inset = WatchUi.dp(context, 4f)
-                binding.posterLabels.apply {
-                    updateLayoutParams<ConstraintLayout.LayoutParams> {
-                        topToBottom = ConstraintLayout.LayoutParams.UNSET
-                        bottomToBottom = R.id.posterCover
-                        topMargin = 0
-                    }
-                    setPadding(inset, inset * 3, inset, inset)
-                    setBackgroundResource(R.drawable.bg_round_poster_caption)
-                }
+                binding.posterLabels.onRoundCover(binding.posterCover)
                 binding.posterCheck.updateLayoutParams<ConstraintLayout.LayoutParams> {
                     bottomToBottom = ConstraintLayout.LayoutParams.UNSET
                     topToTop = R.id.posterCover

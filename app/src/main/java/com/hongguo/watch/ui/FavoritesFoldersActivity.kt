@@ -531,8 +531,8 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
         val list = view.findViewById<RecyclerView>(R.id.pickList)
         val empty = view.findViewById<TextView>(R.id.pickEmpty)
         val dialog = WatchPanel(this, getText(R.string.favorites_folder_pick_title))
-        dialog.listBody(view)
-        list.layoutManager = LinearLayoutManager(this)
+        dialog.listBody(view, list)
+        list.layoutManager = watchListLayout(dialog.surface)
         list.enableRectangularMotion()
         fun bindDestinations(rows: List<RedfruitBookshelfFolder>) {
             empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
@@ -590,7 +590,7 @@ class FavoritesFoldersActivity : WatchDisplayActivity() {
             current.spanSizeLookup = posterSpanLookup
             return
         }
-        binding.folderList.layoutManager = GridLayoutManager(this, posterSpan).apply {
+        binding.folderList.layoutManager = watchPosterLayout(binding.root, posterSpan).apply {
             spanSizeLookup = posterSpanLookup
         }
     }

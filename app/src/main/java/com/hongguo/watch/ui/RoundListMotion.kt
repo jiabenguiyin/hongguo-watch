@@ -1,6 +1,9 @@
 package com.hongguo.watch.ui
 
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** 列表使用自己的可见高度，表圈指示条使用整块表盘的直径。所有距离均为像素。 */
 internal object RoundListMotion {
@@ -31,22 +34,89 @@ internal object RoundListMotion {
         return DiscussionInsets(top, heading, card, end)
     }
 
-    const val READING_LINE = 0.30f
-
     fun smooth(fraction: Float): Float {
         val x = fraction.coerceIn(0f, 1f)
         return x * x * (3f - 2f * x)
     }
 
-    /** 以靠近阅读区的一边为锚点。即使一条长剧评超过整屏，阅读正文时也不缩小。 */
-    fun scale(distanceFromEdge: Float, viewport: Int, fromBottom: Boolean, strength: Float): Float {
-        if (viewport <= 0 || strength <= 0f) return 1f
-        val band = if (fromBottom) 1f - READING_LINE else READING_LINE
-        val focus = smooth(distanceFromEdge / (viewport * band))
-        val amount = if (fromBottom) 1f - focus * focus else 1f - focus
-        val shrink = if (fromBottom) 0.45f else 0.32f
-        return 1f - amount * shrink * strength
+    /** 给表圈指示条和卡片之间留 2dp。滚动条隐去时保持同样的卡片宽度。 */
+    fun dialInset(diameter: Int, density: Float): Int {
+        val inset = WearScrollIndicatorMath.EDGE_PADDING_DP + WearScrollIndicatorMath.STROKE_WIDTH_LARGE_DP + 2f
+        return ceil(inset * density).toInt().coerceIn(0, diameter.coerceAtLeast(0) / 8)
     }
+
+    /** 只借用自动安全边距内的空间。保留显示缺口、手调边距及表圈滚动条。 */
+    fun cardExpansion(diameter: Int, density: Float, side: Int, cutout: Int, automatic: Boolean): Int {
+        if (!automatic || diameter <= 0) return 0
+        return (side - maxOf(dialInset(diameter, density), cutout)).coerceAtLeast(0)
+    }
+
+    fun readingInset(window: Int, width: Int, side: Int, height: Int, viewport: Int): Int =
+        if (viewport > 0 && height >= viewport) (side - (window - width) / 2).coerceAtLeast(0) else 0
+
+    /** 对话共用一列。只看标题和输入栏之间的可见弦长，不随单条回复的行数变宽或变窄。 */
+    fun conversationSide(diameter: Int, top: Int, bottom: Int, density: Float): Int {
+        if (diameter <= 0) return 0
+        val radius = diameter / 2
+        val edge = minOf(top, bottom).coerceIn(0, radius)
+        fun dp(value: Int) = (value * density).roundToInt()
+        // 消息气泡至少有 14dp 圆角。滚动经过栏边时，保证最靠外的剧卡封面（8dp 内边距）也在圆内。
+        val bubble = WatchDisplayGeometry.cornerSideInset(radius - dp(14), edge) + dp(1)
+        val content = WatchDisplayGeometry.cornerSideInset(radius, edge) - dp(8) + dp(2)
+        return maxOf(bubble, content, dialInset(diameter, density))
+    }
+
+    /** 跨过圆心的高卡片可能只有一端被固定栏挡住，取两端各自允许的宽度，避免越过中线时跳变。 */
+    fun rowScale(
+        radius: Float, width: Int, height: Int, corner: Float, offset: Float,
+        upperClip: Float, lowerClip: Float, strength: Float,
+    ): Float {
+        if (radius <= 0f || width <= 0 || height <= 0) return 1f
+        val clip = if (offset < 0f) upperClip else lowerClip
+        val s = arcScale(radius, width, height, corner, offset, clip, strength)
+        val half = height * .5f
+        if (abs(offset) >= half || clip >= abs(offset) + half || upperClip == lowerClip) return s
+        val otherClip = if (offset < 0f) lowerClip else upperClip
+        val other = (half - abs(offset)).coerceAtLeast(0f)
+        return minOf(s, fitArc(radius, width * .5f, 0f, other, corner.coerceIn(0f, minOf(width * .5f, half)), otherClip))
+    }
+
+    /**
+     * 圆心处的点固定，两侧的卡片固定朝向圆心的那条边。远端圆角的圆心到表心的
+     * 距离，加上缩放后的圆角半径，不能大于可用半径。直接解二次式，滚动时不重排。
+     * 若卡片被固定栏截断，只需保证可见部分落在圆内，避免一进视口就缩成小点。
+     */
+    fun arcScale(
+        radius: Float, width: Int, height: Int, corner: Float, centerOffset: Float,
+        clipDistance: Float, strength: Float,
+    ): Float {
+        if (radius <= 0f || width <= 0 || height <= 0) return 1f
+        val half = width / 2f
+        val distance = abs(centerOffset)
+        val near = (distance - height / 2f).coerceAtLeast(0f)
+        val depth = minOf(height.toFloat(), distance + height / 2f)
+        val r = corner.coerceIn(0f, minOf(half, height / 2f))
+        val fit = fitArc(radius, half, near, depth, r, clipDistance)
+        // 较窄的列表也保留轻微收边。首尾静止时仅做必要的避让。
+        val relative = minOf(near, clipDistance.coerceIn(0f, radius)) / radius
+        val curve = 1f - strength * (1f - sqrt(1f - relative * relative))
+        return minOf(curve, fit).coerceIn(.05f, 1f)
+    }
+
+    private fun fitArc(radius: Float, half: Float, near: Float, depth: Float, r: Float, clipDistance: Float): Float {
+        val x = half - r
+        val y = (depth - r).coerceAtLeast(0f)
+        val a = x * x + y * y - r * r
+        val b = near * y + radius * r
+        val c = (radius * radius - near * near).coerceAtLeast(0f)
+        val fit = c / (b + sqrt((b * b + a * c).coerceAtLeast(0f))).coerceAtLeast(1f)
+        val clip = clipDistance.coerceIn(0f, radius)
+        val visibleFit = sqrt(radius * radius - clip * clip) / half
+        // 没有固定底栏的页面会一直滚到表盘底端，不能沿用首页 60% 的宽度下限。
+        return maxOf(fit, visibleFit).coerceIn(.05f, 1f)
+    }
+
+    fun cardAlpha(scale: Float): Float = (.5f + scale * .5f) * smooth((scale - .22f) / .32f)
 
     /** 到达首尾时，第一条和最后一条也能显示全尺寸。 */
     fun edgeStrength(remaining: Int, viewport: Int): Float =

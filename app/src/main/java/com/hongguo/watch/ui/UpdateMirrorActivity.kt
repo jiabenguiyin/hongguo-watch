@@ -54,7 +54,8 @@ class UpdateMirrorActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityUpdateMirrorsBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.mirrorScroll.useWatchScroll(binding.root)
+        binding.mirrorScroll.useWatchScroll(binding.root, cards = WatchUi.useRoundLayout(this),
+            roundGroups = listOf(binding.mirrorList))
         binding.mirrorScroll.useRectangularScroll(groups = listOf(binding.mirrorList), includeDirectRows = false)
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(

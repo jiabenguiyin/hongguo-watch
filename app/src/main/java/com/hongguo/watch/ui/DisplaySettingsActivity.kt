@@ -52,6 +52,7 @@ class DisplaySettingsActivity : WatchDisplayActivity() {
             binding.displayRoot, topChrome = binding.displayToolbar, bottomChrome = binding.saveButton,
             pillHeight = binding.saveButton.minimumHeight,
         )
+        if (WatchUi.useRoundLayout(this)) binding.displayScroll.useWatchScroll(binding.root, cards = true)
         WatchToolbarClock(this, binding.toolbarClock)
         binding.backButton.setOnClickListener { finish() }
         binding.scaleAuto.setOnClickListener { setScaleMode(ScaleMode.AUTO) }

@@ -94,7 +94,8 @@ class XiaoguoActivity : WatchDisplayActivity() {
         if (WatchUi.isCompactWatch(this)) fitInputAboveKeyboard()
         WatchToolbarClock(this, ui.toolbarClock)
         WatchUi.fitButtonLabel(ui.title)
-        ui.welcome.useWatchScroll(ui.root)
+        ui.welcome.useWatchScroll(ui.root, cards = WatchUi.useRoundLayout(this),
+            roundGroups = listOf(ui.shortcuts, ui.guideCards))
         ui.back.setOnClickListener { leavePage() }
         onBackPressedDispatcher.addCallback(this) { leavePage() }
         ui.history.setOnClickListener { panels?.history() }
@@ -105,7 +106,7 @@ class XiaoguoActivity : WatchDisplayActivity() {
         listOf(ui.daily, ui.notify, ui.recent, ui.preferences, ui.send).forEach(WatchUi::fitButtonLabel)
         ui.messages.apply {
             adapter = messages
-            layoutManager = watchListLayout(ui.root)
+            layoutManager = watchListLayout(ui.root, conversation = true)
             enableRectangularMotion()
             itemAnimator = null
             addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
@@ -189,7 +190,8 @@ class XiaoguoActivity : WatchDisplayActivity() {
                     width = buttonWidth
                 }
             }
-            ui.root.clipToPadding = !raised
+            // 欢迎页和消息列表共用向两侧展开的圆屏容器。收起键盘时仍要保留卡片的绘制宽度。
+            ui.root.clipToPadding = !raised && !ui.messages.hasRoundCards()
             bar.translationY = if (raised) (edge - bar.bottom).toFloat() else 0f
         }
         ui.composer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> position() }

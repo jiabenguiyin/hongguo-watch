@@ -9,6 +9,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.util.TypedValue
 import android.view.Display
+import android.view.Gravity
 import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewGroup
@@ -145,6 +146,29 @@ object WatchUi {
         }
     }
 
+    /** 方表的书架和书城共用一行返回键、标题、操作和时间。先分配宽度，避免大字挤掉标题。 */
+    internal fun fitBookToolbar(title: TextView, clock: TextView, vararg actions: TextView) {
+        val context = title.context
+        if (!isRectangularWatch(context) || windowSize(context).x > dp(context, 360f)) return
+        val height = context.resources.getDimensionPixelSize(R.dimen.watch_top_h)
+        fun fit(label: TextView, weight: Float, paddingDp: Float) {
+            val params = label.layoutParams as LinearLayout.LayoutParams
+            params.width = 0
+            params.height = height
+            params.weight = weight
+            params.marginStart = 0
+            label.layoutParams = params
+            label.gravity = Gravity.CENTER
+            val horizontal = dp(context, paddingDp)
+            label.setPadding(horizontal, 0, horizontal, 0)
+            fitButtonLabel(label)
+        }
+        // 「小说书城」四字，「书架」两字。时钟留足五个半角字符的宽度。
+        fit(title, if (actions.size == 1) 2.12f else 1.12f, 1f)
+        actions.forEach { fit(it, 1f, 2f) }
+        fit(clock, 1.16f, 1f)
+    }
+
     /**
      * 手表弹窗可用宽度：屏幕宽减去两侧圆角安全边，避免窄面板 + 底栏按钮被裁。
      */
@@ -275,6 +299,14 @@ object WatchUi {
                     size.x, size.y, round, compact,
                 )
                 val fitRoundBars = round && settings.horizontalPercent < 0
+                // 首页另有列表、海报和「我的」共用的视口。其余页面只放宽卡片所在的容器。
+                if (round && roundHomeNavigation == null) {
+                    val extra = RoundListMotion.cardExpansion(
+                        shortEdge, context.resources.displayMetrics.density, preferred.horizontal,
+                        max(system.left, system.right), fitRoundBars,
+                    )
+                    view.applyRoundCardWidth(extra)
+                }
                 if (fitRoundBars) {
                     val desired = WatchPresentation.roundPageInset(
                         shortEdge, context.resources.displayMetrics.density,

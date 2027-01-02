@@ -25,7 +25,11 @@ class AboutActivity : WatchDisplayActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityAboutBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.aboutScroll.useWatchScroll(binding.root, cards = true)
+        if (WatchUi.useRoundLayout(this)) {
+            (binding.aboutScroll.getChildAt(0) as android.widget.LinearLayout).splitRoundSettingsGroups()
+        }
+        binding.aboutScroll.useWatchScroll(binding.root, cards = true,
+            fixed = setOf(binding.aboutFeatures, binding.aboutBlurb))
         if (WatchUi.isCompactWatch(this)) WatchUi.applyImmersive(this)
         WatchUi.applySafePadding(
             binding.aboutRoot, topChrome = binding.aboutToolbar,

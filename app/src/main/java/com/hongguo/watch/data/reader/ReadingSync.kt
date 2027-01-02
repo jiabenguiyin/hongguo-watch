@@ -70,7 +70,7 @@ internal object ReadingSync {
         val id = row.optString("book_id_str").ifBlank { row.optString("book_id") }
         if (!Novel.ID.matches(id) || row.optInt("genre", 0) !in listOf(0,6)) return null
         return Novel(id, row.optString("book_name").trim().ifBlank { "在线小说" }.take(120),
-            row.optString("author").take(100), CoverUrls.normalize(row.optString("thumb_url")),
+            row.optString("author").take(100), novelCover(row, CoverUrls::normalize),
             row.optString("abstract").take(600), row.optInt("serial_count").coerceAtLeast(0))
     }
 

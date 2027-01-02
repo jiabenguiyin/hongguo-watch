@@ -1,8 +1,12 @@
 package com.hongguo.watch.audio
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -11,7 +15,9 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.hongguo.watch.BuildConfig
 import com.hongguo.watch.data.ContentRepository
@@ -21,7 +27,9 @@ import com.hongguo.watch.data.audio.AudiobookHistoryEntry
 import com.hongguo.watch.data.audio.AudiobookHistoryStore
 import com.hongguo.watch.data.model.Audiobook
 import com.hongguo.watch.data.model.AudiobookChapter
+import com.hongguo.watch.data.model.AudiobookStream
 import com.hongguo.watch.data.model.AudiobookTone
+import com.hongguo.watch.player.PlayerDiagLog
 import com.hongguo.watch.player.VideoDataSource
 import com.hongguo.watch.upstream.RemoteVideo
 import com.hongguo.watch.upstream.StreamInfo
@@ -39,6 +47,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 enum class AudiobookSleepMode(val minutes: Int) {
@@ -57,6 +66,7 @@ data class AudiobookPlaybackState(
     val currentToneId: Long = 0L,
     val isPlaying: Boolean = false,
     val isLoading: Boolean = false,
+    val waitingForFocus: Boolean = false,
     val fromCache: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -68,6 +78,7 @@ data class AudiobookPlaybackState(
 ) {
     val currentChapter: AudiobookChapter? get() = chapters.getOrNull(currentIndex)
     val hasActiveSession: Boolean get() = book != null && currentChapter != null
+    val playbackRequested: Boolean get() = isPlaying || isLoading || waitingForFocus
     val currentToneLabel: String
         get() = tones.firstOrNull { it.toneId == currentToneId }?.title
             ?: if (book?.isHumanNarrated == true || currentToneId == 0L) "真人主播" else "AI 朗读"
@@ -98,7 +109,7 @@ class AudiobookPlaybackController(
     private var tickerJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var progressUiObservers = 0
-    private var wakeLock: PowerManager.WakeLock? = null
+    private var preparationLock: PowerManager.WakeLock? = null
     private var offlineOnly = false
     private var loadGeneration = 0
     private var lastHistorySavedAtMs = 0L
@@ -107,55 +118,59 @@ class AudiobookPlaybackController(
     val state: StateFlow<AudiobookPlaybackState> = _state.asStateFlow()
 
     private val playerListener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-            updateState { copy(isPlaying = isPlaying) }
-            if (isPlaying) {
-                refreshTicker()
-                scheduleSleepTimerIfNeeded()
-            } else {
-                stopTicker()
-                cancelSleepTimer()
-                persistProgressNow()
-            }
-            syncPowerAndService()
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady) trace("pause reason=$reason")
         }
 
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            val p = player ?: return
-            when (playbackState) {
-                Player.STATE_BUFFERING -> {
-                    updateState { copy(isLoading = true) }
-                }
-                Player.STATE_READY -> {
-                    val dur = p.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: _state.value.durationMs
-                    updateState {
-                        copy(
-                            isLoading = false,
-                            durationMs = dur,
-                            positionMs = p.currentPosition.coerceAtLeast(0L),
-                            errorMessage = "",
-                        )
-                    }
-                    syncPowerAndService()
-                }
-                Player.STATE_ENDED -> {
-                    handleChapterCompleted()
-                }
-                Player.STATE_IDLE -> Unit
+        // READY 与 isPlaying 分开发布会短暂产生「已暂停」，导致熄屏换章时退出前台。
+        // 在同一批事件完成后一次读取实际状态，旧章节清理产生的 IDLE 不参与新章节决策。
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (player !== this@AudiobookPlaybackController.player || player.mediaItemCount == 0 ||
+                player.playerError != null || !events.containsAny(
+                    Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                    Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
+                )
+            ) return
+            val before = _state.value
+            if (!before.hasActiveSession || player.playbackState == Player.STATE_IDLE) return
+            if (player.playbackState == Player.STATE_ENDED) {
+                if (before.playbackRequested && player.playWhenReady) handleChapterCompleted()
+                return
             }
+            val next = before.withPlayerState(
+                player.playbackState, player.playWhenReady, player.playbackSuppressionReason,
+            ).copy(
+                positionMs = player.currentPosition.coerceAtLeast(0L),
+                durationMs = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: before.durationMs,
+                errorMessage = "",
+            )
+            _state.value = next
+            releasePreparationLock()
+            if (next.isPlaying) refreshTicker() else {
+                stopTicker()
+                if (before.isPlaying) persistProgressNow()
+            }
+            if (!next.playbackRequested) cancelSleepTimer()
+            else if (sleepTimerJob?.isActive != true) scheduleSleepTimerIfNeeded()
+            if (next.playbackRequested && !before.playbackRequested) ensurePlaybackService()
+            trace("state=${player.playbackState} requested=${player.playWhenReady} suppression=${player.playbackSuppressionReason}")
         }
 
         override fun onPlayerError(error: PlaybackException) {
             stopTicker()
             cancelSleepTimer()
+            releasePreparationLock()
+            persistProgressNow()
             updateState {
                 copy(
                     isPlaying = false,
                     isLoading = false,
+                    waitingForFocus = false,
+                    positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: positionMs,
                     errorMessage = error.localizedMessage?.takeIf { it.isNotBlank() } ?: "音频解码或网络异常",
                 )
             }
-            syncPowerAndService()
+            trace("error code=${error.errorCode} type=${error.cause?.javaClass?.simpleName}")
         }
     }
 
@@ -230,8 +245,10 @@ class AudiobookPlaybackController(
                 updateState { copy(positionMs = pos, durationMs = dur) }
             }
         }
-        if (progressUiObservers == 1 && _state.value.isPlaying) {
-            refreshTicker(restart = true)
+        if (progressUiObservers == 1) {
+            if (s.isPlaying) refreshTicker(restart = true)
+            // 系统回收了通知服务时，仅为仍有播放意图的会话补建。亮屏本身不触发播放。
+            if (s.playbackRequested) ensurePlaybackService()
         }
     }
 
@@ -244,7 +261,7 @@ class AudiobookPlaybackController(
 
     fun play() {
         val state = _state.value
-        if (!state.hasActiveSession) return
+        if (!state.hasActiveSession || state.playbackRequested) return
         val p = player
         if (p == null || p.mediaItemCount == 0 || state.errorMessage.isNotBlank()) {
             loadAndPlayChapter(state.currentIndex, state.positionMs, state.currentToneId)
@@ -253,9 +270,6 @@ class AudiobookPlaybackController(
         if (p.playbackState == Player.STATE_ENDED) p.seekTo(0L)
         p.playbackParameters = PlaybackParameters(_state.value.speed)
         p.play()
-        refreshTicker()
-        scheduleSleepTimerIfNeeded()
-        syncPowerAndService()
     }
 
     fun pause() {
@@ -266,9 +280,9 @@ class AudiobookPlaybackController(
         stopTicker()
         cancelSleepTimer()
         player?.pause()
-        updateState { copy(isPlaying = false, isLoading = false) }
+        updateState { copy(isPlaying = false, isLoading = false, waitingForFocus = false) }
         persistProgressNow()
-        syncPowerAndService()
+        releasePreparationLock()
     }
 
     fun nextChapter(): Boolean {
@@ -351,7 +365,7 @@ class AudiobookPlaybackController(
         stopTicker()
         cancelSleepTimer()
         releasePlayerAndRemote()
-        releaseWakeLock()
+        releasePreparationLock()
         offlineOnly = false
         _state.value = AudiobookPlaybackState()
         AudiobookPlaybackService.stop(appContext)
@@ -359,28 +373,23 @@ class AudiobookPlaybackController(
 
     private fun handleChapterCompleted() {
         val s = _state.value
-        if (s.sleepMode == AudiobookSleepMode.END_OF_CHAPTER) {
-            stopTicker()
-            cancelSleepTimer()
-            updateState {
-                copy(
-                    isPlaying = false,
-                    sleepMode = AudiobookSleepMode.OFF,
-                    sleepDeadlineMs = 0L,
-                )
-            }
-            persistProgressNow()
-            syncPowerAndService()
-            return
-        }
-        if (s.currentIndex + 1 < s.chapters.size) {
+        if (s.sleepMode != AudiobookSleepMode.END_OF_CHAPTER && s.currentIndex + 1 < s.chapters.size) {
+            // 不在两章之间发送“已暂停”，否则 Android 12+ 可能禁止从后台再次升为前台服务。
             loadAndPlayChapter(index = s.currentIndex + 1, seekMs = 0L, toneId = s.currentToneId)
         } else {
             stopTicker()
             cancelSleepTimer()
-            updateState { copy(isPlaying = false) }
+            updateState {
+                copy(
+                    isPlaying = false, isLoading = false, waitingForFocus = false,
+                    sleepMode = AudiobookSleepMode.OFF, sleepDeadlineMs = 0L,
+                    positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: positionMs,
+                )
+            }
+            player?.pause()
             persistProgressNow()
-            syncPowerAndService()
+            releasePreparationLock()
+            trace("end chapterTimer=${s.sleepMode == AudiobookSleepMode.END_OF_CHAPTER}")
         }
     }
 
@@ -394,6 +403,7 @@ class AudiobookPlaybackController(
         val chapter = s.chapters.getOrNull(index) ?: return
         val token = ++loadGeneration
         loadJob?.cancel()
+        acquirePreparationLock()
         stopTicker()
         closeRemote()
         // Do not let the previous chapter's final listener callbacks update the new book.
@@ -410,13 +420,16 @@ class AudiobookPlaybackController(
                 currentToneId = toneId,
                 isLoading = true,
                 isPlaying = false,
+                waitingForFocus = false,
                 fromCache = false,
                 positionMs = seekMs.coerceAtLeast(0L),
                 durationMs = 0L,
                 errorMessage = "",
             )
         }
-        syncPowerAndService()
+        scheduleSleepTimerIfNeeded()
+        if (token != loadGeneration) return
+        ensurePlaybackService()
 
         loadJob = scope.launch {
             try {
@@ -424,84 +437,79 @@ class AudiobookPlaybackController(
                 if (token != loadGeneration) return@launch
 
                 if (cachedFile != null) {
-                    val exo = ensurePlayer()
                     val source = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(appContext))
                         .createMediaSource(MediaItem.fromUri(Uri.fromFile(cachedFile)))
-                    exo.setMediaSource(source)
-                    exo.playbackParameters = PlaybackParameters(_state.value.speed)
-                    exo.prepare()
-                    if (seekMs > 0L) exo.seekTo(seekMs)
-                    exo.playWhenReady = true
                     updateState { copy(fromCache = true) }
-                    refreshTicker()
-                    scheduleSleepTimerIfNeeded()
-                    persistProgressNow()
-                    syncPowerAndService()
+                    playSource(source, seekMs)
                     return@launch
                 }
 
                 if (offlineOnly) error("本章没有当前音色的缓存，请切换音色")
-                val stream = repository.audiobookStream(book.id, chapter.id, toneId)
-                if (token != loadGeneration) return@launch
-
-                val remote = RemoteVideo(
-                    httpClient,
-                    StreamInfo(
-                        url = stream.url,
-                        key = stream.decryptionKey,
-                        quality = "${stream.quality}k",
-                    ),
-                )
-                try {
-                    remote.prepareForPlayback()
-                } catch (e: CancellationException) {
-                    remote.close()
-                    throw e
-                } catch (e: Exception) {
-                    remote.close()
-                    if (stream.backupUrl.isNotBlank()) {
-                        val backup = RemoteVideo(
-                            httpClient,
-                            StreamInfo(
-                                url = stream.backupUrl,
-                                key = stream.decryptionKey,
-                                quality = "${stream.quality}k",
-                            ),
-                        )
-                        try {
-                            backup.prepareForPlayback()
-                        } catch (e: Exception) {
-                            backup.close()
-                            throw e
-                        }
-                        if (token != loadGeneration) {
-                            backup.close()
-                            return@launch
-                        }
-                        attachRemoteToExo(backup, seekMs, stream.durationSec, stream.toneId)
-                    } else {
-                        throw e
-                    }
-                    return@launch
-                }
-                if (token != loadGeneration) {
-                    remote.close()
-                    return@launch
-                }
-                attachRemoteToExo(remote, seekMs, stream.durationSec, stream.toneId)
+                openOnlineChapter(book.id, chapter.id, toneId, seekMs, token)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (token != loadGeneration) return@launch
+                releasePreparationLock()
+                cancelSleepTimer()
                 updateState {
                     copy(
                         isLoading = false,
                         isPlaying = false,
+                        waitingForFocus = false,
                         errorMessage = e.message.orEmpty().ifBlank { "本章加载失败，请重试" },
                     )
                 }
-                syncPowerAndService()
+                trace("loadError type=${e.javaClass.simpleName}")
             }
+        }
+    }
+
+    /** 换章时还没有 MediaSource，短暂断网由同一个可取消的加载任务处理。 */
+    private suspend fun openOnlineChapter(
+        bookId: String, chapterId: String, toneId: Long, seekMs: Long, token: Int,
+    ) {
+        val started = SystemClock.elapsedRealtime()
+        var resolved: AudiobookStream? = null
+        var failures = 0
+        while (token == loadGeneration) {
+            try {
+                val stream = resolved ?: repository.audiobookStream(bookId, chapterId, toneId).also { resolved = it }
+                if (token != loadGeneration) return
+                val remote = try {
+                    prepareRemote(stream, stream.url)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (stream.backupUrl.isBlank() || token != loadGeneration) throw e
+                    prepareRemote(stream, stream.backupUrl)
+                }
+                if (token != loadGeneration) {
+                    remote.close()
+                    return
+                }
+                attachRemoteToExo(remote, seekMs, stream.durationSec, stream.toneId)
+                return
+            } catch (e: IOException) {
+                if (token != loadGeneration) return
+                val wait = AudiobookLoadErrorPolicy.openingDelayMs(
+                    e, ++failures, SystemClock.elapsedRealtime() - started,
+                ) ?: throw e
+                trace("openRetry attempt=$failures waitMs=$wait")
+                delay(wait)
+            }
+        }
+    }
+
+    private suspend fun prepareRemote(stream: AudiobookStream, url: String): RemoteVideo {
+        val remote = RemoteVideo(httpClient, StreamInfo(
+            url = url, key = stream.decryptionKey, quality = "${stream.quality}k",
+        ))
+        try {
+            return remote.prepareForPlayback()
+        } catch (e: Exception) {
+            remote.close()
+            throw e
         }
     }
 
@@ -513,14 +521,11 @@ class AudiobookPlaybackController(
     ) {
         closeRemote()
         activeRemote = remote
-        val exo = ensurePlayer()
         val source = ProgressiveMediaSource.Factory { VideoDataSource(remote) }
+            .setLoadErrorHandlingPolicy(AudiobookLoadErrorPolicy())
+            // 低码率有声书若按默认的 1 MiB 才复查，单次可能多取一分多钟。
+            .setContinueLoadingCheckIntervalBytes(256 * 1024)
             .createMediaSource(MediaItem.fromUri(Uri.parse(remote.info.url)))
-        exo.setMediaSource(source)
-        exo.playbackParameters = PlaybackParameters(_state.value.speed)
-        exo.prepare()
-        if (seekMs > 0L) exo.seekTo(seekMs)
-        exo.playWhenReady = true
         val hintedDurationMs = (durationSec * 1000.0).toLong().coerceAtLeast(0L)
         updateState {
             copy(
@@ -529,10 +534,19 @@ class AudiobookPlaybackController(
                 fromCache = false,
             )
         }
-        refreshTicker()
-        scheduleSleepTimerIfNeeded()
+        playSource(source, seekMs)
+    }
+
+    private fun playSource(source: MediaSource, seekMs: Long) {
+        val exo = ensurePlayer()
+        // Android 14 起高性能 Wi-Fi 锁只在亮屏前台生效。离线播放始终只需 CPU。
+        val wifi = !_state.value.fromCache && Build.VERSION.SDK_INT < 34 && wifiActive()
+        exo.setWakeMode(if (wifi) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
+        exo.setMediaSource(source, seekMs.coerceAtLeast(0L))
+        exo.playbackParameters = PlaybackParameters(_state.value.speed)
+        exo.playWhenReady = true
+        exo.prepare()
         persistProgressNow()
-        syncPowerAndService()
     }
 
     private fun ensurePlayer(): ExoPlayer {
@@ -542,6 +556,17 @@ class AudiobookPlaybackController(
             .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
             .build()
         return ExoPlayer.Builder(appContext)
+            // 只多缓冲当前章。限制内存目标，保留 Media3 原有起播和二次缓冲门槛。
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        60_000, 120_000,
+                        DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+                        DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                    )
+                    .setTargetBufferBytes(2 * 1024 * 1024)
+                    .build(),
+            )
             // Media3 owns focus and transient interruption suppression together with playWhenReady.
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
@@ -568,7 +593,7 @@ class AudiobookPlaybackController(
         val s = _state.value
         val deadline = s.sleepDeadlineMs
         if (!s.hasActiveSession || s.sleepMode.minutes <= 0 || deadline <= 0L) return
-        if (!s.isPlaying && player?.playWhenReady != true) return
+        if (!s.playbackRequested) return
         val remainingMs = deadline - System.currentTimeMillis()
         if (remainingMs <= 0L) {
             updateState { copy(sleepMode = AudiobookSleepMode.OFF, sleepDeadlineMs = 0L) }
@@ -647,20 +672,21 @@ class AudiobookPlaybackController(
         scope.launch(Dispatchers.IO) { write() }
     }
 
-    private fun syncPowerAndService() {
-        val s = _state.value
-        val active = s.isPlaying || s.isLoading
-        if (active) {
-            acquireWakeLock()
-            AudiobookPlaybackService.startOrUpdate(appContext)
-        } else {
-            releaseWakeLock()
-            if (s.hasActiveSession) {
-                AudiobookPlaybackService.startOrUpdate(appContext)
-            } else {
-                AudiobookPlaybackService.stop(appContext)
-            }
+    private fun ensurePlaybackService() {
+        if (_state.value.playbackRequested) {
+            AudiobookPlaybackService.ensureForeground(appContext)
         }
+    }
+
+    private fun wifiActive(): Boolean = runCatching {
+        val cm = appContext.getSystemService(ConnectivityManager::class.java)
+        cm?.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    }.getOrDefault(false)
+
+    private fun trace(event: String) {
+        val buffer = (player?.totalBufferedDuration ?: 0L).coerceAtLeast(0L) / 1000
+        PlayerDiagLog.i("Audiobook $event local=${_state.value.fromCache} bufferSec=$buffer " +
+            "screen=${powerManager.isInteractive} idle=${powerManager.isDeviceIdleMode}")
     }
 
     private fun closeRemote() {
@@ -678,23 +704,23 @@ class AudiobookPlaybackController(
         closeRemote()
     }
 
-    @Suppress("DEPRECATION")
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val lock = wakeLock ?: powerManager.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "${BuildConfig.APPLICATION_ID}:audiobook",
-        ).also {
-            it.setReferenceCounted(false)
-            wakeLock = it
-        }
-        runCatching { lock.acquire(4 * 60 * 60 * 1000L) }
+    /** 查缓存、取流到 Media3 接管之间的短锁，不整晚占用 CPU。 */
+    private fun acquirePreparationLock() {
+        runCatching {
+            val lock = preparationLock ?: powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK, "${BuildConfig.APPLICATION_ID}:audiobook-prepare",
+            ).also {
+                it.setReferenceCounted(false)
+                preparationLock = it
+            }
+            lock.acquire(90_000L)
+        }.onFailure { PlayerDiagLog.w("Audiobook prepareLock failed=${it.javaClass.simpleName}") }
     }
 
-    private fun releaseWakeLock() {
-        val lock = wakeLock ?: return
+    private fun releasePreparationLock() {
+        val lock = preparationLock ?: return
         runCatching { if (lock.isHeld) lock.release() }
-        wakeLock = null
+        preparationLock = null
     }
 
     // Focus is handled by the ExoPlayer instance and released with it.

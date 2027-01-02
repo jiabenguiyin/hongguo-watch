@@ -8,7 +8,6 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguo.watch.HongguoWatchApp
 import com.hongguo.watch.R
@@ -90,7 +89,7 @@ class NovelRelatedActivity : WatchDisplayActivity() {
         binding.relatedList.layoutManager = if (useList) {
             watchListLayout(binding.root)
         } else {
-            GridLayoutManager(this, nextColumns)
+            watchPosterLayout(binding.root, nextColumns)
         }
         binding.relatedList.recycledViewPool.clear()
         adapter.listMode = useList
@@ -194,6 +193,8 @@ class NovelRelatedActivity : WatchDisplayActivity() {
         private inner class PosterHolder(
             private val ui: ItemNovelPosterBinding,
         ) : RecyclerView.ViewHolder(ui.root) {
+            init { ui.fitRoundPoster() }
+
             fun bind(novel: Novel) {
                 ui.posterTitle.text = novel.title
                 ui.posterMeta.text = listOf(

@@ -237,6 +237,7 @@ class PlayerActivity : WatchDisplayActivity() {
     }
     /** 最近一次 PlayerChromeInsets 算出的安全边（只喂命中目标，不垫整栏）。 */
     private var chromeSafePad: PlayerChromeInsets.Padding? = null
+    private var timeOverPicture = false
     /** 锁定且解锁钮可见（可被点按；隐藏后点空白再唤出）。 */
     private var unlockChipVisible = false
     /** 递增以作废过期的取流结果（快速切集 / 退后台）。 */
@@ -493,7 +494,13 @@ class PlayerActivity : WatchDisplayActivity() {
         }
         media3Content = binding.playerView.findViewById(androidx.media3.ui.R.id.exo_content_frame)
         binding.playerRoot.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) applyVideoTransform()
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                applyVideoTransform()
+                ViewCompat.requestApplyInsets(binding.controlsOverlay)
+            }
+        }
+        binding.bottomButtons.addOnLayoutChangeListener { _, _, t, _, b, _, oldT, _, oldB ->
+            if (b - t != oldB - oldT) updateTimeBackdrop()
         }
         media3Content.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) applyVideoTransform()
@@ -765,6 +772,7 @@ class PlayerActivity : WatchDisplayActivity() {
     override fun onResume() {
         super.onResume()
         WatchUi.applyImmersive(this)
+        ViewCompat.requestApplyInsets(binding.controlsOverlay)
         restorePlayerChromeInteraction()
         if (::volumeSession.isInitialized && playerVolumeGain != 1f) volumeSession.refresh()
         if (resumeAfterXiaoguo) {
@@ -1053,7 +1061,7 @@ class PlayerActivity : WatchDisplayActivity() {
             if (index >= 0) switchEpisode(index)
             closeSheets()
         }
-        binding.episodePicker.layoutManager = GridLayoutManager(this, WatchUi.episodeColumns(this))
+        binding.episodePicker.layoutManager = watchPosterLayout(binding.root, WatchUi.episodeColumns(this))
         binding.episodePicker.enableRectangularMotion()
         binding.moreScroll.useRectangularScroll()
         binding.danmakuSettingsScroll.useRectangularScroll()
@@ -1178,12 +1186,13 @@ class PlayerActivity : WatchDisplayActivity() {
         val cornerSafe = WatchUi.needsCornerSafeInset(this)
         val preferred = WatchUi.preferredInsets(this)
         val safe = chromeSafePad
-        val sidePad = safe?.let { maxOf(it.left, it.right) } ?: preferred.horizontal
         val size = WatchUi.windowSize(this)
         val metrics = resources.displayMetrics
-        val diameter = minOf(size.x, size.y)
+        val windowWidth = binding.playerRoot.width.takeIf { it > 0 } ?: size.x
+        val windowHeight = binding.playerRoot.height.takeIf { it > 0 } ?: size.y
+        val diameter = minOf(windowWidth, windowHeight)
         val settings = WatchDisplaySettings.load(this)
-        val rectangular = WatchDisplayGeometry.isRectangularWatch(size.x, size.y, cornerSafe, round)
+        val rectangular = WatchDisplayGeometry.isRectangularWatch(windowWidth, windowHeight, cornerSafe, round)
         rectangularPlayerControls = rectangular
         val insets = ViewCompat.getRootWindowInsets(binding.controlsOverlay)
         val lowerRadius = WatchUi.roundedCornerRadius(insets, upper = false)
@@ -1203,8 +1212,10 @@ class PlayerActivity : WatchDisplayActivity() {
                 automaticEnds = settings.verticalPercent < 0,
                 topRadius = WatchUi.roundedCornerRadius(insets, upper = true),
                 bottomRadius = lowerRadius,
+                rowWidth = windowWidth,
             )
         } else null
+        val sidePad = rows?.side ?: safe?.let { maxOf(it.left, it.right) } ?: preferred.horizontal
         val topSafe = rows?.top ?: safe?.top ?: preferred.top
         val bottomSafe = rows?.bottom ?: safe?.bottom ?: preferred.vertical
         // 方形或圆角矩形屏保留老布局的直达入口，只有圆屏用精简控件。
@@ -1253,7 +1264,7 @@ class PlayerActivity : WatchDisplayActivity() {
             bottomSidePad,
             bottomSafe,
         )
-        applyBottomRoundControlsFit(bottomSidePad, rows?.roundButtonSize)
+        applyBottomRoundControlsFit(bottomSidePad, rows)
         val timeRow = binding.timeCurrent.parent as? android.view.View
         val seekSide = rows?.seekSide ?: sidePad
         timeRow?.setPadding(seekSide, timeRow.paddingTop, seekSide, timeRow.paddingBottom)
@@ -1262,8 +1273,8 @@ class PlayerActivity : WatchDisplayActivity() {
         binding.seekBar.apply { setPaddingRelative(paddingStart, shift * 2, paddingEnd, 0) }
         binding.timeCurrent.translationY = shift.toFloat()
         binding.timeTotal.translationY = shift.toFloat()
-        if (round) {
-            // 跟随字体偏好，极小表盘上给轨道和底部按钮留出高度。
+        if (round || rectangular) {
+            // 极小表盘或放大字号时，时间保持单行，给中间的轨道留下拖动空间。
             val timeSize = minOf(resources.getDimension(R.dimen.watch_meta), diameter * .05f)
             val timeWidth = minOf(WatchUi.dp(this, 28f), diameter * 11 / 100)
             for (label in listOf(binding.timeCurrent, binding.timeTotal)) {
@@ -1339,10 +1350,10 @@ class PlayerActivity : WatchDisplayActivity() {
      * 底栏圆形控件：始终 width=height，空间不够整体缩小方寸。
      * 行：选集 · 上 · 播 · 下 · 横屏；倍速在中区右侧，不占底栏。
      */
-    private fun applyBottomRoundControlsFit(bottomSidePad: Int, roundButtonSize: Int?) {
+    private fun applyBottomRoundControlsFit(bottomSidePad: Int, rows: PlayerChromeInsets.WatchRows?) {
         val density = resources.displayMetrics.density
         val available = (resources.displayMetrics.widthPixels - bottomSidePad * 2).coerceAtLeast(0)
-        val spec = PlayerRoundControlsFit.fit(availablePx = available, density = density)
+        val spec = rows?.rectangularButtons ?: PlayerRoundControlsFit.fit(availablePx = available, density = density)
 
         fun setSquareNoWeight(view: View, size: Int, pad: Int) {
             val lp = view.layoutParams as? LinearLayout.LayoutParams ?: return
@@ -1357,7 +1368,7 @@ class PlayerActivity : WatchDisplayActivity() {
             view.setPadding(pad, pad, pad, pad)
         }
 
-        val playSize = if (compactPlayerControls) roundButtonSize ?: WatchUi.dp(this, 42f) else spec.playSizePx
+        val playSize = if (compactPlayerControls) rows?.roundButtonSize ?: WatchUi.dp(this, 42f) else spec.playSizePx
         val playPad = if (compactPlayerControls) (playSize * .22f).roundToInt() else spec.playPadPx
         setSquareNoWeight(binding.playPauseButton, playSize, playPad)
         if (!compactPlayerControls) {
@@ -1934,6 +1945,7 @@ class PlayerActivity : WatchDisplayActivity() {
         controlsVisible = true
         updateSeekUi(forceAll = true)
         binding.controlsOverlay.visibility = View.VISIBLE
+        updateTimeBackdrop()
         updateDanmakuControlBounds()
         binding.miniProgress.visibility = View.GONE
         binding.seasonBanner.visibility = if (nextSeasonWork != null) View.VISIBLE else View.GONE
@@ -2591,13 +2603,32 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun applyVideoTransform() {
         val mode = media3ResizeMode(resizeMode)
         if (binding.playerView.resizeMode != mode) binding.playerView.resizeMode = mode
-        videoViewport()?.let { videoTransform = it.constrain(videoTransform) }
+        val viewport = videoViewport()
+        viewport?.let { videoTransform = it.constrain(videoTransform) }
         ijkEngine?.setAspect(resizeMode, videoTransform)
         // Keep PlayerView as the clipping viewport so FILL retains its offscreen picture for panning.
         media3Content.scaleX = videoTransform.zoom
         media3Content.scaleY = videoTransform.zoom
         media3Content.translationX = videoTransform.x
         media3Content.translationY = videoTransform.y
+        updateTimeBackdrop(viewport)
+    }
+
+    private fun updateTimeBackdrop(viewport: VideoAspectHelper.Viewport? = videoViewport()) {
+        val over = (rectangularPlayerControls || compactPlayerControls) && PlayerChromeInsets.timeOverPicture(
+            viewport, videoTransform, binding.bottomButtons.height + binding.seekBar.height,
+        )
+        if (over == timeOverPicture) return
+        timeOverPicture = over
+        val pad = if (over) WatchUi.dp(this, 3f) else 0
+        for (label in listOf(binding.timeCurrent, binding.timeTotal)) {
+            val elapsed = label === binding.timeCurrent
+            label.setBackgroundResource(if (over) R.drawable.bg_player_time else 0)
+            label.setPadding(pad, 0, pad, 0)
+            label.gravity = if (over) Gravity.CENTER else if (elapsed) Gravity.START else Gravity.END
+            label.setTextColor(getColor(if (over || elapsed) R.color.text_primary else R.color.text_secondary))
+            label.paint.isFakeBoldText = over
+        }
     }
 
     private fun videoViewport(): VideoAspectHelper.Viewport? {
@@ -3687,6 +3718,7 @@ class PlayerActivity : WatchDisplayActivity() {
     private fun onCurrentFirstFrame() {
         if (videoFrameRendered) return
         videoFrameRendered = true
+        updateTimeBackdrop()
         firstFrameWatchJob?.cancel()
         PlayerDiagLog.markFirstFrame()
         rememberRenderedHevc()

@@ -9,6 +9,7 @@ internal class NovelShelf(context: Context, owner: String) {
     val scope = if (owner == "guest") "guest" else "account." + owner
     private val index = scope + ".books"
     private val prefs = context.getSharedPreferences("local_books", Context.MODE_PRIVATE)
+    private var lastCoverBook: Novel? = null
     data class Entry(
         val book: Novel,
         val chapterId: String,
@@ -32,17 +33,30 @@ internal class NovelShelf(context: Context, owner: String) {
         Novel.restore(prefs.getString(scope + ".net_" + it, null).orEmpty())?.let(::entry)
     }.sortedByDescending { it.updated }
 
+    /** Cover repair must never create a shelf entry or touch its reading position or timestamp. */
+    fun rememberCover(book: Novel) {
+        if (book.cover.isBlank() || lastCoverBook === book) return
+        val key = scope + ".net_" + book.id
+        val stored = Novel.restore(prefs.getString(key, null).orEmpty()) ?: return
+        if (stored.id != book.id) return
+        if (stored.cover != book.cover) {
+            prefs.edit().putString(key, stored.copy(cover = book.cover).json()).apply()
+        }
+        lastCoverBook = book
+    }
+
     fun save(entry: Entry) {
         val key = scope + ".net_" + entry.book.id
         val ids = prefs.getStringSet(index, null).orEmpty()
         val edit = prefs.edit()
         if (entry.book.id !in ids) {
             edit.putString(key, entry.book.json())
+            lastCoverBook = entry.book
             val recent = list().filterNot { it.pinned }
             val expire = if (entry.pinned) emptyList() else recent.drop(29)
             edit.putStringSet(index, (ids + entry.book.id) - expire.map { it.book.id }.toSet())
             expire.forEach { old -> removeKeys(edit, old.book.id) }
-        }
+        } else rememberCover(entry.book)
         edit.putString(key + "_chapter", entry.chapterId).putString(key + "_label", entry.chapterName)
             .putInt(key + "_offset", entry.offset).putBoolean(key + "_pin", entry.pinned)
             .putLong(key + "_at", entry.updated).apply()

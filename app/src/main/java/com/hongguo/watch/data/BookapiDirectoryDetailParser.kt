@@ -129,6 +129,7 @@ object BookapiDirectoryDetailParser {
         if (list.length() == 0) return emptyList()
 
         val episodes = ArrayList<Episode>(list.length())
+        var allTitlesNumbered = true
         for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
             val rowSeriesId = item.firstText("series_id_str", "series_id")
@@ -136,7 +137,9 @@ object BookapiDirectoryDetailParser {
             val vid = item.firstText("item_id", "vid", "chapter_id", "group_id")
             if (!SERIES_ID.matches(vid)) continue
             val titleRaw = item.firstText("title", "chapter_title", "item_title")
-            val number = EPISODE_TITLE_NUMBER.find(titleRaw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val titleNumber = EPISODE_TITLE_NUMBER.find(titleRaw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (titleNumber == null) allTitlesNumbered = false
+            val number = titleNumber
                 ?: item.optInt("order", 0).takeIf { it > 0 }
                 ?: item.optInt("index", 0).takeIf { it > 0 }
                 ?: (i + 1)
@@ -154,8 +157,33 @@ object BookapiDirectoryDetailParser {
         }
         if (episodes.isEmpty()) return emptyList()
         episodes.sortWith(compareBy<Episode> { it.number }.thenBy { it.id })
-        return normalizeCompleteEpisodeNumbers(episodes, declaredEpisodeCount, list.length())
-            .dedupeByNumberPreferFirst()
+        val numbered = if (allTitlesNumbered && episodes.size == list.length() && list.length() == declaredEpisodeCount - 1) {
+            normalizeSingleGap(episodes, declaredEpisodeCount)
+        } else {
+            normalizeCompleteEpisodeNumbers(episodes, declaredEpisodeCount, list.length())
+        }
+        return numbered.dedupeByNumberPreferFirst()
+    }
+
+    /**
+     * 有时整段集号为 N+1 到 2N，期间恰好缺一集。只有上游标题明确给出
+     * 两端集号、所有行有效且集号与分集 ID 各自唯一时，才减去固定偏移。
+     * 例如 216、218…430 对应 1、3…215，不能把第 3 集当成第 2 集。
+     */
+    private fun normalizeSingleGap(sorted: List<Episode>, declared: Int): List<Episode> {
+        if (declared < 3 || sorted.first().number != declared + 1 || sorted.last().number != declared * 2) {
+            return sorted
+        }
+        val ids = HashSet<String>(sorted.size)
+        var previous = declared
+        return sorted.map { episode ->
+            val match = EPISODE_TITLE_NUMBER.find(episode.title) ?: return sorted
+            if (episode.number <= previous || !ids.add(episode.id) || match.next() != null) return sorted
+            previous = episode.number
+            val number = episode.number - declared
+            val digits = match.groups[1] ?: return sorted
+            episode.copy(number = number, title = episode.title.replaceRange(digits.range, number.toString()))
+        }
     }
 
     fun toSeriesDetail(
@@ -186,6 +214,7 @@ object BookapiDirectoryDetailParser {
                 heatText = meta?.heatText.orEmpty(),
             ),
             episodes = withTitle,
+            partialEpisodeList = withTitle.size < (meta?.declaredEpisodeCount ?: 0),
             originalNovel = meta?.originalNovel,
         )
     }

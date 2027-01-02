@@ -4,12 +4,22 @@ package com.hongguo.watch.ui
 import android.content.Context
 import com.hongguo.watch.data.reader.LocalBook
 
+/** 与书签使用同一份原文坐标。行高、字号和换行位置不参与进度计算。 */
+internal fun readerScrollPercent(offset: Int, length: Int, atEnd: Boolean): Int {
+    if (atEnd) return 100
+    if (length <= 0) return 0
+    return (offset.coerceIn(0, length).toLong() * 100 / length).toInt().coerceAtMost(99)
+}
+
 internal class ReadingPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("local_books", Context.MODE_PRIVATE)
 
     var font: Int
         get() = prefs.getInt("font", 15).coerceIn(11, 24)
         set(value) { prefs.edit().putInt("font", value).apply() }
+    var fontFace: String
+        get() = prefs.getString("body_typeface", null).orEmpty()
+        set(value) { prefs.edit().putString("body_typeface", value).apply() }
     var spacing: Int
         get() = prefs.getInt("spacing", 1).coerceIn(0, 2)
         set(value) { prefs.edit().putInt("spacing", value).apply() }

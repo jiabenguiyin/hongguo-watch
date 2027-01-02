@@ -99,7 +99,11 @@ internal class DiscussionPanel(
                 ui.root.layoutParams = lp
             }
             ui.root.setPadding(0, safe.top, 0, 0)
-            insetContent(safe.heading, safe.card, safe.end)
+            val cards = if (ui.threadList.hasRoundCards() &&
+                preferences.horizontalPercent == WatchDisplaySettings.AUTO_MARGIN
+            ) RoundListMotion.dialInset(minOf(window.x, window.y), context.resources.displayMetrics.density)
+            else safe.card
+            insetContent(safe.heading, cards, safe.end)
         } else if (rectangular) {
             val insets = ViewCompat.getRootWindowInsets(ui.root)
             val reserved = WindowInsetsCompat.Type.displayCutout()

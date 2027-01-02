@@ -6,6 +6,20 @@
     <string name="player_more_danmaku_inactive">弹幕设置 · 关</string>
     <string name="player_more_close">关闭更多选项</string>
 
+    <style name="PlayerTimeLabel">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minWidth">28dp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:shadowColor">#CC000000</item>
+        <item name="android:shadowDx">0</item>
+        <item name="android:shadowDy">1</item>
+        <item name="android:shadowRadius">2</item>
+        <item name="android:text">@string/player_time_start</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">@dimen/watch_meta</item>
+    </style>
+
     <style name="PlayerMenuAction">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_height">match_parent</item>

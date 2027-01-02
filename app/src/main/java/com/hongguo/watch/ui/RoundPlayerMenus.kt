@@ -69,21 +69,41 @@ internal class RoundPlayerMenus(private val ui: ActivityPlayerBinding) {
                     topMargin = 0
                 }
             }
+            moreScroll.useWatchScroll(root, cards = true)
+            danmakuSettingsScroll.useWatchScroll(root, cards = true)
+            speedScroll.useWatchScroll(root, cards = true, roundGroups = listOf(speedGrid.root))
         }
     }
 
     fun fit(horizontal: Int, vertical: Int) = with(ui) {
+        val size = WatchUi.windowSize(context)
+        val auto = WatchDisplaySettings.load(context).horizontalPercent == WatchDisplaySettings.AUTO_MARGIN
+        val extra = RoundListMotion.cardExpansion(
+            minOf(size.x, size.y), context.resources.displayMetrics.density,
+            horizontal, 0, auto && moreScroll.hasRoundCards(),
+        )
         listOf(qualitySheet, speedSheet, aspectSheet, moreSheet, episodesSheet, danmakuSheet).forEach { sheet ->
             val full = sheet === moreSheet || sheet === danmakuSheet
+            val scrolling = full || sheet === episodesSheet || sheet === speedSheet
+            val side = if (scrolling) horizontal - extra else horizontal
+            if (scrolling) {
+                val header = sheet.getChildAt(0)
+                val hp = header.layoutParams as LinearLayout.LayoutParams
+                if (hp.leftMargin != extra || hp.rightMargin != extra) {
+                    hp.leftMargin = extra
+                    hp.rightMargin = extra
+                    header.layoutParams = hp
+                }
+            }
             val lp = sheet.layoutParams as FrameLayout.LayoutParams
             val height = if (full) FrameLayout.LayoutParams.MATCH_PARENT else FrameLayout.LayoutParams.WRAP_CONTENT
-            if (lp.gravity != Gravity.CENTER || lp.height != height || lp.leftMargin != horizontal ||
-                lp.rightMargin != horizontal || lp.topMargin != vertical || lp.bottomMargin != vertical
+            if (lp.gravity != Gravity.CENTER || lp.height != height || lp.leftMargin != side ||
+                lp.rightMargin != side || lp.topMargin != vertical || lp.bottomMargin != vertical
             ) {
                 lp.width = FrameLayout.LayoutParams.MATCH_PARENT
                 lp.height = height
                 lp.gravity = Gravity.CENTER
-                lp.setMargins(horizontal, vertical, horizontal, vertical)
+                lp.setMargins(side, vertical, side, vertical)
                 sheet.layoutParams = lp
             }
         }

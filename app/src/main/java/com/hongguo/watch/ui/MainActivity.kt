@@ -315,7 +315,8 @@ class MainActivity : WatchDisplayActivity() {
         )
         binding.seriesList.layoutManager = watchListLayout(binding.mainRoot)
         binding.seriesList.enableRectangularMotion()
-        binding.mineContent.useRectangularScroll()
+        if (roundLayout) binding.mineContent.useWatchScroll(binding.mainRoot, cards = true)
+        else binding.mineContent.useRectangularScroll()
         binding.networkPanel.useRectangularScroll(fixed = setOf(binding.networkMessage))
         binding.seriesList.adapter = adapter
         binding.seriesList.itemAnimator = null
@@ -562,6 +563,7 @@ class MainActivity : WatchDisplayActivity() {
                             s.currentChapter?.title,
                             s.isPlaying,
                             s.isLoading,
+                            s.waitingForFocus,
                         )
                     }
                     .collect { state ->
@@ -829,11 +831,15 @@ class MainActivity : WatchDisplayActivity() {
     private fun fitRoundViewport(top: Int, bottom: Int) = with(binding) {
         val preferred = WatchUi.preferredInsets(this@MainActivity)
         val auto = lastDisplaySettings.horizontalPercent == WatchDisplaySettings.AUTO_MARGIN
-        val expand = if (auto && mode != Mode.MINE && mainRoot.paddingLeft == preferred.horizontal &&
+        val expand = if (auto && mainRoot.paddingLeft == preferred.horizontal &&
             mainRoot.paddingRight == preferred.horizontal
         ) {
-            WatchPresentation.middleExpansion(
-                minOf(mainRoot.height, mainRoot.width) / 2,
+            val diameter = minOf(mainRoot.height, mainRoot.width)
+            val cards = if (mode == Mode.MINE) mineContent.hasRoundCards() else seriesList.hasRoundCards()
+            if (cards) RoundListMotion.cardExpansion(diameter, resources.displayMetrics.density,
+                preferred.horizontal, 0, auto)
+            else if (mode == Mode.MINE) 0 else WatchPresentation.middleExpansion(
+                diameter / 2,
                 minOf(top, mainRoot.height - bottom),
                 preferred.horizontal,
                 WatchUi.dp(this@MainActivity, 5f),
@@ -1437,10 +1443,10 @@ class MainActivity : WatchDisplayActivity() {
         }
         binding.audioMiniSubtitle.text = "$statusPrefix · ${chapter.title}"
         binding.audioMiniPlayPause.setImageResource(
-            if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+            if (state.playbackRequested) R.drawable.ic_pause else R.drawable.ic_play,
         )
         binding.audioMiniPlayPause.contentDescription = getString(
-            if (state.isPlaying) R.string.audiobook_action_pause else R.string.audiobook_action_play,
+            if (state.playbackRequested) R.string.audiobook_action_pause else R.string.audiobook_action_play,
         )
     }
 
@@ -3768,12 +3774,14 @@ class MainActivity : WatchDisplayActivity() {
                 existing.spanSizeLookup = libraryPosterSpanLookup
                 return
             }
-            binding.seriesList.layoutManager = GridLayoutManager(this, posterColumns).apply {
+            binding.seriesList.layoutManager = watchPosterLayout(binding.mainRoot, posterColumns).apply {
                 spanSizeLookup = libraryPosterSpanLookup
             }
         } else if (current !is LinearLayoutManager || current is GridLayoutManager) {
             binding.seriesList.layoutManager = watchListLayout(binding.mainRoot)
         }
+        // 模式切换时视口的高度可能没有变化。
+        if (roundLayout) fitRoundViewport(binding.contentViewport.top, binding.contentViewport.bottom)
     }
 
     private val libraryPosterSpanLookup = object : GridLayoutManager.SpanSizeLookup() {
@@ -4237,7 +4245,8 @@ class MainActivity : WatchDisplayActivity() {
             return done
         }
 
-        if (WatchUi.useRoundLayout(this)) {
+        // The platform alert brings back the navigation bar on small Android 11 watches.
+        if (WatchUi.useRoundLayout(this) || WatchUi.isRectangularWatch(this)) {
             WatchPanel(this, getString(R.string.first_run_notice_title), showBack = false).apply {
                 setCancelable(false)
                 message(

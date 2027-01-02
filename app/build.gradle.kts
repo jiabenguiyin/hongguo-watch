@@ -18,9 +18,9 @@ android {
         buildConfigField("boolean", "ISOLATED_75132", "false")
         minSdk = 24
         targetSdk = 34
-        // Keep the public build above 0.8.3-dev (90) for in-place upgrades.
-        versionCode = 91
-        versionName = "0.8.3"
+        // Keep the public build above all 0.8.4 previews (92) for in-place upgrades.
+        versionCode = 93
+        versionName = "0.8.4"
         resourceConfigurations += listOf("zh", "en")
         // 两个赞赏渠道只在「关于」主动打开。保留原先渠道构建的关闭选项。
         val showSupport = providers.gradleProperty("hongguoAfdianEnabled").orElse("true").get().toBooleanStrict()

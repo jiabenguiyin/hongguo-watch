@@ -23,7 +23,8 @@ class MineActivity : WatchDisplayActivity() {
         WatchUi.applySafePadding(
             binding.mineRoot, topChrome = binding.mineToolbar, scrollBodies = listOf(binding.mineScroll),
         )
-        binding.mineScroll.useRectangularScroll()
+        if (WatchUi.useRoundLayout(this)) binding.mineScroll.useWatchScroll(binding.root, cards = true)
+        else binding.mineScroll.useRectangularScroll()
         WatchToolbarClock(this, binding.toolbarClock)
 
         binding.backButton.setOnClickListener { finish() }

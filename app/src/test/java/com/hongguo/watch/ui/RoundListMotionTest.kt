@@ -83,27 +83,165 @@ class RoundListMotionTest {
     }
 
     @Test
-    fun enteringFromBottomGrowsSmoothlyAndLeavesLongTextUnscaled() {
-        val h = 350
-        var previous = RoundListMotion.scale(0f, h, true, 1f)
-        assertTrue(previous in 0.5f..0.65f)
-        for (distance in 1..h * 3) {
-            val scale = RoundListMotion.scale(distance.toFloat(), h, true, 1f)
-            assertTrue(scale >= previous && scale - previous < 0.01f)
-            assertTrue(scale <= 1f)
-            previous = scale
-        }
-        assertEquals(1f, previous, 0f)
-        assertEquals(1f, RoundListMotion.scale(900f, h, false, 1f), 0f)
-        assertEquals(1f, RoundListMotion.scale(0f, h, true, 0f), 0f)
+    fun hxWatchCardsUseTheDialCenterAndKeepReadableWidthsAtTheDock() {
+        val inset = RoundListMotion.dialInset(480, 244f / 160f)
+        assertEquals(16, inset)
+        fun width(y: Int) = (448 * RoundListMotion.arcScale(
+            240f - inset, 448, 79, 26f, y - 240f, 140f, 1f,
+        )).roundToInt()
+        assertTrue(width(240) in 445..448)
+        assertTrue(width(266) >= 435)
+        assertTrue(width(330) in 390..405)
+        assertTrue(width(370) >= 346)
+        for (dy in 0..140) assertEquals(width(240 - dy), width(240 + dy))
     }
 
     @Test
-    fun topAndBottomAgreeAtTheReadingLineAndRecoverAtRest() {
+    fun visibleRoundedCornersStayInsideTheDialAcrossSizesAndDensities() {
+        for (diameter in listOf(280, 320, 360, 384, 410, 454, 480, 512, 600)) {
+            for (dp in listOf(248, 260, 288, 308)) {
+                val density = diameter.toFloat() / dp
+                val inset = RoundListMotion.dialInset(diameter, density)
+                val width = diameter - 2 * inset
+                val radius = width / 2f
+                val clip = diameter * .31f
+                val height = (51 * density).roundToInt()
+                assertTrue(inset >= density * (WearScrollIndicatorMath.EDGE_PADDING_DP +
+                    WearScrollIndicatorMath.STROKE_WIDTH_LARGE_DP))
+                for (corner in listOf(0f, 17 * density, height / 2f)) {
+                    var previous = 1f
+                    for (y in 0..clip.toInt()) {
+                        val s = RoundListMotion.arcScale(radius, width, height, corner, y.toFloat(), clip, 1f)
+                        assertTrue(s in .70f..1f)
+                        if (y > 0) {
+                            assertTrue(s <= previous + .00001f)
+                            assertTrue(previous - s < .012f)
+                        }
+                        previous = s
+                        val near = (y - height / 2f).coerceAtLeast(0f)
+                        val depth = minOf(height.toFloat(), y + height / 2f)
+                        val farCorner = kotlin.math.hypot(
+                            (width / 2f - corner) * s, near + (depth - corner) * s,
+                        ) + corner * s
+                        val clippedEdge = kotlin.math.hypot(width / 2f * s, clip)
+                        assertTrue(minOf(farCorner, clippedEdge) <= radius + .001f)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun expansionRespectsManualMarginsCameraCutoutsAndScrollIndicator() {
+        assertEquals(51, RoundListMotion.cardExpansion(480, 250f / 160, 67, 0, true))
+        assertEquals(0, RoundListMotion.cardExpansion(480, 250f / 160, 67, 0, false))
+        assertEquals(0, RoundListMotion.cardExpansion(480, 250f / 160, 67, 71, true))
+        assertEquals(32, RoundListMotion.cardExpansion(480, 250f / 160, 67, 35, true))
+        assertEquals(0, RoundListMotion.cardExpansion(0, 1f, 32, 0, true))
+        for (size in listOf(280, 320, 360, 384, 410, 454, 466, 480, 512, 600)) {
+            for (dp in listOf(192, 225, 248, 260, 308)) {
+                val density = size.toFloat() / dp
+                val ring = requireNotNull(WearScrollIndicatorMath.computeGeometry(size, size, density))
+                val radius = size * .5f - RoundListMotion.dialInset(size, density)
+                assertTrue(radius + 2f * density <= ring.outerRadiusPx - ring.strokeWidthPx + .001f)
+                assertEquals(size * .5f, ring.centerY, .001f)
+            }
+        }
+    }
+
+    @Test
+    fun settingsWithoutADockFollowTheArcAllTheWayToTheEdge() {
+        val radius = 224f
+        for (height in listOf(39, 69, 102, 160)) {
+            var previous = 1f
+            for (y in 0..340) {
+                val s = RoundListMotion.arcScale(radius, 448, height, 24f, y.toFloat(), 240f, 1f)
+                assertTrue(s in .05f..1f && s <= previous + .00001f)
+                previous = s
+                val fade = RoundListMotion.cardAlpha(s)
+                assertTrue(fade in 0f..1f)
+                if (fade <= 0f) continue
+                val corner = minOf(height * .5f, 24f)
+                val near = (y - height * .5f).coerceAtLeast(0f)
+                val depth = minOf(height.toFloat(), y + height * .5f)
+                val outer = kotlin.math.hypot((224f - corner) * s, near + (depth - corner) * s) + corner * s
+                assertTrue(outer <= radius + .001f)
+            }
+        }
+        assertEquals(1f, RoundListMotion.cardAlpha(1f), 0f)
+        assertEquals(0f, RoundListMotion.cardAlpha(.05f), 0f)
+    }
+
+    @Test
+    fun tallTextKeepsReadingWidthAndShortRecycledRowsGetTheirWidthBack() {
+        assertEquals(51, RoundListMotion.readingInset(480, 448, 67, 650, 380))
+        assertEquals(0, RoundListMotion.readingInset(480, 448, 67, 100, 380))
+        assertEquals(0, RoundListMotion.readingInset(480, 346, 67, 650, 380))
+        assertEquals(0, RoundListMotion.readingInset(480, 332, 67, 650, 380))
+    }
+
+    @Test
+    fun conversationUsesTheVisibleChordInsteadOfTheWholePageInset() {
+        val side = RoundListMotion.conversationSide(480, 110, 117, 1.75f)
+        assertEquals(30, side)
+        assertEquals(48, side + (10 * 1.75f).roundToInt())
+        assertEquals(side, RoundListMotion.conversationSide(480, 117, 110, 1.75f))
+        assertEquals(21, RoundListMotion.conversationSide(360, 85, 90, 1.38f))
+        assertEquals(0, RoundListMotion.conversationSide(0, 0, 0, 1f))
+    }
+
+    @Test
+    fun conversationClearsTheIndicatorAndBothEndsOfTheVisibleArea() {
+        for (size in listOf(192, 240, 320, 360, 390, 412, 454, 466, 480, 502)) {
+            for (dpWidth in listOf(240, 260, 280, 310)) {
+                val density = size.toFloat() / dpWidth
+                fun dp(v: Int) = (density * v).roundToInt()
+                for (top in size / 7..size / 3 step 3) {
+                    val bottom = size / 4
+                    val side = RoundListMotion.conversationSide(size, top, bottom, density)
+                    assertTrue(side >= RoundListMotion.dialInset(size, density))
+                    assertTrue(size - 2 * side >= size * .69f)
+                    for (edge in listOf(top, bottom)) {
+                        val radius = size / 2
+                        val edgeOfDial = WatchDisplayGeometry.cornerSideInset(radius, edge)
+                        assertTrue(side + dp(8) >= edgeOfDial + dp(2))
+                        val bubble = WatchDisplayGeometry.cornerSideInset(radius - dp(14), edge)
+                        assertTrue(side >= bubble + dp(1))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun tallPosterRowClearsBothSidesOfTheCenterWithAnAsymmetricToolbar() {
+        val radius = 224f
+        val height = 362
+        val topClip = 80f
+        val bottomClip = 240f
+        var previous = 0f
+        for (y in -180..180) {
+            val scale = RoundListMotion.rowScale(radius, 448, height, 0f, y.toFloat(), topClip, bottomClip, 1f)
+            if (previous > 0f) assertTrue(kotlin.math.abs(previous - scale) < .01f)
+            val mirrored = RoundListMotion.rowScale(radius, 448, height, 0f, -y.toFloat(), bottomClip, topClip, 1f)
+            assertEquals(scale, mirrored, .00001f)
+            val upper = minOf(topClip, (height * .5f - y) * scale)
+            val lower = minOf(bottomClip, (height * .5f + y) * scale)
+            assertTrue(kotlin.math.hypot(224f * scale, maxOf(upper, lower)) <= radius + .001f)
+            previous = scale
+        }
+        assertEquals(1f, RoundListMotion.rowScale(0f, 448, height, 0f, 0f, 0f, 0f, 1f), 0f)
+    }
+
+    @Test
+    fun narrowListsKeepTheirRestingSizeButWideCardsStillClearTheArc() {
+        fun scale(width: Int, strength: Float) =
+            RoundListMotion.arcScale(224f, width, 78, 26f, -110f, 140f, strength)
+        assertEquals(1f, scale(300, 0f), .00001f)
+        assertTrue(scale(300, 1f) in .9f..1f)
+        assertTrue(scale(448, 0f) < .90f)
+        assertEquals(scale(448, 0f), scale(448, 1f), .00001f)
         for (h in listOf(120, 200, 350, 480)) {
-            val reading = h * RoundListMotion.READING_LINE
-            assertEquals(1f, RoundListMotion.scale(reading, h, false, 1f), 0.00001f)
-            assertEquals(1f, RoundListMotion.scale(h - reading, h, true, 1f), 0.00001f)
             assertEquals(0f, RoundListMotion.edgeStrength(-10, h), 0f)
             assertEquals(0f, RoundListMotion.edgeStrength(0, h), 0f)
             assertEquals(1f, RoundListMotion.edgeStrength(h, h), 0f)

@@ -113,7 +113,11 @@ object HistoryFilterSheet {
             dialog.dismiss()
         }
 
-        binding.historyFilterScroll.useRectangularScroll()
+        if (WatchUi.useRoundLayout(context)) {
+            binding.historyFilterScroll.useWatchScroll(binding.historyFilterRoot, cards = true)
+        } else {
+            binding.historyFilterScroll.useRectangularScroll()
+        }
         dialog.setOnShowListener {
             dialog.window?.setLayout(
                 WindowManager.LayoutParams.MATCH_PARENT,

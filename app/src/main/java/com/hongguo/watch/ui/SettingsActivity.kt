@@ -583,20 +583,7 @@ class SettingsActivity : WatchDisplayActivity() {
             }
             return
         }
-        val gap = WatchUi.dp(this, 4f)
-        for (i in column.childCount - 1 downTo first) {
-            val group = column.getChildAt(i) as? LinearLayout ?: continue
-            if (group.showDividers != LinearLayout.SHOW_DIVIDER_MIDDLE) continue
-            column.removeViewAt(i)
-            for (j in group.childCount - 1 downTo 0) {
-                val row = group.getChildAt(j)
-                group.removeViewAt(j)
-                (row.layoutParams as LinearLayout.LayoutParams).bottomMargin = gap
-                row.setBackgroundResource(R.drawable.bg_round_setting)
-                row.clipToOutline = true
-                column.addView(row, i)
-            }
-        }
+        column.splitRoundSettingsGroups(first)
     }
 
     private fun fitRoundSwitches(vararg switches: TextView) {
@@ -641,7 +628,8 @@ class SettingsActivity : WatchDisplayActivity() {
             danmaku = SettingsDanmakuBinding.inflate(layoutInflater, binding.root, true)
             if (roundLayout) {
                 fitRoundSwitches(danmaku.danmakuEnabledSwitch, danmaku.danmakuMergeSwitch)
-                danmaku.root.useWatchScroll(binding.root)
+                (danmaku.root.getChildAt(0) as LinearLayout).useRoundSettingsRows()
+                danmaku.root.useWatchScroll(binding.root, cards = true)
             } else {
                 danmaku.root.useRectangularScroll()
             }

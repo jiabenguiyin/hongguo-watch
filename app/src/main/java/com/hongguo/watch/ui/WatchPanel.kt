@@ -56,7 +56,6 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     }
     private var currentChoice: View? = null
     private var optionList = false
-    private var hasActions = false
     private var scrollReady = false
     private val lifecycle = (activity as? LifecycleOwner)?.lifecycle
     private val closeWithPage = object : DefaultLifecycleObserver {
@@ -156,8 +155,7 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             }
             if (!scrollReady && scroll.parent === root) {
-                val scaleOptions = optionList || (WatchUi.isRectangularWatch(context) && hasActions)
-                scroll.useWatchScroll(root, cards = scaleOptions)
+                scroll.useWatchScroll(root, cards = optionList)
                 scrollReady = true
             }
             val scrollBodies = when {
@@ -183,6 +181,13 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     }
 
     fun body(view: View) = content.addView(view, -1, -2)
+
+    /** 带实时预览的选项也使用圆屏逐行贴弧和选中项定位。 */
+    fun choiceRow(view: View, checked: Boolean) {
+        optionList = true
+        if (checked) currentChoice = view
+        content.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+    }
 
     /** 无返回箭头的页面可提供收起入口，点击标题和图标均可操作。 */
     fun collapseAction(label: CharSequence, onClick: () -> Unit) {
@@ -215,12 +220,21 @@ internal class WatchPanel(activity: Activity, title: CharSequence, showBack: Boo
     }
 
     fun option(label: CharSequence, selected: Boolean = false, traceButton: PanelTouchTrace.Button? = null, onClick: () -> Unit) {
-        hasActions = true
-        addAction(content, label, selected, onClick, traceButton = traceButton)
+        optionView(label, selected, traceButton, onClick)
+    }
+
+    fun optionView(
+        label: CharSequence,
+        selected: Boolean = false,
+        traceButton: PanelTouchTrace.Button? = null,
+        onClick: () -> Unit,
+    ): TextView {
+        optionList = true
+        return addAction(content, label, selected, onClick, traceButton = traceButton)
     }
 
     fun optionsGrid(labels: List<CharSequence>, onClick: (Int) -> Unit) {
-        hasActions = true
+        optionList = true
         labels.chunked(2).forEachIndexed { index, pair ->
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             pair.forEachIndexed { column, label ->
